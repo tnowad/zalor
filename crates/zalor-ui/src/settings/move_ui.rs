@@ -16,7 +16,7 @@ use crate::components::section::card;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{note, radio};
 use crate::i18n::{t, tf};
-use crate::move_api::{Failure, Mover, SendOptions, Session, Stage, What, mover};
+use crate::move_api::{Added, Failure, Mover, SendOptions, Session, Stage, What, mover};
 use crate::move_prefs::Portable;
 use crate::theme;
 use crate::tokens::{space, text};
@@ -64,6 +64,8 @@ pub(crate) struct Moving {
     /// Take the other device's settings, once asked.
     settings: bool,
     applied: bool,
+    /// The other device's settings and lists, until the merge is done.
+    theirs: Option<Box<Portable>>,
 }
 
 impl Moving {
@@ -74,6 +76,7 @@ impl Moving {
             qr: None,
             settings: false,
             applied: false,
+            theirs: None,
         }
     }
 }
@@ -125,6 +128,7 @@ fn failure_text(failure: Failure) -> &'static str {
         Failure::Damaged => t("move.err_damaged"),
         Failure::Disk => t("move.err_disk"),
         Failure::HiddenUnknown => t("move.err_hidden"),
+        Failure::Partly(_) => t("move.err_partly"),
     }
 }
 
@@ -368,6 +372,30 @@ fn progress(ui: &mut Ui, done: u64, total: u64) {
     note::muted(ui, tf("move.of", &[("done", &done), ("total", &total)]));
 }
 
+fn failed(ui: &mut Ui, failure: Failure) {
+    note::error(ui, failure_text(failure));
+    if let Failure::Partly(added) = failure {
+        partly(ui, added);
+    }
+}
+
+/// What a move that stopped while adding left on this device.
+fn partly(ui: &mut Ui, added: Added) {
+    let parts = [
+        (added.history, "move.added_history"),
+        (added.imported, "move.added_imported"),
+        (added.stickers, "move.added_stickers"),
+    ];
+    for (_, key) in parts.into_iter().filter(|(there, _)| *there) {
+        ui.label(t(key));
+    }
+    if added.files > 0 {
+        let n = added.files.to_string();
+        ui.label(tf("move.added_files", &[("n", &n)]));
+    }
+    note::muted(ui, t("move.added_again"));
+}
+
 /// The code to read or type on the other device.
 fn waiting(ui: &mut Ui, moving: &mut Moving, code: &str, qr: &zalor_model::QrImage) {
     note::muted(ui, t("move.scan_this"));
@@ -463,6 +491,12 @@ fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option
         Stage::Received { prefs: theirs } => received(ui, moving, &theirs, prefs),
         Stage::Applying => crate::components::loading::show(ui, Some(t("move.applying"))),
         Stage::Done { cut } => {
+            if let Some(theirs) = moving.theirs.take() {
+                theirs.merge_lists(prefs);
+                if moving.settings {
+                    theirs.use_settings(prefs);
+                }
+            }
             ui.label(if moving.sending {
                 t("move.done_sending")
             } else {
@@ -475,7 +509,7 @@ fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option
             end = t("common.close");
         }
         Stage::Failed(failure) => {
-            note::error(ui, failure_text(failure));
+            failed(ui, failure);
             end = t("common.close");
         }
     }
@@ -503,12 +537,8 @@ fn received(ui: &mut Ui, moving: &mut Moving, theirs: &Arc<Vec<u8>>, prefs: &mut
         .show(ui)
         .clicked()
     {
-        if let Some(theirs) = &theirs {
-            theirs.merge_lists(prefs);
-            if moving.settings {
-                theirs.use_settings(prefs);
-            }
-        }
+        // Taken once everything else was added.
+        moving.theirs = theirs.map(Box::new);
         moving.applied = true;
         moving.session.apply();
     }

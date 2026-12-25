@@ -1,6 +1,7 @@
 //! The sending side: a port that is open only while the move runs, one device at a time.
 
-use std::net::{TcpListener, TcpStream};
+use std::collections::HashMap;
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,7 @@ use rand_core::{OsRng, RngCore as _};
 use zalor_model::QrImage;
 use zalor_ui::move_api::{Failure, SendOptions, Stage};
 
-use super::channel::{Broken, Channel, PAYLOAD, key};
+use super::channel::{Broken, Channel, PAYLOAD, commitment, key};
 use super::code::{Code, SECRET};
 use super::payload::{self, Payload};
 use super::wire::{self, Ask, MANIFEST, Refusal, Reply, VERSION, WINDOW};
@@ -16,8 +17,14 @@ use super::{Watch, local_address, reachable};
 
 /// How long a connection has to show it holds the secret.
 const HANDSHAKE: Duration = Duration::from_secs(5);
-/// Connections that did not: after this many the port closes.
+/// Connections from one address that did not: after this many it is not listened to. A
+/// neighbour can then not end the move, and the secret is too long to guess.
 const MAX_BAD: u32 = 20;
+/// The most addresses counted; a new one beyond them is not listened to.
+const MAX_ADDRESSES: usize = 256;
+/// Connections that held the secret, were shown this side's value and went without the user's
+/// yes: each is one more try at matching numbers, so after this many the move ends.
+const MAX_UNCONFIRMED: u32 = 10;
 /// How often a device that waits for the user's answer hears from here.
 const WAIT_EVERY: Duration = Duration::from_millis(500);
 
@@ -34,7 +41,8 @@ struct Host {
     /// The confirmed device has used it: the code's secret is worth nothing now.
     paired: bool,
     done: u64,
-    bad: u32,
+    bad: HashMap<IpAddr, u32>,
+    unconfirmed: u32,
     /// When the port closes unless something happens.
     deadline: Instant,
 }
@@ -97,7 +105,8 @@ pub(super) fn run(watch: &Watch, options: &SendOptions) -> Result<(), Failure> {
         resume: None,
         paired: false,
         done: 0,
-        bad: 0,
+        bad: HashMap::new(),
+        unconfirmed: 0,
         deadline: Instant::now() + limits.pairing,
     };
     loop {
@@ -108,17 +117,17 @@ pub(super) fn run(watch: &Watch, options: &SendOptions) -> Result<(), Failure> {
         }
         watch.shared.set(host.waiting(now));
         match listener.accept() {
-            Ok((stream, peer)) if reachable(peer.ip(), transfer.loopback) => {
+            Ok((stream, peer))
+                if reachable(peer.ip(), transfer.loopback) && host.listened_to(peer.ip()) =>
+            {
                 match host.serve(watch, stream, end) {
                     Ok(()) => return Ok(()),
                     Err(Broken::Stop(failure)) => return Err(failure),
                     Err(Broken::Lost) => {}
-                    Err(Broken::Bad) => {
-                        host.bad += 1;
-                        if host.bad >= MAX_BAD {
-                            return Err(Failure::Busy);
-                        }
-                    }
+                    Err(Broken::Bad) => *host.bad.entry(peer.ip()).or_default() += 1,
+                }
+                if host.unconfirmed >= MAX_UNCONFIRMED {
+                    return Err(Failure::Busy);
                 }
             }
             _ => std::thread::sleep(Duration::from_millis(50)),
@@ -127,6 +136,12 @@ pub(super) fn run(watch: &Watch, options: &SendOptions) -> Result<(), Failure> {
 }
 
 impl Host {
+    fn listened_to(&self, from: IpAddr) -> bool {
+        self.bad
+            .get(&from)
+            .map_or(self.bad.len() < MAX_ADDRESSES, |bad| *bad < MAX_BAD)
+    }
+
     fn total(&self) -> u64 {
         self.payload.list.total()
     }
@@ -148,7 +163,12 @@ impl Host {
     }
 
     /// Shows the number and waits for the user, telling the other side meanwhile.
-    fn confirmed(&mut self, watch: &Watch, channel: &mut Channel) -> Result<(), Broken> {
+    fn confirmed(
+        &mut self,
+        watch: &Watch,
+        channel: &mut Channel,
+        number: &str,
+    ) -> Result<(), Broken> {
         *watch
             .shared
             .answer
@@ -172,7 +192,7 @@ impl Host {
                 return Err(Broken::Stop(Failure::Expired));
             }
             watch.shared.set(Stage::Confirm {
-                number: channel.number.clone(),
+                number: number.to_owned(),
                 bytes: self.total(),
                 seconds_left: until.saturating_duration_since(now).as_secs(),
                 cut: self.payload.list.cut,
@@ -200,7 +220,12 @@ impl Host {
             _ => self.psk,
         };
         let mut channel = Channel::accept(stream, &psk, HANDSHAKE, &alive)?;
-        let Ask::Hello { version, uid } = wire::read_ask(&mut channel, HANDSHAKE, &alive)? else {
+        let Ask::Hello {
+            version,
+            uid,
+            commit,
+        } = wire::read_ask(&mut channel, HANDSHAKE, &alive)?
+        else {
             return Err(Broken::Bad);
         };
         let refusal = if version != VERSION {
@@ -214,8 +239,29 @@ impl Host {
             let _ = wire::reply(&mut channel, &Reply::Refused(refusal));
             return Err(Broken::Stop(failure));
         }
+        let commit = wire::unhex(&commit).ok_or(Broken::Bad)?;
+        let mut value = [0; 32];
+        OsRng.try_fill_bytes(&mut value).map_err(|_| Broken::Lost)?;
+        // From here the other end can tell what the number would be: until the user says yes,
+        // however this ends, it was a try.
         if !self.paired {
-            self.confirmed(watch, &mut channel)?;
+            self.unconfirmed += 1;
+        }
+        let shown = Reply::Value {
+            value: wire::hex(&value),
+        };
+        wire::reply(&mut channel, &shown)?;
+        let Ask::Reveal { value: theirs } = wire::read_ask(&mut channel, HANDSHAKE, &alive)? else {
+            return Err(Broken::Bad);
+        };
+        let theirs = wire::unhex(&theirs).ok_or(Broken::Bad)?;
+        if commitment(&theirs) != commit {
+            return Err(Broken::Bad);
+        }
+        if !self.paired {
+            let number = channel.number(&theirs, &value);
+            self.confirmed(watch, &mut channel, &number)?;
+            self.unconfirmed -= 1;
         }
         let resume = if let Some(resume) = self.resume {
             resume
@@ -298,7 +344,7 @@ impl Host {
                     return Ok(());
                 }
                 Ask::Cancel => return Err(Broken::Stop(Failure::Cancelled)),
-                Ask::Hello { .. } => return Err(Broken::Bad),
+                Ask::Hello { .. } | Ask::Reveal { .. } => return Err(Broken::Bad),
             }
         }
     }

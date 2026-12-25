@@ -14,7 +14,7 @@ use zalor_model::{
 };
 use zalor_ui::ModelOptions;
 
-use super::channel::{Channel, key};
+use super::channel::{Channel, commitment, key};
 use super::code::{self, Code};
 use super::payload::{Item, Kind, Manifest};
 use super::wire::{self, Answer, Ask, MANIFEST, Reply, VERSION};
@@ -29,6 +29,16 @@ struct Device {
 }
 
 fn device(uid: &str) -> Device {
+    let device = device_before_hidden(uid);
+    let mut core = device.transfer.model.lock();
+    core.state_mut()
+        .apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    drop(core);
+    device
+}
+
+/// A device that does not know yet which chats are hidden.
+fn device_before_hidden(uid: &str) -> Device {
     let dir = TempDir::new("zalor-move");
     let (sink, commands) = std::sync::mpsc::channel();
     let model = SharedModel::new(Box::new(sink), &ModelOptions::default());
@@ -41,7 +51,6 @@ fn device(uid: &str) -> Device {
             phone: None,
             avatar_url: None,
         }));
-        state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
         state.apply(ClientEvent::WritingLoaded(Box::default()));
     }
     let mut transfer = Transfer::new(model, Waker::default(), dir.path().to_path_buf());
@@ -527,7 +536,7 @@ fn hostile(script: impl FnOnce(&mut Channel) + Send + 'static) -> String {
         let alive = || Ok(());
         let second = Duration::from_secs(5);
         let mut channel = Channel::accept(stream, &key(&secret), second, &alive).unwrap();
-        let _ = wire::read_ask(&mut channel, second, &alive).unwrap();
+        greet(&mut channel);
         script(&mut channel);
         std::thread::sleep(second);
     });
@@ -591,4 +600,156 @@ fn a_hostile_sending_side_is_held_to_the_limits() {
     }
     assert!(b.staging_is_empty());
     let _ = Answer::Data(Vec::new());
+}
+
+/// The sending side's part until its value is shown.
+fn greet(channel: &mut Channel) {
+    let alive = || Ok(());
+    let wait = Duration::from_secs(5);
+    let _ = wire::read_ask(channel, wait, &alive).unwrap();
+    let value = wire::hex(&[2; 32]);
+    wire::reply(channel, &Reply::Value { value }).unwrap();
+    let _ = wire::read_ask(channel, wait, &alive).unwrap();
+}
+
+/// The connecting side of a man in the middle who has the code: a hello committing to
+/// `committed`, then `shown`.
+fn knock(code: &str, committed: [u8; 32], shown: [u8; 32]) -> (Channel, [u8; 32]) {
+    let code = code::parse(code).unwrap();
+    let alive = || Ok(());
+    let wait = Duration::from_secs(5);
+    let stream = TcpStream::connect(code.address).unwrap();
+    let mut channel = Channel::connect(stream, &key(&code.secret), wait, &alive).unwrap();
+    let hello = Ask::Hello {
+        version: VERSION,
+        uid: "42".into(),
+        commit: wire::hex(&commitment(&committed)),
+    };
+    wire::ask(&mut channel, &hello).unwrap();
+    let Ok(Answer::Reply(Reply::Value { value })) = wire::read_answer(&mut channel, wait, &alive)
+    else {
+        panic!("no value");
+    };
+    let shown = Ask::Reveal {
+        value: wire::hex(&shown),
+    };
+    wire::ask(&mut channel, &shown).unwrap();
+    (channel, wire::unhex(&value).unwrap())
+}
+
+#[test]
+fn a_man_in_the_middle_cannot_choose_the_number() {
+    let a = device("42");
+    let b = device("42");
+    let sender = a.send();
+    let code = shown_code(sender.as_ref());
+    let alive = || Ok(());
+    let long = Duration::from_secs(5);
+
+    // A value other than the one committed to ends the connection without a number.
+    let (mut wrong, _) = knock(&code, [1; 32], [3; 32]);
+    assert!(wire::read_answer(&mut wrong, long, &alive).is_err());
+    assert!(matches!(sender.stage(), Stage::Waiting { .. }));
+
+    // In the middle: each half has its own handshake and values, and the numbers differ.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let real = code::parse(&code).unwrap();
+    let fake = through(&code, listener.local_addr().unwrap());
+    let secret = real.secret;
+    let middle = std::thread::spawn(move || {
+        let alive = || Ok(());
+        let (stream, _) = listener.accept().unwrap();
+        let mut to_receiver = Channel::accept(stream, &key(&secret), long, &alive).unwrap();
+        greet(&mut to_receiver);
+        wire::reply(&mut to_receiver, &Reply::Wait).unwrap();
+        to_receiver
+    });
+    let receiver = b.transfer.receive(&fake);
+    let held = middle.join().unwrap();
+    let Stage::Compare { number: theirs } = wait(receiver.as_ref(), "a number", |s| {
+        matches!(s, Stage::Compare { .. })
+    }) else {
+        unreachable!()
+    };
+    let (channel, _) = knock(&code, [4; 32], [4; 32]);
+    let ours = wait(sender.as_ref(), "the number", |s| {
+        matches!(s, Stage::Confirm { .. })
+    });
+    let Stage::Confirm { number, .. } = ours else {
+        unreachable!()
+    };
+    assert_ne!(number, theirs);
+    drop((held, channel));
+}
+
+#[test]
+fn trying_again_and_again_for_a_number_ends_the_move() {
+    let a = device("42");
+    let sender = a.send();
+    let code = shown_code(sender.as_ref());
+    // Each learns what the number would be and goes away.
+    for _ in 0..10 {
+        drop(knock(&code, [1; 32], [1; 32]));
+    }
+    assert_eq!(failed(sender.as_ref()), Failure::Busy);
+}
+
+#[test]
+fn a_neighbour_without_the_code_does_not_end_the_move() {
+    let a = device("42");
+    let sender = a.send();
+    let address = code::parse(&shown_code(sender.as_ref())).unwrap().address;
+    for _ in 0..30 {
+        if let Ok(mut stream) = TcpStream::connect(address) {
+            let _ = stream.write_all(&[0, 3, 1, 2, 3]);
+            let _ = stream.read(&mut [0; 8]);
+        }
+    }
+    assert!(matches!(sender.stage(), Stage::Waiting { .. }));
+}
+
+#[test]
+fn a_connection_lost_in_the_first_part_is_taken_up_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let secret = [6; code::SECRET];
+    let code = Code {
+        address: listener.local_addr().unwrap(),
+        secret,
+    };
+    let (came_back, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let alive = || Ok(());
+        let wait = Duration::from_secs(5);
+        let resume = [7; 32];
+        for psk in [key(&secret), resume] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut channel = Channel::accept(stream, &psk, wait, &alive).unwrap();
+            greet(&mut channel);
+            let welcome = Reply::Welcome {
+                manifest: 10,
+                resume: wire::hex(&resume),
+            };
+            wire::reply(&mut channel, &welcome).unwrap();
+            let first = wire::read_ask(&mut channel, wait, &alive);
+            assert!(matches!(first, Ok(Ask::Get { item: MANIFEST, .. })));
+        }
+        came_back.send(()).unwrap();
+    });
+    let b = device("42");
+    let _receiver = b.transfer.receive(&code.text().unwrap());
+    seen.recv_timeout(Duration::from_secs(20))
+        .expect("back with the new key");
+}
+
+#[test]
+fn chats_shown_without_knowing_the_hidden_ones_are_not_sent() {
+    let a = device_before_hidden("42");
+    {
+        let mut core = a.transfer.model.lock();
+        let state = core.state_mut();
+        state.apply(ClientEvent::List(ListEvent::HiddenUnavailable));
+        state.show_chats_anyway();
+        assert!(!state.hidden_withheld());
+    }
+    assert_eq!(failed(a.send().as_ref()), Failure::HiddenUnknown);
 }

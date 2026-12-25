@@ -109,7 +109,17 @@ fn stages() -> Vec<(&'static str, bool, Stage)> {
         ("applying", false, Stage::Applying),
         ("done", false, Stage::Done { cut: true }),
     ];
-    for failure in [Failure::Unreachable, Failure::Damaged] {
+    let added = crate::move_api::Added {
+        history: true,
+        imported: true,
+        stickers: true,
+        files: 12,
+    };
+    for failure in [
+        Failure::Unreachable,
+        Failure::Damaged,
+        Failure::Partly(added),
+    ] {
         all.push(("failed", false, Stage::Failed(failure)));
     }
     all
