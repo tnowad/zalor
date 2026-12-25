@@ -679,7 +679,7 @@ impl AttachUi {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 let line = match std::fs::metadata(file) {
                     Ok(m) if m.is_file() => {
-                        format!("{name} · {}", crate::message_log::human_size(m.len()))
+                        format!("{name} · {}", crate::locale_fmt::size(m.len()))
                     }
                     _ => name.into_owned(),
                 };

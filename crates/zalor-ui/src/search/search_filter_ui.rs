@@ -10,9 +10,11 @@
 //! the oldest message (`onFilterDate`, @13727267).
 
 use crate::components::button::Button;
-use crate::components::text_field::TextField;
+use crate::components::when_field::WhenField;
 use crate::tokens::space;
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
+use egui::PopupCloseBehavior;
+use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Color32, RichText, Ui};
 use zalor_model::search_filter::{FileType, Filter};
 use zalor_model::search_syntax::Kind;
@@ -127,18 +129,18 @@ impl FilterRow {
         }
         ui.horizontal(|ui| {
             touch_rows(ui);
-            let response = ui.menu_button(label, |ui| {
+            // The calendar and the fields are clicked inside it: only a click outside closes.
+            let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+            let (response, _) = MenuButton::new(label).config(stays).ui(ui, |ui| {
                 ui.set_min_width(220.0);
                 menu_body(ui, |ui| {
                     ui.label(t("search.from_date"));
-                    TextField::new("search-from", &mut self.from_text)
+                    WhenField::past_day("search-from", &mut self.from_text)
                         .name(t("search.from_date"))
-                        .kind(crate::keyboard::Kind::Date)
                         .show(ui);
                     ui.label(t("search.to_date"));
-                    TextField::new("search-to", &mut self.to_text)
+                    WhenField::past_day("search-to", &mut self.to_text)
                         .name(t("search.to_date"))
-                        .kind(crate::keyboard::Kind::Date)
                         .show(ui);
                     ui.horizontal_wrapped(|ui| {
                         for (key, first, last) in PRESETS {
@@ -172,7 +174,7 @@ impl FilterRow {
                     });
                 });
             });
-            if response.response.clicked() && !active {
+            if response.clicked() && !active {
                 // Start from empty fields when no date is set.
                 self.bad_date = false;
             }
@@ -287,9 +289,9 @@ pub fn chip_text(from: Option<Timestamp>, to: Option<Timestamp>) -> String {
     }
 }
 
-/// `DD/MM/YYYY`, as the fields take it.
+/// A day typed or picked in a date field, looking back.
 pub fn parse_date(text: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok()
+    crate::components::when_field::read_day(text, Local::now().date_naive())
 }
 
 /// The range the two fields give: the start of the first day to the end of the last, swapped
@@ -393,7 +395,7 @@ mod tests {
             parse_date(" 05/12/2026 "),
             NaiveDate::from_ymd_opt(2026, 12, 5)
         );
-        assert_eq!(parse_date("2026-12-05"), None);
+        assert_eq!(parse_date("2026-12-05"), parse_date("05/12/2026"));
         assert_eq!(parse_date("31/02/2026"), None);
     }
 

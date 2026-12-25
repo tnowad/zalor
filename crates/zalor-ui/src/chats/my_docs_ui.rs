@@ -106,7 +106,7 @@ fn sort_key(sort: DocSort) -> &'static str {
 }
 
 fn size_text(bytes: u64) -> String {
-    crate::message_log::human_size(bytes)
+    crate::locale_fmt::size(bytes)
 }
 
 impl MyDocs {

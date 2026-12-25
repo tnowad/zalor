@@ -16,8 +16,8 @@ pub(crate) struct Filled {
 /// Fills `template`. A placeholder whose value is unknown stays as written.
 pub(crate) fn fill(template: &str, name: Option<&str>, me: Option<&str>, now_ms: i64) -> Filled {
     let now: Option<DateTime<Local>> = Local.timestamp_millis_opt(now_ms).single();
-    let date = now.map(|n| n.format("%d/%m/%Y").to_string());
-    let time = now.map(|n| n.format("%H:%M").to_string());
+    let date = now.map(|n| crate::locale_fmt::date(&n));
+    let time = now.map(|n| crate::locale_fmt::clock(&n));
     let values = [
         ("{name}", name),
         ("{me}", me),

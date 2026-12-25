@@ -483,7 +483,7 @@ fn ratio(done: u64, total: u64) -> f32 {
 }
 
 fn text_size(bytes: u64) -> String {
-    crate::message_log::human_size(bytes)
+    crate::locale_fmt::size(bytes)
 }
 
 /// Draws the overlay if it is open. Returns what the user asked of the app.

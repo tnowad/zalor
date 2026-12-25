@@ -1521,7 +1521,6 @@ todo.editor.desc_hint = Description (optional)
 todo.editor.chat = In chat
 todo.editor.people = {n} selected
 todo.due.custom = Pick a date
-todo.due.format = YYYY-MM-DD HH:MM
 todo.row.due = Due {when}
 todo.row.from = From {name}
 todo.row.assignees = Assignee: {names}
@@ -1727,7 +1726,6 @@ todo.err.remind_past = The reminder time cannot be in the past
 todo.err.remind_after_due = The reminder cannot be after the due date
 todo.err.same = Enter new info to update task
 todo.field.remind = Reminder
-todo.remind.hint = No reminder (YYYY-MM-DD HH:MM)
 todo.repeat.none = No repeat
 todo.repeat.daily = Daily
 todo.repeat.weekly = Weekly
@@ -3792,3 +3790,13 @@ words.chats_none_here_next = They may be under Other, archived or snoozed.
 words.export_between = From {from} to {to}
 words.export_since = From {from}
 words.export_until = Up to {to}
+
+# The date and time field (when.*)
+when.hint = e.g. tomorrow 9am, 25/12 14:30
+when.hint_day = e.g. 25/12, yesterday
+when.calendar = Choose on the calendar
+when.tonight = Tonight
+when.tomorrow_morning = Tomorrow morning
+when.next_monday = Next Monday
+when.understood = = {when}
+when.bad = Not understood. Try "tomorrow 9am" or "25/12 14:30".

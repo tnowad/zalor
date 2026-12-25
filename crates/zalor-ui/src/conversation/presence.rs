@@ -108,7 +108,7 @@ pub fn active_text(status: OnlineStatus, now: Timestamp) -> Option<String> {
                 let date = time_fmt::local_date(at)?;
                 tf(
                     "presence.on_date",
-                    &[("date", &date.format("%-d/%-m/%Y").to_string())],
+                    &[("date", &crate::locale_fmt::date(&date))],
                 )
             })
         }

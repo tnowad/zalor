@@ -274,7 +274,7 @@ impl Editor {
             let at = Local
                 .timestamp_millis_opt(v.at)
                 .single()
-                .map_or_else(String::new, |d| d.format("%H:%M %d/%m").to_string());
+                .map_or_else(String::new, |d| crate::locale_fmt::clock_day(&d));
             let first: String = v
                 .text
                 .text

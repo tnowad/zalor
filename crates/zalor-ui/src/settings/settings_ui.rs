@@ -374,7 +374,7 @@ pub(crate) fn mute_until_text(until_ms: i64) -> String {
     let when = Local
         .timestamp_millis_opt(until_ms)
         .single()
-        .map(|d| d.format("%H:%M %d/%m").to_string())
+        .map(|d| crate::locale_fmt::clock_day(&d))
         .unwrap_or_default();
     tf("mute.until", &[("when", &when)])
 }
@@ -809,8 +809,8 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
         BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
         BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
         BackupOutcome::TooLarge { size, limit } => {
-            let size = crate::message_log::human_size(*size);
-            let limit = crate::message_log::human_size(*limit);
+            let size = crate::locale_fmt::size(*size);
+            let limit = crate::locale_fmt::size(*limit);
             let said = tf("backup.err_memory", &[("size", &size), ("limit", &limit)]);
             (said, p.error)
         }

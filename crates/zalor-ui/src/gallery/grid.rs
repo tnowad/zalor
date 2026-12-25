@@ -622,7 +622,7 @@ fn origin(state: &State, item: &GalleryItem) -> Option<Origin> {
         msg: Some(item.msg.clone()),
         sender: sender_name(state, &item.sender),
         time: time_fmt::local_naive(item.ts)
-            .map_or_else(String::new, |t| t.format("%H:%M %d/%m/%Y").to_string()),
+            .map_or_else(String::new, |t| crate::locale_fmt::clock_date(&t)),
     })
 }
 

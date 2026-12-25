@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_export::{
     Formats, Include, Options, Progress, Summary, Target, Watch, parse_date, safe_name,
@@ -23,6 +23,7 @@ use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_field::TextField;
+use crate::components::when_field::WhenField;
 use crate::i18n::{language, t, t_dyn, tf};
 use crate::model::ModelCore;
 use crate::theme;
@@ -56,12 +57,9 @@ pub(super) struct Form {
     pub unencrypted_ok: bool,
 }
 
-/// A day typed as DD/MM/YYYY or YYYY-MM-DD. A year of two digits is not taken for one.
+/// A day as a date field takes it. A year of two digits is not taken for one.
 fn day(text: &str) -> Option<NaiveDate> {
-    let text = text.trim();
     crate::search_filter_ui::parse_date(text)
-        .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
-        .filter(|d| d.year() >= 1000)
 }
 
 /// The start of that day here, or of the day after it.
@@ -114,7 +112,7 @@ impl Form {
         if !self.dates_ok() {
             return None;
         }
-        let said = |d: &str| day(d).map(|d| d.format("%d/%m/%Y").to_string());
+        let said = |d: &str| day(d).map(|d| crate::locale_fmt::date(&d));
         match (said(&self.from), said(&self.to)) {
             (Some(from), Some(to)) => {
                 Some(tf("words.export_between", &[("from", &from), ("to", &to)]))
@@ -837,14 +835,12 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     }
     ui.add_space(space::M);
     caption(ui, t("export.range"));
-    TextField::new("zalor-export-from", &mut form.from)
-        .hint(t("export.from"))
-        .kind(crate::keyboard::Kind::Date)
-        .show(ui);
-    TextField::new("zalor-export-to", &mut form.to)
-        .hint(t("export.to"))
-        .kind(crate::keyboard::Kind::Date)
-        .show(ui);
+    for (id, text, name) in [
+        ("zalor-export-from", &mut form.from, "export.from"),
+        ("zalor-export-to", &mut form.to, "export.to"),
+    ] {
+        WhenField::past_day(id, text).name(t(name)).quiet().show(ui);
+    }
     if !form.dates_ok() {
         caption(ui, t("export.bad_date"));
     } else if let Some(said) = form.understood() {

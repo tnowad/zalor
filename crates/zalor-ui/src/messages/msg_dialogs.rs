@@ -134,7 +134,7 @@ fn excerpt(m: &Message) -> String {
 fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
     let p = theme::palette(ui);
     let when = time_fmt::local_naive(m.ts)
-        .map(|t| t.format("%H:%M - %d/%m/%Y").to_string())
+        .map(|t| crate::locale_fmt::clock_date(&t))
         .unwrap_or_default();
     ui.add_space(space::M);
     let scrolled = ScrollArea::vertical()

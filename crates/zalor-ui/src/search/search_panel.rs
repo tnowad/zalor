@@ -379,7 +379,7 @@ fn empty(ui: &mut Ui, told: &Told) {
                 "find.looked_back",
                 &[
                     ("chats", &scope.chats.to_string()),
-                    ("date", &day.format("%d/%m/%Y").to_string()),
+                    ("date", &crate::locale_fmt::date(&day)),
                 ],
             )),
             None => detail.push_str(t("find.looked_loaded")),

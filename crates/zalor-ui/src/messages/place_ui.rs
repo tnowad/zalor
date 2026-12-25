@@ -50,7 +50,7 @@ pub(crate) fn title(place: &Location) -> String {
 
 fn clock(at: Timestamp) -> String {
     time_fmt::local_naive(at)
-        .map(|t| t.format("%H:%M %d/%m").to_string())
+        .map(|t| crate::locale_fmt::clock_day(&t))
         .unwrap_or_default()
 }
 

@@ -5,7 +5,6 @@
 //! The decisions are plain functions of [`zalor_model::Transfer`], so they are tested without a
 //! window; the painters are small.
 
-use crate::time_fmt::human_size;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
 use zalor_model::{State, Transfer};
 
@@ -87,11 +86,14 @@ pub(crate) fn progress_text(transfer: Option<Transfer>) -> String {
             "transfer.progress",
             &[
                 ("pct", &pct.to_string()),
-                ("done", &human_size(tr.done)),
-                ("total", &human_size(total)),
+                ("done", &crate::locale_fmt::size(tr.done)),
+                ("total", &crate::locale_fmt::size(total)),
             ],
         ),
-        _ => tf("transfer.progress_bytes", &[("done", &human_size(tr.done))]),
+        _ => tf(
+            "transfer.progress_bytes",
+            &[("done", &crate::locale_fmt::size(tr.done))],
+        ),
     }
 }
 

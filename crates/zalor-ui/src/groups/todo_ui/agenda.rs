@@ -192,7 +192,9 @@ impl AgendaUi {
                 .iter()
                 .filter_map(|i| time_fmt::local_date(Timestamp(i.at)))
                 .collect();
-            calendar::show(ui, chosen, |d| dates.iter().filter(|x| **x == d).count());
+            calendar::show(ui, chosen, |d| {
+                Some(dates.iter().filter(|x| **x == d).count())
+            });
             let chosen = *chosen;
             items.retain(|i| time_fmt::local_date(Timestamp(i.at)) == Some(chosen));
             ui.separator();

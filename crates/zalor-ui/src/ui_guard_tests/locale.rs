@@ -1,0 +1,58 @@
+//! Numbers, sizes, dates and times become text in `locale_fmt`, which knows the language. A
+//! screen that formats one on its own fails here.
+
+use super::sources;
+
+/// What only `locale_fmt` calls.
+const OWN_FORMATS: [&str; 5] = [".format(\"", "format_bytes(", "human_size(", ":.1}", ":.2}"];
+
+/// Formats that are not read as a date or a number in the person's language: file names, the
+/// values handed to the export and the diagnostic log, PDF drawing commands, developer
+/// overlays. The file and how many lines of it.
+const DELIBERATE: &[(&str, usize)] = &[
+    ("attach/scan/pdf.rs", 2),
+    ("app/frame_stats.rs", 1),
+    ("diagnostics/mod.rs", 1),
+    ("export_ui/dialog.rs", 2),
+    ("settings/settings_ui.rs", 1),
+];
+
+fn own_formats(code: &str) -> usize {
+    // An inline test module ends the file; tests may spell out what they expect.
+    let code = code
+        .split("#[cfg(test)]\nmod tests {")
+        .next()
+        .unwrap_or(code);
+    code.lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .filter(|line| OWN_FORMATS.iter().any(|f| line.contains(f)))
+        .count()
+}
+
+#[test]
+fn numbers_and_dates_are_formatted_in_one_place() {
+    let mut wrong = String::new();
+    for (name, code) in sources() {
+        if name == "locale_fmt.rs" {
+            continue;
+        }
+        let allowed = DELIBERATE
+            .iter()
+            .find(|(file, _)| *file == name)
+            .map_or(0, |(_, n)| *n);
+        let found = own_formats(&code);
+        if found != allowed {
+            wrong.push_str(&format!("\n{name}: {found} (allowed {allowed})"));
+        }
+    }
+    assert!(wrong.is_empty(), "use crate::locale_fmt:{wrong}");
+}
+
+#[test]
+fn a_screen_of_its_own_format_is_found() {
+    assert_eq!(
+        own_formats("let x = at.format(\"%H\");\n// .format(\"\n"),
+        1
+    );
+}

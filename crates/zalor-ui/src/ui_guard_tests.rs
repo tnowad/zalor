@@ -3,6 +3,7 @@
 //! it is listed below with the reason. [`values`] does the same for sizes and colours.
 
 mod keys;
+mod locale;
 mod values;
 
 use std::fmt::Write as _;

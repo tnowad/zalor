@@ -157,7 +157,7 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
     let day = view.day.unwrap_or(today);
     ui.add_space(space::M);
     ui.label(
-        RichText::new(day.format("%d/%m/%Y").to_string())
+        RichText::new(crate::locale_fmt::date(&day))
             .font(theme::semibold(text::BODY))
             .color(p.text),
     );

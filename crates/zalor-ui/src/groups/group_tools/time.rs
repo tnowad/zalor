@@ -2,15 +2,11 @@
 //! "In 30 minutes" (the default), "9:00 tomorrow" or "Other" (a typed date and time).
 
 use crate::components::tabs;
+use crate::components::when_field::{self, WhenField};
 use crate::i18n::{t, tf};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
-use egui::{RichText, Ui};
+use egui::Ui;
 use zalor_model::Timestamp;
-
-use crate::components::text_field::TextField;
-use crate::keyboard::Kind;
-use crate::tokens::{size, text};
-use crate::{input_mode, theme};
 
 /// One of the time chips.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,12 +34,11 @@ impl Quick {
     }
 }
 
-/// A time being picked: a chip, or a typed `dd/mm/yyyy` and `HH:MM` (local time).
+/// A time being picked: a chip, or what was typed in the date and time field (local time).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimeInput {
     pub quick: Quick,
-    pub date: String,
-    pub time: String,
+    pub text: String,
 }
 
 impl Default for TimeInput {
@@ -71,21 +66,13 @@ pub fn from_local(at: NaiveDateTime) -> Option<Timestamp> {
         .map(|t| Timestamp(t.timestamp_millis()))
 }
 
-/// Parses `dd/mm/yyyy` and `HH:MM`.
-pub fn parse(date: &str, time: &str) -> Option<NaiveDateTime> {
-    let d = NaiveDate::parse_from_str(date.trim(), "%d/%m/%Y").ok()?;
-    let t = NaiveTime::parse_from_str(time.trim(), "%H:%M").ok()?;
-    Some(d.and_time(t))
-}
-
 impl TimeInput {
     /// A typed time showing `at` (for editing).
     pub fn at(at: Timestamp, quick: Quick) -> Self {
         let naive = local(at.millis()).unwrap_or_default();
         Self {
             quick,
-            date: naive.format("%d/%m/%Y").to_string(),
-            time: naive.format("%H:%M").to_string(),
+            text: when_field::written(naive),
         }
     }
 
@@ -101,7 +88,11 @@ impl TimeInput {
             }
             Quick::In60 => Some(Timestamp(now.millis() + 60 * 60_000)),
             Quick::LaterToday => later_today(local(now.millis())?).and_then(from_local),
-            Quick::Other => from_local(parse(&self.date, &self.time)?),
+            Quick::Other => from_local(when_field::read(
+                &self.text,
+                local(now.millis())?,
+                NaiveTime::from_hms_opt(9, 0, 0)?,
+            )?),
         }
     }
 
@@ -118,30 +109,7 @@ impl TimeInput {
         let chips = chips.map(|q| (q, q.label()));
         tabs::show_wrapped(ui, &format!("{id}-quick"), &chips, &mut self.quick);
         if self.quick == Quick::Other {
-            ui.horizontal_wrapped(|ui| {
-                let height = input_mode::target(ui.ctx(), size::CONTROL);
-                ui.allocate_ui(egui::vec2(130.0, height), |ui| {
-                    TextField::new(&format!("{id}-date"), &mut self.date)
-                        .hint("dd/mm/yyyy")
-                        .kind(Kind::Date)
-                        .show(ui);
-                });
-                ui.allocate_ui(egui::vec2(80.0, height), |ui| {
-                    TextField::new(&format!("{id}-time"), &mut self.time)
-                        .hint("HH:MM")
-                        .kind(Kind::Time)
-                        .show(ui);
-                });
-                if parse(&self.date, &self.time).is_none() {
-                    let p = theme::palette(ui);
-                    let format = RichText::new("dd/mm/yyyy HH:MM");
-                    ui.label(
-                        format
-                            .size(crate::theme::scaled(text::CAPTION))
-                            .color(p.error),
-                    );
-                }
-            });
+            WhenField::time(&format!("{id}-when"), &mut self.text).show(ui);
         }
     }
 }
@@ -198,7 +166,7 @@ pub fn month_grid(year: i32, month: u32) -> Vec<[NaiveDate; 7]> {
 
 /// `HH:MM dd/mm/yyyy` of a timestamp.
 pub fn when(ts: Timestamp) -> String {
-    local(ts.millis()).map_or_else(String::new, |t| t.format("%H:%M %d/%m/%Y").to_string())
+    local(ts.millis()).map_or_else(String::new, |t| crate::locale_fmt::clock_date(&t))
 }
 
 /// The local offset from UTC now, in seconds.
@@ -249,8 +217,5 @@ mod tests {
         // Minutes only: the seconds are dropped.
         let back = t.resolve(now).unwrap();
         assert!((now.millis() - back.millis()) < 60_000);
-        assert!(parse("31/02/2026", "10:00").is_none());
-        assert!(parse("28/02/2026", "24:00").is_none());
-        assert!(parse(" 01/03/2026", "07:05 ").is_some());
     }
 }

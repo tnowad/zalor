@@ -114,7 +114,7 @@ fn when(at: i64) -> String {
     Local
         .timestamp_millis_opt(at)
         .single()
-        .map_or_else(String::new, |d| d.format("%H:%M %d/%m/%Y").to_string())
+        .map_or_else(String::new, |d| crate::locale_fmt::clock_date(&d))
 }
 
 fn status(state: &State, p: &Planned) -> String {

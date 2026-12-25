@@ -51,7 +51,7 @@ pub struct AutoReplyUi {
 }
 
 fn clock_of(ms: i64) -> String {
-    time_fmt::local_naive(Timestamp(ms)).map_or_else(String::new, |d| d.format("%H:%M").to_string())
+    time_fmt::local_naive(Timestamp(ms)).map_or_else(String::new, |d| crate::locale_fmt::clock(&d))
 }
 
 /// The window from `from` to `to` (`HH:MM`) as two local times: today's, or tomorrow's when

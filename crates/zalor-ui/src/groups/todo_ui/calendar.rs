@@ -77,10 +77,16 @@ fn weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
     weeks
 }
 
-/// The month of `selected` with the number of tasks on each day. Changes `selected` when a day
-/// is picked or the month is turned.
+/// The month of `selected` with the number of tasks on each day, `None` where days are only
+/// picked. Changes `selected` when a day is picked or the month is turned; true when a day was
+/// picked. The one month grid of the app: [`crate::components::when_field`] shows it too.
 #[expect(clippy::too_many_lines, reason = "the grid and its cells")]
-pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDate) -> usize) {
+pub(crate) fn show(
+    ui: &mut Ui,
+    selected: &mut NaiveDate,
+    count: impl Fn(NaiveDate) -> Option<usize>,
+) -> bool {
+    let mut picked = false;
     let p = theme::palette(ui);
     ui.horizontal(|ui| {
         if IconButton::new(icons::CARET_LEFT, t("todo.month.previous"))
@@ -164,13 +170,11 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             let n = count(day);
             let on = day == *selected;
-            let mut name = tf(
-                "todo.day",
-                &[
-                    ("date", &day.format("%d/%m/%Y").to_string()),
-                    ("n", &n.to_string()),
-                ],
-            );
+            let date = crate::locale_fmt::date(&day);
+            let mut name = match n {
+                Some(n) => tf("todo.day", &[("date", &date), ("n", &n.to_string())]),
+                None => date,
+            };
             let lunar = super::agenda::lunar_words(day);
             if let Some((words, holiday)) = &lunar {
                 name = format!("{name}, {words}");
@@ -214,7 +218,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                     color,
                 );
             }
-            if n > 0 {
+            if let Some(n) = n.filter(|n| *n > 0) {
                 ui.painter().text(
                     rect.right_top() + vec2(-space::XS, if stacked { 0.0 } else { space::XS }),
                     Align2::RIGHT_TOP,
@@ -226,9 +230,11 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
             focus_ring(ui, &response, rect, radius::SMALL, p.primary);
             if response.clicked() {
                 *selected = day;
+                picked = true;
             }
         }
     }
+    picked
 }
 
 #[cfg(test)]

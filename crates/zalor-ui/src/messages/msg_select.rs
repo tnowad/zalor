@@ -523,7 +523,7 @@ fn line(state: &State, m: &Message) -> Option<String> {
         return None;
     }
     let when = time_fmt::local_naive(m.ts)
-        .map(|t| t.format("%H:%M %d/%m/%Y").to_string())
+        .map(|t| crate::locale_fmt::clock_date(&t))
         .unwrap_or_default();
     Some(format!(
         "[{when}] {}: {text}",

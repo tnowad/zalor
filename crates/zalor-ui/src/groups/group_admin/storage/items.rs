@@ -13,7 +13,6 @@ use crate::components::list_row::ListRow;
 use crate::components::{focus_ring, menu_body};
 use crate::group_admin::Out;
 use crate::i18n::t;
-use crate::message_log::human_size;
 use crate::tokens::{radius, size, space};
 use crate::{avatar, icons, media, theme};
 
@@ -240,7 +239,7 @@ fn tick(ui: &mut Ui, selected: &mut BTreeSet<u64>, item: &Item, name: &str) {
     ui.horizontal(|ui| {
         ui.add_space(space::L);
         let on = selected.contains(&item.uid);
-        let label = format!("{name} · {}", human_size(item.size));
+        let label = format!("{name} · {}", crate::locale_fmt::size(item.size));
         let shown = if item.tab == Tab::Links { name } else { &label };
         if Checkbox::new(id, on, shown).show_row(ui, None).clicked() {
             toggle(selected, item.uid);
@@ -256,7 +255,7 @@ pub fn file_row(ui: &mut Ui, state: &State, mut row: Row<'_>, item: &Item, out: 
     }
     let detail = format!(
         "{} · {}",
-        human_size(item.size),
+        crate::locale_fmt::size(item.size),
         state.display_name(&item.sender)
     );
     let conv = row.conv;

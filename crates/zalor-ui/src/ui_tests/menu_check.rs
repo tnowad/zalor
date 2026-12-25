@@ -320,11 +320,12 @@ pub(crate) fn assert_opens(menus: &BTreeSet<String>, words: &str) {
 }
 
 /// How a menu is opened in the code.
-const OPENERS: [&str; 4] = [
+const OPENERS: [&str; 5] = [
     ".context_menu(",
     "Popup::menu(",
     "Popup::from_response(",
     ".menu_button(",
+    "MenuButton::new(",
 ];
 
 /// `code` up to the test module written out at its end; `mod tests;` is only a line of it. Fails

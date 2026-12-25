@@ -19,7 +19,8 @@ pub(crate) enum Kind {
     /// Digits. In a password field, a numeric PIN.
     Number = 4,
     Phone = 5,
-    /// `dd/mm/yyyy`.
+    /// `dd/mm/yyyy`. Date fields take words ("tomorrow"), so they ask for text.
+    #[expect(dead_code, reason = "`ImeView.java` knows the number")]
     Date = 6,
     /// `HH:MM`.
     Time = 7,

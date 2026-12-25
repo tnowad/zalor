@@ -71,7 +71,7 @@ impl LocalClock {
 
 /// `14:05`.
 pub fn clock(ts: Timestamp) -> String {
-    local(ts).map_or_else(String::new, |t| t.format("%H:%M").to_string())
+    local(ts).map_or_else(String::new, |t| crate::locale_fmt::clock(&t))
 }
 
 fn weekday_short(day: Weekday) -> &'static str {
@@ -96,9 +96,9 @@ pub fn day_label(date: NaiveDate, today: NaiveDate) -> String {
         2..=60 => format!(
             "{} {}",
             weekday_short(date.weekday()),
-            date.format("%d/%m/%Y")
+            crate::locale_fmt::date(&date)
         ),
-        _ => date.format("%d/%m/%Y").to_string(),
+        _ => crate::locale_fmt::date(&date),
     }
 }
 
@@ -108,11 +108,11 @@ pub fn time_separator(at: NaiveDateTime, today: NaiveDate) -> String {
     // The weekday is left out: the clock and the date are enough ("09:14 30/11/2026").
     let days = (today - at.date()).num_days();
     let day = if (2..=60).contains(&days) {
-        at.format("%d/%m/%Y").to_string()
+        crate::locale_fmt::date(&at)
     } else {
         day_label(at.date(), today)
     };
-    format!("{} {}", at.format("%H:%M"), day)
+    format!("{} {}", crate::locale_fmt::clock(&at), day)
 }
 
 /// "1 min" / "5 mins": the singular key for 1, the plural one otherwise.
@@ -137,8 +137,8 @@ pub fn relative(at: NaiveDateTime, now: NaiveDateTime) -> String {
         0 => count("time.hour", "time.hours", elapsed.num_hours()),
         1 => t("time.yesterday").to_owned(),
         2..=6 => count("time.day", "time.days", days),
-        _ if at.year() == now.year() => at.format("%d/%m").to_string(),
-        _ => at.format("%d/%m/%y").to_string(),
+        _ if at.year() == now.year() => crate::locale_fmt::day_month(&at),
+        _ => crate::locale_fmt::date_short_year(&at),
     }
 }
 
@@ -150,26 +150,9 @@ pub fn list_time_relative(ts: Timestamp, now: Timestamp) -> String {
     }
 }
 
-/// A file size in the language shown: Vietnamese writes a decimal comma ("3,19 MB").
-pub fn human_size(bytes: u64) -> String {
-    let size = zalor_model::human_size(bytes);
-    if crate::i18n::language() == crate::i18n::Lang::Vi {
-        size.replace('.', ",")
-    } else {
-        size
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sizes_follow_the_language() {
-        use crate::i18n::{Lang, with_lang};
-        assert_eq!(with_lang(Lang::En, || human_size(3_190_000)), "3.19 MB");
-        assert_eq!(with_lang(Lang::Vi, || human_size(3_190_000)), "3,19 MB");
-    }
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()

@@ -94,7 +94,7 @@ fn option(ui: &mut Ui, on: &mut bool, label: &str, hint: &str, enabled: bool) {
 }
 
 fn size_line(bytes: u64, cut: bool, ui: &mut Ui) {
-    let size = zalor_model::storage::format_bytes(bytes);
+    let size = crate::locale_fmt::disk_size(bytes);
     let minutes = bytes / BYTES_PER_SECOND / 60;
     let line = if minutes == 0 {
         tf("move.size_quick", &[("size", &size)])
@@ -367,8 +367,8 @@ fn progress(ui: &mut Ui, done: u64, total: u64) {
     #[expect(clippy::cast_precision_loss, reason = "a bar")]
     let fraction = done as f32 / total.max(1) as f32;
     ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).show_percentage());
-    let done = zalor_model::storage::format_bytes(done);
-    let total = zalor_model::storage::format_bytes(total);
+    let done = crate::locale_fmt::disk_size(done);
+    let total = crate::locale_fmt::disk_size(total);
     note::muted(ui, tf("move.of", &[("done", &done), ("total", &total)]));
 }
 

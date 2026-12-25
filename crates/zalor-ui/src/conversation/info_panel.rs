@@ -21,7 +21,7 @@ use crate::components::list_row::ListRow;
 use crate::components::{focus_ring, touch_rows};
 use crate::group_tools::{self, Intent, cards};
 use crate::layout::LayoutMode;
-use crate::message_log::{find_links, human_size, link_url};
+use crate::message_log::{find_links, link_url};
 use crate::tokens::{radius, size, space, text};
 use crate::{avatar, icons, input_mode, media, theme};
 
@@ -265,7 +265,11 @@ impl InfoPanel {
                 list(
                     ui,
                     shared.files.iter().map(|(name, size)| {
-                        (icons::FILE, format!("{name} · {}", human_size(*size)), None)
+                        (
+                            icons::FILE,
+                            format!("{name} · {}", crate::locale_fmt::size(*size)),
+                            None,
+                        )
                     }),
                     t("info.no_files"),
                 );

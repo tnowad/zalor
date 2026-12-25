@@ -16,13 +16,14 @@
 //! in the past (`onConfirm`, `generateError`).
 
 mod agenda;
-mod calendar;
+pub(crate) mod calendar;
 
 use calendar::DueFilter;
 
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_area::TextArea;
+use crate::components::when_field::{self, WhenField};
 use crate::tokens::text;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use egui::{Context, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
@@ -41,7 +42,6 @@ use crate::components::icon_button::IconButton;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{focus_ring, loading, menu_body, radio, section, tabs, touch_rows};
 use crate::i18n::{t, tf};
-use crate::keyboard::Kind;
 use crate::model::ModelCore;
 use crate::tokens::{radius, size, space};
 use crate::{input_mode, modal, theme, time_fmt};
@@ -178,7 +178,7 @@ fn problem_text(problem: Problem) -> &'static str {
         Problem::Task(NewTaskProblem::ReminderAfterDue) => t("todo.err.remind_after_due"),
         Problem::Task(NewTaskProblem::Same) => t("todo.err.same"),
         Problem::NoConversation => t("todo.err.conv"),
-        Problem::BadDate => t("todo.due.format"),
+        Problem::BadDate => t("when.bad"),
     }
 }
 
@@ -202,28 +202,33 @@ fn due_ms(choice: DueChoice, custom: &str, today: NaiveDate) -> Result<Option<i6
         DueChoice::Today => Ok(end_of_day(today)),
         DueChoice::Tomorrow => Ok(end_of_day(today + Duration::days(1))),
         DueChoice::NextWeek => Ok(end_of_day(today + Duration::days(7))),
-        DueChoice::Custom => parse_time(custom).map(Some).ok_or(()),
+        // A day typed without a time is due at its end, as the quick choices are.
+        DueChoice::Custom => {
+            let now = chrono::Local::now().naive_local();
+            NaiveTime::from_hms_opt(23, 59, 0)
+                .and_then(|end| when_field::read(custom, now, end))
+                .and_then(local_ms)
+                .map(Some)
+                .ok_or(())
+        }
     }
 }
 
-/// The typed time format of the editor.
-const TYPED: &str = "%Y-%m-%d %H:%M";
-
 fn parse_time(text: &str) -> Option<i64> {
-    NaiveDateTime::parse_from_str(text.trim(), TYPED)
-        .ok()
-        .and_then(local_ms)
+    let now = chrono::Local::now().naive_local();
+    let nine = NaiveTime::from_hms_opt(9, 0, 0)?;
+    when_field::read(text, now, nine).and_then(local_ms)
 }
 
 fn typed(ms: i64) -> String {
-    time_fmt::local_naive(zalor_model::Timestamp(ms))
-        .map_or_else(String::new, |d| d.format(TYPED).to_string())
+    time_fmt::local_naive(zalor_model::Timestamp(ms)).map_or_else(String::new, when_field::written)
 }
 
 /// `text` as a time, keeping `old` (with its seconds) while the text still says it.
 fn keep_or_parse(text: &str, old: Option<i64>) -> Option<i64> {
     match old {
-        Some(ms) if typed(ms) == text.trim() => Some(ms),
+        // However the same time is written.
+        Some(ms) if parse_time(text) == parse_time(&typed(ms)) => Some(ms),
         _ => parse_time(text),
     }
 }
@@ -264,7 +269,7 @@ fn matches(state: &State, task: &Task, query: &str) -> bool {
 
 fn clock(ms: i64) -> String {
     time_fmt::local_naive(zalor_model::Timestamp(ms))
-        .map_or_else(String::new, |d| d.format("%d/%m/%Y %H:%M").to_string())
+        .map_or_else(String::new, |d| crate::locale_fmt::date_clock(&d))
 }
 
 fn status_text(status: TodoStatus) -> &'static str {
@@ -623,7 +628,7 @@ impl TodoUi {
                     .iter()
                     .filter_map(|t| t.due.and_then(calendar::day_of))
                     .collect();
-                calendar::show(ui, day, |d| days.iter().filter(|x| **x == d).count());
+                calendar::show(ui, day, |d| Some(days.iter().filter(|x| **x == d).count()));
                 let day = *day;
                 tasks.retain(|t| t.due.and_then(calendar::day_of) == Some(day));
                 ui.separator();
@@ -923,18 +928,16 @@ impl TodoUi {
                     ];
                     radio::show(ui, "todo-due", &choices, &mut ed.due);
                     if ed.due == DueChoice::Custom {
-                        TextField::new("todo-due-custom", &mut ed.custom)
-                            .hint(t("todo.due.format"))
-                            .kind(Kind::Code)
-                            .show(ui);
+                        if let Some(end) = NaiveTime::from_hms_opt(23, 59, 0) {
+                            WhenField::time("todo-due-custom", &mut ed.custom)
+                                .usual(end)
+                                .show(ui);
+                        }
                     }
                     if state.todo().can_repeat() || !ed.remind.is_empty() {
                         ui.add_space(space::XS);
                         ui.label(RichText::new(t("todo.field.remind")).small());
-                        TextField::new("todo-remind", &mut ed.remind)
-                            .hint(t("todo.remind.hint"))
-                            .kind(Kind::Code)
-                            .show(ui);
+                        WhenField::time("todo-remind", &mut ed.remind).show(ui);
                         ui.add_enabled_ui(!ed.remind.trim().is_empty(), |ui| {
                             let repeats = [
                                 (TaskRepeat::None, t("todo.repeat.none")),

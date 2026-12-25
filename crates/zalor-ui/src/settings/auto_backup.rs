@@ -428,7 +428,7 @@ fn schedule_rows(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
     }
     let size = view.history_bytes;
     let estimate = (size > 0).then(|| {
-        let size = crate::time_fmt::human_size(size);
+        let size = crate::locale_fmt::size(size);
         tf("autobackup.history_size", &[("size", &size)])
     });
     switch::setting(
@@ -446,11 +446,7 @@ fn schedule_rows(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
 
 fn date_time(at: i64) -> String {
     chrono::DateTime::from_timestamp_millis(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M")
-                .to_string()
-        })
+        .map(|at| crate::locale_fmt::date_clock(&at.with_timezone(&chrono::Local)))
         .unwrap_or_default()
 }
 

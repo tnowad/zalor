@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Dates, times and numbers
+
+- One date and time field for to-dos, reminders, planned messages, snoozing, polls, search, the
+  export and "go to date": type "tomorrow 9am", "mai 9h", "thứ hai tuần sau" or "25/12 14:30",
+  pick on the calendar, or take a quick choice. It says what it understood.
+- In Vietnamese, sizes and percentages are written with a decimal comma everywhere.
+
 ### Agenda
 - Android: with zalor closed, the system's alarms still remind, without saying of what; they
   are set again after a restart of the phone, a change of its clock or time zone (a repeat
