@@ -3941,3 +3941,6 @@ devcheck.drag = Kéo
 devcheck.drag_hint = Kéo chấm tròn vào vòng.
 devcheck.drag_to = Kéo chấm tròn vào vòng
 number.group = .
+group_call.pin = Giữ trên màn hình
+group_call.unpin = Bỏ giữ trên màn hình
+group_call.others = Còn {n} người

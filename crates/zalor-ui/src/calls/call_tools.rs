@@ -294,6 +294,11 @@ impl CallTools {
         if desk.output_unwatched {
             ui.label(RichText::new(t("calltools.output_unwatched")).color(p.text_secondary));
         }
+        if call.group.is_some()
+            && let Some(figures) = desk.figures
+        {
+            self.figures(ui, figures);
+        }
         if call.group.is_none() && call.phase == CallPhase::Connected {
             let (what, todo) = connection_words(call.link);
             heading(ui, what);

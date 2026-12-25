@@ -432,3 +432,88 @@ fn a_lost_group_call_is_rejoined_while_it_runs() {
     );
     commands.try_iter().for_each(drop);
 }
+
+#[test]
+fn a_big_group_call_shows_who_fits_and_asks_only_for_their_pictures() {
+    for (size, people) in [
+        (vec2(320.0, 568.0), 20),
+        (vec2(320.0, 568.0), 50),
+        (vec2(1280.0, 800.0), 20),
+        (vec2(1280.0, 800.0), 50),
+    ] {
+        let (mut bench, commands) = call(size);
+        let members: Vec<_> = (1..=people)
+            .map(|uid| zalor_model::CallMember {
+                uid,
+                user: None,
+                name: format!("Person {uid}"),
+                avatar_url: None,
+                state: zalor_model::CallMemberState::InCall,
+                muted: uid % 3 == 0,
+                camera_on: true,
+                speaking: uid == 2,
+            })
+            .collect();
+        {
+            let mut core = bench.app.model().lock();
+            core.apply(ClientEvent::CallEnded {
+                call_id: Some(5),
+                conv: ConvId::new("u:lan"),
+                peer: UserId::new("lan"),
+                outgoing: true,
+                video: false,
+                outcome: zalor_model::CallOutcome::Completed,
+                duration_s: 1,
+                ts: time_fmt::now(),
+            });
+            core.apply(ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+                call_id: 70,
+                conv: ConvId::new("g:5"),
+                title: "Team".into(),
+                video: true,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::Members {
+                call_id: 70,
+                members,
+            }));
+            core.apply(ClientEvent::CallPhase {
+                call_id: 70,
+                phase: CallPhase::Connected,
+                at: time_fmt::now(),
+            });
+            core.apply(ClientEvent::CallUpdate(CallUpdate::Speaking {
+                call_id: 70,
+                uid: 2,
+                on: true,
+            }));
+        }
+        let painted = texts(&frames(&mut bench, 6));
+        let asked = commands
+            .try_iter()
+            .filter_map(|c| match c {
+                Command::Call(CallCommand::TileWidths(w)) => Some(w),
+                _ => None,
+            })
+            .last()
+            .expect("the pictures on screen are told");
+        assert!(
+            !asked.is_empty() && asked.len() <= 15,
+            "{size:?}: {asked:?}"
+        );
+        assert_eq!(asked[0].0, 2, "the speaker first: {asked:?}");
+        let more = painted.iter().find(|t| t.contains(" more"));
+        let shown = painted.iter().filter(|t| t.contains("Person ")).count();
+        assert_eq!(shown, asked.len(), "{size:?}: {painted:?}");
+        assert!(
+            more.is_some_and(|m| m.starts_with(&format!("{} more", people as usize - shown))),
+            "{size:?} {people}: {more:?}, {shown}"
+        );
+        let name = if size.x < 400.0 { "phone" } else { "wide" };
+        picture(
+            bench.app.model().clone(),
+            size,
+            &format!("call-big-{people}-{name}"),
+            |_, _| {},
+        );
+    }
+}

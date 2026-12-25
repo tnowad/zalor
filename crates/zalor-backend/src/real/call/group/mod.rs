@@ -7,6 +7,7 @@
 
 mod media;
 mod share;
+mod view;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -184,6 +185,11 @@ pub(super) struct GroupState {
     silent: bool,
     /// Nothing for so long that the user is asked about it.
     asked: bool,
+    /// The members on screen, the speaker first; `None` until the screen said so.
+    view: Option<Vec<(u32, u32)>>,
+    weak: zalo_call::group_media::WeakLink,
+    /// Sound frames played and lost per member at the last look.
+    counted: HashMap<u32, (u64, u64)>,
 }
 
 impl GroupState {
@@ -203,6 +209,9 @@ impl GroupState {
             sampled_at: None,
             silent: false,
             asked: false,
+            view: None,
+            weak: zalo_call::group_media::WeakLink::default(),
+            counted: HashMap::new(),
         }
     }
 
@@ -671,52 +680,67 @@ impl<A: AudioIo> CallDriver<A> {
             a.audio.apm.render(&mixed);
             a.audio.speaker.push(&mixed);
         }
-        // Once a second: the loss of every member's stream (usually our own link) sets how we
-        // encode.
-        if g.sampled_at
-            .is_none_or(|t| now >= t + Duration::from_secs(1))
-        {
-            g.sampled_at = Some(now);
-            let quiet = self.group.silent_for(now);
-            // Everybody muted may well send nothing: that is not a broken connection.
-            let silent =
-                !self.group.all_muted() && quiet.is_some_and(|d| d >= Duration::from_secs(4));
-            let ask = quiet.is_some_and(|d| d >= Duration::from_secs(90));
-            if ask != g.asked {
-                g.asked = ask;
-                let _ = self
-                    .events
-                    .send(ClientEvent::CallUpdate(CallUpdate::Silent {
-                        call_id: g.call_id,
-                        on: ask,
-                    }));
-            }
-            if silent != g.silent {
-                g.silent = silent;
-                let link = if silent {
-                    zalor_model::CallLink::Reconnecting
-                } else {
-                    zalor_model::CallLink::Good
-                };
-                let _ = self.events.send(ClientEvent::CallUpdate(CallUpdate::Link {
-                    call_id: g.call_id,
-                    link,
-                }));
-            }
-            let (played, lost) = a.members.values().fold((0, 0), |sum, r| {
-                let s = r.stats();
-                (sum.0 + s.played, sum.1 + s.fec + s.concealed)
-            });
-            if let Some(loss) = a.audio.follow.missing(played, lost) {
-                a.audio.follow.apply(loss, &mut a.audio.sender);
-            }
-        }
+        self.group_second(now);
+        let Some(a) = self.group_state.as_mut().and_then(|g| g.audio.as_mut()) else {
+            return;
+        };
         if noisy && !a.audio.boosted {
             self.offer_volume();
         }
         if talked_muted {
             self.say_muted();
         }
+    }
+
+    /// Once a second: the loss of every member's stream (usually our own link) sets how we
+    /// encode, and a call that has gone silent is said to be.
+    fn group_second(&mut self, now: Instant) {
+        let Some(g) = self.group_state.as_mut() else {
+            return;
+        };
+        if g.session.is_none()
+            || g.sampled_at
+                .is_some_and(|t| now < t + Duration::from_secs(1))
+        {
+            return;
+        }
+        let Some(a) = g.audio.as_mut() else {
+            return;
+        };
+        g.sampled_at = Some(now);
+        let quiet = self.group.silent_for(now);
+        // Everybody muted may well send nothing: that is not a broken connection.
+        let silent = !self.group.all_muted() && quiet.is_some_and(|d| d >= Duration::from_secs(4));
+        let ask = quiet.is_some_and(|d| d >= Duration::from_secs(90));
+        if ask != g.asked {
+            g.asked = ask;
+            let _ = self
+                .events
+                .send(ClientEvent::CallUpdate(CallUpdate::Silent {
+                    call_id: g.call_id,
+                    on: ask,
+                }));
+        }
+        if silent != g.silent {
+            g.silent = silent;
+            let link = if silent {
+                zalor_model::CallLink::Reconnecting
+            } else {
+                zalor_model::CallLink::Good
+            };
+            let _ = self.events.send(ClientEvent::CallUpdate(CallUpdate::Link {
+                call_id: g.call_id,
+                link,
+            }));
+        }
+        let (played, lost) = a.members.values().fold((0, 0), |sum, r| {
+            let s = r.stats();
+            (sum.0 + s.played, sum.1 + s.fec + s.concealed)
+        });
+        if let Some(loss) = a.audio.follow.missing(played, lost) {
+            a.audio.follow.apply(loss, &mut a.audio.sender);
+        }
+        self.group_judge(now);
     }
 
     /// A member's picture needs a key frame.

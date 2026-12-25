@@ -339,21 +339,21 @@ impl Devices {
             return news;
         };
         while let Ok(seen) = watch.seen.try_recv() {
-            match seen {
-                Some(now) => {
-                    self.blind = false;
-                    self.moving = false;
-                    news.lost |= self
-                        .route
-                        .as_ref()
-                        .is_some_and(|was| left_private(was, &now));
-                    self.route = Some(now);
-                }
-                None if self.route.is_none() && !self.blind => {
+            if let Some(now) = seen {
+                self.blind = false;
+                self.moving = false;
+                news.lost |= self
+                    .route
+                    .as_ref()
+                    .is_some_and(|was| left_private(was, &now));
+                self.route = Some(now);
+            } else {
+                // Moved, and no telling where to: as good as gone.
+                news.lost |= std::mem::take(&mut self.moving);
+                if self.route.is_none() && !self.blind {
                     self.blind = true;
                     news.blind = true;
                 }
-                None => {}
             }
         }
         news
@@ -613,6 +613,11 @@ mod tests {
         assert!(!d.watch_output().lost, "one loudspeaker to another");
         d.output_moved();
         assert!(!d.moving);
+        // Moved, and then no telling where to: held, with a way to resume.
+        d.route = at("jack", Private);
+        d.output_moved();
+        tx.send(None).unwrap();
+        assert!(d.watch_output().lost && !d.moving);
         // A system that cannot be asked is said so, once.
         d.route = None;
         tx.send(None).unwrap();

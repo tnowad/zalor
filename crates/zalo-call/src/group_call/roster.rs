@@ -147,6 +147,15 @@ impl GroupCallEngine {
                 }
                 i
             } else {
+                // What comes from the network must not grow without end: a departed member
+                // gives up their place, else the newcomer is not listed.
+                if c.members.len() >= crate::group_media::MAX_MEMBERS {
+                    let Some(gone) = c.members.iter().position(|m| m.state == MemberState::Left)
+                    else {
+                        return;
+                    };
+                    c.members.remove(gone);
+                }
                 c.members.push(Member {
                     uid: Some(uid),
                     zalo_id: None,

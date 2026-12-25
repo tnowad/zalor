@@ -28,6 +28,10 @@ Bấm **Chấp nhận** hoặc **Từ chối**. Với cuộc gọi video, **Ch�
 
 Trong cuộc gọi nhóm, **Gọi lại** đổ chuông lần nữa cho người chưa vào.
 
+Cuộc gọi nhóm đông người hiện số người vừa với màn hình. Người đang nói được đưa vào khung nhìn;
+những người khác giữ nguyên chỗ. Bấm ô ghi số người còn lại để xem ai còn lại và chọn tên để giữ
+người đó trên màn hình, hoặc dùng **Giữ trên màn hình** ở một ô. zalor không có "giơ tay".
+
 ## Âm thanh, kết nối và ghi chú
 
 Trong cuộc gọi, bấm **Âm thanh và ghi chú**.
@@ -45,11 +49,13 @@ Trong cuộc gọi, bấm **Âm thanh và ghi chú**.
 - Sau khi mất mạng ngắn hoặc đổi mạng, zalor báo đang kết nối lại rồi tiếp tục. Nếu không có gì
   trở lại, cuộc gọi kết thúc và bạn được mời gọi lại.
 - Nếu tai nghe không còn, sẽ không phát gì cho đến khi bạn bấm **Phát âm thanh** (điện thoại
-  thì chuyển cuộc gọi sang loa trong). Trên Linux cần PulseAudio hoặc PipeWire; chỉ có ALSA thì
-  zalor không biết được, và **Âm thanh và ghi chú** nói rõ điều đó.
+  thì chuyển cuộc gọi sang loa trong). Trên Linux, zalor hỏi PulseAudio hoặc PipeWire, nếu không
+  có thì hỏi giắc cắm của card âm thanh; khi cả hai đều không cho biết, **Âm thanh và ghi chú**
+  nói rõ. Có thể khoảng một giây âm thanh ra loa trước khi zalor dừng lại.
 - Trong cuộc gọi nhóm, nếu lâu không nhận được gì, zalor hỏi bạn có muốn rời không; cuộc gọi
   không tự kết thúc. Sau khi mất cuộc gọi, **Vào lại cuộc gọi** đưa bạn trở lại khi nó còn diễn ra.
-- **Âm thanh và ghi chú** > **Xem chi tiết** cho biết các con số về kết nối (cuộc gọi hai người).
+- Trong cuộc gọi nhóm, khi mạng yếu, video của bạn tạm dừng và chỉ lấy hình của người đang nói.
+- **Âm thanh và ghi chú** > **Xem chi tiết** cho biết các con số về kết nối.
 
 ## Chia sẻ màn hình
 

@@ -298,7 +298,10 @@ The dot follows the finger.
      plays until "Play sound". Then, without a headset, choose another loudspeaker in the system:
      the sound follows. On Linux this needs `pactl` or `pw-dump`; with neither, "Sound and
      notes" must say that zalor cannot tell. Note what `pactl list sinks` shows as the active
-     port for your jack if it is not noticed.
+     port for your jack if it is not noticed. Repeat with "Default", the sound server and the
+     built-in card picked in Settings > Calls, and once without a sound server (`amixer -c 0
+     contents` must show a "Headphone Jack"). Up to about a second may reach the loudspeaker
+     before the hold.
   5. Unplug the camera: the camera button shows off and the screen says it stopped.
   6. Group call with a third account: block the media (not the whole network) on one machine;
      it says reconnecting, and after 90 s asks whether to leave. It never ends by itself.
@@ -309,6 +312,9 @@ The dot follows the finger.
   9. While our video is paused (step 3), the other side shows us as camera off, not a still
      picture, and shows the picture again after. Video returns only if their app sends
      transport-cc feedback for audio packets: note whether it returns.
+  10. Group call with more people than fit (a small window): only those shown have moving
+     pictures; "more" > a name brings that one in with a picture within a few seconds. Note from
+     the SFU's traffic whether the pictures of those left out stop arriving.
 - [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
       Settings, General, and on again: the chats go back into the list and are folded again.
 

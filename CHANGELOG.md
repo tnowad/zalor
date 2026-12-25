@@ -151,6 +151,15 @@
   turned off and said.
 - Nothing is decoded while nobody can see the call (app locked, hidden or minimized).
 - **Show details** in **Sound and notes** shows loss, delay and the size of your video.
+- Headphones that go away no longer hand the call to a loudspeaker unasked (Linux: with
+  PulseAudio, PipeWire or a sound card that reports its jack; where none does, the call says so). A camera that stops is
+  turned off and said.
+- **Show details** in **Sound and notes** shows loss, delay and the size of your video (also in
+  group calls).
+- Big group calls show as many people as fit, without jumping around: somebody hidden who speaks
+  comes into view, you can keep a person on screen, and a tile says how many more there are.
+  Only the pictures on screen are fetched and decoded. On a poor link your video pauses and only
+  the speaker's picture is taken.
 
 ### Gallery
 

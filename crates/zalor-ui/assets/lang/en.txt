@@ -3941,3 +3941,6 @@ devcheck.drag = Drag
 devcheck.drag_hint = Drag the dot onto the ring.
 devcheck.drag_to = Drag the dot onto the ring
 number.group = ,
+group_call.pin = Keep on screen
+group_call.unpin = Stop keeping on screen
+group_call.others = {n} more

@@ -152,12 +152,4 @@ impl<A: AudioIo> CallDriver<A> {
             u.set_blank(on);
         }
     }
-
-    pub(super) fn tile_widths(&mut self, widths: &[(u32, u32)], now: Instant) {
-        if let Some(s) = self.group_state.as_mut().and_then(|g| g.session.as_mut()) {
-            for &(uid, width) in widths.iter().take(64) {
-                s.set_tile_width(uid, width, now);
-            }
-        }
-    }
 }
