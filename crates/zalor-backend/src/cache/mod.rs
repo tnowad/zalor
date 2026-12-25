@@ -25,6 +25,8 @@ pub mod history;
 mod marks;
 mod store;
 #[cfg(test)]
+mod scale_tests;
+#[cfg(test)]
 mod tests;
 mod writer;
 

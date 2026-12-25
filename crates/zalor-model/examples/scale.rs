@@ -71,6 +71,14 @@ fn signed_in() -> State {
     s
 }
 
+/// Resident memory, where the system says.
+fn memory(what: &str) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    if let Some(line) = status.lines().find(|l| l.starts_with("VmRSS:")) {
+        println!("{what:<44} {:>10}", line.trim_start_matches("VmRSS:").trim());
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1).map(|a| a.parse().unwrap());
     let n: usize = args.next().unwrap_or(5000);
@@ -78,6 +86,7 @@ fn main() {
     let groups = n / 10;
     let mut s = signed_in();
     let list = chats(n, groups);
+    memory("memory before the chats");
     timed("load the chat list", || {
         s.apply(ClientEvent::ConversationsLoaded(list.clone()));
     });
@@ -94,6 +103,7 @@ fn main() {
             });
         }
     });
+    memory("memory with them held");
     let busy = conv_id(0, groups);
     timed("1000 messages to the chat already on top", || {
         for i in 0..1000 {

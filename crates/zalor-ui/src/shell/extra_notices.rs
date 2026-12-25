@@ -123,22 +123,26 @@ pub(crate) fn next_birthday_ahead(
     if days == 0 {
         return None;
     }
-    let wait = state
-        .contacts()
-        .upcoming_birthdays(today, 366)
-        .into_iter()
-        .filter(|e| !state.is_hidden(&zalor_model::direct_conv_id(e.user)))
-        .map(|e| {
-            if e.days == days && announced == Some(today) {
-                1
-            } else if e.days >= days {
-                e.days - days
-            } else {
-                // Past this year's reminder: look again the day after the birthday.
-                e.days + 1
-            }
-        })
-        .min()?;
+    // Asked after every batch of events: nothing is collected or sorted for it, and whether
+    // someone is hidden is looked up only for one who would be the next.
+    let mut soonest: Option<u32> = None;
+    for (user, birthday) in state.contacts().birthdays() {
+        let until = birthday.days_until(today);
+        let wait = if until == days && announced == Some(today) {
+            1
+        } else if until >= days {
+            until - days
+        } else {
+            // Past this year's reminder: look again the day after the birthday.
+            until + 1
+        };
+        if soonest.is_none_or(|best| wait < best)
+            && !state.is_hidden(&zalor_model::direct_conv_id(user))
+        {
+            soonest = Some(wait);
+        }
+    }
+    let wait = soonest?;
     start_of(today_after(today, wait))
 }
 

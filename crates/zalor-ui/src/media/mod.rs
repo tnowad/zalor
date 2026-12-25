@@ -37,7 +37,12 @@ const MAX_TEXTURES: usize = 300;
 /// Approximate bytes of the `Ready` textures kept at most. An uploaded RGBA8 texture costs four
 /// bytes per pixel on the CPU and again on the GPU, so this bounds the cache to about 64 MB of
 /// each; without it, 300 entries of the (old) 1024 px inline size could retain hundreds of MB.
-const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// A phone gets half: it has less to give, and shows fewer pictures at once.
+const MAX_CACHE_BYTES: usize = if cfg!(target_os = "android") {
+    32 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
 /// Inline pictures (avatars, chat photos, posters, stickers) fit this many pixels on their longer
 /// side. Chat pictures and avatars are drawn well under 512 logical pixels, so this keeps them
 /// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming

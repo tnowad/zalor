@@ -16,6 +16,8 @@
 mod archive;
 mod segment;
 #[cfg(test)]
+mod scale_tests;
+#[cfg(test)]
 mod tests;
 
 pub use archive::{Exported, export, import};
