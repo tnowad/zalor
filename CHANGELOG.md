@@ -2,32 +2,6 @@
 
 ## Unreleased
 
-### Check this device
-- Settings, Help, Diagnostics, "Check this device": about three minutes of steps that try sound,
-  microphone, notifications, reminders, keyboard, back, pickers, camera, sharing, fingerprint,
-  drag, key storage and drawing speed on a phone (four of them on a computer), without an
-  account and without contacting Zalo, and give a report to copy or save.
-
-### Android on a small phone (not tried on a real phone)
-- A library a fifth smaller, with nothing taken out.
-- With little memory (under about 3.5 GB) picture, animation and voice caches are smaller.
-- Nothing is redrawn while nothing happens, on Android 8 to 10 too; without a network zalor
-  retries far less often; a battery or data saver keeps GIFs and stickers still.
-- After Android ended zalor in the background you come back to the same chat and place, with
-  what you had typed. Something shared to zalor is not shared again from the recent apps.
-- The diagnostics page shows how long the start took and how often the app was woken.
-- A finger can drag selected text by its handle, and a picture after resting on it.
-- A chat counts as read only while it can be seen: not behind the app lock (also one that falls due with nobody there), under a viewer or a full-screen page, or while zalor is not in front. Before, the sender could be shown "seen".
-- A network that comes back is taken up at once, also within seconds of losing it.
-
-### Agenda
-- Android: with zalor closed, the system's alarms still remind, without saying of what; they
-  are set again after a restart of the phone, a change of its clock or time zone (a repeat
-  keeps its time of day, a one-off its moment), and removed at sign-out. On a computer zalor
-  has to be running, and the agenda says so.
-- Reminders and polls seen in a group you are no longer in go when zalor next reads the group
-  list.
-
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
@@ -256,6 +230,13 @@
   history is saved nothing is let go.
 - The automatic backup is told when you sign in or out instead of asking every five seconds.
 - Search results go on as you scroll to their end, and a line says how many there are.
+
+### Check this device
+
+- Settings, Help, Diagnostics, "Check this device": about three minutes of steps that try sound,
+  microphone, notifications, reminders, keyboard, back, pickers, camera, sharing, fingerprint,
+  drag, key storage and drawing speed on a phone (four of them on a computer), without an
+  account and without contacting Zalo, and give a report to copy or save.
 
 ## 0.1.1-nightly.20261225.2
 
