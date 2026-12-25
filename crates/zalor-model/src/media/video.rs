@@ -6,6 +6,7 @@
 //! when it draws ([`VideoFeed::latest`]), uploading it as a texture only when its generation
 //! changed. Older pictures are simply replaced.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Whose picture.
@@ -61,6 +62,8 @@ struct Slots(std::collections::HashMap<VideoSource, Slot>);
 struct Inner {
     slots: Mutex<Slots>,
     notify: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Nobody can see the pictures (window closed, minimized, app locked).
+    unseen: std::sync::atomic::AtomicBool,
 }
 
 /// The latest picture of each [`VideoSource`], shared by the media threads and the UI.
@@ -92,6 +95,15 @@ impl VideoFeed {
         if let Some(n) = self.0.notify.get() {
             n();
         }
+    }
+
+    /// Says whether anyone can see the pictures; while nobody can, none is decoded.
+    pub fn set_unseen(&self, unseen: bool) {
+        self.0.unseen.store(unseen, Ordering::Relaxed);
+    }
+
+    pub fn unseen(&self) -> bool {
+        self.0.unseen.load(Ordering::Relaxed)
     }
 
     /// The newest picture of `source`; replaces the previous one.

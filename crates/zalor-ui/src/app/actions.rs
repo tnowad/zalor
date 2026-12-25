@@ -404,6 +404,8 @@ impl UiApp {
         if core.state().call().is_none() {
             self.video.forget_tile_widths();
         }
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        core.video().set_unseen(minimized && !self.video.popped());
         self.call_tools.show(ctx, core, time_fmt::now(), private);
         let widths = self.video.take_tile_widths();
         if let Some(widths) = widths {
@@ -433,6 +435,7 @@ impl UiApp {
         let private = self.video.shares_us();
         self.protect_window(ctx, core, private);
         core.call_intent(|state| state.set_talking(false));
+        core.video().set_unseen(!self.video.popped());
         if core.state().call().is_some_and(|c| c.sharing) {
             core.call_intent(|state| state.set_share_paused(private));
         }
