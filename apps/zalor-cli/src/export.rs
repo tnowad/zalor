@@ -316,7 +316,10 @@ mod permission_tests {
     #[test]
     fn the_folder_for_downloads_is_closed_to_others() {
         let dir = super::downloads_folder().expect("a folder");
-        let mode = std::fs::metadata(dir.path()).expect("it exists").permissions().mode();
+        let mode = std::fs::metadata(dir.path())
+            .expect("it exists")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0, "{mode:o}");
     }
 }

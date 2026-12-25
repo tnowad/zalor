@@ -458,7 +458,13 @@ mod imp {
             thread::sleep(Duration::from_millis(200));
             let emit = |member: &str, body: (u32, &str)| {
                 server
-                    .emit_signal(None::<&str>, NOTIFICATIONS_PATH, NOTIFICATIONS, member, &body)
+                    .emit_signal(
+                        None::<&str>,
+                        NOTIFICATIONS_PATH,
+                        NOTIFICATIONS,
+                        member,
+                        &body,
+                    )
                     .unwrap();
             };
             emit("ActionInvoked", (2, "decline"));

@@ -459,7 +459,8 @@ mod tests {
     #[test]
     fn files_that_do_more_than_show_their_contents_ask_first() {
         for ext in [
-            "accdb", "adp", "img", "iso", "lua", "mdb", "ovpn", "pkg", "rdp", "tcl", "xla", "xll", "py",
+            "accdb", "adp", "img", "iso", "lua", "mdb", "ovpn", "pkg", "rdp", "tcl", "xla", "xll",
+            "py",
         ] {
             assert!(!is_safe(ext), "{ext}");
         }

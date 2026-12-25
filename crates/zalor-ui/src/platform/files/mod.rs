@@ -562,7 +562,10 @@ mod rights_tests {
         let path = std::env::temp_dir().join(format!("zalor-ics-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         super::write_own(&path, b"made up").expect("written");
-        let mode = std::fs::metadata(&path).expect("it exists").permissions().mode();
+        let mode = std::fs::metadata(&path)
+            .expect("it exists")
+            .permissions()
+            .mode();
         let _ = std::fs::remove_file(&path);
         assert_eq!(mode & 0o077, 0, "{mode:o}");
     }
