@@ -26,9 +26,6 @@ pub(super) fn show(ui: &mut Ui, state: &State, conv: &ConvId) -> bool {
     let Some(link) = state.link_preview(conv) else {
         return false;
     };
-    crate::widgets::chip_inset().show(ui, |ui| {
-        crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_link");
-    });
     card(ui, state, link)
 }
 
@@ -46,9 +43,9 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::L;
                     let (rect, _) = ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::hover());
-                    match (!link.thumb.is_empty())
-                        .then(|| crate::media::texture(ui, state, &link.thumb))
-                        .flatten()
+                    match link
+                        .draft_thumb()
+                        .and_then(|url| crate::media::texture(ui, state, url))
                     {
                         Some(texture) => paint_cover(ui, &texture, rect, 4.0),
                         None => placeholder(ui, rect, crate::icons::IMAGE, 4),
@@ -104,4 +101,52 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
         ui.ctx().open_url(egui::OpenUrl::new_tab(&link.href));
     }
     closed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pictures the card of a draft's link asks for.
+    fn fetched(href: &str, thumb: &str) -> usize {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut state = State::new();
+        // Pictures are only fetched for a signed-in account.
+        state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let link = OutLink {
+            href: href.into(),
+            title: "T".into(),
+            desc: String::new(),
+            thumb: thumb.into(),
+            src: String::new(),
+            media: "{}".into(),
+            kind: 0,
+        };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            card(ui, &state, &link);
+        });
+        out.textures_delta.clear();
+        crate::media::after_frame(&ctx, &mut state).len()
+    }
+
+    #[test]
+    fn a_draft_never_fetches_its_picture_from_the_linked_site() {
+        let page = "https://a.vn/x.pdf";
+        assert_eq!(fetched(page, "https://thumbs.zalo.test/1.jpg"), 1);
+        for own in [
+            "https://a.vn/t.jpg",
+            "http://WWW.A.VN:443/t.jpg",
+            "https://user@a.vn./t.jpg",
+            "a.vn/t.jpg",
+        ] {
+            assert_eq!(fetched(page, own), 0, "{own}");
+        }
+    }
 }

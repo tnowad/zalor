@@ -76,6 +76,11 @@ impl TrayModel {
         format!("{} ({})", item.name, item.count)
     }
 
+    /// The number on the icon; none while signed out.
+    pub fn badge(&self) -> u32 {
+        if self.signed_in { self.unread } else { 0 }
+    }
+
     pub fn tooltip(&self) -> String {
         if self.signed_in && self.unread > 0 {
             format!("zalor: {}", self.unread_label())
@@ -238,20 +243,73 @@ const RED: [u8; 4] = [0xe5, 0x39, 0x35, 0xff];
 const GREEN: [u8; 4] = [0x2e, 0xb8, 0x4b, 0xff];
 
 #[cfg(test)]
-pub fn icon_rgba(size: u32, badge: bool) -> Vec<u8> {
-    icon_rgba_status(size, badge, None)
+pub fn icon_rgba(size: u32, unread: u32) -> Vec<u8> {
+    icon_rgba_status(size, unread, None)
 }
 
-/// A `size`×`size` RGBA icon: a blue rounded square with a white "Z", and a red dot in the top
-/// right corner when `badge` is set.
-/// It can also carry the online (green) or busy (red) dot in the bottom right corner.
-pub fn icon_rgba_status(size: u32, badge: bool, busy_dot: Option<bool>) -> Vec<u8> {
+/// The digits (and "+") of the badge, three by five pixels, one row a byte.
+const GLYPHS: [[u8; 5]; 11] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b010, 0b010, 0b010],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+    [0b000, 0b010, 0b111, 0b010, 0b000],
+];
+
+/// Whether `(x, y)`, in glyph pixels from the top left of the count, is lit: the number of
+/// unread, "9+" from ten on.
+fn count_pixel(unread: u32, x: f64, y: f64) -> bool {
+    let glyphs: &[usize] = match unread {
+        0 => &[],
+        1..=9 => &[unread as usize],
+        _ => &[9, 10],
+    };
+    if x < 0.0 || y < 0.0 {
+        return false;
+    }
+    // Truncation: the positions are small and positive.
+    #[expect(clippy::cast_sign_loss)]
+    let (x, y) = (x as usize, y as usize);
+    // Three lit columns and one between glyphs.
+    glyphs
+        .get(x / 4)
+        .and_then(|g| GLYPHS.get(*g))
+        .and_then(|rows| rows.get(y))
+        .is_some_and(|row| x % 4 < 3 && row & (0b100 >> (x % 4)) != 0)
+}
+
+/// A `size`×`size` RGBA icon: a blue rounded square with a white "Z" and, with unread messages,
+/// a red badge with their number in the top right corner (too small to read below 24 pixels: a
+/// plain dot there). It can also carry the online (green) or busy (red) dot in the bottom right
+/// corner.
+pub fn icon_rgba_status(size: u32, unread: u32, busy_dot: Option<bool>) -> Vec<u8> {
     let s = f64::from(size);
     let radius = s * 0.22;
     let stroke = (s * 0.12).max(1.0);
     let (lo, hi) = (s * 0.28, s * 0.72);
-    let badge_c = (s * 0.80, s * 0.20);
-    let badge_r = s * 0.20;
+    let dot_c = (s * 0.80, s * 0.20);
+    let dot_r = s * 0.20;
+    // The count needs a larger badge and whole pixels per glyph pixel.
+    let cell = (size / 16).max(1);
+    let numbered = unread > 0 && size >= 24;
+    let badge_r = if numbered { s * 0.32 } else { dot_r };
+    let badge_c = if numbered {
+        (s - badge_r, badge_r)
+    } else {
+        dot_c
+    };
+    let columns = if unread > 9 { 7 } else { 3 };
+    let cell = f64::from(cell);
+    let count_at = (
+        (badge_c.0 - f64::from(columns) * cell / 2.0).round(),
+        (badge_c.1 - 5.0 * cell / 2.0).round(),
+    );
 
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
@@ -271,16 +329,20 @@ pub fn icon_rgba_status(size: u32, badge: bool, busy_dot: Option<bool>) -> Vec<u
                     && (lo..=hi).contains(&py);
                 top || bottom || diag
             };
-            let in_badge = badge && {
+            let in_count =
+                numbered && count_pixel(unread, (px - count_at.0) / cell, (py - count_at.1) / cell);
+            let in_badge = unread > 0 && {
                 let (dx, dy) = (px - badge_c.0, py - badge_c.1);
                 dx * dx + dy * dy <= badge_r * badge_r
             };
             let dot = busy_dot.filter(|_| {
-                let (dx, dy) = (px - badge_c.0, py - (s - badge_c.1));
-                dx * dx + dy * dy <= badge_r * badge_r
+                let (dx, dy) = (px - dot_c.0, py - (s - dot_c.1));
+                dx * dx + dy * dy <= dot_r * dot_r
             });
             let pixel = if let Some(busy) = dot {
                 if busy { RED } else { GREEN }
+            } else if in_count {
+                WHITE
             } else if in_badge {
                 RED
             } else if inside && z {
@@ -453,10 +515,10 @@ mod tests {
         assert_eq!(model.busy_dot(), None);
         model.show_status = true;
         assert_eq!(model.busy_dot(), Some(true));
-        let corner = |dot| pixel(&icon_rgba_status(32, false, dot), 32, 25, 25);
+        let corner = |dot| pixel(&icon_rgba_status(32, 0, dot), 32, 25, 25);
         assert_eq!(corner(Some(true)), RED);
         assert_eq!(corner(Some(false)), GREEN);
-        assert_eq!(corner(None), pixel(&icon_rgba(32, false), 32, 25, 25));
+        assert_eq!(corner(None), pixel(&icon_rgba(32, 0), 32, 25, 25));
         model.signed_in = false;
         assert_eq!(model.busy_dot(), None);
     }
@@ -509,8 +571,8 @@ mod tests {
     #[test]
     fn icon_has_badge_only_when_asked() {
         let size = 32;
-        let plain = icon_rgba(size, false);
-        let badged = icon_rgba(size, true);
+        let plain = icon_rgba(size, 0);
+        let badged = icon_rgba(size, 3);
         assert_eq!(plain.len(), (size * size * 4) as usize);
         // Corners are transparent, the middle edge is blue, the "Z" bar is white.
         assert_eq!(pixel(&plain, size, 0, 0)[3], 0);
@@ -618,5 +680,26 @@ mod tests {
         wait("restarted", &|| presence.get());
         assert!(requests.recv_timeout(Duration::from_secs(5)).is_err());
         tray.shutdown();
+    }
+
+    #[test]
+    fn the_badge_counts_up_to_nine() {
+        let size = 32;
+        let white_in_badge = |unread| {
+            let data = icon_rgba(size, unread);
+            (0..13)
+                .flat_map(|y| (19..32).map(move |x| (x, y)))
+                .filter(|&(x, y)| pixel(&data, size, x, y) == WHITE)
+                .count()
+        };
+        // Each number looks different, and everything past nine looks the same.
+        let shapes: Vec<Vec<u8>> = (1..=10).map(|n| icon_rgba(size, n)).collect();
+        for (i, a) in shapes.iter().enumerate() {
+            assert!(shapes.iter().skip(i + 1).all(|b| a != b), "{}", i + 1);
+        }
+        assert_eq!(icon_rgba(size, 10), icon_rgba(size, 4000));
+        assert!(white_in_badge(1) > 0 && white_in_badge(8) > white_in_badge(1));
+        // Too small for digits: a dot.
+        assert_eq!(icon_rgba(16, 3), icon_rgba(16, 40));
     }
 }

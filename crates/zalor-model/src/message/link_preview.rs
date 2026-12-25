@@ -17,7 +17,7 @@ pub const MAX_URL_CHARACTERS: usize = 500;
 
 /// A card PC would send: what `parselink` returned (`LinkParser.parse` of the server parser:
 /// `href, title, desc, thumb, src, media`).
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutLink {
     /// `getUrlWithHttpProtocol(url)`: the URL with `https://` when it had no scheme.
     pub href: String,
@@ -34,10 +34,35 @@ pub struct OutLink {
 
 zalo_redact::redacted_debug!(struct OutLink { kind });
 
+/// The host of a web address, lower case and without `www.`.
+fn web_host(url: &str) -> Option<String> {
+    let url = url_with_protocol(url);
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#', '\\']).next()?;
+    let host = authority.rsplit('@').next()?;
+    // A port follows the last colon outside an IPv6 address's brackets.
+    let host = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
 impl OutLink {
+    /// The picture to show while the link is still being composed: none when it would have to
+    /// be fetched from the linked site itself, which must not hear of a draft.
+    pub fn draft_thumb(&self) -> Option<&str> {
+        let own = web_host(&self.href);
+        let thumb = web_host(&self.thumb)?;
+        (own.as_deref() != Some(thumb.as_str())).then_some(self.thumb.as_str())
+    }
+
     /// The card as the log shows it: the same fields the receive side maps from a
     /// `recommened.link` message, so a pending message and its echo look alike.
-    pub fn card(&self) -> LinkPreview {
+    /// `text` is the message's text, the whole draft as PC sends it.
+    pub fn card(&self, text: &str) -> LinkPreview {
         let title = if !self.title.is_empty() {
             self.title.clone()
         } else if !self.src.is_empty() {
@@ -52,6 +77,7 @@ impl OutLink {
             thumb_url: (!self.thumb.is_empty()).then(|| self.thumb.clone()),
             site: self.src.clone(),
             sticker_pack: None,
+            text: text.to_owned(),
         }
     }
 }

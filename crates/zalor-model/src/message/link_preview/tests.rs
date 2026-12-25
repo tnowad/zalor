@@ -15,6 +15,10 @@ fn state() -> State {
         phone: None,
         avatar_url: None,
     }));
+    s.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
         conv(),
         ConversationKind::Direct {
@@ -373,4 +377,23 @@ fn a_failed_link_message_is_retried_as_a_link_message() {
         matches!(again, Some(Command::Link(LinkCommand::Send { .. }))),
         "{again:?}"
     );
+}
+
+/// Zalo AI fetches the recording it is asked to write out: never for a chat that is, or may be,
+/// end-to-end encrypted.
+#[test]
+fn a_voice_message_is_converted_only_where_the_chat_is_known_to_be_plain() {
+    let url = "https://voice.test/a.aac";
+    let mut s = state();
+    s.apply(ClientEvent::E2eeListed {
+        peers: false,
+        groups: false,
+    });
+    assert!(s.request_voice_text(&conv(), url).is_none());
+    assert!(s.voice_text(url).is_none());
+    s.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
+    assert!(s.request_voice_text(&conv(), url).is_some());
 }

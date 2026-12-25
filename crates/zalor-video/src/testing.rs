@@ -33,6 +33,12 @@ pub fn picture_number(luma: u8) -> u32 {
     (u32::from(luma).saturating_sub(40) + 4) / 8
 }
 
+/// [`picture_number`] of a grey pixel after the conversion to RGB (limited range to full).
+pub fn picture_number_of_rgb(grey: u8) -> u32 {
+    let luma = (u32::from(grey) * 219 + 127) / 255 + 16;
+    picture_number(u8::try_from(luma).unwrap_or(255))
+}
+
 /// The NAL units of an Annex-B buffer.
 fn nal_units(annexb: &[u8]) -> Vec<&[u8]> {
     let mut starts = Vec::new();

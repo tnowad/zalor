@@ -3,6 +3,7 @@
 pub(crate) mod chat_bg;
 pub(crate) mod composer;
 pub(crate) mod e2ee;
+pub(crate) mod history_jump;
 pub(crate) mod info_panel;
 pub(crate) mod jump_buttons;
 pub(crate) mod last_pos;
@@ -31,6 +32,8 @@ use crate::search_bar::{Move, SearchBar};
 use crate::seen_dialog::SeenDialog;
 use crate::sticker_pack_dialog::StickerPackDialog;
 use crate::tokens::{size, space, text};
+use history_jump::HistoryJump;
+use zalor_model::HistoryTarget;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
@@ -43,6 +46,13 @@ pub enum ConversationAction {
     Call,
     /// The video call button of a 1-1 chat.
     VideoCall,
+    /// Search all of this chat that is stored on this device.
+    SearchHistory {
+        query: String,
+        filter: zalor_model::search_filter::Filter,
+    },
+    /// Load the stored history back to a message or a day.
+    LoadHistoryAt(zalor_model::HistoryTarget),
     /// The header's info-panel button.
     ToggleInfoPanel,
     /// Unpin the pinned message with this server id (from the pin banner).
@@ -96,6 +106,8 @@ pub struct Chrome {
     pub compact: bool,
     /// The in-chat search bar is open (the header's search button is lit).
     pub search_open: bool,
+    /// The conversation has its window to itself: there is no info panel to open.
+    pub alone: bool,
 }
 
 /// The header's height, with its divider as the last pixel row (the official client's divider
@@ -152,7 +164,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         NAME_MIN_WIDTH
     };
     let room = rect.max.x - text_left - space::M - lock_room - name_min;
-    let tools = HeaderTools::fit(ui.ctx(), direct, calls, room);
+    let tools = HeaderTools::fit(ui.ctx(), direct, calls, chrome, room);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
     let mut name =
         crate::emoji_art::single_line(&c.name, crate::theme::semibold(text::TITLE), p.text);
@@ -243,7 +255,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         }
     }
 
-    let restricted = state.community_restricted(&c.id);
+    // Nobody to ring: a community hides its members and names no owner or deputy to us.
+    let restricted = state.community_restricted(&c.id) && state.callable_admins(&c.id).is_empty();
     actions.extend(header_buttons(
         ui, state, direct, &tools, restricted, chrome,
     ));
@@ -285,7 +298,7 @@ fn has_calls(c: &Conversation) -> bool {
 /// name ("Nguyễn Thị Minh Khai"). A phone's header keeps less, or it would have neither the
 /// call buttons nor the details toggle left.
 const NAME_MIN_WIDTH: f32 = 180.0;
-const NAME_MIN_WIDTH_COMPACT: f32 = 80.0;
+const NAME_MIN_WIDTH_COMPACT: f32 = 120.0;
 /// Between two header buttons.
 const TOOL_GAP: f32 = 3.0;
 
@@ -311,13 +324,14 @@ struct HeaderTools {
 impl HeaderTools {
     /// The actions of a chat in `room` points: all of them when they fit, else those used most
     /// and a "more" button.
-    fn fit(ctx: &egui::Context, direct: bool, calls: bool, room: f32) -> Self {
+    fn fit(ctx: &egui::Context, direct: bool, calls: bool, chrome: Chrome, room: f32) -> Self {
         use HeaderTool::{AddMember, Call, Info, Search, Video};
         let pitch = input_mode::target(ctx, size::CONTROL) + TOOL_GAP;
         let has = |tool: &HeaderTool| match tool {
             Call | Video => calls,
             AddMember => !direct,
-            Info | Search => true,
+            Info => !chrome.alone,
+            Search => true,
         };
         let mut shown: Vec<_> = [Info, Search, AddMember, Call, Video]
             .into_iter()
@@ -329,7 +343,13 @@ impl HeaderTools {
             // Room for the "more" button itself comes first.
             let mut left = room - pitch;
             let mut keep = Vec::new();
-            for tool in [Call, Video, Info, Search, AddMember] {
+            // A narrow header keeps the way to the details before the second way to ring.
+            let order = if chrome.compact {
+                [Call, Info, Video, Search, AddMember]
+            } else {
+                [Call, Video, Info, Search, AddMember]
+            };
+            for tool in order {
                 if !has(&tool) {
                     continue;
                 }
@@ -497,7 +517,11 @@ pub struct ConversationView {
     pin_preview: Option<(ConvId, PinnedMessage)>,
     /// The in-chat search bar.
     search: SearchBar,
+    /// Pinned messages and days that are being loaded to scroll to.
+    history_jump: HistoryJump,
     forward: Option<ForwardDialog>,
+    /// Waiting for the confirmation that a copy won't be encrypted.
+    leaving: Option<crate::e2ee::Leaving>,
     add_members: Option<AddMemberDialog>,
     seen: Option<SeenDialog>,
     /// "Message detail" or the report of a message.
@@ -575,6 +599,21 @@ impl ConversationView {
             match step {
                 Move::Jump(uid) => self.log.jump_to(uid),
                 Move::LoadOlder => actions.push(ConversationAction::Log(LogAction::LoadOlder)),
+                Move::LoadUntil(id) => actions.push(ConversationAction::LoadHistoryAt(
+                    HistoryTarget::Message(id),
+                )),
+                Move::SearchStored(query, filter) => {
+                    actions.push(ConversationAction::SearchHistory { query, filter });
+                }
+                Move::PickDate => self.history_jump.pick_date(conv),
+            }
+        }
+        if let Some(step) = self.history_jump.show(ui.ctx(), state, conv, &mut self.log) {
+            match step {
+                history_jump::Step::Load(target) => {
+                    actions.push(ConversationAction::LoadHistoryAt(target));
+                }
+                history_jump::Step::Missing(msg) => self.show_pin_copy(state, conv, &msg),
             }
         }
         self.log.set_highlight(self.search.highlight());
@@ -728,7 +767,30 @@ impl ConversationView {
                 }
             });
         actions.extend(self.dialogs(ui.ctx(), state, conv));
-        actions
+        self.confirm_leaving(ui.ctx(), state, conv, actions)
+    }
+
+    /// Holds back what would leave end-to-end encryption until the person agrees.
+    fn confirm_leaving(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        conv: &ConvId,
+        actions: Vec<ConversationAction>,
+    ) -> Vec<ConversationAction> {
+        let mut through = Vec::with_capacity(actions.len());
+        for action in actions {
+            match crate::e2ee::Leaving::hold(state, conv, action) {
+                Ok(action) => through.push(action),
+                Err(leaving) => self.leaving = Some(*leaving),
+            }
+        }
+        if let Some(leaving) = self.leaving.take() {
+            let (waiting, agreed) = leaving.ask(ctx, conv);
+            self.leaving = waiting;
+            through.extend(agreed);
+        }
+        through
     }
 
     /// Scrolls to the message with server id `msg` of `conv` and highlights it, once it is
@@ -751,6 +813,11 @@ impl ConversationView {
     /// forward button).
     pub fn open_forward(&mut self, conv: ConvId, uid: u64) {
         self.forward = Some(ForwardDialog::new(conv, uid));
+    }
+
+    /// Opens the forward dialog for several messages of `conv` (the storage view's selection).
+    pub fn open_forward_many(&mut self, conv: ConvId, uids: Vec<u64>) {
+        self.forward = ForwardDialog::many(conv, uids);
     }
 
     /// Whether the in-chat search bar is open.
@@ -776,11 +843,18 @@ impl ConversationView {
         self.search.toggle();
     }
 
-    /// Goes to a pinned message: scrolls to it when it is loaded, else shows the pin's copy.
+    /// Goes to a pinned message: scrolls to it, loading it from this device first when needed;
+    /// else shows the pin's copy.
     fn open_pin(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
-        if let Some(m) = state.messages(conv).and_then(|w| w.by_server_id(msg)) {
-            self.log.jump_to(m.uid);
-        } else if let Some(pin) = state
+        match state.messages(conv).and_then(|w| w.by_server_id(msg)) {
+            Some(m) => self.log.jump_to(m.uid),
+            None => self.history_jump.find_message(conv, msg),
+        }
+    }
+
+    /// The pinned message is not on this device either.
+    fn show_pin_copy(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
+        if let Some(pin) = state
             .pins(conv)
             .and_then(|b| b.items().iter().find(|p| &p.msg == msg))
         {

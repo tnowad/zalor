@@ -347,21 +347,31 @@ pub(crate) fn paint_video(
                 .rect_filled(rect, CornerRadius::same(radius::CONTROL), overlay::TILE);
         }
     }
-    let downloading = a.url.as_deref().is_some_and(|u| state.is_downloading(u));
-    let center = rect.center();
-    ui.painter()
-        .circle_filled(center, PLAY / 2.0, overlay::SHADE);
-    if downloading {
-        let transfer = a.url.as_deref().and_then(|u| state.transfer(u));
-        crate::transfer_ui::ring(ui, center, 13.0, transfer, overlay::FG);
+    let moving = a
+        .url
+        .as_deref()
+        .and_then(|u| crate::media::autoplay::tile(ui, u, a.size, rect));
+    if let Some(texture) = moving {
+        egui::Image::new((texture, rect.size()))
+            .corner_radius(CornerRadius::same(radius::CONTROL))
+            .paint_at(ui, rect);
     } else {
-        ui.painter().text(
-            center + vec2(2.0, 0.0),
-            Align2::CENTER_CENTER,
-            icons::PLAY,
-            FontId::proportional(size::ICON_LARGE),
-            overlay::FG,
-        );
+        let downloading = a.url.as_deref().is_some_and(|u| state.is_downloading(u));
+        let center = rect.center();
+        ui.painter()
+            .circle_filled(center, PLAY / 2.0, overlay::SHADE);
+        if downloading {
+            let transfer = a.url.as_deref().and_then(|u| state.transfer(u));
+            crate::transfer_ui::ring(ui, center, 13.0, transfer, overlay::FG);
+        } else {
+            ui.painter().text(
+                center + vec2(2.0, 0.0),
+                Align2::CENTER_CENTER,
+                icons::PLAY,
+                FontId::proportional(size::ICON_LARGE),
+                overlay::FG,
+            );
+        }
     }
     if a.duration_ms > 0 {
         duration_pill(ui, rect.max, &format_duration(a.duration_ms / 1000));
@@ -686,6 +696,7 @@ pub(crate) fn paint_card(
         let banner = Rect::from_min_size(rect.min, vec2(rect.width(), *h));
         match media::texture(ui, state, url) {
             Some(texture) => paint_cover(ui, &texture, banner, 6.0),
+            None if media::held_tile(ui, url, banner, 6) => {}
             None => placeholder(ui, banner, icons::LINK, 6),
         }
         y = banner.max.y + 8.0;

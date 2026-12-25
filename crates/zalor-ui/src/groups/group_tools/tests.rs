@@ -700,3 +700,45 @@ fn the_board_draws_each_tab_and_stays_open() {
         assert!(matches!(ui.dialog(), Some(ToolDialog::Board { .. })));
     }
 }
+
+/// Polls and notes are stored unencrypted, and their forms say so in an encrypted chat, and
+/// while it is not known which kind the chat is.
+#[test]
+fn an_encrypted_chat_says_polls_and_notes_are_not_encrypted() {
+    for (dialog, key) in [
+        (ToolDialog::create_poll(&group()), "e2ee.copy_poll"),
+        (ToolDialog::create_note(&group()), "e2ee.copy_note"),
+    ] {
+        // Known to be plain, known to be encrypted, not known.
+        for (listed, encrypted, warns) in [
+            (true, false, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            let (model, _rx) = rig();
+            if listed {
+                model.lock().apply(ClientEvent::E2eeListed {
+                    peers: true,
+                    groups: true,
+                });
+            }
+            if encrypted {
+                model.lock().apply(ClientEvent::E2eeStatus {
+                    conv: group(),
+                    status: Some(zalor_model::E2eeStatus::Ready),
+                });
+            }
+            let mut ui = GroupToolsUi {
+                dialog: Some(dialog.clone()),
+                ..GroupToolsUi::default()
+            };
+            let ctx = context();
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                shapes = dialog_frame(&ctx, &mut ui, &model, Vec::new());
+            }
+            let said = last_text_at(&shapes, crate::i18n::t(key)).is_some();
+            assert_eq!(said, warns, "{key}");
+        }
+    }
+}

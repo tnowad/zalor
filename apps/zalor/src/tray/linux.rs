@@ -147,7 +147,7 @@ struct Sni {
     host: Arc<Host>,
 }
 
-fn argb(size: u32, badge: bool, busy_dot: Option<bool>) -> ksni::Icon {
+fn argb(size: u32, badge: u32, busy_dot: Option<bool>) -> ksni::Icon {
     let mut data = icon_rgba_status(size, badge, busy_dot);
     for pixel in data.as_chunks_mut::<4>().0 {
         pixel.rotate_right(1); // RGBA -> ARGB, network byte order
@@ -217,7 +217,7 @@ impl ksni::Tray for Sni {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        let badge = self.model.signed_in && self.model.unread > 0;
+        let badge = self.model.badge();
         [22, 32, 48, 64]
             .into_iter()
             .map(|s| argb(s, badge, self.model.busy_dot()))

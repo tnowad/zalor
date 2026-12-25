@@ -4,12 +4,13 @@
 use crate::tokens::size;
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::e2ee::SecurityNotice;
-use zalor_model::{ConvId, E2eeStatus, State, UserId};
+use zalor_model::{AttachmentKind, ConvId, E2eeStatus, MessageBody, State, UserId};
 
 use crate::components::button::Button;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::conversation::ConversationAction;
 use crate::i18n::{t, t_dyn, tf};
+use crate::message_log::LogAction;
 use crate::tokens::{space, text};
 use crate::{icons, theme};
 
@@ -150,34 +151,155 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
 }
 
 /// One line where text of an encrypted chat `conv` is about to go somewhere Zalo keeps it
-/// unencrypted (`docs/re/e2ee.md` §13.4). Nothing for other chats.
+/// unencrypted (`docs/re/e2ee.md` §13.4). Also while it is not known whether the chat is
+/// encrypted; nothing for a chat known not to be.
 pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
-    if state.e2ee(conv).is_some() {
+    if !state.may_look_up(conv) {
         let line = egui::RichText::new(t(key)).weak().size(text::CAPTION);
         ui.add(egui::Label::new(line).wrap());
     }
 }
 
-/// Whether message `uid` of `conv` has text written in an encrypted chat.
-pub(crate) fn copies_text(state: &State, conv: &ConvId, uid: u64) -> bool {
-    state.e2ee(conv).is_some()
-        && state
-            .messages(conv)
-            .and_then(|w| w.by_uid(uid))
-            .is_some_and(|m| match &m.body {
-                zalor_model::MessageBody::Attachment(a) => a.caption().is_some(),
-                body => body.text().is_some(),
-            })
+const SEARCH_LEAVES: &str = "zalor-search-leaves-the-chat";
+
+/// Set as the composer of a chat is drawn: whether its sticker and GIF searches have to say
+/// that they go to Zalo.
+pub(crate) fn set_search_line(ctx: &egui::Context, say: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEARCH_LEAVES), say));
+}
+
+/// That a search goes to Zalo, where the chat may be encrypted: the search is the user's own,
+/// but the chat around it is not where it goes.
+pub(crate) fn search_line(ui: &mut Ui) {
+    let id = egui::Id::unique(SEARCH_LEAVES);
+    if ui.data(|d| d.get_temp::<bool>(id)) == Some(true) {
+        let line = egui::RichText::new(t("e2ee.search_goes"))
+            .weak()
+            .size(text::CAPTION);
+        ui.add(egui::Label::new(line).wrap());
+    }
+}
+
+/// An action that takes content of an encrypted chat to where Zalo keeps it unencrypted
+/// (`docs/re/e2ee.md` §13.4), held until the person says yes.
+pub(crate) struct Leaving {
+    conv: ConvId,
+    action: ConversationAction,
+    line: &'static str,
+    confirm: &'static str,
+}
+
+impl Leaving {
+    /// `Err` holds `action` of the open chat `conv` for [`Leaving::ask`]; `Ok` hands it back
+    /// when nothing leaves encryption.
+    pub(crate) fn hold(
+        state: &State,
+        conv: &ConvId,
+        action: ConversationAction,
+    ) -> Result<ConversationAction, Box<Self>> {
+        if state.e2ee(conv).is_none() {
+            return Ok(action);
+        }
+        let body = |uid: u64| {
+            state
+                .messages(conv)
+                .and_then(|w| w.by_uid(uid))
+                .map(|m| &m.body)
+        };
+        let copied = |uid| body(uid).is_some_and(copied_in_clear);
+        let asked = match &action {
+            ConversationAction::Forward(r) => {
+                let leaves = r.targets.iter().any(|t| state.e2ee(t).is_none())
+                    && r.uids.iter().any(|&u| copied(u));
+                leaves.then_some(("e2ee.copy_forward", "chat.forward"))
+            }
+            ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
+                copied(*uid).then_some(("e2ee.copy_cloud", "common.save"))
+            }
+            ConversationAction::Log(LogAction::SetPinned { uid, pin: true }) => body(*uid)
+                .is_some_and(titled_in_clear)
+                .then_some(("e2ee.copy_pin", "msg.pin")),
+            _ => None,
+        };
+        match asked {
+            Some((line, confirm)) => Err(Box::new(Self {
+                conv: conv.clone(),
+                action,
+                line,
+                confirm,
+            })),
+            None => Ok(action),
+        }
+    }
+
+    /// The confirmation, while `conv` is still the open chat. Returns what is still waiting
+    /// and the action the person agreed to.
+    pub(crate) fn ask(
+        self,
+        ctx: &egui::Context,
+        conv: &ConvId,
+    ) -> (Option<Self>, Option<ConversationAction>) {
+        if self.conv != *conv {
+            return (None, None);
+        }
+        let (choice, ()) =
+            ConfirmDialog::new("zalor-e2ee-leave", t("e2ee.leave_title"), t(self.confirm)).show(
+                ctx,
+                |ui| {
+                    ui.label(t(self.line));
+                },
+            );
+        match choice {
+            Some(Choice::Confirm) => (None, Some(self.action)),
+            Some(Choice::Cancel) => (None, None),
+            None => (Some(self), None),
+        }
+    }
+}
+
+/// What a forward can take to a chat without encryption: text and cards. An attachment with a
+/// file key is refused there; a GIF has none.
+fn copied_in_clear(body: &MessageBody) -> bool {
+    match body {
+        MessageBody::Text(_)
+        | MessageBody::RichText(_)
+        | MessageBody::Link(_)
+        | MessageBody::Contact(_)
+        | MessageBody::Location(_)
+        | MessageBody::Template(_) => true,
+        MessageBody::Attachment(a) => matches!(a.kind, AttachmentKind::Gif { .. }),
+        _ => false,
+    }
+}
+
+/// Whether a pin of the message sends words of it as the pin's title.
+fn titled_in_clear(body: &MessageBody) -> bool {
+    match body {
+        MessageBody::Attachment(a) => a.kind == AttachmentKind::File || a.caption().is_some(),
+        MessageBody::Sticker(_) => false,
+        body => copied_in_clear(body) || body.text().is_some(),
+    }
 }
 
 /// The notice strips under the header: a chat this computer cannot take part in yet, and
 /// what changed about its encryption.
 pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
-    if let Some(text) = state.e2ee(conv).and_then(E2eeStatus::notice) {
-        let text = t_dyn(text).to_owned();
+    if let Some(key) = state.e2ee(conv).and_then(E2eeStatus::notice) {
+        // Where setting up is what helps.
+        let button = match key {
+            "e2ee.not_set_up" => Some("e2ee.setup_button"),
+            "e2ee.replaced" => Some("e2ee.setup_again"),
+            _ => None,
+        };
+        let text = t_dyn(key).to_owned();
         strip(ui, "zalor-e2ee-notice", |ui, p| {
             ui.label(egui::RichText::new(icons::LOCK).color(p.warn));
             ui.weak(text);
+            if let Some(button) = button
+                && Button::secondary(t(button)).show(ui).clicked()
+            {
+                crate::e2ee_setup_ui::open(ui.ctx(), state);
+            }
         });
     }
     let Some(notice) = state.security_notice(conv) else {

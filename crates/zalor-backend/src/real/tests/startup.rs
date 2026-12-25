@@ -85,6 +85,9 @@ fn chat_list_follows_the_pc_rules() {
             ListEntry::Strangers { count, newest, .. } => {
                 format!("strangers {count} {}", newest.name)
             }
+            ListEntry::MediaBox { count, newest, .. } => {
+                format!("media {count} {}", newest.name)
+            }
         })
         .collect();
     assert_eq!(focused, ["g:g1", "strangers 1 Chín", "u:cloud1"]);

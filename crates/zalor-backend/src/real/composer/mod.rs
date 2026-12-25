@@ -61,7 +61,7 @@ use super::map::now_ms;
 use super::{Live, map};
 
 /// `getmg-v2`'s `type` of a community (PC `GroupType.COMMUNITY`).
-const GROUP_TYPE_COMMUNITY: i64 = 2;
+pub(in crate::real) const GROUP_TYPE_COMMUNITY: i64 = 2;
 
 /// Sticker packs whose names and icons are fetched (the panel shows the first ones).
 const MAX_PACKS: usize = 40;

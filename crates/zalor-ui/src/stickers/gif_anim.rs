@@ -13,16 +13,12 @@
 //! of GIFs stays bounded; [`MAX_ANIMATIONS`] of them are kept.
 
 use std::collections::HashMap;
-#[cfg(any(not(target_arch = "wasm32"), test))]
-use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::{ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui};
 #[cfg(any(not(target_arch = "wasm32"), test))]
-use image::codecs::gif::GifDecoder;
-#[cfg(any(not(target_arch = "wasm32"), test))]
-use image::{AnimationDecoder, DynamicImage, ImageDecoder};
+use image::{AnimationDecoder, DynamicImage};
 
 #[cfg(any(not(target_arch = "wasm32"), test))]
 /// Frames are scaled to fit this many pixels on their longer side (the bubble is at most 368 pt).
@@ -182,12 +178,7 @@ fn decode_until(
     if !is_gif(bytes) {
         return None;
     }
-    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
-    // The decoder has no limits of its own, and the file names the canvas size.
-    let mut limits = crate::picture::limits();
-    limits.max_image_width = Some(MAX_CANVAS_SIDE);
-    limits.max_image_height = Some(MAX_CANVAS_SIDE);
-    decoder.set_limits(limits).ok()?;
+    let decoder = crate::picture::gif(bytes, MAX_CANVAS_SIDE).ok()?;
     let mut frames = Frames {
         images: Vec::new(),
         delays: Vec::new(),
@@ -315,6 +306,9 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         reason = "clamped at 0"
     )]
     let elapsed = ((now - anim.started).max(0.0) * 1000.0) as u64;
+    // With reduced motion a GIF is its first frame.
+    let still = crate::look::reduced_motion(ctx);
+    let elapsed = if still { 0 } else { elapsed };
     let index = anim.frames.index_at(elapsed);
     if anim.texture.is_none() || anim.shown != index {
         let image = anim.frames.images[index].clone();
@@ -340,7 +334,9 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         .corner_radius(radius)
         .paint_at(ui, rect);
     let wait = anim.frames.until_next(elapsed);
-    ctx.request_repaint_after(Duration::from_millis(wait));
+    if !still {
+        ctx.request_repaint_after(Duration::from_millis(wait));
+    }
     true
 }
 

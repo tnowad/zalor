@@ -31,7 +31,7 @@ struct NativeTray {
     sound: CheckMenuItem,
     quit: MenuItem,
     settings: SharedSettings,
-    badge: bool,
+    badge: u32,
     busy_dot: Option<bool>,
 }
 
@@ -64,7 +64,7 @@ impl NativeTray {
     }
 }
 
-fn icon(badge: bool, busy_dot: Option<bool>) -> Option<Icon> {
+fn icon(badge: u32, busy_dot: Option<bool>) -> Option<Icon> {
     let pixels = icon_rgba_status(ICON_SIZE, badge, busy_dot);
     Icon::from_rgba(pixels, ICON_SIZE, ICON_SIZE)
         .map_err(|e| log::warn!("bad tray icon: {e}"))
@@ -106,7 +106,7 @@ impl Tray for NativeTray {
         if let Err(e) = self.icon.set_tooltip(Some(model.tooltip())) {
             log::debug!("cannot set the tray tooltip: {e}");
         }
-        let badge = model.signed_in && model.unread > 0;
+        let badge = model.badge();
         if (badge, model.busy_dot()) != (self.badge, self.busy_dot) {
             self.badge = badge;
             self.busy_dot = model.busy_dot();
@@ -201,7 +201,7 @@ fn build(actions: TrayActions) -> Result<NativeTray, Box<dyn std::error::Error>>
         .with_menu(Box::new(menu.clone()))
         .with_tooltip("zalor")
         .with_menu_on_left_click(false);
-    if let Some(icon) = icon(false, None) {
+    if let Some(icon) = icon(0, None) {
         builder = builder.with_icon(icon);
     }
     Ok(NativeTray {
@@ -221,6 +221,6 @@ fn build(actions: TrayActions) -> Result<NativeTray, Box<dyn std::error::Error>>
         sound,
         quit,
         settings: shared_settings,
-        badge: false,
+        badge: 0,
     })
 }

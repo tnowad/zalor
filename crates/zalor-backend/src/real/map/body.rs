@@ -173,6 +173,7 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             thumb_url: opt(l.thumb),
             site: l.site,
             sticker_pack: (l.sticker_pack != 0).then_some(l.sticker_pack),
+            text: l.text,
         }),
         Content::Contact(c) => MessageBody::Contact(ContactCard {
             user_id: opt(c.uid).map(UserId::new),

@@ -494,7 +494,7 @@ fn todo_section_and_task_card_are_painted() {
         "To-Do",
         "Assigned",
         "Received",
-        "Follow",
+        "Following",
         "Doing: 1",
         "Gửi báo cáo tuần",
     ] {
@@ -925,4 +925,80 @@ fn rail_info_panel_and_dialogs_headless() {
     }
     click(&ctx, &mut rig, &mut time, "Sync & backup");
     assert_eq!(rig.app.dialog, Some(Dialog::Settings(Page::Sync)));
+}
+
+#[test]
+fn the_sign_in_screen_has_the_saved_look_from_the_first_frame() {
+    use crate::look::Accent;
+
+    for (accent, high_contrast) in [(Accent::Rose, false), (Accent::Rose, true)] {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut rig = Rig::new();
+        let mut prefs = crate::app_prefs::AppPrefs::default();
+        prefs.look.accent = accent;
+        prefs.access.high_contrast = high_contrast;
+        let hooks = Box::new(Record {
+            seen: Rc::default(),
+            close_to_tray: false,
+        });
+        let (_sender, requests) = shell_channel(&Waker::default());
+        rig.app = std::mem::replace(&mut rig.app, Rig::new().app)
+            .with_app_prefs(prefs)
+            .with_desktop(crate::Desktop { hooks, requests });
+        rig.app.shell_logic(&ctx);
+        frame_shapes(&ctx, &mut rig, 0.0, Vec::new());
+        let style = ctx.global_style();
+        let dark = style.visuals.dark_mode;
+        // High contrast keeps its own colours, so the accent gives way to it.
+        let shown = if high_contrast { Accent::Blue } else { accent };
+        assert_eq!(
+            style.visuals.text_cursor.stroke.color,
+            crate::theme::palette_with(dark, shown).primary,
+            "high contrast {high_contrast}"
+        );
+        assert_eq!(crate::look::choices(&ctx).high_contrast, high_contrast);
+    }
+}
+
+/// The warning says where to choose: it is whole on the narrowest phone, in both languages.
+#[test]
+fn the_history_limits_warning_is_not_cut_off() {
+    use crate::i18n::{Lang, with_lang};
+    fn elided(shape: &egui::Shape, of: &str) -> Option<bool> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == of => Some(t.galley.elided),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| elided(s, of)),
+            _ => None,
+        }
+    }
+    for lang in [Lang::En, Lang::Vi] {
+        with_lang(lang, || {
+            let message = crate::i18n::t("history.limits_ask");
+            let mut rig = Rig::new();
+            let h = Headless::new();
+            rig.signed_in();
+            rig.events
+                .send(ClientEvent::ConversationsLoaded(Vec::new()));
+            rig.events.send(ClientEvent::Error {
+                message: message.into(),
+            });
+            let mut cut = None;
+            for _ in 0..3 {
+                rig.pump();
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320.0, 568.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = h.ctx.run_ui(input, |ui| rig.app.draw(ui));
+                out.textures_delta.clear();
+                cut = out.shapes.iter().find_map(|s| elided(&s.shape, message));
+            }
+            assert_eq!(cut, Some(false), "{lang:?}");
+        });
+    }
 }

@@ -131,7 +131,11 @@ const HOLD_FILE: &str = "hold-sign-out";
 /// keyring, a key store that does not answer).
 const BROKEN_SESSION_FILE: &str = "broken-session";
 
+/// While this file is in the data directory, there is a keyring.
+const KEYRING_FILE: &str = "has-keyring";
+
 struct TestPlatform {
+    keyring: zalo_client::testing::MemorySecrets,
     store: Arc<Mutex<Option<Session>>>,
     /// How often the stored session was cleared.
     cleared: Arc<std::sync::atomic::AtomicUsize>,
@@ -142,9 +146,27 @@ struct TestPlatform {
     sync_root: PathBuf,
 }
 
+/// Put in a test's data directory to make the wait for a disappearing time short.
+const SHORT_TTL_WAIT: &str = "short-ttl-wait";
+
+impl TestPlatform {
+    fn ttl_waits(&self) -> super::vanish::Waits {
+        let short = self.sync_root.join(SHORT_TTL_WAIT).exists();
+        super::vanish::Waits {
+            bound: Duration::from_millis(if short { 100 } else { 30_000 }),
+            pause: Duration::from_secs(if short { 60 } else { 1 }),
+        }
+    }
+}
+
 impl Platform for TestPlatform {
     type Transport = Arc<ScriptedTransport>;
     type Connector = FakeConnector;
+
+    fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
+        let there = self.sync_root.join(KEYRING_FILE).exists();
+        there.then(|| Arc::new(self.keyring.clone()) as _)
+    }
 
     fn load_session(&self) -> zalo_client::Result<Option<Session>> {
         if self.sync_root.join(BROKEN_SESSION_FILE).exists() {
@@ -228,6 +250,16 @@ impl Platform for TestPlatform {
         }
     }
 
+    fn outbox_limits(&self) -> super::outbox::Limits {
+        super::outbox::Limits {
+            gap: Duration::ZERO,
+            retry: vec![Duration::from_millis(10)],
+            check_after: Duration::from_millis(10),
+            ttl: self.ttl_waits(),
+            ..super::outbox::Limits::default()
+        }
+    }
+
     fn tune_realtime(&self, config: &mut RealtimeConfig) {
         config.retry = RetryPolicy {
             steps: vec![Duration::from_millis(10)],
@@ -255,6 +287,7 @@ impl Platform for TestPlatform {
 }
 
 struct Harness {
+    keyring: zalo_client::testing::MemorySecrets,
     state: State,
     events: std::sync::mpsc::Receiver<ClientEvent>,
     seen: Vec<ClientEvent>,
@@ -361,7 +394,9 @@ impl Harness {
         let dir = TempDir::new("zalor-desktop");
         prepare(dir.path());
         let cleared = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let keyring = zalo_client::testing::MemorySecrets::default();
         let platform = TestPlatform {
+            keyring: keyring.clone(),
             store: store.clone(),
             cleared: cleared.clone(),
             device: device.clone(),
@@ -373,6 +408,7 @@ impl Harness {
         let (sink, events) = zalor_ui::event_channel();
         let (client, commands) = ClientThread::spawn(RealBackend::new(platform), sink).unwrap();
         Self {
+            keyring,
             state: State::new(),
             events,
             seen: Vec::new(),
@@ -638,18 +674,26 @@ fn old_partial_downloads_are_swept_at_sign_in() {
     }
 }
 
+mod all_at_once;
+mod catalog;
 mod chat_list;
 mod delivery;
 mod e2ee;
+mod e2ee_media;
+mod e2ee_media_review;
+mod e2ee_setup;
 mod e2ee_trust;
 mod expiry;
 mod files;
 mod group_create;
 mod group_invite;
 mod history;
+mod hostile;
 mod list_cache;
 mod media_rules;
 mod message_actions;
+mod outbox;
+mod outbox_forced;
 mod password_login;
 mod profile_social;
 mod reactions;
@@ -658,5 +702,10 @@ mod row_sync;
 mod sign_out;
 mod startup;
 mod sync;
+mod takeback;
+mod todo_board;
+mod ttl_random;
+mod ttl_review;
 mod unusable_session;
+mod vanish_send;
 mod versions;

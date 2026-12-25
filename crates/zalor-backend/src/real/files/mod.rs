@@ -7,16 +7,20 @@
 //! anyway, as for pictures.
 
 pub(super) mod autodl;
+mod decrypted;
 pub mod download_index;
 pub mod file_prefs;
 pub(super) mod media;
 pub(super) mod media_cache;
+mod partial;
 pub(super) mod resp_cache;
 pub(super) mod sign_out;
 mod tasks;
 pub(super) mod temp;
 mod write;
 use super::files;
+pub(super) use decrypted::fetch_into;
+pub(super) use partial::sweep_staging;
 use std::collections::HashMap;
 use std::fs::File;
 use std::future::Future;
@@ -67,9 +71,32 @@ pub(super) fn reporter<T: Transport + 'static>(
     }
 }
 
+/// [`fetch`] for a download no press asked for (auto-download, the files of an export): only
+/// from Zalo, redirects included, and no more than `max` bytes. Anything else would tell
+/// whoever sent the message that it arrived, and from where.
+pub(super) async fn fetch_unasked<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+    max: u64,
+) -> Result<Vec<u8>, String> {
+    if !zalor_model::links::is_zalo_media(url) {
+        return Err("not from Zalo: only a press downloads it".to_owned());
+    }
+    // The key of an E2EE file is in the query, which this keeps.
+    fetch_as(live, url, Some(max)).await
+}
+
 pub(super) async fn fetch<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
+) -> Result<Vec<u8>, String> {
+    fetch_as(live, url, None).await
+}
+
+async fn fetch_as<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+    unasked: Option<u64>,
 ) -> Result<Vec<u8>, String> {
     // An E2EE file (`?e2esession=<key>`) is fetched without its key and decrypted.
     let (target, key) = super::e2ee::media_target(url)?;
@@ -78,13 +105,22 @@ pub(super) async fn fetch<T: Transport + 'static>(
         done,
         total,
     });
-    let body = fetch_plain(live, &target, &progress).await?;
+    let (target, max) = match unasked {
+        // The size a message claims is the sender's: the download itself stops at the limit.
+        Some(max) => (
+            zalor_model::links::zalo_only(&target),
+            max.min(MAX_FILE_BYTES as u64),
+        ),
+        None => (target, MAX_FILE_BYTES as u64),
+    };
+    let body = fetch_plain(live, &target, max, &progress).await?;
     super::e2ee::media_plain(key.as_ref(), body)
 }
 
 async fn fetch_plain<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
+    max: u64,
     progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<Vec<u8>, String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("bad URL: {e}"))?;
@@ -94,7 +130,7 @@ async fn fetch_plain<T: Transport + 'static>(
     let (status, body) = live
         .api
         .transport()
-        .get_bytes_progress(parsed, TIMEOUT, MAX_FILE_BYTES as u64, progress)
+        .get_bytes_progress(parsed, TIMEOUT, max, progress)
         .await
         .map_err(|e| e.to_string())?;
     match status {
@@ -135,7 +171,26 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         let reuse = known
             .clone()
             .filter(|p| (open || p.parent() == Some(dir.as_path())) && same_type(p, &name));
-        let bytes = match (&reuse, known) {
+        // A file of an encrypted chat not here yet is decrypted on disk, not in memory.
+        let keyed = super::e2ee::media_target(&url)?.1.is_some();
+        // In the user's own folder, what is decrypted is written where a crash does not leave
+        // it behind.
+        let staged = !open && keyed && reuse.is_none();
+        let staging = partial::staging(staged, &dir, live.sync_root.as_deref())?;
+        let work = staging
+            .as_ref()
+            .map_or(dir.as_path(), partial::Staging::path);
+        let mut decrypted = if reuse.is_none() && known.is_none() && keyed {
+            let progress = reporter(&live, 0, |done, total| ClientEvent::FileProgress {
+                url: url.clone(),
+                done,
+                total,
+            });
+            Some(fetch_into(&live, &url, work, &progress).await?)
+        } else {
+            None
+        };
+        let mut bytes = match (&reuse, known) {
             (Some(_), _) => None,
             (None, Some(from)) => {
                 let read = tokio::task::spawn_blocking(move || std::fs::read(from))
@@ -143,8 +198,15 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                     .map_err(|e| format!("file task failed: {e}"))?;
                 Some(read.map_err(|e| format!("cannot read the downloaded file: {e}"))?)
             }
+            (None, None) if decrypted.is_some() => None,
             (None, None) => Some(fetch(&live, &url).await?),
         };
+        // A copy of a decrypted file is as private as the download of one.
+        if staging.is_some()
+            && let Some(copy) = bytes.take()
+        {
+            decrypted = Some(partial::write_in(work, &copy)?);
+        }
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
         let fence = live.fence.clone();
         let store = move || {
@@ -158,8 +220,16 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                     remember(&live, &url, &path, bytes.len() as u64, !open);
                     path
                 }
-                (None, None) => return Err(zalor_ui::i18n::t("err.nothing_save").to_owned()),
+                (None, None) => match decrypted {
+                    Some(plain) => {
+                        let (path, size) = partial::persist(plain, &dir, &name)?;
+                        remember(&live, &url, &path, size, !open);
+                        path
+                    }
+                    None => return Err(zalor_ui::i18n::t("err.nothing_save").to_owned()),
+                },
             };
+            drop(staging);
             // Indexed: the waiters can have it.
             drop(claim);
             if open {
@@ -254,13 +324,61 @@ fn video_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("video-{:016x}.mp4", h.finish()))
 }
 
-/// Writes the decrypted video over the one as served, unless the sign-in has ended: it would
+/// Puts the decrypted video over the one as served, unless the sign-in has ended: it would
 /// stay when the folder has been emptied.
-fn write_decrypted(fence: &Fence, path: &Path, plain: &[u8]) -> Result<(), String> {
+fn write_decrypted(
+    fence: &Fence,
+    path: &Path,
+    plain: tempfile::NamedTempFile,
+) -> Result<(), String> {
     fence
-        .write(|| std::fs::write(path, plain))
+        .write(|| plain.persist(path))
         .ok_or_else(|| "signed out".to_owned())?
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// [`Command::FollowRedirect`](zalor_model::Command::FollowRedirect).
+pub(super) fn allow_redirect<T>(live: &Live<T>, url: String) {
+    let mut allowed = live
+        .redirects
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    allowed.insert(url);
+}
+
+/// Where to fetch `url` from at `target` without a press: a Zalo address stays with Zalo
+/// through its redirects, unless the user let this one go on.
+fn unasked_target<T>(live: &Live<T>, url: &str, target: String) -> String {
+    let allowed = live
+        .redirects
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if allowed.contains(url) {
+        target
+    } else {
+        zalor_model::links::keep_on_zalo(&target)
+    }
+}
+
+/// The host a Zalo address sent the download on to, from the transport's refusal.
+fn moved_host(reason: &str) -> Option<&str> {
+    let (_, host) = reason.split_once(zalo_client::http::NOT_ZALO)?;
+    Some(host).filter(|h| !h.is_empty())
+}
+
+fn report_moved<T: Transport + 'static>(live: &Live<T>, url: &str, reason: &str) {
+    if let Some(host) = moved_host(reason) {
+        live.emit(ClientEvent::MediaMoved {
+            url: url.to_owned(),
+            host: host.to_owned(),
+        });
+    }
+}
+
+/// `reason` as it may be logged: without the host a message's address led to.
+fn without_host(reason: &str) -> &str {
+    moved_host(reason).map_or(reason, |_| "sent on to a site that is not Zalo's")
 }
 
 /// [`Command::FetchVideo`](zalor_model::Command::FetchVideo): downloads the video to a temporary
@@ -274,7 +392,9 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         // A video of an E2EE chat (`?e2esession=<key>`) is fetched without its key and
         // decrypted in place once it is all here.
         let (target, key) = super::e2ee::media_target(&url)?;
-        let parsed = url::Url::parse(&target).map_err(|e| format!("bad URL: {e}"))?;
+        // A video can play by itself: a redirect does not take it from Zalo to another site.
+        let parsed = url::Url::parse(&unasked_target(&live, &url, target))
+            .map_err(|e| format!("bad URL: {e}"))?;
         if !matches!(parsed.scheme(), "https" | "http") {
             return Err(format!("unsupported scheme {}", parsed.scheme()));
         }
@@ -317,14 +437,16 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
             404 | 410 => return Err("the video is no longer on Zalo's server".to_owned()),
             s => return Err(format!("HTTP {s}")),
         }
-        if key.is_some() {
-            let decrypted = std::fs::read(&path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))
-                .and_then(|body| super::e2ee::media_plain(key.as_ref(), body))
-                .and_then(|plain| {
-                    write_decrypted(&live.fence, &path, &plain)
-                });
-            if let Err(e) = decrypted {
+        if let Some(key) = key {
+            let (fence, to) = (live.fence.clone(), path.clone());
+            let done = tokio::task::spawn_blocking(move || {
+                let plain = decrypted::decrypt(&key, &to, &dir)?;
+                write_decrypted(&fence, &to, plain)
+            })
+            .await
+            .map_err(|e| format!("file task failed: {e}"))
+            .and_then(|r| r);
+            if let Err(e) = done {
                 let _ = std::fs::remove_file(&path);
                 return Err(e);
             }
@@ -339,8 +461,23 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
             path: path.display().to_string(),
         },
         Err(reason) => {
-            log::debug!("video fetch failed: {reason}");
+            report_moved(&live, &url, &reason);
+            log::debug!("video fetch failed: {}", without_host(&reason));
             ClientEvent::VideoFailed { url, reason }
         }
     });
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::{moved_host, without_host};
+
+    #[test]
+    fn the_refusal_names_the_host_and_the_log_does_not() {
+        let reason = format!("network: {}other.test", zalo_client::http::NOT_ZALO);
+        assert_eq!(moved_host(&reason), Some("other.test"));
+        assert!(!without_host(&reason).contains("other.test"));
+        assert_eq!(moved_host("HTTP 404"), None);
+        assert_eq!(without_host("HTTP 404"), "HTTP 404");
+    }
 }

@@ -113,6 +113,21 @@ impl SearchIndex {
         self.dirty = true;
     }
 
+    /// Drops the text of the messages `gone` names by key and time; returns whether any was
+    /// there.
+    pub fn remove(&mut self, group: bool, thread: &str, gone: impl Fn(&str, u64) -> bool) -> bool {
+        let Some(entry) = self.convs.get_mut(&conv_key(group, thread)) else {
+            return false;
+        };
+        let before = entry.docs.len();
+        entry.docs.retain(|d| !gone(&d.key, d.ts));
+        let removed = entry.docs.len() != before;
+        if removed {
+            self.reindex();
+        }
+        removed
+    }
+
     /// Drops conversations that are no longer stored.
     pub fn retain(&mut self, keep: &HashSet<String>) {
         let before = self.convs.len();
@@ -216,7 +231,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> SearchIndex {
             Err(e) => {
                 log::warn!(
                     "the search index {} is not valid: {}",
-                    path.display(),
+                    zalo_redact::file_label(&path),
                     zalo_redact::scrub(&e.to_string())
                 );
                 SearchIndex::new()
@@ -224,7 +239,10 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> SearchIndex {
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => SearchIndex::new(),
         Err(e) => {
-            log::warn!("cannot read the search index {}: {e}", path.display());
+            log::warn!(
+                "cannot read the search index {}: {e}",
+                zalo_redact::file_label(&path)
+            );
             SearchIndex::new()
         }
     };
@@ -243,7 +261,10 @@ pub(in crate::real) fn save(root: &Path, uid: &str, index: &SearchIndex) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the search index {}: {e}", path.display());
+        log::warn!(
+            "cannot write the search index {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 

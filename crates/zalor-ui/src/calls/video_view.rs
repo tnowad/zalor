@@ -11,10 +11,11 @@
 //! arrived yet) the avatar and name show instead.
 
 mod stage;
+use crate::calls::pop_out::{self, PopOut};
 use crate::components::button::Button;
 use crate::components::{dialog, menu_body};
 use crate::tokens::{overlay, status};
-use crate::tokens::{radius, space, text};
+use crate::tokens::{pad, radius, space, text};
 use stage::{Control, Tex, control_button, inline, overflow_menu, platform_switch};
 pub use stage::{grid_layout, layout, screen_sources, speaker_layout};
 use std::collections::HashMap;
@@ -26,8 +27,8 @@ use egui::{
     Vec2, pos2, vec2,
 };
 use zalor_model::{
-    Call, CallMember, CallMemberState, CallPhase, GroupCall, ScreenSource, State, Timestamp,
-    VideoFeed, VideoSource,
+    Call, CallLink, CallMember, CallMemberState, CallPhase, GroupCall, ScreenSource, State,
+    Timestamp, VideoFeed, VideoSource,
 };
 
 use crate::call_bar::{self, CallAction, filled};
@@ -57,12 +58,22 @@ fn title_font() -> egui::FontId {
 }
 
 /// The video call's view state: textures, minimized, full screen, the share picker.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one view"
+)]
 pub struct VideoView {
     remote: Tex,
     local: Tex,
     /// Group call members' pictures, by media UID.
     members: HashMap<u32, Tex>,
     minimized: bool,
+    /// The call is in its own small window ([`crate::calls::pop_out`]).
+    popped: bool,
+    popped_call: Option<u32>,
+    /// Whether the chat was hidden when the small window was opened: asked for knowing that,
+    /// its picture shows.
+    popped_hidden: Option<bool>,
     fullscreen: bool,
     /// Group calls: one big speaker instead of the grid. 1-1 video: the two side by side.
     alt_view: bool,
@@ -70,6 +81,8 @@ pub struct VideoView {
     focus: Option<u32>,
     /// The call the state belongs to (a new call opens un-minimized).
     call_id: Option<u32>,
+    /// Whether this platform has a second window (set as the controls are drawn).
+    can_pop_out: bool,
     /// The screen share picker, open, with what it offers.
     picker: Option<Vec<ScreenSource>>,
     /// What we share (for the "you are sharing" line).
@@ -85,10 +98,14 @@ impl Default for VideoView {
             local: Tex::default(),
             members: HashMap::new(),
             minimized: false,
+            popped: false,
+            popped_call: None,
+            popped_hidden: None,
             fullscreen: false,
             alt_view: false,
             focus: None,
             call_id: None,
+            can_pop_out: false,
             picker: None,
             shared: None,
             sources: screen_sources,
@@ -118,6 +135,82 @@ impl VideoView {
         }
     }
 
+    /// Moves the call to its own small window and gives the main window back to the chats.
+    pub fn pop_out(&mut self, call: &Call) {
+        self.popped = true;
+        self.popped_call = call.call_id;
+        self.popped_hidden = None;
+    }
+
+    /// Whether the small window is what shows the call.
+    pub fn popped(&self) -> bool {
+        self.popped
+    }
+
+    /// The whole screen in picture in picture: the call and nothing else. `private` (the app
+    /// is locked, or the chat is hidden) says neither who nor shows their picture.
+    pub fn show_picture_in_picture(
+        &mut self,
+        ui: &mut Ui,
+        call: &Call,
+        now: Timestamp,
+        private: bool,
+    ) {
+        let mut call = call.clone();
+        let mut picture = self.small_picture(&call);
+        if private {
+            "Zalo".clone_into(&mut call.peer_name);
+            call.group = None;
+            picture = None;
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(overlay::STAGE)
+                    .inner_margin(pad::XS),
+            )
+            .show(ui, |ui| pop_out::picture_only(ui, &call, now, picture));
+    }
+
+    /// The picture a small window shows: the peer's, or the last speaker's.
+    fn small_picture(&self, call: &Call) -> Option<&TextureHandle> {
+        match &call.group {
+            Some(_) => self
+                .focus
+                .and_then(|uid| self.members.get(&uid))
+                .and_then(|t| t.handle.as_ref()),
+            None => self.remote.handle.as_ref(),
+        }
+    }
+
+    /// The small window, while the call is popped out. Returns what was asked there;
+    /// [`PopOut::Close`] asks for the main window back.
+    /// `hidden` is whether the call's chat is hidden.
+    pub fn show_pop_out(
+        &mut self,
+        ctx: &egui::Context,
+        call: &Call,
+        now: Timestamp,
+        hidden: bool,
+    ) -> PopOut {
+        if !self.popped || call.phase == CallPhase::Incoming {
+            return PopOut::Stay;
+        }
+        if !self.minimized {
+            self.leave_window(ctx);
+        }
+        let opened_hidden = *self.popped_hidden.get_or_insert(hidden);
+        let picture = (!hidden || opened_hidden)
+            .then(|| self.small_picture(call))
+            .flatten();
+        let out = pop_out::show(ctx, call, now, picture);
+        if matches!(out, PopOut::Close) {
+            self.popped = false;
+            self.minimized = false;
+        }
+        out
+    }
+
     /// Our camera's picture (the incoming prompt's preview).
     pub fn preview(&self) -> Option<&TextureHandle> {
         self.local.handle.as_ref()
@@ -144,6 +237,13 @@ impl VideoView {
 
     /// Keeps the textures current and drops them when there is no call on the stage.
     pub fn sync(&mut self, ctx: &egui::Context, call: Option<&Call>, feed: &VideoFeed) {
+        // The small window belongs to one call. One popped out while still dialing gets its id
+        // afterwards.
+        match call {
+            Some(c) if self.popped && self.popped_call.is_none() => self.popped_call = c.call_id,
+            Some(c) if c.call_id == self.popped_call => {}
+            _ => self.popped = false,
+        }
         let staged = call.filter(|c| Self::staged(c));
         let id = staged.and_then(|c| c.call_id);
         if id != self.call_id {
@@ -287,6 +387,9 @@ impl VideoView {
                 }
             }
         }
+        if self.remote.handle.is_some() && call.group.is_none() {
+            connection_pill(ui, controls.min.y, call);
+        }
         if call.sharing {
             action = action.or(self.sharing_line(ui, stage));
         }
@@ -350,7 +453,7 @@ impl VideoView {
                 });
             });
         }
-        let painter = ui.painter();
+        let painter = ui.painter().clone();
         let me = model.account();
         for (i, rect) in rects.iter().enumerate() {
             painter.rect_filled(*rect, radius::CARD, overlay::TILE);
@@ -384,26 +487,14 @@ impl VideoView {
                     m.avatar_url.as_deref(),
                 )
             };
-            match tex {
-                Some(tex) => {
-                    let size = tex.size_vec2();
-                    let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
-                    let r = Rect::from_center_size(rect.center(), size * k);
-                    egui::Image::from_texture(tex)
-                        .corner_radius(CornerRadius::same(radius::CARD))
-                        .paint_at(ui, r);
-                }
-                None => {
-                    let d = (rect.height() * 0.4).clamp(32.0, 96.0);
-                    avatar::Avatar::new(&name, &user).url(url).paint(
-                        ui,
-                        model,
-                        rect.center() - vec2(0.0, 8.0),
-                        d,
-                    );
-                }
-            }
-            let mut label = name;
+            // Room that "Ring again" takes at the top, where the avatar must not go.
+            let again = matches!(state, CallMemberState::Failed(_))
+                && i > 0
+                && members[i - 1]
+                    .user
+                    .as_ref()
+                    .is_some_and(|u| model.can_ring_again(u));
+            let mut label = name.clone();
             if muted {
                 label = format!("{} {label}", icons::MICROPHONE_SLASH);
             }
@@ -417,15 +508,52 @@ impl VideoView {
                 CallMemberState::Ringing => {
                     label = tf("group_call.member_ringing", &[("name", &label)]);
                 }
+                CallMemberState::Failed(why) => label = call_bar::outcome_text(&label, why),
                 _ => {}
             }
-            painter.text(
-                rect.left_bottom() + vec2(10.0, -10.0),
-                egui::Align2::LEFT_BOTTOM,
+            // Kept inside the tile: a reason is long.
+            let mut job = egui::text::LayoutJob::simple(
                 label,
                 theme::semibold(text::SMALL),
                 overlay::FG,
+                (rect.width() - 20.0).max(0.0),
             );
+            job.wrap.max_rows = 3;
+            let galley = painter.layout_job(job);
+            match tex {
+                Some(tex) => {
+                    let size = tex.size_vec2();
+                    let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+                    let r = Rect::from_center_size(rect.center(), size * k);
+                    egui::Image::from_texture(tex)
+                        .corner_radius(CornerRadius::same(radius::CARD))
+                        .paint_at(ui, r);
+                }
+                None => {
+                    let d = (rect.height() * 0.4).clamp(32.0, 96.0);
+                    // A label of several lines pushes the avatar up; a small tile has no room.
+                    let top = rect.top()
+                        + if again {
+                            input_mode::target(ui.ctx(), 28.0) + 10.0
+                        } else {
+                            0.0
+                        };
+                    let bottom = rect.bottom() - galley.size().y - 14.0;
+                    let room = bottom - top;
+                    let half = d.min(room) / 2.0;
+                    let y = (rect.center().y - 8.0).max(top + half).min(bottom - half);
+                    if d.min(room) >= 24.0 {
+                        avatar::Avatar::new(&name, &user).url(url).paint(
+                            ui,
+                            model,
+                            pos2(rect.center().x, y),
+                            d.min(room),
+                        );
+                    }
+                }
+            }
+            let at = rect.left_bottom() + vec2(10.0, -10.0 - galley.size().y);
+            painter.galley(at, galley, overlay::FG);
             if speaking {
                 painter.rect_stroke(
                     *rect,
@@ -433,6 +561,21 @@ impl VideoView {
                     egui::Stroke::new(3.0, status::ACCEPT),
                     egui::StrokeKind::Inside,
                 );
+            }
+        }
+        // Someone who did not make it can be rung again.
+        for (m, rect) in members.iter().zip(rects.iter().skip(1)) {
+            let Some(user) = m.user.as_ref().filter(|u| model.can_ring_again(u)) else {
+                continue;
+            };
+            let height = input_mode::target(ui.ctx(), 28.0);
+            let at = Rect::from_center_size(
+                rect.center_top() + vec2(0.0, height / 2.0 + 6.0),
+                vec2((rect.width() - 16.0).min(140.0), height),
+            );
+            let button = call_bar::filled(t("group_call.ring_again"), overlay::FILL);
+            if ui.put(at, button).clicked() {
+                action = Some(CallAction::RingAgain(user.clone()));
             }
         }
         // The state line on top: the group and how long, in the room beside the buttons.
@@ -585,6 +728,14 @@ impl VideoView {
                 out.push((Control::Share, t("call.share_screen"), tip, grey));
             }
         }
+        if self.can_pop_out && call.phase != CallPhase::Ending {
+            out.push((
+                Control::PopOut,
+                t("call.pop_out"),
+                Some(t("call.pop_out_tip")),
+                grey,
+            ));
+        }
         if call.group.is_some() && connected {
             out.push((Control::Add, t("group_call.add"), None, grey));
         }
@@ -620,6 +771,7 @@ impl VideoView {
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
         let touch = input_mode::is_touch(ui.ctx());
         let height = input_mode::target(ui.ctx(), 32.0);
+        self.can_pop_out = pop_out::available(ui.ctx());
         let narrow = rect.width() - 2.0 * MARGIN < NARROW;
         let margin = if narrow { 8.0 } else { MARGIN };
         let inner = rect.shrink2(vec2(margin, if touch { 8.0 } else { 12.0 }));
@@ -695,6 +847,7 @@ impl VideoView {
             Control::Add => return Some(CallAction::OpenAddMembers),
             Control::Leave => return Some(CallAction::HangUp),
             Control::Chats => self.minimized = true,
+            Control::PopOut => self.pop_out(call),
             Control::Fullscreen => {
                 self.fullscreen = !self.fullscreen;
                 ui.ctx()
@@ -771,14 +924,10 @@ impl VideoView {
         } else {
             self.remote.handle.as_ref()
         };
-        let size = picture.map_or(vec2(width, width * 9.0 / 16.0), |t| {
-            let s = t.size_vec2();
-            vec2(width, width * s.y / s.x.max(1.0))
-        });
-        let pos = pos2(
-            screen.max.x - size.x - MARGIN,
-            screen.max.y - size.y - MARGIN - 40.0,
-        );
+        let rect = mini_rect(screen, width, picture.map(egui::TextureHandle::size_vec2));
+        let (pos, size) = (rect.min, rect.size());
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(mini_id(), (pass, rect)));
         egui::Area::new(egui::Id::unique("zalor-video-mini"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -806,6 +955,53 @@ impl VideoView {
                 }
             });
     }
+}
+
+fn mini_id() -> egui::Id {
+    egui::Id::unique("zalor-video-mini-rect")
+}
+
+/// Where the minimized call goes in `screen`, `width` wide for a `picture` of that shape. A tall
+/// picture (a phone held upright) is made narrower, so that the top of the app stays free.
+fn mini_rect(screen: Rect, width: f32, picture: Option<egui::Vec2>) -> Rect {
+    let size = picture.map_or(vec2(width, width * 9.0 / 16.0), |s| {
+        let size = vec2(width, width * s.y / s.x.max(1.0));
+        size * (screen.height() * 0.4 / size.y).min(1.0)
+    });
+    let pos = pos2(
+        screen.max.x - size.x - MARGIN,
+        screen.max.y - size.y - MARGIN - 40.0,
+    );
+    Rect::from_min_size(pos, size)
+}
+
+/// Where the minimized call is on screen now, if it is: the video's corner window keeps off it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn mini_on_screen(ctx: &egui::Context) -> Option<Rect> {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(u64, Rect)>(mini_id()))
+        .filter(|(pass, _)| pass + 1 >= now)
+        .map(|(_, rect)| rect)
+}
+
+/// Over the peer's picture, which otherwise says nothing of it: the connection is poor.
+fn connection_pill(ui: &Ui, bottom: f32, call: &Call) {
+    let key = match call.link {
+        CallLink::Good => return,
+        CallLink::PeerUnstable => "call.peer_unstable",
+        CallLink::OwnUnstable => "call.own_unstable",
+        CallLink::Reconnecting => "call.reconnecting",
+    };
+    let painter = ui.painter();
+    let galley =
+        painter.layout_no_wrap(t(key).to_owned(), theme::semibold(text::SMALL), overlay::FG);
+    let size = galley.size() + vec2(2.0 * space::L, space::M);
+    let rect = Rect::from_center_size(
+        pos2(ui.max_rect().center().x, bottom - size.y / 2.0 - space::M),
+        size,
+    );
+    painter.rect_filled(rect, size.y / 2.0, status::CAUTION);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, overlay::FG);
 }
 
 /// The peer's avatar, name and state where its picture would be.
@@ -875,4 +1071,64 @@ mod tests {
     }
 
     use egui::Pos2;
+
+    #[test]
+    fn a_hidden_chats_picture_shows_only_in_a_window_opened_knowing_it() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        ctx.set_embed_viewports(false);
+        let texture = ctx.load_texture(
+            "peer",
+            ColorImage::filled([4, 4], Color32::WHITE),
+            TextureOptions::default(),
+        );
+        let id = texture.id();
+        let mut view = VideoView::default();
+        view.remote.handle = Some(texture);
+        let call = Call {
+            call_id: Some(5),
+            conv: zalor_model::ConvId::new("a"),
+            peer: zalor_model::UserId::new("bob"),
+            peer_name: "Bob".into(),
+            outgoing: true,
+            video: true,
+            phase: CallPhase::Connected,
+            connected_at: None,
+            muted: false,
+            peer_muted: false,
+            camera_on: true,
+            peer_camera_on: true,
+            held: false,
+            peer_held: false,
+            link: CallLink::default(),
+            sharing: false,
+            group: None,
+        };
+        let drawn = |draw: &mut dyn FnMut(&mut Ui)| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui));
+            out.textures_delta.clear();
+            out.shapes.iter().any(|s| s.shape.texture_id() == id)
+        };
+        let now = Timestamp(0);
+        for (private, shows) in [(false, true), (true, false)] {
+            assert_eq!(
+                drawn(&mut |ui| view.show_picture_in_picture(ui, &call, now, private)),
+                shows
+            );
+        }
+        // Opened, then the chat is hidden: the picture goes. Opened from the hidden chat's
+        // call: it is there.
+        for (frames, shows) in [([false, true], false), ([true, true], true)] {
+            view.pop_out(&call);
+            let mut last = false;
+            for hidden in frames {
+                last = drawn(&mut |ui| {
+                    let ctx = ui.ctx().clone();
+                    view.show_pop_out(&ctx, &call, now, hidden);
+                });
+            }
+            assert_eq!(last, shows, "{frames:?}");
+        }
+    }
 }

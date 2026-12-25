@@ -21,6 +21,17 @@ const AUDIO_AHEAD_MS: u64 = 400;
 /// answered quickly even though they also wake it).
 const MAX_WAIT: Duration = Duration::from_millis(20);
 
+/// The output of a silent player: never opened, as it has no sound to pull.
+struct Silent;
+
+impl Output for Silent {
+    fn open(&mut self, _: Arc<Feed>) -> Result<(), zalor_audio::OutputError> {
+        Err(zalor_audio::OutputError::NoDevice)
+    }
+
+    fn close(&mut self) {}
+}
+
 /// One picture, RGBA.
 #[derive(Debug)]
 pub struct VideoFrame {
@@ -56,6 +67,7 @@ enum Ctl {
     Play,
     Pause,
     Seek(u64),
+    Speed(f32),
     Quit,
 }
 
@@ -66,6 +78,7 @@ pub struct VideoPlayer {
     tx: Sender<Ctl>,
     audio: Player,
     feed: Option<Arc<Feed>>,
+    speed: f32,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -85,9 +98,48 @@ impl VideoPlayer {
         output: Box<dyn Output>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, ClipError> {
-        let clip = Clip::open(path)?;
+        Self::open_with(path, output, wake, true)
+    }
+
+    /// [`Self::open`] for a picture without sound: no audio is decoded and no device opened.
+    pub fn open_silent(path: &Path, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, ClipError> {
+        Self::open_with(path, Box::new(Silent), wake, false)
+    }
+
+    fn open_with(
+        path: &Path,
+        output: Box<dyn Output>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        sound: bool,
+    ) -> Result<Self, ClipError> {
+        Self::start(Clip::open(path)?, output, wake, sound)
+    }
+
+    /// [`Self::open`] for a clip already read ([`crate::Opening`]).
+    pub fn from_clip(
+        clip: Clip,
+        output: Box<dyn Output>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, ClipError> {
+        Self::start(clip, output, wake, true)
+    }
+
+    /// [`Self::open_silent`] for a clip already read.
+    pub fn from_clip_silent(
+        clip: Clip,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, ClipError> {
+        Self::start(clip, Box::new(Silent), wake, false)
+    }
+
+    fn start(
+        clip: Clip,
+        output: Box<dyn Output>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        sound: bool,
+    ) -> Result<Self, ClipError> {
         let video = VideoStream::new()?;
-        let audio_stream = AudioStream::new(&clip);
+        let audio_stream = sound.then(|| AudioStream::new(&clip)).flatten();
         let mut audio = Player::new(output);
         let feed = audio_stream
             .as_ref()
@@ -115,6 +167,7 @@ impl VideoPlayer {
             tx,
             audio,
             feed,
+            speed: 1.0,
             thread: Some(thread),
         })
     }
@@ -218,6 +271,16 @@ impl VideoPlayer {
         self.seek_ms(ms);
     }
 
+    /// Plays `speed` times as fast (0.25..=4.0); the sound's pitch follows.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed.clamp(0.25, 4.0);
+        let _ = self.tx.send(Ctl::Speed(self.speed));
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
     /// The volume, 0.0..=1.0.
     pub fn set_volume(&mut self, volume: f32) {
         self.audio.set_volume(volume);
@@ -266,7 +329,7 @@ struct Run {
 
 impl Engine {
     fn run(mut self) {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.main()));
+        let result = zalo_redact::catching(std::panic::AssertUnwindSafe(|| self.main()));
         if result.is_err() {
             self.fail("the video player crashed".into());
         }
@@ -315,18 +378,26 @@ impl Engine {
                 run.clock.stop(now);
             }
             Ctl::Seek(ms) => self.seek(run, ms),
+            Ctl::Speed(speed) => {
+                run.clock.set_speed(f64::from(speed), Instant::now());
+                if let Some(feed) = &self.feed {
+                    feed.set_speed(speed);
+                }
+            }
         }
         true
     }
 
     fn publish(&self, frame: &DecodedFrame) {
         let rgba = frame.image.to_rgba();
+        let (width, height, pixels) =
+            crate::clip::upright(self.clip.turn, rgba.width, rgba.height, rgba.pixels);
         let generation = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *lock(&self.shared.frame) = Some(Arc::new(VideoFrame {
             generation,
-            width: rgba.width,
-            height: rgba.height,
-            rgba: rgba.pixels,
+            width,
+            height,
+            rgba: pixels,
             pts_ms: frame.pts_ms,
         }));
         (self.wake)();
@@ -486,6 +557,17 @@ mod tests {
             }
         }
         panic!("the thread keeps turning");
+    }
+
+    #[test]
+    fn the_speed_is_kept_and_bounded() {
+        let file = TempClip::new(&sample_clip(10, 20, 5, false));
+        let mut player = VideoPlayer::open_silent(file.path(), Arc::new(|| {})).unwrap();
+        assert!((player.speed() - 1.0).abs() < 1e-6);
+        player.set_speed(2.0);
+        assert!((player.speed() - 2.0).abs() < 1e-6);
+        player.set_speed(100.0);
+        assert!((player.speed() - 4.0).abs() < 1e-6);
     }
 
     #[test]

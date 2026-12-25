@@ -11,15 +11,17 @@ use crate::tokens::{overlay, status};
 use crate::tokens::{pad, radius, size, space, text};
 use egui::{Button, Color32, Context, RichText, TextureHandle, Ui, vec2};
 use zalor_model::{
-    Call, CallLink, CallPhase, CallProblem, ConvId, ScreenSource, State, Timestamp, UserId,
-    format_duration,
+    Call, CallLink, CallMemberOutcome, CallPhase, CallProblem, ConvId, ScreenSource, State,
+    Timestamp, UserId, format_duration,
 };
 
 use crate::{avatar, icons, input_mode, modal, theme};
 
 /// What the user asked for in the call bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CallAction {
+    /// The system's page about this app, to allow what it was refused.
+    AppSettings,
     Answer,
     /// Answer a video call with the camera off.
     AnswerVoiceOnly,
@@ -44,6 +46,13 @@ pub enum CallAction {
     /// Close the "call again" bar and record a voice message instead.
     LeaveVoiceMessage,
     DismissCallAgain,
+    /// Ring a member of the group call who did not join once more.
+    RingAgain(UserId),
+    DismissOutcomes,
+    /// The answer to "turn up the volume?".
+    Volume(bool),
+    /// Move the call to its own small window.
+    PopOut,
     /// Mute a group member here, or stop.
     Silence {
         uid: u32,
@@ -52,6 +61,32 @@ pub enum CallAction {
     /// Send a picture of the peer's video to the chat.
     Snapshot,
 }
+
+// Without whom a member action names.
+zalo_redact::redacted_debug!(
+    enum CallAction {
+        AppSettings,
+        Answer,
+        AnswerVoiceOnly,
+        Decline,
+        HangUp,
+        Mute,
+        Hold,
+        Camera,
+        Join,
+        ShareScreen,
+        OpenAddMembers,
+        CallAgain,
+        LeaveVoiceMessage,
+        DismissCallAgain,
+        RingAgain,
+        DismissOutcomes,
+        Volume,
+        PopOut,
+        Silence,
+        Snapshot,
+    }
+);
 
 /// The picture of the caller, from the profile the model knows.
 pub(crate) fn peer_picture<'a>(state: &'a State, call: &Call) -> Option<&'a str> {
@@ -164,6 +199,74 @@ pub fn show(
     action
 }
 
+/// Under the call's bar while the system does not let zalor use the microphone.
+pub(crate) fn microphone_off(ui: &mut Ui) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-call-mic-off", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                let text = RichText::new(t("call.mic_off")).color(p.on_primary);
+                ui.add(egui::Label::new(text).wrap());
+            },
+            |ui| {
+                if ui
+                    .add(call_button(ui, t("call.open_settings"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::AppSettings);
+                }
+            },
+        );
+    });
+    action
+}
+
+/// "Turn up the volume?" under the call's bar, in a noisy place.
+pub(crate) fn volume_offer(ui: &mut Ui) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-call-volume", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                let text = RichText::new(t("call.boost_ask")).color(p.on_primary);
+                ui.add(egui::Label::new(text).wrap());
+            },
+            |ui| {
+                if ui
+                    .add(call_button(ui, t("call.boost"), status::ACCEPT))
+                    .clicked()
+                {
+                    action = Some(CallAction::Volume(true));
+                }
+                if ui
+                    .add(call_button(ui, t("common.cancel"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::Volume(false));
+                }
+            },
+        );
+    });
+    action
+}
+
+/// Moves the call to its small window, where the system has windows.
+fn pop_out_button(ui: &mut Ui, action: &mut Option<CallAction>) {
+    if crate::calls::pop_out::available(ui.ctx())
+        && ui
+            .add(call_button(ui, t("call.pop_out"), overlay::FILL))
+            .on_hover_text(t("call.pop_out_tip"))
+            .clicked()
+    {
+        *action = Some(CallAction::PopOut);
+    }
+}
+
 /// The in-call bar: accent fill, white text, mute and hang up.
 fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
     let mut action = None;
@@ -226,6 +329,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 if !call.video && call.phase == CallPhase::Connected {
                     speaker_button(ui);
                 }
+                pop_out_button(ui, &mut action);
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
                         (t("call.resume"), overlay::CONTROL_BG)
@@ -700,6 +804,60 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
                 });
             });
         }
+    });
+    action
+}
+
+/// "An is busy": why `name` did not join.
+pub(crate) fn outcome_text(name: &str, why: CallMemberOutcome) -> String {
+    let key = match why {
+        CallMemberOutcome::Busy => "group_call.outcome_busy",
+        CallMemberOutcome::Declined => "group_call.outcome_declined",
+        CallMemberOutcome::NoAnswer => "group_call.outcome_no_answer",
+        CallMemberOutcome::Unreachable => "group_call.outcome_unreachable",
+        CallMemberOutcome::Unsupported => "group_call.outcome_unsupported",
+        CallMemberOutcome::Blocked => "group_call.outcome_blocked",
+        CallMemberOutcome::LostConnection => "group_call.outcome_lost",
+        CallMemberOutcome::NotJoined => "group_call.outcome_not_joined",
+    };
+    let name = if name.is_empty() {
+        t("group_call.member")
+    } else {
+        name
+    };
+    tf(key, &[("name", name)])
+}
+
+/// Why nobody joined the group call we made, in its conversation.
+pub fn outcomes(ui: &mut Ui, state: &State) -> Option<CallAction> {
+    let o = state
+        .member_outcomes()
+        .filter(|o| state.active() == Some(&o.conv))?;
+    let lines: Vec<String> = o
+        .members
+        .iter()
+        .map(|(name, why)| outcome_text(name, *why))
+        .collect();
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-group-call-outcomes", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(lines.join(" · ")).color(p.on_primary)).wrap(),
+                );
+            },
+            |ui| {
+                if ui
+                    .add(call_button(ui, t("common.close"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::DismissOutcomes);
+                }
+            },
+        );
     });
     action
 }

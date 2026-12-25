@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::platform::device::Biometric;
 
 /// What pasting copied spreadsheet cells does.
 fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
@@ -28,6 +29,27 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
+/// Accent, message spacing and the background of every chat.
+fn look_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("look.title"), |ui| {
+        crate::backdrop_ui::accent_row(ui, &mut prefs.look.accent);
+        ui.add_space(space::S);
+        ui.label(t("look.density"));
+        let densities = [
+            (Density::Compact, t("look.density_compact")),
+            (Density::Comfortable, t("look.density_comfortable")),
+        ];
+        radio::show(ui, "density", &densities, &mut prefs.look.density);
+        ui.add_space(space::S);
+        if Button::secondary(t("look.background_all"))
+            .show(ui)
+            .clicked()
+        {
+            crate::backdrop_ui::request(ui.ctx(), None);
+        }
+    });
+}
+
 /// The line under the login's storage: where it is, in the words of the device.
 pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
     t(match storage {
@@ -40,6 +62,59 @@ pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
         LoginStorage::File => "settings.keyring_status_file",
         LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
     })
+}
+
+/// High contrast and reduced motion.
+fn access_switches(ui: &mut Ui, prefs: &mut AppPrefs) {
+    for (value, label, hint) in [
+        (
+            &mut prefs.access.high_contrast,
+            t("settings.high_contrast"),
+            t("settings.high_contrast_hint"),
+        ),
+        (
+            &mut prefs.access.reduce_motion,
+            t("settings.reduce_motion"),
+            t("settings.reduce_motion_hint"),
+        ),
+    ] {
+        switch::setting(ui, value, label, Some(hint), true);
+    }
+}
+
+/// Autostart and what closing the window does.
+fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.startup"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.autostart,
+            t("settings.autostart"),
+            Some(t("settings.autostart_hint")),
+            true,
+        );
+        let autostart = prefs.autostart;
+        switch::setting(
+            ui,
+            &mut prefs.start_minimized,
+            t("settings.start_minimized"),
+            None,
+            autostart,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.close_to_tray,
+            t("settings.close_to_tray"),
+            Some(t("settings.close_to_tray_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.status_on_taskbar,
+            t("settings.status_on_taskbar"),
+            None,
+            true,
+        );
+    });
 }
 
 pub(crate) fn general(
@@ -80,37 +155,10 @@ pub(crate) fn general(
         );
     });
     sticker_card(ui, prefs);
-    card(ui, t("settings.startup"), |ui| {
-        switch::setting(
-            ui,
-            &mut prefs.autostart,
-            t("settings.autostart"),
-            Some(t("settings.autostart_hint")),
-            true,
-        );
-        let autostart = prefs.autostart;
-        switch::setting(
-            ui,
-            &mut prefs.start_minimized,
-            t("settings.start_minimized"),
-            None,
-            autostart,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.close_to_tray,
-            t("settings.close_to_tray"),
-            Some(t("settings.close_to_tray_hint")),
-            true,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.status_on_taskbar,
-            t("settings.status_on_taskbar"),
-            None,
-            true,
-        );
-    });
+    // Autostart and the tray are a desktop's.
+    if !cfg!(any(target_os = "android", target_arch = "wasm32")) {
+        startup_card(ui, prefs);
+    }
     card(ui, t("settings.security"), |ui| {
         // A phone always seals the login: there is no keyring to choose or to name.
         let phone = cfg!(target_os = "android");
@@ -128,6 +176,7 @@ pub(crate) fn general(
         lock_with_screen_row(ui, prefs);
     });
     messages_card(ui, prefs, state, actions);
+    look_card(ui, prefs);
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
         card(ui, t("settings.desktop"), |ui| {
@@ -141,6 +190,9 @@ pub(crate) fn general(
         });
     }
     sheet_paste_card(ui, prefs);
+    card(ui, t("settings.accessibility"), |ui| {
+        access_switches(ui, prefs);
+    });
 }
 
 #[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]
@@ -215,6 +267,14 @@ fn messages_card(
             None,
             true,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        switch::setting(
+            ui,
+            &mut prefs.chat.autoplay_videos,
+            t("settings.autoplay_videos"),
+            Some(t("settings.autoplay_videos_hint")),
+            true,
+        );
         switch::setting(
             ui,
             &mut prefs.chat.undo_delete,
@@ -237,6 +297,25 @@ fn messages_card(
             Some(t("settings.avatar_background_hint")),
             light,
         );
+        switch::setting(
+            ui,
+            &mut prefs.pictures_from_anywhere,
+            t("settings.foreign_pictures"),
+            Some(t("settings.foreign_pictures_hint")),
+            true,
+        );
+        let mut folded = !state.organizer().media_box_off;
+        if switch::setting(
+            ui,
+            &mut folded,
+            t("mediabox.setting"),
+            Some(t("mediabox.setting_hint")),
+            state.account().is_some(),
+        )
+        .changed()
+        {
+            actions.push(DialogAction::MediaBox(folded));
+        }
         // Stored on the account, not on this computer (`archived_chat_status`).
         let mut on = state.privacy().separate_tabs();
         if switch::setting(
@@ -290,6 +369,45 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
             &[("key", crate::app_lock_ui::cmd_name(ui.ctx()))],
         ),
     );
+    // Linux closes its notifications when zalor locks; these systems give no way to.
+    if cfg!(any(windows, target_os = "macos")) {
+        note(ui, t("applock.notices_stay"));
+    }
+    if on {
+        phone_lock_rows(ui, account.user_id.as_str());
+    }
+}
+
+/// What a phone adds to the app lock: the finger or face, and the screen kept private.
+fn phone_lock_rows(ui: &mut Ui, user: &str) {
+    let Some(device) = crate::platform::device::device() else {
+        return;
+    };
+    let state = device.biometric(user);
+    if state != Biometric::Unavailable {
+        let mut unlock = state == Biometric::On;
+        let hint = if state == Biometric::Changed {
+            "applock.biometric_changed"
+        } else {
+            "applock.biometric_hint"
+        };
+        switch::setting(ui, &mut unlock, t("applock.biometric"), Some(t(hint)), true);
+        if unlock != (state == Biometric::On) {
+            device.set_biometric(user, unlock);
+        }
+    }
+    let mut hidden = device.hides_screen();
+    let was = hidden;
+    switch::setting(
+        ui,
+        &mut hidden,
+        t("applock.hide_screen"),
+        Some(t("applock.hide_screen_hint")),
+        true,
+    );
+    if hidden != was {
+        device.set_hides_screen(hidden);
+    }
 }
 
 // ---- notifications ---------------------------------------------------------------------------

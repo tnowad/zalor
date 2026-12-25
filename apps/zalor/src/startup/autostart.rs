@@ -132,6 +132,8 @@ pub fn systemd_quote(arg: &str) -> String {
 
 /// The systemd user unit for `exe`.
 pub fn service_unit(exe: &Path, minimized: bool) -> String {
+    // A path setting, not a command line: only `%` needs escaping.
+    let program = exe.to_string_lossy().replace('%', "%%");
     let mut exec = systemd_quote(&exe.to_string_lossy());
     if minimized {
         exec.push(' ');
@@ -146,6 +148,8 @@ pub fn service_unit(exe: &Path, minimized: bool) -> String {
          Requisite=graphical-session.target\n\
          After=graphical-session.target\n\
          PartOf=graphical-session.target\n\
+         # Skipped, not failed, after zalor is uninstalled.\n\
+         ConditionFileIsExecutable={program}\n\
          \n\
          [Service]\n\
          Type=notify\n\
@@ -176,6 +180,9 @@ pub fn service_unit_path(config_home: &Path) -> PathBuf {
 
 /// The XDG autostart file's contents for `exe`.
 pub fn desktop_entry(exe: &Path, minimized: bool) -> String {
+    // `TryExec`: after zalor is uninstalled the entry is skipped instead of failing at login.
+    // It is a plain path, not a quoted command line.
+    let program = exe.to_string_lossy();
     let mut exec = exec_quote(&exe.to_string_lossy());
     if minimized {
         exec.push(' ');
@@ -187,6 +194,7 @@ pub fn desktop_entry(exe: &Path, minimized: bool) -> String {
          Version=1.0\n\
          Name=zalor\n\
          Comment=Unofficial native Zalo client\n\
+         TryExec={program}\n\
          Exec={exec}\n\
          Icon={APP_ID}\n\
          Terminal=false\n\
@@ -467,7 +475,7 @@ mod platform {
                 let _ = systemctl(&["daemon-reload"]);
             }
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                log::warn!("cannot remove {}: {e}", path.display());
+                log::warn!("cannot remove {}: {e}", zalo_redact::file_label(path));
             }
             Err(_) => {}
         }
@@ -666,6 +674,30 @@ mod tests {
         assert_eq!(run_command(Path::new(r"C:\z.exe"), false), r#""C:\z.exe""#);
         assert!(RUN_KEY.ends_with(r"CurrentVersion\Run"));
         assert_eq!(RUN_VALUE, "zalor");
+    }
+
+    /// The uninstaller removes the entry only when it is exactly what this module writes for
+    /// the installed copy, and not while a newer installer is replacing it.
+    #[test]
+    fn the_uninstaller_removes_only_its_own_run_entry() {
+        let manifest = include_str!("../../Cargo.toml");
+        let installed = Path::new(r"$INSTDIR\zalor-desktop.exe");
+        for minimized in [false, true] {
+            // As written in a TOML string.
+            let compare =
+                format!("$R7 == '{}'", run_command(installed, minimized)).replace('\\', r"\\");
+            assert!(manifest.contains(&compare), "{compare}");
+        }
+        // Nothing goes until the uninstaller has succeeded: the user may still cancel it.
+        let (before, uninstall) = manifest.split_once("Function un.onUninstSuccess").unwrap();
+        assert!(!before.contains("Section \"un."));
+        for removal in ["Delete \"$SENDTO", "DeleteRegValue", "DeleteRegKey"] {
+            assert!(!before.contains(removal), "{removal}");
+            assert!(uninstall.contains(removal), "{removal}");
+        }
+        let guard = uninstall.find("$PassiveMode != 1").unwrap();
+        let delete = uninstall.find("DeleteRegValue").unwrap();
+        assert!(guard < delete);
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

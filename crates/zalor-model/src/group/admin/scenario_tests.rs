@@ -685,10 +685,92 @@ fn a_community_that_hides_its_members_keeps_calls_for_admins() {
             },
         ));
         assert_eq!(s.community_restricted(&conv()), restricted, "{me}");
+        // A restricted member rings the owner and the deputy, nobody else.
+        let Some(Command::Call(crate::CallCommand::StartGroupCall { invitees, .. })) =
+            s.start_group_call(&conv(), false)
+        else {
+            panic!("{me}: no call");
+        };
+        if restricted {
+            let mut invitees: Vec<&str> = invitees.iter().map(crate::UserId::as_str).collect();
+            invitees.sort_unstable();
+            assert_eq!(invitees, ["d", "o"]);
+        }
+    }
+}
+
+/// "Ring again": a few times at most, not after a block, and in a community with a hidden member
+/// list only the owner and the deputies.
+#[test]
+fn ringing_again_is_limited() {
+    use crate::{CallMember, CallMemberOutcome as O, CallMemberState as S, CallUpdate};
+    let failed = |uid: u32, user: &str, why| CallMember {
+        uid,
+        user: Some(UserId::new(user)),
+        name: user.into(),
+        avatar_url: None,
+        state: S::Failed(why),
+        muted: false,
+        camera_on: false,
+        speaking: false,
+    };
+    let members = || {
+        vec![
+            failed(1, "d", O::Declined),
+            failed(2, "m2", O::Declined),
+            failed(3, "o", O::Blocked),
+        ]
+    };
+    for restricted in [false, true] {
+        let mut s = state("m1");
+        if restricted {
+            s.apply(ClientEvent::GroupAdmin(crate::AdminEvent::Community {
+                conv: conv(),
+                community: true,
+            }));
+            s.apply(ClientEvent::GroupAdmin(
+                crate::AdminEvent::SettingsChanged {
+                    conv: conv(),
+                    settings: crate::group_admin::GroupSettings {
+                        lock_view_member: true,
+                        ..Default::default()
+                    },
+                },
+            ));
+        }
+        s.apply(ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 70,
+            conv: conv(),
+            title: "g".into(),
+            video: false,
+        }));
+        let list = || {
+            ClientEvent::CallUpdate(CallUpdate::Members {
+                call_id: 70,
+                members: members(),
+            })
+        };
+        s.apply(list());
+        s.apply(ClientEvent::CallPhase {
+            call_id: 70,
+            phase: crate::CallPhase::Connected,
+            at: crate::Timestamp(1),
+        });
+        let (d, m2, o) = (UserId::new("d"), UserId::new("m2"), UserId::new("o"));
+        assert!(s.can_ring_again(&d));
+        assert_eq!(s.can_ring_again(&m2), !restricted);
+        assert!(!s.can_ring_again(&o), "they blocked us");
         assert_eq!(
-            s.start_group_call(&conv(), false).is_none(),
-            restricted,
-            "{me}"
+            s.invite_to_group_call(std::slice::from_ref(&m2)).is_some(),
+            !restricted,
+            "nobody else is rung"
         );
+        for _ in 0..3 {
+            s.apply(list());
+            assert!(s.invite_to_group_call(std::slice::from_ref(&d)).is_some());
+        }
+        s.apply(list());
+        assert!(!s.can_ring_again(&d));
+        assert!(s.invite_to_group_call(std::slice::from_ref(&d)).is_none());
     }
 }

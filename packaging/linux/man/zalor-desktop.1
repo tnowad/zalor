@@ -1,0 +1,55 @@
+.TH ZALOR\-DESKTOP 1 "2026-12-24" "zalor" "User Commands"
+.SH NAME
+zalor\-desktop \- unofficial native Zalo client
+.SH SYNOPSIS
+.B zalor\-desktop
+.RI [ OPTION ]...
+.RI [ FILE | LINK ]...
+.SH DESCRIPTION
+Opens zalor, or hands its arguments to the zalor that is already running.
+.PP
+A
+.I FILE
+opens a "Send to..." picker: nothing is sent until you choose who gets it.
+A
+.B zalo:
+or
+.B https://zalo.me/
+.I LINK
+opens the matching dialog with the group link or phone number filled in: nothing is looked up
+until you press the button there.
+.SH OPTIONS
+.TP
+.B \-\-minimized
+Start in the tray, without a window.
+.TP
+.B \-\-new\-message
+Start a new message.
+.TP
+.B \-\-toggle\-mute
+Silence notifications for an hour, or lift that.
+.TP
+.B \-\-quit
+Quit the running zalor.
+.TP
+.B \-\-safe\-mode
+Use a software renderer and the default window placement.
+.TP
+.B \-\-fake
+Run on made-up data, without an account.
+.TP
+.BR \-h ", " \-\-help
+Show a short help and exit.
+.TP
+.BR \-V ", " \-\-version
+Show the version and exit.
+.SH FILES
+.TP
+.I ~/.config/zalor/
+Settings.
+.TP
+.I ~/.local/share/zalor/
+The login, chat cache and imported history. Removing the package keeps both folders; delete them
+to remove your data. Sign out in zalor first to end the session.
+.SH SEE ALSO
+.BR zalor (1)

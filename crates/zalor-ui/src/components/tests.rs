@@ -854,3 +854,39 @@ fn a_one_letter_box_is_a_finger_wide_and_keeps_to_itself() {
     }
     assert!(rects[11].min.y > rects[0].min.y, "the row wraps: {rects:?}");
 }
+
+/// A menu longer than egui's 400 points for a popup is shown whole where the window has room.
+#[test]
+fn a_long_menu_is_shown_whole_in_a_tall_window() {
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    let mut last = egui::Rect::NOTHING;
+    let mut clip = egui::Rect::NOTHING;
+    for _ in 0..3 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::Area::new(egui::Id::unique("menu"))
+                .fixed_pos(egui::pos2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    crate::components::menu_body(ui, |ui| {
+                        for i in 0..24 {
+                            last = ui.button(format!("Item {i}")).rect;
+                            clip = ui.clip_rect();
+                        }
+                    });
+                });
+        });
+        out.textures_delta.clear();
+    }
+    assert!(
+        last.bottom() > 420.0 && clip.contains(last.center()),
+        "{last} {clip}"
+    );
+}

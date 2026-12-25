@@ -5,7 +5,7 @@ use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
     blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
-    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile,
+    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile, outbox,
     password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
     versions_live, voice_text, watch,
 };
@@ -93,6 +93,7 @@ impl<P: Platform> Runner<P> {
     /// A stored session (`restored`) could not be used: show `shown` and fall back to the QR
     /// login, deleting nothing. A fresh login that cannot be used fails the QR screen.
     pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, why: String, shown: String) {
+        self.set_connection(zalor_model::ConnectionState::Offline);
         if restored {
             log::warn!("the stored session cannot be used: {why}");
             self.emit(ClientEvent::SessionUnavailable {
@@ -112,6 +113,9 @@ impl<P: Platform> Runner<P> {
         restored: bool,
     ) {
         self.end_session();
+        // Said first: what follows waits on the disk and the network, and the cached chats
+        // are on screen meanwhile.
+        self.set_connection(zalor_model::ConnectionState::Connecting);
         self.account = Some(session.uid.clone());
         // Kept past sign-out: what an earlier version stored for every account together is
         // given to one only if it was the only one ever here.
@@ -210,7 +214,25 @@ impl<P: Platform> Runner<P> {
             }
             None => std::collections::BTreeMap::default(),
         };
+        let limits = self.platform.outbox_limits();
+        let limits_ttl = limits.ttl;
+        let queue = {
+            let (root, uid) = (sync_root.clone(), session.uid.clone());
+            let check_at = tokio::time::Instant::now() + limits.check_after;
+            tokio::task::spawn_blocking(move || outbox::Outbox::open(root, &uid, limits, check_at))
+                .await
+        };
+        let queue = queue.unwrap_or_else(|_| {
+            let limits = self.platform.outbox_limits();
+            outbox::Outbox::open(None, &session.uid, limits, tokio::time::Instant::now())
+        });
+        let fence = files::Fence::default();
+        let (chosen, keep) = queue.choices();
+        let ttls = vanish::Ttls::new(limits_ttl, chosen, keep, &session.uid, fence.clone());
         let live = Arc::new(Live {
+            outbox: Arc::new(queue),
+            history_searches: std::sync::atomic::AtomicU64::default(),
+            hidden_retry: std::sync::Mutex::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),
             device_name: if device.computer_name.is_empty() {
@@ -219,6 +241,7 @@ impl<P: Platform> Runner<P> {
                 device.computer_name.clone()
             },
             sync_root,
+            passing: self.platform.open_dir(),
             send2me_id: session.send2me_id.clone(),
             task_setting: Mutex::new(session.task_setting.clone()),
             api,
@@ -235,24 +258,29 @@ impl<P: Platform> Runner<P> {
             group_timer: group_cache::Timer::default(),
             recent: Mutex::new(VecDeque::new()),
             voice_text: voice_text::Requests::default(),
+            redirects: Mutex::default(),
             receipts,
             seen_sent: Mutex::default(),
             known: Mutex::default(),
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
             in_flight: files::InFlight::default(),
-            fence: files::Fence::default(),
+            fence,
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee: Arc::new(e2ee),
-            vanish: vanish::Ttls::default(),
+            vanish: ttls,
             call_task: group_cards::CallTask::default(),
         });
         group_tools::spawn_timer(&live);
+        vanish::start(&live);
         live.names()
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
         self.start_calls(&live);
+        self.outbox_task = Some(outbox::start(&live));
+        let keyring = self.platform.e2ee_keyring();
+        self.store_task = Some(tokio::spawn(e2ee::watch(live.clone(), keyring)));
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
         // Before any chat data: no chat is shown until the hidden ones are known.
@@ -262,8 +290,9 @@ impl<P: Platform> Runner<P> {
         )));
         if let Some(live) = &self.live {
             // Held sends have their way out in the notice, also while offline.
-            e2ee::trust::announce_all(live);
+            e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            live.outbox.show(&self.events, &live.fence);
             if let Some(root) = live.sync_root.clone() {
                 let uid = live.uid.clone();
                 let stored = tokio::task::spawn_blocking(move || recent_store::load(&root, &uid))
@@ -298,6 +327,7 @@ impl<P: Platform> Runner<P> {
         if let Some(root) = self.live.as_ref().and_then(|l| l.sync_root.clone()) {
             drop(tokio::task::spawn_blocking(move || {
                 files::sweep_partial(&root);
+                files::sweep_staging(&root);
             }));
         }
         if let Some(live) = &self.live {

@@ -10,6 +10,7 @@
 //! for a repaint when a picture is ready, and the UI uploads it. Textures are kept in a bounded
 //! least-recently-used cache in the egui context.
 
+pub(crate) mod autoplay;
 pub(crate) mod avatar;
 pub(crate) mod image_viewer;
 pub(crate) mod qr;
@@ -116,6 +117,11 @@ struct Cache {
     frame: u64,
     /// URLs to fetch.
     wanted: Vec<String>,
+    /// Pictures from outside Zalo wait for a press ([`held`]), and those pressed.
+    gate: bool,
+    allowed: std::collections::HashSet<String>,
+    /// [`State::moved`] as of the last frame: Zalo addresses that lead elsewhere.
+    moved: std::collections::HashMap<String, String>,
     /// URLs whose bytes went to a decoder and can leave the model.
     taken: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -125,6 +131,14 @@ struct Cache {
 }
 
 impl Cache {
+    fn holds(&self, url: &str) -> bool {
+        let web = url.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        });
+        let elsewhere = !zalor_model::links::is_zalo_media(url) || self.moved.contains_key(url);
+        self.gate && web && elsewhere && !self.allowed.contains(url)
+    }
+
     /// Inserts `entry`, keeping the byte total accurate when it replaces an older entry.
     fn insert(&mut self, key: Key, entry: Entry) {
         let bytes = entry.bytes();
@@ -241,6 +255,147 @@ fn uploaded(
     }
 }
 
+/// Whether pictures from outside Zalo wait for a press. A message names their address, and
+/// fetching one tells that site the reader's IP address and when the chat was open.
+pub fn set_hold_foreign(ctx: &Context, hold: bool) {
+    let shared = shared(ctx);
+    shared.lock().unwrap_or_else(PoisonError::into_inner).gate = hold;
+}
+
+/// Whether the picture at `url` waits for the user ([`allow`]).
+pub fn held(ctx: &Context, url: &str) -> bool {
+    let shared = shared(ctx);
+    let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.holds(url)
+}
+
+/// The user asked to see the picture at `url`.
+pub fn allow(ctx: &Context, url: &str) {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.allowed.insert(url.to_owned());
+    ctx.request_repaint();
+}
+
+/// The host that the Zalo address `url` sent its download on to, while it waits for a press.
+pub fn moved_to(ctx: &Context, url: &str) -> Option<String> {
+    let shared = shared(ctx);
+    let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.moved.get(url).cloned()
+}
+
+/// The host shown before a press loads from it: `moved`, else that of `url`. A very long name
+/// keeps its end, which is the part that says whose it is.
+pub fn shown_host(moved: Option<&str>, url: &str) -> String {
+    let host = moved
+        .map(str::to_owned)
+        .or_else(|| zalor_model::links::plain_host(url));
+    host.map_or_else(|| "?".to_owned(), |h| keep_end(&h, 60))
+}
+
+/// The last `max` characters of `host`, marked with an ellipsis where something went.
+fn keep_end(host: &str, max: usize) -> String {
+    let n = host.chars().count();
+    if n <= max {
+        return host.to_owned();
+    }
+    let tail: String = host.chars().skip(n + 1 - max).collect();
+    format!("\u{2026}{tail}")
+}
+
+/// `words` about `host`, laid out in at most `rows` lines of `width`: the host loses its start
+/// until they fit, so that the end of the label never cuts it.
+pub fn host_label(
+    painter: &egui::Painter,
+    words: &'static str,
+    host: &str,
+    font: &egui::FontId,
+    color: egui::Color32,
+    width: f32,
+    rows: usize,
+) -> std::sync::Arc<egui::Galley> {
+    let mut max = host.chars().count();
+    loop {
+        let text = crate::i18n::tf(words, &[("host", &keep_end(host, max))]);
+        let galley = painter.layout(text, font.clone(), color, width);
+        if galley.rows.len() <= rows.max(1) || max <= 8 {
+            return galley;
+        }
+        max -= 1;
+    }
+}
+
+/// The place of a held picture: says where it comes from, and loads it when pressed. `true`
+/// when `url` is held.
+pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
+    if !held(ui.ctx(), url) {
+        return false;
+    }
+    let id = ui
+        .scope_id()
+        .with(("held-picture", url, rect.min.y.to_bits()));
+    let response = ui
+        .interact(rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let host = {
+        let shared = shared(ui.ctx());
+        let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        shown_host(cache.moved.get(url).map(String::as_str), url)
+    };
+    let text = crate::i18n::tf("widget.picture_from", &[("host", &host)]);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
+    let p = crate::theme::palette(ui);
+    // Outlined: its fill is that of the chat behind it in the light theme.
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(radius),
+        p.input_bg,
+        egui::Stroke::new(1.0, p.divider),
+        egui::StrokeKind::Inside,
+    );
+    let icon = ui.painter().layout_no_wrap(
+        crate::icons::IMAGE.to_owned(),
+        egui::FontId::proportional(crate::tokens::text::HERO),
+        p.text_secondary,
+    );
+    let font = crate::theme::regular(crate::tokens::text::CAPTION);
+    let line = ui.fonts_mut(|f| f.row_height(&font));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let rows =
+        ((rect.height() - icon.size().y - crate::tokens::space::XS) / line).max(1.0) as usize;
+    let galley = host_label(
+        ui.painter(),
+        "widget.picture_from",
+        &host,
+        &font,
+        p.text,
+        (rect.width() - 2.0 * crate::tokens::space::S).max(20.0),
+        rows,
+    );
+    // The words under the icon; where they do not fit (a small thumbnail), the icon alone,
+    // with the words on hover.
+    let block = icon.size().y + crate::tokens::space::XS + galley.size().y;
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    // (A very narrow picture would break them a few letters to a line.)
+    if block <= rect.height() && rect.width() >= 96.0 && galley.size().x <= rect.width() {
+        let top = rect.center().y - block / 2.0;
+        let icon_at = egui::pos2(rect.center().x - icon.size().x / 2.0, top);
+        let text_at = egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            top + icon.size().y + crate::tokens::space::XS,
+        );
+        painter.galley(icon_at, icon, p.text_secondary);
+        painter.galley(text_at, galley, p.text);
+    } else {
+        painter.galley(rect.center() - icon.size() / 2.0, icon, p.text_secondary);
+    }
+    let response = response.on_hover_text(text);
+    if response.clicked() {
+        allow(ui.ctx(), url);
+    }
+    true
+}
+
 /// The inline texture for `url`, if it is loaded. Otherwise notes that it is wanted.
 pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ui.ctx(), state, url, Size::Inline)
@@ -286,6 +441,9 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
     let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
     #[cfg(not(target_arch = "wasm32"))]
     collect(ctx, &mut cache);
+    if cache.holds(url) {
+        return None;
+    }
     let frame = cache.frame;
     let key = (url.to_owned(), size);
     match cache.entries.get_mut(&key) {
@@ -347,11 +505,28 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
 pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
     let shared = shared(ctx);
     let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let commands = cache
-        .wanted
-        .drain(..)
-        .filter_map(|url| state.request_media(&url))
+    if cache.moved != *state.moved() {
+        cache.moved.clone_from(state.moved());
+        ctx.request_repaint();
+    }
+    // A press, or the setting that loads other sites' pictures by itself, lets one go on.
+    let go_on: Vec<String> = cache
+        .moved
+        .keys()
+        .filter(|url| !cache.gate || cache.allowed.contains(*url))
+        .cloned()
         .collect();
+    let mut commands: Vec<Command> = Vec::new();
+    for url in go_on {
+        cache.moved.remove(&url);
+        commands.extend(state.follow_redirect(&url));
+    }
+    commands.extend(
+        cache
+            .wanted
+            .drain(..)
+            .filter_map(|url| state.request_media(&url)),
+    );
     for url in cache.taken.drain(..) {
         state.take_media(&url);
     }
@@ -376,8 +551,10 @@ fn evict_to(cache: &mut Cache, max_bytes: usize, max_textures: usize) {
         .entries
         .iter()
         .filter_map(|(key, e)| match e {
-            Entry::Ready { used, .. } => Some((*used, key.clone())),
-            Entry::Broken | Entry::TooLarge(..) | Entry::Decoding => None,
+            // What the frame just drawn shows stays: throwing it out would only fetch and
+            // decode it again for the next one, for as long as it is on screen.
+            Entry::Ready { used, .. } if *used + 1 < cache.frame => Some((*used, key.clone())),
+            Entry::Ready { .. } | Entry::Broken | Entry::TooLarge(..) | Entry::Decoding => None,
         })
         .collect();
     ready.sort_unstable_by_key(|(used, _)| *used);
@@ -407,6 +584,70 @@ mod tests {
         out.into_inner()
     }
 
+    /// A very long host keeps its end, which says whose it is, in the label and however
+    /// narrow the place.
+    #[test]
+    fn a_long_host_is_cut_at_its_front() {
+        let host = format!("{}.evil.example", "zalo.me.".repeat(12));
+        let url = format!("https://{host}/a.jpg");
+        let shown = shown_host(None, &url);
+        assert!(shown.starts_with('\u{2026}') && shown.ends_with(".evil.example"));
+        assert_eq!(shown.chars().count(), 60);
+        assert_eq!(shown_host(Some("b.test"), &url), "b.test");
+
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for width in [120.0, 200.0, 320.0] {
+                let galley = host_label(
+                    ui.painter(),
+                    "widget.load_from",
+                    &shown,
+                    &egui::FontId::proportional(13.0),
+                    egui::Color32::WHITE,
+                    width,
+                    2,
+                );
+                assert!(galley.rows.len() <= 2, "{width}");
+                assert!(galley.job.text.ends_with(".example"), "{}", galley.job.text);
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A Zalo picture sent on to another site waits like one kept there, and the press asks
+    /// for the redirect to be followed before the picture is asked for again.
+    #[test]
+    fn a_moved_picture_is_held_until_pressed() {
+        use zalor_model::Command;
+        let url = "https://f.zadn.vn/a.jpg";
+        let ctx = Context::default();
+        set_hold_foreign(&ctx, true);
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(state.request_media(url).is_some());
+        state.apply(ClientEvent::MediaMoved {
+            url: url.into(),
+            host: "other.test".into(),
+        });
+        state.apply(ClientEvent::MediaFailed {
+            url: url.into(),
+            reason: String::new(),
+        });
+        assert!(after_frame(&ctx, &mut state).is_empty());
+        assert!(held(&ctx, url));
+        allow(&ctx, url);
+        let commands = after_frame(&ctx, &mut state);
+        assert_eq!(commands, [Command::FollowRedirect { url: url.into() }]);
+        assert!(!held(&ctx, url));
+        assert!(state.request_media(url).is_some());
+    }
+
     #[test]
     fn large_pictures_are_scaled_down() {
         let image = decode(&png(2048, 512)).unwrap();
@@ -431,7 +672,11 @@ mod tests {
     #[test]
     fn byte_cap_evicts_least_recently_used_and_frees_textures() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
+        // Nothing is from the frame just drawn.
+        let mut cache = Cache {
+            frame: 100,
+            ..Cache::default()
+        };
         let before = ctx.tex_manager().read().num_allocated();
         let (entry, per_texture) = ready(&ctx, "t0", 4, 4, 0);
         cache.insert(("u0".to_owned(), Size::Inline), entry);
@@ -465,7 +710,11 @@ mod tests {
     #[test]
     fn count_cap_and_replacement_keep_accounting_exact() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
+        // Nothing is from the frame just drawn.
+        let mut cache = Cache {
+            frame: 100,
+            ..Cache::default()
+        };
         for i in 0..3u64 {
             let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, i);
             cache.insert((format!("u{i}"), Size::Inline), entry);
@@ -481,10 +730,31 @@ mod tests {
     }
 
     /// The same URL at `Inline` and `Full` is two textures, each counted.
+    /// However many large pictures are on screen, none is thrown out to be fetched again.
+    #[test]
+    fn pictures_of_the_frame_just_drawn_stay() {
+        let ctx = Context::default();
+        let mut cache = Cache {
+            frame: 8,
+            ..Cache::default()
+        };
+        for (i, used) in [(0, 1), (1, 7), (2, 7), (3, 8)] {
+            let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, used);
+            cache.insert((format!("u{i}"), Size::Inline), entry);
+        }
+        evict_to(&mut cache, 1, 1);
+        assert_eq!(cache.entries.len(), 3);
+        assert!(!cache.entries.contains_key(&("u0".to_owned(), Size::Inline)));
+    }
+
     #[test]
     fn inline_and_full_entries_are_counted_separately() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
+        // Nothing is from the frame just drawn.
+        let mut cache = Cache {
+            frame: 100,
+            ..Cache::default()
+        };
         let url = "https://p.test/x.png".to_owned();
         let (inline, inline_bytes) = ready(&ctx, "inline", 4, 4, 0);
         let (full, full_bytes) = ready(&ctx, "full", 8, 8, 1);

@@ -38,7 +38,7 @@ fn group_conv(group: &str) -> ConvId {
 }
 
 /// Marks `group` as E2EE (and tells the model) when it was not.
-fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
+pub(super) fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
     let new = {
         let mut store = live.e2ee.store();
         let new = store.learn_group(group);
@@ -132,6 +132,7 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
                     status: Some(live.e2ee.status()),
                 });
             }
+            super::pending::retry(live, Some(&group), &item.uid_from);
             if item.kind != group_init::RESPONSE && item.uid_from != live.uid {
                 let _work = live.e2ee.work.lock().await;
                 send_key(
@@ -183,7 +184,9 @@ async fn send_key<T: Transport + 'static>(
         }
         let dist = store.own_distribution(&mut OsRng, group, &live.uid, device::PC);
         let env = store.encrypt(&Address::new(uid, device), &dist);
-        live.e2ee.save(&store);
+        if !live.e2ee.save(&store) {
+            return false;
+        }
         match env {
             Ok(e) => e.envelope,
             Err(e) => {
@@ -250,7 +253,16 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     text: &str,
 ) -> Result<MsgId, String> {
     let mut build = |enc: &mut Enc<'_>| outgoing::group_text(enc, text, None, group, client_id);
-    send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await
+    let id = send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await?;
+    super::sent::text(live, &dest(group), &id, client_id, text);
+    Ok(id)
+}
+
+fn dest(group: &str) -> zalo_client::api::upload::Dest {
+    zalo_client::api::upload::Dest {
+        group: true,
+        id: group.to_owned(),
+    }
 }
 
 /// Encrypts one field with our sender key.
@@ -265,7 +277,9 @@ pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let mut build =
         |enc: &mut Enc<'_>| outgoing::group_sticker(enc, id, cate_id, kind, group, client_id);
-    send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await
+    let sent_id = send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await?;
+    super::sent::sticker(live, &dest(group), &sent_id, client_id, (id, cate_id, kind));
+    Ok(sent_id)
 }
 
 /// A text with styles, mentions and/or a quoted message to an encrypted group. The people named
@@ -285,11 +299,11 @@ pub(in crate::real) async fn send_rich<T: Transport + 'static>(
         std::collections::HashMap::new()
     } else {
         let call = EncryptUserIds { user_ids: users };
-        let answer = live
-            .api
-            .call_api(&call, &live.codec)
-            .await
-            .map_err(|e| format!("cannot look up who is named: {e}"))?;
+        let answer = live.api.call_api(&call, &live.codec).await.map_err(|e| {
+            live.outbox
+                .note(u64::try_from(client_id).unwrap_or_default(), &e);
+            format!("cannot look up who is named: {e}")
+        })?;
         id_map(&answer)
     };
     let global = |uid: &str| {
@@ -327,30 +341,40 @@ pub(in crate::real) async fn send_rich<T: Transport + 'static>(
         }
         None => outgoing::group_text(enc, text, styles, group, client_id),
     };
-    send_entry(live, group, kind, client_id, &mut build).await
+    let id = send_entry(live, group, kind, client_id, &mut build).await?;
+    super::sent::text(live, &dest(group), &id, client_id, text);
+    Ok(id)
 }
 
 /// Gives every member device our sender key, then posts the entry `build` makes to
 /// `/api/e2ee/pc/group/<kind>`. Returns the server's message id.
-async fn send_entry<T: Transport + 'static>(
+pub(super) async fn send_entry<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     kind: E2eeKind,
     client_id: i64,
     build: &mut (dyn FnMut(&mut Enc<'_>) -> zalo_e2ee::Result<Entry> + Send),
 ) -> Result<MsgId, String> {
+    let id = u64::try_from(client_id).unwrap_or_default();
+    let unsent = |why: String| {
+        live.outbox.note_unsent(id);
+        why
+    };
+    if live.e2ee.busy() {
+        return Err(unsent(super::trust::STATE_UNKNOWN.to_owned()));
+    }
     if let E2eeStatus::NotReady(why) = live.e2ee.status() {
-        return Err(why);
+        return Err(unsent(why));
     }
     if !registered(live) {
-        return Err(super::NOT_SET_UP.to_owned());
+        return Err(unsent(super::NOT_SET_UP.to_owned()));
     }
     let _work = live.e2ee.work.lock().await;
     let rt = live
         .e2ee
         .realtime()
         .ok_or(zalor_ui::i18n::t("err.e2ee_offline"))?;
-    let members = members(live, group).await?;
+    let members = members(live, group).await.map_err(unsent)?;
     // Every member device (and our other devices) gets our key before the first message.
     let mut targets = Vec::new();
     for uid in &members {
@@ -374,24 +398,27 @@ async fn send_entry<T: Transport + 'static>(
         };
         send_key(live, group, uid, *d, init, false).await;
     }
-    let entry = {
+    // `unsent` tells the queue, whose lock is never taken with the store held.
+    let written = {
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
-        let e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
-        live.e2ee.save(&store);
-        e
+        build(&mut enc).map(|e| (e, live.e2ee.save(&store)))
     };
+    let (mut entry, saved) = written.map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
+    if !saved {
+        return Err(unsent(zalor_ui::i18n::t("e2ee.setup_storage").to_owned()));
+    }
+    entry.set_ttl(live.ttl_of(ThreadKind::Group, group));
     let call = SendE2eeGroup {
         kind,
         entry_json: entry.to_json(),
     };
-    let req = call.request().map_err(|e| e.to_string())?;
-    let data = live
-        .api
-        .call(&req, &live.codec)
-        .await
-        .map_err(|e| e.to_string())?;
+    let req = call.request().map_err(|e| unsent(e.to_string()))?;
+    let data = live.api.call(&req, &live.codec).await.map_err(|e| {
+        live.outbox.note(id, &e);
+        e.to_string()
+    })?;
     sent_msg_id(&data)
         .map(|id| MsgId::new(id.as_str()))
         .inspect(|id| live.e2ee.note_sent(id, client_id))

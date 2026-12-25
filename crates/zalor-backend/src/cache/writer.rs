@@ -7,16 +7,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
+use zalor_model::organizer::Organizer;
+use zalor_model::storage::HistoryKeep;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Rejected, Snapshot,
-    State, UserId,
+    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, MessageBody, Profile,
+    Rejected, Snapshot, State, UserId,
 };
 use zalor_ui::SharedModel;
 
+use super::history::{Agreed, History, Limits};
 use super::marks::Unacknowledged;
 use super::store::{
-    self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
-    write_file, write_files,
+    self, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single, encode,
+    sync_dir, write_file, write_files,
 };
 use super::{
     LEGACY_FILE, MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path,
@@ -53,6 +56,7 @@ struct Disk {
     index: Option<Digest>,
     rows: Option<Digest>,
     people: Option<Digest>,
+    organizer: Option<Digest>,
     /// The conversation files that are there, by name.
     chats: HashMap<String, Option<Digest>>,
     made: HashMap<ConvId, Made>,
@@ -145,6 +149,7 @@ impl Disk {
             index: Digest::of_file(&dir.join(INDEX)),
             rows: Digest::of_file(&dir.join(ROWS)),
             people: Digest::of_file(&dir.join(PEOPLE)),
+            organizer: Digest::of_file(&dir.join(ORGANIZER)),
             salt: salt.unwrap_or_else(store::new_salt),
             chats,
             dir,
@@ -259,6 +264,7 @@ impl Disk {
             && whole(self.dir.join(INDEX), self.index)
             && whole(self.dir.join(ROWS), self.rows)
             && whole(self.dir.join(PEOPLE), self.people)
+            && whole(self.dir.join(ORGANIZER), self.organizer)
             && self
                 .chats
                 .iter()
@@ -417,8 +423,55 @@ impl Disk {
         Ok(())
     }
 
+    /// The last step of the move from a single file: the folder is read back, then the file
+    /// is replaced by the stub.
+    fn finish_move(&mut self, hidden: &Stubbed) -> io::Result<()> {
+        if self.moving {
+            match store::read_folder(&self.dir) {
+                Ok(folder) if folder.damaged.is_empty() => {
+                    self.write_stub(hidden)?;
+                    self.sync()?;
+                    self.moving = false;
+                }
+                _ => return Err(io::Error::other("the moved chat cache does not read back")),
+            }
+        }
+        Ok(())
+    }
+
+    fn write_organizer(&mut self, organizer: &Organizer) -> io::Result<()> {
+        if !organizer.is_empty() {
+            let bytes = encode(organizer)?;
+            Self::part(
+                &self.dir,
+                ORGANIZER,
+                &mut self.organizer,
+                &mut self.unsynced,
+                &bytes,
+            )?;
+        } else if self.organizer.is_some() {
+            // Emptied by the user. What was never written or could not be read stays.
+            store::remove_path(&self.dir.join(ORGANIZER));
+            self.organizer = None;
+            self.unsynced = true;
+        }
+        Ok(())
+    }
+
+    /// [`Self::write`] under `files`, which is let go between the steps so that a sign-in or
+    /// a removal does not wait for all of it. Also returns whether the write stopped because
+    /// account files were removed meanwhile.
+    fn write_locked(
+        &mut self,
+        files: super::Files,
+        look: Look,
+        then: impl FnOnce(super::Pause) -> io::Result<()>,
+    ) -> (io::Result<()>, bool) {
+        files.with_pauses(|pause| self.write(look, pause).and_then(|()| then(pause)))
+    }
+
     /// Writes what differs, in an order in which every step leaves a readable folder.
-    fn write(&mut self, look: Look) -> io::Result<()> {
+    fn write(&mut self, look: Look, pause: super::Pause) -> io::Result<()> {
         let Look {
             head,
             cached,
@@ -433,6 +486,8 @@ impl Disk {
         if !self.moving {
             self.write_stub(&hidden)?;
         }
+        pause()?;
+        self.write_organizer(&head.organizer)?;
         let index = encode(&Index::of(head, &self.salt))?;
         Self::part(
             &self.dir,
@@ -441,6 +496,7 @@ impl Disk {
             &mut self.unsynced,
             &index,
         )?;
+        pause()?;
         if let Some(people) = people {
             let bytes = encode(&people)?;
             Self::part(
@@ -452,6 +508,7 @@ impl Disk {
             )?;
             self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
         }
+        pause()?;
         let mut batch = Vec::new();
         for (conv, stamp, mut chat) in fresh {
             let name = self.name(&conv);
@@ -470,9 +527,11 @@ impl Disk {
             });
             if batch.len() == BATCH {
                 self.flush(&mut batch)?;
+                pause()?;
             }
         }
         self.flush(&mut batch)?;
+        pause()?;
         self.made.retain(|conv, _| cached.contains(conv));
 
         let wanted: HashSet<String> = cached.iter().map(|c| self.name(c)).collect();
@@ -492,6 +551,7 @@ impl Disk {
         for name in surplus.iter().filter(|n| !emptied.contains(*n)) {
             self.remove_chat(name)?;
         }
+        pause()?;
         if let Some(rows) = rows {
             let bytes = encode(&rows)?;
             Self::part(&self.dir, ROWS, &mut self.rows, &mut self.unsynced, &bytes)?;
@@ -512,17 +572,9 @@ impl Disk {
         // Before anything else counts on these files: the file they were moved from, and the
         // queue cursors that pass their messages.
         self.sync()?;
+        pause()?;
 
-        if self.moving {
-            match store::read_folder(&self.dir) {
-                Ok(folder) if folder.damaged.is_empty() => {
-                    self.write_stub(&hidden)?;
-                    self.sync()?;
-                    self.moving = false;
-                }
-                _ => return Err(io::Error::other("the moved chat cache does not read back")),
-            }
-        }
+        self.finish_move(&hidden)?;
         Ok(())
     }
 }
@@ -539,6 +591,120 @@ fn remove_naming(path: &Path, ids: &[Vec<u8>]) {
     }
 }
 
+/// The history is checked against its limits after this much was added to it.
+const ENFORCE_EVERY: u64 = 4 << 20;
+
+/// What is still to go into the message history.
+#[derive(Default)]
+struct Unstored {
+    ops: Vec<HistoryOp>,
+    /// Whose they are.
+    owner: Option<(String, u64)>,
+    added: u64,
+    /// `ops` start with what was loaded before the history existed.
+    seeding: bool,
+    /// What was last enforced, and on whose history.
+    enforced: Option<((String, u64), HistoryKeep, Option<HistoryKeep>)>,
+    /// Whose disagreement about the limits was told already.
+    asked: Option<String>,
+    /// The user is to be asked which limits to keep.
+    ask: bool,
+    /// Conversations something was removed from: their other copies are to lose it.
+    scrub: Vec<ConvId>,
+}
+
+impl Unstored {
+    fn take(&mut self, account: &(String, u64), history: &History, state: &mut State) {
+        if self.owner.as_ref() != Some(account) {
+            self.ops.clear();
+            self.seeding = false;
+            self.scrub.clear();
+            self.owner = Some(account.clone());
+        }
+        if !state.keeps_history() {
+            return;
+        }
+        // A new history starts with what is loaded. Until that is all written, also after a
+        // restart, it is taken again: what leaves the cache would be in neither.
+        if !self.seeding && !history.seeded() {
+            let mut seed = state.history_seed();
+            seed.append(&mut self.ops);
+            self.ops = seed;
+            self.seeding = true;
+        }
+        self.ops.append(&mut state.take_history_ops());
+    }
+
+    /// What a write leaves to do without the files' lock.
+    fn follow_up(&mut self, model: &SharedModel, data_dir: &Path, uid: &str) {
+        if std::mem::take(&mut self.ask) {
+            model.lock().state_mut().apply(ClientEvent::Error {
+                message: zalor_ui::i18n::t("history.limits_ask").into(),
+            });
+        }
+        crate::real::scrub::removed(data_dir, uid, &std::mem::take(&mut self.scrub));
+    }
+
+    /// Writes what was taken, then applies the limits when they are new or enough was added.
+    fn write(&mut self, history: &History, pause: super::Pause) -> io::Result<()> {
+        self.added += history.apply_pausing(&self.ops, pause)?;
+        for op in &self.ops {
+            let conv = match op {
+                HistoryOp::Recall { conv, .. }
+                | HistoryOp::Delete { conv, .. }
+                | HistoryOp::DropChat { conv, .. } => conv,
+                HistoryOp::Put { conv, message, .. } if message.body == MessageBody::Recalled => {
+                    conv
+                }
+                _ => continue,
+            };
+            if !self.scrub.contains(conv) {
+                self.scrub.push(conv.clone());
+            }
+        }
+        // Not `clear`: the first write's list holds every cached message.
+        self.ops = Vec::new();
+        let seeded = self.seeding;
+        if self.seeding {
+            history.set_seeded()?;
+            self.seeding = false;
+        }
+        let set = crate::real::file_prefs::current().history_keep();
+        // The new history takes the limits it was made under.
+        if seeded && history.limits().is_ok_and(|kept| kept.is_none()) {
+            history.set_limits(set)?;
+        }
+        let kept = history.limits().ok().flatten();
+        let now = self.owner.clone().map(|owner| (owner, set, kept));
+        if self.enforced != now || self.added >= ENFORCE_EVERY {
+            // What was added is on the disk: a failure here holds up no acknowledgement.
+            let done = history.agreed(set).and_then(|agreed| {
+                let limits = if agreed == Agreed::Yes {
+                    Limits::from(set)
+                } else {
+                    // Only what has disappeared goes.
+                    Limits::default()
+                };
+                history.enforce_pausing(limits, super::now_ms(), pause)?;
+                Ok(agreed)
+            });
+            match done {
+                Ok(agreed) => {
+                    let uid = self.owner.as_ref().map(|o| o.0.clone());
+                    if agreed != Agreed::Yes && self.asked != uid {
+                        self.asked = uid;
+                        self.ask = true;
+                    }
+                    self.enforced = now;
+                    self.added = 0;
+                }
+                Err(e) => log::warn!("cannot bound the message history: {}", e.kind()),
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The state of the background writer.
 pub(super) struct Writer {
     /// Whose cache is in the model, and since which [`State::data_epoch`].
@@ -549,6 +715,7 @@ pub(super) struct Writer {
     durable: Option<u64>,
     disk: Option<Disk>,
     marks: Unacknowledged,
+    history: Unstored,
     /// Taken from the model and not yet put away.
     rejected: Vec<Rejected>,
 }
@@ -561,6 +728,7 @@ impl Writer {
             durable: None,
             disk: None,
             marks: Unacknowledged::default(),
+            history: Unstored::default(),
             rejected: Vec::new(),
         }
     }
@@ -598,8 +766,29 @@ impl Writer {
         true
     }
 
+    /// What [`Self::tick`] returns when the model has not changed since the files were written.
+    fn unchanged(&mut self, model: &SharedModel) -> Option<bool> {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        if self.written != Some(state.changes()) {
+            return None;
+        }
+        // Marks of events that changed nothing: covered by what is on the disk, or by nothing
+        // that will ever be written.
+        let marks = state.take_save_marks();
+        let durable = self.durable == self.written;
+        drop(core);
+        if !durable {
+            self.marks.clear();
+            return Some(true);
+        }
+        self.marks.take(self.account.as_ref(), marks);
+        Some(self.marks.on_disk())
+    }
+
     /// Brings the files up to date and calls the marks of what they hold. `false` when that
     /// is not done and has to be tried again.
+    #[allow(clippy::too_many_lines)] // one pass, step by step
     pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
         // Somebody else touched the files: look at them again.
         if self.disk.as_ref().is_some_and(|disk| !disk.intact()) {
@@ -607,22 +796,8 @@ impl Writer {
             self.written = None;
             self.durable = None;
         }
-        {
-            let mut core = model.lock();
-            let state = core.state_mut();
-            if self.written == Some(state.changes()) {
-                // Marks of events that changed nothing: covered by what is on the disk, or
-                // by nothing that will ever be written.
-                let marks = state.take_save_marks();
-                let durable = self.durable == self.written;
-                drop(core);
-                if durable {
-                    self.marks.take(self.account.as_ref(), marks);
-                    return self.marks.on_disk();
-                }
-                self.marks.clear();
-                return true;
-            }
+        if let Some(done) = self.unchanged(model) {
+            return done;
         }
         if !self.read_back(model, data_dir) {
             self.marks.report(model, true);
@@ -661,9 +836,10 @@ impl Writer {
         let Some(folder) = folder.filter(|_| self.account.as_ref() == Some(&account)) else {
             return self.skip(model, changes);
         };
+        crate::real::scrub::at_start(data_dir, &account.0);
         // Held from the look to the last file: a removal is before the one or after the other.
-        let files = super::files();
-        if files.contains(&folder) {
+        let files = super::files(data_dir);
+        if files.signed_out(&folder) {
             self.disk = None;
             drop(files);
             return self.skip(model, changes);
@@ -677,6 +853,7 @@ impl Writer {
             self.marks.report(model, true);
             return false;
         };
+        let history = History::open(data_dir, &account.0);
         let (changes, look) = {
             let mut core = model.lock();
             let state = core.state_mut();
@@ -691,15 +868,34 @@ impl Writer {
             self.rejected.extend(state.take_rejected());
             self.marks
                 .take(self.account.as_ref(), state.take_save_marks());
+            if let Some(history) = &history {
+                self.history.take(&account, history, state);
+            }
             (state.changes(), disk.look(state, head))
         };
-        // Before the look's files: nothing is acknowledged while one of the two fails.
         let mut dropped = 0;
-        let written = disk
+        let unstored = &mut self.history;
+        let (written, removed) = disk
             .set_aside_rejected(&mut self.rejected, &mut dropped)
-            .and_then(|()| disk.write(look));
-        drop(files);
-        model.lock().state_mut().note_unkept(dropped);
+            .map_or_else(
+                |e| (Err(e), false),
+                |()| {
+                    // The history last: nothing is acknowledged while it or a file fails.
+                    disk.write_locked(files, look, |pause| {
+                        history
+                            .as_ref()
+                            .map_or(Ok(()), |history| unstored.write(history, pause))
+                    })
+                },
+            );
+        let damaged = history.as_ref().is_some_and(History::take_damaged);
+        tell_losses(model, dropped, damaged);
+        self.history.follow_up(model, data_dir, &account.0);
+        if removed {
+            // What this write was made from may be gone: the next one reads the folder again.
+            self.disk = None;
+            return false;
+        }
         match written {
             Ok(()) => {
                 self.written = Some(changes);
@@ -719,12 +915,28 @@ impl Writer {
     /// What the model holds is not to be written: its marks are never called, and nothing is
     /// left to do until it changes.
     fn skip(&mut self, model: &SharedModel, changes: u64) -> bool {
-        drop(model.lock().state_mut().take_save_marks());
+        {
+            let mut core = model.lock();
+            drop(core.state_mut().take_save_marks());
+            drop(core.state_mut().take_history_ops());
+        }
+        self.history.ops.clear();
         self.marks.clear();
         self.rejected.clear();
         drop(model.lock().state_mut().take_rejected());
         self.written = Some(changes);
         self.durable = None;
         true
+    }
+}
+
+/// What a pass could not keep, or found damaged, for the user to be told.
+fn tell_losses(model: &SharedModel, unkept: u32, damaged: bool) {
+    let mut core = model.lock();
+    core.state_mut().note_unkept(unkept);
+    if damaged {
+        core.state_mut().apply(ClientEvent::Error {
+            message: zalor_ui::i18n::t("history.damaged").into(),
+        });
     }
 }

@@ -99,6 +99,7 @@ fn body(
     requests: &mut Vec<Request>,
 ) -> Option<GifItem> {
     search_row(ui, state, me, requests);
+    crate::e2ee::search_line(ui);
     let gifs = state.gifs();
     let (title, feed) = match gifs.search() {
         Some((_, feed)) => (None, feed),
@@ -233,6 +234,17 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
     }
 }
 
+/// The picker's pictures are the ones Zalo's search answered with, wherever it keeps them
+/// (it proxies another provider): they are not a sender's addresses and load without a press.
+fn show_without_asking(ctx: &egui::Context, gif: &GifItem) {
+    for url in [&gif.preview_url, &gif.normal_url] {
+        // Only a held one: allowing asks for a repaint.
+        if !url.is_empty() && crate::media::held(ctx, url) {
+            crate::media::allow(ctx, url);
+        }
+    }
+}
+
 /// One tile: the still picture, covering the tile; the animated one while the pointer is on it.
 pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egui::Response {
     let response = ui.interact(
@@ -243,6 +255,7 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
     let p = crate::theme::palette(ui);
     let radius = CornerRadius::same(radius::HAIR);
     ui.painter().rect_filled(rect, radius, p.divider);
+    show_without_asking(ui.ctx(), gif);
     let animated = response.hovered() && {
         // Asks for the file; the animation appears once it is decoded.
         let _ = crate::media::texture(ui, state, &gif.normal_url);
@@ -264,4 +277,24 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
         }
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod foreign_tests {
+    use super::*;
+
+    #[test]
+    fn what_the_search_answered_with_loads_by_itself() {
+        let ctx = egui::Context::default();
+        crate::media::set_hold_foreign(&ctx, true);
+        let gif = GifItem {
+            preview_url: "https://media.example.org/p.gif".into(),
+            normal_url: "https://media.example.org/n.gif".into(),
+            ..GifItem::default()
+        };
+        assert!(crate::media::held(&ctx, &gif.preview_url));
+        show_without_asking(&ctx, &gif);
+        assert!(!crate::media::held(&ctx, &gif.preview_url));
+        assert!(!crate::media::held(&ctx, &gif.normal_url));
+    }
 }

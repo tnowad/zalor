@@ -18,7 +18,8 @@
 //! `mark_unread`, `label_convers` and `hidden_chat`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use zalo_client::Transport;
 use zalo_client::api::chat_actions::{
@@ -27,10 +28,10 @@ use zalo_client::api::chat_actions::{
     UpdateHidden, UpdateLabels, UpdatePinned, hidden_change, pin_change, prefixed,
 };
 use zalo_client::api::{GetLastMsgs, ListArchived, ListHidden};
-use zalo_client::compose::{fetch_group_history, is_self};
+use zalo_client::compose::{fetch_group_history, fetch_hidden, is_self};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
-    ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, StoredHit, Timestamp,
+    ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, MsgId, StoredHit, Timestamp,
     search::{Query, searchable_text},
 };
 use zalor_ui::i18n::t;
@@ -39,8 +40,10 @@ use std::path::Path;
 
 use zalo_client::sync2::StoredConversation;
 
+use super::local_history;
 use super::search_index::{self, Doc, SearchIndex};
 use super::{Live, map, row_sync};
+use crate::cache::history::History;
 
 /// The control `act_type`s of changes made on another device.
 const CONTROLS: [&str; 5] = [
@@ -107,6 +110,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
             settle(&live, ticket, r);
         }
         ListCommand::Delete { ticket, conv, last } => {
+            // "Delete all" of a folder or a selection asks for many at once. The permit
+            // cannot fail: the semaphore is never closed.
+            let _permit = DELETES.acquire().await;
             let r = delete_conv(&live, &conv, last).await;
             settle(&live, ticket, r);
         }
@@ -165,6 +171,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
         },
     }
 }
+
+/// How many conversations are deleted on the server at a time.
+static DELETES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 fn thread(conv: &ConvId) -> Result<(ThreadKind, &str), String> {
     map::parse_conv(conv).ok_or_else(|| format!("{conv:?} is not a Zalo conversation"))
@@ -572,11 +581,79 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
     let (uid, root) = (live.uid.clone(), live.sync_root.clone());
     // The search saves its index (and keeps it in memory): neither after sign-out.
     let fence = live.fence.clone();
-    let search = move || fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q));
-    let hits = super::blocking(move || Ok(search().unwrap_or_default()))
+    let search = move || {
+        if let Some(root) = root.as_deref() {
+            crate::real::scrub::at_start(root, &uid);
+        }
+        // Only the index is written; reading the history holds up no sign-out.
+        let hits = fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q))?;
+        let mut marked = Vec::new();
+        let hits = with_local_hits(root.as_deref(), &uid, hits, &q, &mut marked);
+        Some((hits, marked))
+    };
+    let (hits, marked) = super::blocking(move || Ok(search().unwrap_or_default()))
         .await
         .unwrap_or_default();
+    if !marked.is_empty() {
+        live.emit(ClientEvent::Unencrypted { msgs: marked });
+    }
     live.emit(ClientEvent::List(ListEvent::StoredHits { query, hits }));
+}
+
+/// Adds what the history on this device matches to the synced copy's `hits`, and drops those
+/// of them that were removed here since.
+fn with_local_hits(
+    root: Option<&Path>,
+    uid: &str,
+    hits: Vec<StoredHit>,
+    q: &Query,
+    unencrypted: &mut Vec<MsgId>,
+) -> Vec<StoredHit> {
+    let Some((root, history)) = root.and_then(|root| Some((root, History::open(root, uid)?)))
+    else {
+        return hits;
+    };
+    let files = crate::cache::files(root);
+    let (hits, removed) =
+        files.with_pauses(|pause| local_hits(&history, hits, q, unencrypted, pause));
+    // The account's data is going: nothing of it is shown.
+    if removed { Vec::new() } else { hits }
+}
+
+fn local_hits(
+    history: &History,
+    mut hits: Vec<StoredHit>,
+    q: &Query,
+    unencrypted: &mut Vec<MsgId>,
+    pause: crate::cache::Pause,
+) -> Vec<StoredHit> {
+    let now = map::now().millis();
+    let (found, marked) = local_history::matching(history, now, STORED_LIMIT, pause, |m| {
+        searchable_text(&m.body).is_some_and(|text| q.score(&text).is_some())
+    })
+    .unwrap_or_else(|e| {
+        log::warn!("cannot search the message history: {}", e.kind());
+        (Vec::new(), Vec::new())
+    });
+    unencrypted.extend(marked);
+    let mut removed: HashMap<ConvId, (HashSet<MsgId>, i64)> = HashMap::new();
+    hits.retain(|hit| {
+        let (gone, before) = removed
+            .entry(hit.conv.clone())
+            .or_insert_with(|| history.removed(&hit.conv).unwrap_or_default());
+        hit.message.ts.millis() > *before && !gone.contains(&hit.message.server_id)
+    });
+    // The copy here is the newer one: it has the edits.
+    let here: HashSet<(&ConvId, &MsgId)> = found.iter().map(|(c, m)| (c, &m.server_id)).collect();
+    hits.retain(|hit| !here.contains(&(&hit.conv, &hit.message.server_id)));
+    hits.extend(
+        found
+            .into_iter()
+            .map(|(conv, message)| StoredHit { conv, message }),
+    );
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.message.ts));
+    hits.truncate(STORED_LIMIT);
+    hits
 }
 
 fn stored_hits(
@@ -809,6 +886,41 @@ async fn reload_unread_marks<T: Transport + 'static>(live: Arc<Live<T>>) {
     }
 }
 
+/// The pause before the first try to read the hidden chats again (it doubles), and the longest.
+const HIDDEN_PAUSE: Duration = Duration::from_secs(3);
+const HIDDEN_PAUSE_MAX: Duration = Duration::from_mins(5);
+
+/// Reads the hidden chats again, after growing pauses, until it works: while nothing is stored
+/// no chat is shown, and that must end without the user. One such task at a time.
+pub(in crate::real) fn retry_hidden<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    let mut running = live
+        .hidden_retry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if running.as_ref().is_some_and(|task| !task.is_finished()) {
+        return;
+    }
+    let mut pause = HIDDEN_PAUSE;
+    let weak = Arc::downgrade(live);
+    let task = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(HIDDEN_PAUSE_MAX);
+            let Some(live) = weak.upgrade() else {
+                return;
+            };
+            match fetch_hidden(&live.api, &live.codec).await {
+                Ok((Some(keys), raw)) => return report_hidden(&live, Some(&keys), &raw),
+                Ok((None, _)) => {}
+                // The sign-in is over: the next one reads the list itself.
+                Err(e) if e.is_session_expired() => return,
+                Err(e) => log::warn!("cannot read the hidden chats: {e}"),
+            }
+        }
+    });
+    *running = Some(task.abort_handle());
+}
+
 /// Tells the model which chats are hidden and their PIN, as soon as the server said so. `None`: the call
 /// failed, so the model keeps not knowing (or what it knew).
 pub(in crate::real) fn report_hidden<T: Transport + 'static>(
@@ -833,6 +945,15 @@ pub(in crate::real) fn report_hidden<T: Transport + 'static>(
         ),
         None => ListEvent::HiddenUnavailable,
     };
+    if hidden.is_some()
+        && let Some(task) = live
+            .hidden_retry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    {
+        task.abort();
+    }
     live.emit(ClientEvent::List(event));
     row_sync::announce_pin(live, raw);
 }
@@ -1005,5 +1126,61 @@ mod stored_search_tests {
             total += new.len();
         }
         assert!(total > 500, "{total} hits");
+    }
+}
+
+#[cfg(test)]
+mod removed_hit_tests {
+    use super::*;
+    use zalor_model::{HistoryOp, IncomingMessage, MessageBody, Reactions, Timestamp, UserId};
+
+    #[test]
+    fn a_hit_of_the_synced_copy_that_was_recalled_or_deleted_here_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(dir.path(), "me").unwrap();
+        let message = |id: &str, ts: i64| IncomingMessage {
+            server_id: MsgId::new(id),
+            local_id: None,
+            sender: UserId::new("7"),
+            ts: Timestamp(ts),
+            body: MessageBody::Text("planted words".into()),
+            reactions: Reactions::default(),
+        };
+        let [recalled, chat] = [ConvId::new("u:7"), ConvId::new("u:8")];
+        let put = |conv: &ConvId, m: IncomingMessage| HistoryOp::Put {
+            conv: conv.clone(),
+            message: Box::new(m),
+            ttl: 0,
+            plain: false,
+        };
+        history
+            .apply(&[
+                put(&recalled, message("1", 10)),
+                HistoryOp::Recall {
+                    conv: recalled.clone(),
+                    msg: MsgId::new("1"),
+                },
+                HistoryOp::DropChat {
+                    conv: chat.clone(),
+                    up_to: Timestamp(50),
+                },
+            ])
+            .unwrap();
+        let synced =
+            [(&recalled, "1", 10), (&chat, "2", 40), (&chat, "3", 60)].map(|(conv, id, ts)| {
+                StoredHit {
+                    conv: conv.clone(),
+                    message: message(id, ts),
+                }
+            });
+        let hits = with_local_hits(
+            Some(dir.path()),
+            "me",
+            synced.to_vec(),
+            &Query::new("planted").unwrap(),
+            &mut Vec::new(),
+        );
+        let ids: Vec<&str> = hits.iter().map(|h| h.message.server_id.as_str()).collect();
+        assert_eq!(ids, ["3"]);
     }
 }

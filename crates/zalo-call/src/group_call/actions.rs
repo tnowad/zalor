@@ -40,6 +40,7 @@ impl GroupCallEngine {
                 state: MemberState::Calling,
                 muted: false,
                 camera_on: false,
+                rung_at: Some(now),
             })
             .collect();
         self.current = Some(Current {
@@ -61,6 +62,7 @@ impl GroupCallEngine {
             ping_every: Duration::from_secs(9),
             next_ping: None,
             ring_deadline: Some(now + self.config.ring_timeout),
+            moved_at: None,
             greet: Vec::new(),
             greeted: Vec::new(),
             media_since: None,
@@ -333,7 +335,7 @@ impl GroupCallEngine {
     }
 
     /// Invites more members into the running call (12435; its `data` is inferred).
-    pub fn invite(&mut self, invitees: Vec<Invitee>) -> Result<(), GroupCallError> {
+    pub fn invite(&mut self, invitees: Vec<Invitee>, now: Instant) -> Result<(), GroupCallError> {
         let c = self
             .current
             .as_mut()
@@ -346,7 +348,7 @@ impl GroupCallEngine {
             .filter(|id| {
                 !c.members
                     .iter()
-                    .any(|m| m.state != MemberState::Left && m.zalo_id.as_ref() == Some(id))
+                    .any(|m| !m.state.is_gone() && m.zalo_id.as_ref() == Some(id))
             })
             .collect();
         if ids.is_empty() {
@@ -359,6 +361,7 @@ impl GroupCallEngine {
                 .find(|m| m.zalo_id.as_ref() == Some(&i.zalo_id))
             {
                 m.state = MemberState::Calling;
+                m.rung_at = Some(now);
                 continue;
             }
             c.members.push(Member {
@@ -369,6 +372,7 @@ impl GroupCallEngine {
                 state: MemberState::Calling,
                 muted: false,
                 camera_on: false,
+                rung_at: Some(now),
             });
             c.invitee_info.push(i);
         }

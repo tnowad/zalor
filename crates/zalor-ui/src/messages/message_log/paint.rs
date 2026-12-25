@@ -33,6 +33,7 @@ use super::notice::POLL_CARD_RADIUS;
 use super::notice::POLL_LINK_GAP;
 use super::notice::POLL_PILL_LEAD;
 use super::notice::expand_id;
+use super::notice::gap_id;
 use super::notice::notice_avatar;
 use super::notice::notice_avatar_url;
 use super::notice::paint_poll_icon;
@@ -137,14 +138,16 @@ pub(super) fn paint_row(
             Pos2::new(rect.center().x, y + MORE_HEIGHT / 2.0),
             vec2(more.size().x + 28.0, MORE_HEIGHT),
         );
+        crate::chat_bg::backing(ui.ctx(), painter, pill, 16);
         painter.rect_filled(pill, CornerRadius::from(MORE_HEIGHT / 2.0), p.notice_bg);
         painter.galley(
             pill.center() - more.size() / 2.0,
             more.clone(),
             Color32::PLACEHOLDER,
         );
-        let click = ui
-            .interact(
+        // One the server has nothing for only says so.
+        let clicked = layout.hole != Some(true) && {
+            ui.interact(
                 pill.expand2(vec2(
                     0.0,
                     (input_mode::target(ui.ctx(), MORE_HEIGHT) - MORE_HEIGHT) / 2.0,
@@ -152,11 +155,17 @@ pub(super) fn paint_row(
                 ui.scope_id().with(("more", m.uid)),
                 Sense::click(),
             )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if click.clicked() {
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        };
+        if clicked {
+            let clicked = if layout.hole.is_some() {
+                gap_id()
+            } else {
+                expand_id()
+            };
             ui.data_mut(|d| {
-                d.get_temp_mut_or_default::<Vec<u64>>(expand_id())
-                    .push(m.uid);
+                d.get_temp_mut_or_default::<Vec<u64>>(clicked).push(m.uid);
             });
             ui.ctx().request_repaint();
         }
@@ -170,6 +179,7 @@ pub(super) fn paint_row(
                 Pos2::new(rect.center().x, y + layout.bubble.y / 2.0),
                 layout.bubble,
             );
+            crate::chat_bg::backing(ui.ctx(), painter, pill, 16);
             painter.rect_filled(
                 pill,
                 CornerRadius::same(if pill.height() <= NOTICE_AVATAR_HEIGHT + 0.5 {
@@ -297,6 +307,7 @@ pub(super) fn paint_row(
         && let Some(sender) = &layout.sender
     {
         let pill = Rect::from_min_size(Pos2::new(x, y), vec2(sender.size().x + 16.0, NAME_LINE));
+        crate::chat_bg::backing(ui.ctx(), painter, pill, 10);
         painter.rect_filled(pill, CornerRadius::from(NAME_LINE / 2.0), p.notice_bg);
         crate::emoji_art::paint_galley(
             painter,
@@ -344,7 +355,17 @@ pub(super) fn paint_row(
         Sense::click()
     };
     // Under the bubble, so only the row's free space beside it is left to this.
-    let beside = ui.interact(rect, ui.scope_id().with(("beside", m.uid)), Sense::click());
+    // Under the pill above the row, which has its own click.
+    let below_pill = if layout.more.is_some() {
+        rect.with_min_y((rect.min.y + layout.above()).min(rect.max.y))
+    } else {
+        rect
+    };
+    let beside = ui.interact(
+        below_pill,
+        ui.scope_id().with(("beside", m.uid)),
+        Sense::click(),
+    );
     if beside.clicked() {
         set_tapped(ui.ctx(), None);
     }
@@ -494,7 +515,7 @@ pub(super) fn paint_below(
             ui.scope_id().with(("reactions", m.uid)),
             &m.reactions,
             if spec.touch {
-                react_target(ui.ctx(), bubble).min.x - 2.0
+                react_target(ui.ctx(), bubble, true).min.x - 2.0
             } else {
                 react_rect(bubble).min.x - 4.0
             },
@@ -521,6 +542,7 @@ pub(super) fn paint_below(
             } else {
                 p.day_pill
             };
+            crate::chat_bg::backing(ui.ctx(), painter, pill, 11);
             painter.rect_filled(pill, CornerRadius::from(STATUS_HEIGHT / 2.0), fill);
             painter.galley(
                 Pos2::new(pill.min.x + 6.0, pill.center().y - status.size().y / 2.0),
@@ -559,21 +581,28 @@ pub(super) fn paint_below(
         }
         if let Some(meta) = media_meta {
             let pos = Pos2::new(bubble.min.x, row.center().y - meta.size().y / 2.0);
-            painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
+            paint_media_time(ui, pos, meta);
             paint_ttl_mark(ui, layout, m, pos, meta.size().y);
         }
         return actions;
     }
     if let Some(meta) = media_meta {
-        let top = bubble.max.y + react_room(m, spec);
+        let top = bubble.max.y + react_room(m, spec, true);
         let x = if m.outgoing {
             bubble.max.x - meta.size().x
         } else {
             bubble.min.x
         };
         let pos = Pos2::new(x, top + (MEDIA_TIME - meta.size().y) / 2.0);
-        painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
+        paint_media_time(ui, pos, meta);
         paint_ttl_mark(ui, layout, m, pos, meta.size().y);
     }
     actions
+}
+
+/// The send time under a picture, which is written straight on the chat background.
+fn paint_media_time(ui: &Ui, pos: Pos2, meta: &std::sync::Arc<egui::Galley>) {
+    let under = Rect::from_min_size(pos, meta.size()).expand2(vec2(4.0, 1.0));
+    crate::chat_bg::backing(ui.ctx(), ui.painter(), under, 6);
+    ui.painter().galley(pos, meta.clone(), Color32::PLACEHOLDER);
 }

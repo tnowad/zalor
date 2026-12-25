@@ -4,8 +4,8 @@
 
 use zalor_model::list_actions::{ListEvent, StoredHit};
 use zalor_model::search::{
-    ConvCount, MAX_MESSAGE_HITS, MessageHit, NameHit, Query, SearchResults, search_filtered,
-    searchable_text, snippet,
+    ConvCount, MAX_MESSAGE_HITS, MessageHit, NameHit, Query, SearchJob, SearchResults,
+    search_filtered, searchable_text, snippet,
 };
 use zalor_model::search_filter::{FileType, Filter};
 use zalor_model::{
@@ -500,6 +500,17 @@ fn search_finds_what_it_found_before_in_the_same_order() {
             assert!(
                 new == old,
                 "seed {seed}, step {n}, query {raw:?}, {filter:?}"
+            );
+            // A slice at a time finds the same.
+            let mut job = SearchJob::new(&s, &raw, filter.clone());
+            let sliced = loop {
+                if let Some(results) = job.step(&s, 7) {
+                    break results;
+                }
+            };
+            assert!(
+                sliced == old,
+                "sliced: seed {seed}, step {n}, query {raw:?}"
             );
             searches += 1;
             contacts += new.contacts.len();

@@ -51,6 +51,10 @@ impl Scope {
 /// Something a shortcut does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
+    /// The command palette (`search/palette.rs`).
+    CommandPalette,
+    /// The open conversation in a window of its own.
+    OpenWindow,
     FocusSearch,
     NewGroup,
     NextConversation,
@@ -86,6 +90,8 @@ impl Action {
     /// The language key of what it does.
     pub fn label_key(self) -> &'static str {
         match self {
+            Self::CommandPalette => "shortcuts.palette",
+            Self::OpenWindow => "shortcuts.open_window",
             Self::FocusSearch => "shortcuts.search",
             Self::NewGroup => "shortcuts.new_group",
             Self::NextConversation => "shortcuts.next_chat",
@@ -119,8 +125,7 @@ impl Action {
     fn external(self) -> bool {
         matches!(
             self,
-            Self::ToggleSidebar
-                | Self::ZoomIn
+            Self::ZoomIn
                 | Self::ZoomOut
                 | Self::ZoomReset
                 | Self::CloseDialog
@@ -164,8 +169,10 @@ const NONE: Modifiers = Modifiers::NONE;
 
 /// Every shortcut, in the order the help dialog lists them.
 pub const BINDINGS: &[Binding] = &[
+    bind(Action::CommandPalette, CMD, Key::K, Scope::Global),
     bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
     bind(Action::NewGroup, CMD, Key::N, Scope::Global),
+    bind(Action::OpenWindow, CMD_SHIFT, Key::O, Scope::Global),
     bind(Action::NextConversation, CMD, Key::Tab, Scope::Global),
     bind(Action::NextConversation, CMD, Key::PageDown, Scope::Global),
     bind(
@@ -266,6 +273,8 @@ pub fn format(ctx: &Context, shortcut: &KeyboardShortcut) -> String {
         Key::PageUp => "PgUp",
         Key::ArrowLeft => "←",
         Key::ArrowRight => "→",
+        Key::ArrowUp => "↑",
+        Key::ArrowDown => "↓",
         other => return ctx.format_shortcut(&KeyboardShortcut::new(shortcut.modifiers, other)),
     };
     // egui knows the platform's modifier names; borrow them by formatting a letter key.
@@ -284,7 +293,7 @@ pub fn keys_text(ctx: &Context, action: Action) -> String {
         Action::ScreenshotHidden => return format(ctx, &shots.hidden.shortcut()),
         _ => {}
     }
-    BINDINGS
+    crate::keymap::live(ctx)
         .iter()
         .filter(|b| b.action == action)
         .map(|b| format(ctx, &b.shortcut))
@@ -292,13 +301,29 @@ pub fn keys_text(ctx: &Context, action: Action) -> String {
         .join(" / ")
 }
 
+fn held() -> egui::Id {
+    egui::Id::unique("zalor-shortcuts-held")
+}
+
+/// Leaves the keys alone on the next pass: a new shortcut is being typed.
+pub fn hold(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(held(), pass + 1));
+}
+
 /// Consumes the global shortcuts pressed this frame and returns what they ask for. Actions whose
 /// keys other code consumes (zoom, sidebar, Escape, the composer's) are not returned.
 pub fn poll(ctx: &Context) -> Vec<Action> {
+    if ctx
+        .data(|d| d.get_temp::<u64>(held()))
+        .is_some_and(|p| p >= ctx.cumulative_pass_nr())
+    {
+        return Vec::new();
+    }
     // egui matches a shortcut even when the press holds extra Shift or Alt, and consumes it. The
     // keys with more modifiers go first, so Ctrl+Shift+Tab is not taken as Ctrl+Tab.
-    let mut live: Vec<&Binding> = BINDINGS
-        .iter()
+    let mut live: Vec<Binding> = crate::keymap::live(ctx)
+        .into_iter()
         .filter(|b| b.scope == Scope::Global && !b.action.external())
         .collect();
     live.sort_by_key(|b| {
@@ -437,23 +462,35 @@ mod tests {
         }
     }
 
-    #[test]
-    fn poll_consumes_global_shortcuts() {
+    /// Both desktops' keys, so that a Mac's are tried without a Mac.
+    const SYSTEMS: [egui::os::OperatingSystem; 2] = [
+        egui::os::OperatingSystem::Nix,
+        egui::os::OperatingSystem::Mac,
+    ];
+
+    /// What the window system reports with the command key held: Control, or Command.
+    fn command(os: egui::os::OperatingSystem) -> Modifiers {
+        Modifiers {
+            ctrl: !os.is_mac(),
+            mac_cmd: os.is_mac(),
+            command: true,
+            ..Modifiers::NONE
+        }
+    }
+
+    fn polled(os: egui::os::OperatingSystem, keys: &[(Key, Modifiers)]) -> Vec<Action> {
         let ctx = Context::default();
-        let press = |key, modifiers| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        };
-        let events = vec![
-            press(Key::F, Modifiers::COMMAND),
-            press(Key::Num3, Modifiers::COMMAND),
-            // Not ours: the composer's bold, and a plain letter.
-            press(Key::B, Modifiers::COMMAND),
-            press(Key::A, Modifiers::NONE),
-        ];
+        ctx.set_os(os);
+        let events = keys
+            .iter()
+            .map(|&(key, modifiers)| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .collect();
         let mut got = Vec::new();
         ctx.run_ui(
             egui::RawInput {
@@ -464,33 +501,47 @@ mod tests {
         )
         .textures_delta
         .clear();
-        assert_eq!(got, [Action::FocusSearch, Action::GoTo(3)]);
+        got
     }
 
     #[test]
+    fn poll_consumes_global_shortcuts() {
+        for os in SYSTEMS {
+            let got = polled(
+                os,
+                &[
+                    (Key::F, command(os)),
+                    (Key::Num3, command(os)),
+                    // Not ours: the composer's bold, and a plain letter.
+                    (Key::B, command(os)),
+                    (Key::A, Modifiers::NONE),
+                ],
+            );
+            assert_eq!(got, [Action::FocusSearch, Action::GoTo(3)], "{os:?}");
+        }
+    }
+
+    /// Control+Tab steps through the chats everywhere; Command+Tab is the Mac's own.
+    #[test]
     fn ctrl_tab_and_ctrl_shift_tab_are_told_apart() {
-        let ctx = Context::default();
-        let tab = |modifiers| egui::Event::Key {
-            key: Key::Tab,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        };
-        let mut got = Vec::new();
-        ctx.run_ui(
-            egui::RawInput {
-                events: vec![tab(Modifiers::COMMAND), tab(CMD_SHIFT)],
-                ..Default::default()
-            },
-            |ui| got = poll(ui.ctx()),
-        )
-        .textures_delta
-        .clear();
-        got.sort_by_key(|a| format!("{a:?}"));
-        assert_eq!(
-            got,
-            [Action::NextConversation, Action::PreviousConversation]
-        );
+        for os in SYSTEMS {
+            let ctrl = Modifiers {
+                ctrl: true,
+                command: !os.is_mac(),
+                ..Modifiers::NONE
+            };
+            let mut got = polled(
+                os,
+                &[(Key::Tab, ctrl), (Key::Tab, ctrl.plus(Modifiers::SHIFT))],
+            );
+            got.sort_by_key(|a| format!("{a:?}"));
+            assert_eq!(
+                got,
+                [Action::NextConversation, Action::PreviousConversation],
+                "{os:?}"
+            );
+        }
+        let mac = egui::os::OperatingSystem::Mac;
+        assert_eq!(polled(mac, &[(Key::Tab, command(mac))]), []);
     }
 }

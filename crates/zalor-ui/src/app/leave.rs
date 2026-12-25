@@ -2,7 +2,7 @@
 //! "discard the recording?" comes first; wherever the recording bar is no longer on screen the
 //! microphone is released and the recording is kept in its chat.
 
-use zalor_model::{ConvId, MsgId, Session};
+use zalor_model::{CallCommand, Command, ConvId, MsgId, Session};
 
 use super::UiApp;
 use crate::model::ModelCore;
@@ -180,10 +180,24 @@ impl UiApp {
         let background = self.model.lock().take_went_to_background();
         let locked = self.lock.is_locked();
         let unseen = background || !self.lifecycle.visible() || locked;
+        self.release_unseen_check(unseen);
         let composer = self.conversation.composer();
         if unseen && (composer.mic_live() || (locked && composer.recording_needs_bar())) {
             self.conversation.composer_mut().hold_recording();
             self.leaving = None;
+        }
+    }
+
+    /// The same for the check in Settings > Calls, which also ends with the session.
+    fn release_unseen_check(&mut self, unseen: bool) {
+        let mut core = self.model.lock();
+        let signed_in = matches!(core.state().session(), Session::SignedIn(_));
+        // Behind the lock or signed out, nobody is waiting for an answer any more.
+        let keep_question = signed_in && !self.lock.is_locked();
+        if (unseen || !signed_in)
+            && let Some(on) = self.settings_page.calls.test.stop(keep_question)
+        {
+            core.dispatch(Command::Call(CallCommand::TestCamera { on }));
         }
     }
 }
@@ -243,6 +257,97 @@ mod tests {
         let model = s.rig.app.model().clone();
         s.rig.app.leave(&mut model.lock(), to);
         s.settle();
+    }
+
+    #[test]
+    fn the_camera_check_ends_with_no_window_to_show_it() {
+        let cases: [fn(&mut Screen); 3] = [
+            |s| {
+                s.rig.app.lifecycle.request(ShellRequest::Hide);
+            },
+            |s| {
+                Arc::make_mut(&mut s.rig.app.app_prefs.app_lock)
+                    .set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+                let store = s.rig.app.app_prefs.app_lock.clone();
+                assert!(s.rig.app.lock.lock_now("me", &store));
+            },
+            |s| {
+                s.rig.events.send(ClientEvent::LoggedOut { reason: None });
+                s.rig.pump();
+            },
+        ];
+        for (i, unsee) in cases.into_iter().enumerate() {
+            let mut s = Screen::with_chat(1000.0);
+            s.rig.app.settings_page.calls.test.run_camera_for_test();
+            s.rig.app.release_unseen_mic();
+            assert!(s.rig.app.settings_page.calls.test.holds_camera(), "{i}");
+            unsee(&mut s);
+            s.rig.app.release_unseen_mic();
+            assert!(!s.rig.app.settings_page.calls.test.holds_camera(), "{i}");
+        }
+    }
+
+    /// Closed to the tray, the small window is what is left of the call; a lock hides it too.
+    #[test]
+    fn the_small_window_outlives_the_main_window() {
+        fn painted(s: &mut Screen) -> bool {
+            let ctx = s.ctx.clone();
+            let app = &mut s.rig.app;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx().clone();
+                app.call_window_from_tray(&ctx);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == t_open()))
+        }
+        fn t_open() -> &'static str {
+            t("call.open_call")
+        }
+        let mut s = Screen::with_chat(1000.0);
+        s.rig.events.send(ClientEvent::CallStarted {
+            call_id: 5,
+            conv: ConvId::new(CONV),
+            peer: UserId::new("lan"),
+            video: false,
+        });
+        s.settle();
+        s.ctx.set_embed_viewports(false);
+        let call = s
+            .rig
+            .app
+            .model()
+            .lock()
+            .state()
+            .call()
+            .cloned()
+            .expect("a call");
+        s.rig.app.video.pop_out(&call);
+        s.rig.app.lifecycle.request(ShellRequest::Hide);
+        painted(&mut s);
+        assert!(painted(&mut s));
+        Arc::make_mut(&mut s.rig.app.app_prefs.app_lock)
+            .set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        let store = s.rig.app.app_prefs.app_lock.clone();
+        assert!(s.rig.app.lock.lock_now("me", &store));
+        assert!(!painted(&mut s), "over a locked app");
+    }
+
+    #[test]
+    fn picture_in_picture_keeps_a_hidden_chats_picture_to_itself() {
+        let s = Screen::with_chat(1000.0);
+        let model = s.rig.app.model().clone();
+        let conv = ConvId::new(CONV);
+        let private = |core: &ModelCore| s.rig.app.picture_private(core.state(), &conv);
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        assert!(!private(&model.lock()));
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])));
+        assert!(private(&model.lock()));
     }
 
     /// The click that starts a recording draws no bar in its own frame.

@@ -82,11 +82,12 @@ pub fn setting<T>(
 /// left.
 pub fn card<T>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> T) -> T {
     let p = theme::palette(ui);
-    ui.label(
+    let heading = ui.label(
         RichText::new(title)
             .font(theme::semibold(text::SUBTITLE))
             .color(p.text),
     );
+    crate::settings_search::scroll_here(ui.ctx(), title, &heading);
     ui.add_space(5.0);
     let inner = Frame::new()
         .fill(p.surface)

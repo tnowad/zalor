@@ -45,4 +45,12 @@ impl State {
             .request_products(catalog)
             .map(Command::Catalog)
     }
+
+    /// Sends a change to the catalogs, one at a time.
+    pub fn change_catalogs(&mut self, command: crate::catalog::CatalogCommand) -> Option<Command> {
+        self.account()?;
+        self.catalogs
+            .start_change()
+            .then_some(Command::Catalog(command))
+    }
 }

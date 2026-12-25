@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 
 use super::{
     Address, Arc, ClientEvent, DeleteKind, E2eeSessionEvent, Live, OsRng, PrekeyAction,
@@ -31,12 +32,29 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
             }
         }
         SessionControl::Enable if !item.ignore => learn_peer(live, &item.data, None),
+        // A group's sender key or downgrade says which way the group is, also to a computer
+        // that has no keys of its own.
+        SessionControl::GroupInit => {
+            if let Some(g) = &item.group_id {
+                group::learn(live, g);
+            }
+        }
+        SessionControl::Other if item.cmd == i64::from(cmd::DOWNGRADE_E2EE_GROUP) => {
+            if let Some(g) = &item.thread_id {
+                group::downgraded(live, g);
+            }
+        }
         SessionControl::Init | SessionControl::Ack if item.uid_from != live.uid => {
             learn_peer(live, &item.uid_from, Some(item.device));
         }
         _ => {}
     }
     if !registered(live) {
+        // With the store not open, this may be ours and only unread: nothing from here on is
+        // acknowledged, so that the queue gives it again.
+        if live.e2ee.busy() {
+            live.e2ee.lost.store(true, Ordering::SeqCst);
+        }
         // The items of this slot belong to whoever registered it (maybe the official Zalo
         // PC): neither processed nor acknowledged here.
         return log::debug!("e2ee: session item ignored: this computer is not registered");
@@ -74,12 +92,6 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
                 done(&live, &item).await;
             }));
         }
-        SessionControl::Other if item.cmd == i64::from(cmd::DOWNGRADE_E2EE_GROUP) => {
-            if let Some(g) = &item.thread_id {
-                group::downgraded(&live, g);
-            }
-            spawn(Box::pin(async move { done(&live, &item).await }));
-        }
         SessionControl::Disable | SessionControl::Enable | SessionControl::Other => {
             if control == SessionControl::Other {
                 log::debug!("e2ee: session item of cmd {} not handled", item.cmd);
@@ -94,6 +106,10 @@ pub(super) async fn done<T: Transport + 'static>(live: &Live<T>, item: &SessionI
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };
+    // Not before what it changed is on disk: the server forgets the item.
+    if !live.e2ee.flush() {
+        return log::warn!("e2ee: a session item is not acknowledged: its state is not saved");
+    }
     let body = protocol::done_process_body(std::slice::from_ref(item));
     if let Err(e) = rt.request(cmd::DONE_PROCESS_SESSION, 0, body).await {
         log::info!("e2ee: session done failed: {e}");
@@ -141,7 +157,10 @@ pub(super) async fn request_prekeys<T: Transport + 'static>(
         let action = store.local.as_mut().map_or(PrekeyAction::None, |l| {
             l.on_request(&mut OsRng, PrekeyRequest::from_type(kind), from_offline)
         });
-        live.e2ee.save(&store);
+        // Keys that are not kept are not uploaded: nobody could read what is sent to them.
+        if !live.e2ee.save(&store) {
+            return;
+        }
         action
     };
     apply_prekey_action(&live, action).await;
@@ -188,9 +207,18 @@ pub(super) async fn apply_prekey_action<T: Transport + 'static>(
 /// sent with 540 `delSS` 0. The new keys replace the old ones only once the server took them;
 /// the old ones stay to read messages already sent to them.
 pub(super) async fn renew<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
-    let Some(mut next) = live.e2ee.store().local.clone() else {
+    let next = {
+        let store = live.e2ee.store();
+        // A new bundle is not sent when the store could not keep it afterwards.
+        if !live.e2ee.save(&store) {
+            return;
+        }
+        store.local.clone()
+    };
+    let Some(mut next) = next else {
         return;
     };
+    let old = next.registration_id;
     if let Err(e) = next.renew(&mut OsRng, map::now().millis()) {
         return log::warn!("e2ee: cannot make a new bundle: {e}");
     }
@@ -212,6 +240,11 @@ pub(super) async fn renew<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeH
     next.registered = true;
     {
         let mut store = live.e2ee.store();
+        // Another process set new keys while this was on its way: those stay, and the next
+        // connection's 564 says which the server has.
+        if store.local.as_ref().map(|l| l.registration_id) != Some(old) {
+            return;
+        }
         store.local = Some(next);
         live.e2ee.save(&store);
     }
@@ -229,8 +262,8 @@ pub(super) fn after_prekey_use<T: Transport + 'static>(live: &Arc<Live<T>>) {
             .local
             .as_mut()
             .map_or(PrekeyAction::None, |l| l.after_use(&mut OsRng));
-        if action != PrekeyAction::None {
-            live.e2ee.save(&store);
+        if action != PrekeyAction::None && !live.e2ee.save(&store) {
+            return;
         }
         action
     };
@@ -301,6 +334,8 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
             s.decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
         });
         if store.local.as_ref().map_or(0, |l| l.prekeys.len()) < before {
+            // Written before the store is let go: another process may write it next.
+            live.e2ee.save(&store);
             drop(store);
             after_prekey_use(&live);
             store = live.e2ee.store();
@@ -319,9 +354,21 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
         r
     };
     trust::deliver(&live, None, &[]);
+    if result.is_ok() {
+        super::pending::retry(&live, None, &item.uid_from);
+        if item.uid_from == live.uid {
+            if item.device == device::MOBILE {
+                super::setup::phone_answered(&live);
+            }
+            super::setup::announce(&live);
+        }
+    }
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };
+    if !live.e2ee.flush() {
+        return;
+    }
     // An init (543) is acknowledged with 544; an ack (544) is only marked done.
     if item.cmd != i64::from(cmd::ACK_INIT_SESSION) {
         let ack = match &result {
@@ -331,7 +378,9 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
                 let env = store
                     .encrypt(&addr, protocol::init_plaintext(&mine).as_bytes())
                     .map(|e| e.envelope);
-                live.e2ee.save(&store);
+                if !live.e2ee.save(&store) {
+                    return;
+                }
                 env.map_err(|_| store.local.as_ref().map_or(0, |l| l.registration_id))
             }
             Err(e) => {

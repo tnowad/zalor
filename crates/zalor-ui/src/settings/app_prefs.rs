@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::account_prefs::AccountPrefs;
+use crate::desktop_prefs::DesktopPrefs;
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 
@@ -202,6 +203,14 @@ pub struct AppPrefs {
     pub chat: crate::chat_prefs::ChatPrefs,
     /// The conversation's picture behind its messages (light theme).
     pub avatar_background: bool,
+    /// Fetch pictures that messages link to on other sites without asking first.
+    pub pictures_from_anywhere: bool,
+    /// Accent, message density and what is behind the messages ([`crate::look`]).
+    pub look: crate::look::LookPrefs,
+    /// The chats with a backdrop of their own; the signed-in account's, like [`Self::mutes`].
+    pub chat_backdrops: Arc<crate::look::ChatBackdrops>,
+    /// Keys, contrast and motion ([`AccessPrefs`]).
+    pub access: AccessPrefs,
     /// The screenshot shortcuts.
     pub screenshot_keys: crate::screenshot_keys::ShotKeys,
     /// Conversations whose messages the user let Zalo AI translate.
@@ -220,7 +229,7 @@ pub struct AppPrefs {
     pub sync_suggest: bool,
     /// Accounts that need no suggestion: they synced here, or closed it.
     pub sync_handled: Arc<std::collections::BTreeSet<String>>,
-    /// "Store login in system keyring".
+    /// "Keep my sign-in in the system password store".
     pub keyring: bool,
     /// Where the login is stored right now (a status line; the app fills it in).
     pub login_storage: LoginStorage,
@@ -230,6 +239,8 @@ pub struct AppPrefs {
     pub files: zalor_model::storage::FilePrefs,
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
+    /// The recently used and favourite emoji.
+    pub emoji: Arc<crate::emoji_picker::KeptEmoji>,
     /// The react button on a message bubble.
     pub react_button: bool,
     /// Whose `mutes`, `mute_exceptions`, `muted_callers`, `favorites`, `translate_allowed` and
@@ -242,6 +253,19 @@ pub struct AppPrefs {
     pub accounts: Arc<BTreeMap<String, AccountPrefs>>,
     /// What an earlier version kept without saying whose it is.
     pub unowned: Option<Arc<AccountPrefs>>,
+    /// Sounds per kind, global shortcuts and the check for new versions.
+    pub desktop: DesktopPrefs,
+}
+
+/// The keyboard shortcuts the user chose and what makes the window easier to see.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct AccessPrefs {
+    pub keys: crate::keymap::Keys,
+    /// Stronger text and lines, also when the desktop does not ask for it.
+    pub high_contrast: bool,
+    /// Nothing moves on its own, also when the desktop does not ask for that.
+    pub reduce_motion: bool,
 }
 
 /// Where the login secrets are, for the Settings status line.
@@ -275,6 +299,10 @@ impl Default for AppPrefs {
             suggest_mentions: true,
             chat: crate::chat_prefs::ChatPrefs::default(),
             avatar_background: false,
+            pictures_from_anywhere: false,
+            look: crate::look::LookPrefs::default(),
+            chat_backdrops: Arc::default(),
+            access: AccessPrefs::default(),
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             status_on_taskbar: false,
             sheet_paste: SheetPaste::Ask,
@@ -289,6 +317,7 @@ impl Default for AppPrefs {
             sync_handled: Arc::default(),
             keyring: false,
             quick_reaction: String::new(),
+            emoji: Arc::default(),
             react_button: true,
             account: None,
             unowned_declined: String::new(),
@@ -297,6 +326,7 @@ impl Default for AppPrefs {
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),
+            desktop: DesktopPrefs::default(),
         }
     }
 }
@@ -310,6 +340,7 @@ impl AppPrefs {
             muted_callers: (*self.muted_callers).clone(),
             favorites: (*self.favorites).clone(),
             translate_allowed: (*self.translate_allowed).clone(),
+            backdrops: (*self.chat_backdrops).clone(),
             mutes_synced: self.mutes_synced,
             unowned_declined: self.unowned_declined.clone(),
         }
@@ -321,6 +352,7 @@ impl AppPrefs {
         self.muted_callers = Arc::new(prefs.muted_callers);
         self.favorites = Arc::new(prefs.favorites);
         self.translate_allowed = Arc::new(prefs.translate_allowed);
+        self.chat_backdrops = Arc::new(prefs.backdrops);
         self.mutes_synced = prefs.mutes_synced;
         self.unowned_declined = prefs.unowned_declined;
     }

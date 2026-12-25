@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// What [`UiApp::counted_unread_cached`] last counted, and from what.
+pub(crate) struct Counted {
+    revision: (u64, u64),
+    mutes: std::sync::Arc<crate::mute::MuteList>,
+    valid_until: i64,
+    total: u32,
+    top: std::sync::Arc<[crate::UnreadConv]>,
+}
+
 impl UiApp {
     /// Tells the model whether anyone is looking, and the hooks the status if it changed.
     pub(super) fn sync(&mut self) {
@@ -10,6 +19,10 @@ impl UiApp {
             let model = self.model.clone();
             let mut core = model.lock();
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
+            // Closed to the tray or locked, no conversation window is drawn: nothing is read.
+            if !self.lifecycle.is_open() || self.lock.is_locked() {
+                core.set_watched(None);
+            }
             let now = time_fmt::now().millis();
             let account = core
                 .state()
@@ -21,7 +34,7 @@ impl UiApp {
             }
             crate::sync_suggest::record(core.state(), &mut self.app_prefs);
             let mut status = core.status();
-            let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
+            let (unread, top) = self.counted_unread_cached(&core, now);
             status.unread = unread;
             status.top_unread = top;
             status.locked = self.lock.is_locked();
@@ -48,6 +61,37 @@ impl UiApp {
             desktop.hooks.window_state_changed(&self.window_state);
             self.reported_window_state = self.window_state;
         }
+    }
+
+    /// [`counted_unread`], counted again only when the model or the mutes changed, or a mute
+    /// ran out: it walks every chat and copies the names, far too much for every frame.
+    fn counted_unread_cached(
+        &mut self,
+        core: &ModelCore,
+        now: i64,
+    ) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
+        if let Some(c) = &self.counted
+            && c.revision == core.revision()
+            && *c.mutes == *self.app_prefs.mutes
+            && now < c.valid_until
+        {
+            return (c.total, c.top.clone());
+        }
+        let mutes = &self.app_prefs.mutes;
+        let (total, top) = counted_unread(core.state(), mutes, now);
+        let valid_until = mutes
+            .active(now)
+            .map(|(_, until)| *until)
+            .min()
+            .unwrap_or(i64::MAX);
+        self.counted = Some(Counted {
+            revision: core.revision(),
+            mutes: self.app_prefs.mutes.clone(),
+            valid_until,
+            total,
+            top: top.clone(),
+        });
+        (total, top)
     }
 
     /// Keeps the mutes of the settings and the server's in step. What the user muted or
@@ -210,7 +254,36 @@ impl UiApp {
         }
         self.release_unseen_mic();
         self.sync();
+        self.sync_title(ctx);
         self.sync_app_prefs(ctx);
+    }
+
+    /// Puts the unread count in the window's title, which taskbars and docks show.
+    fn sync_title(&mut self, ctx: &egui::Context) {
+        let unread = self
+            .last_status
+            .as_ref()
+            .filter(|s| s.signed_in)
+            .map_or(0, |s| s.unread);
+        if unread == self.titled_unread {
+            return;
+        }
+        self.titled_unread = unread;
+        // A hidden root window stays, with its title. A closed document is built anew with it.
+        let target = match self.lifecycle.surface() {
+            Surface::Document if !self.lifecycle.is_open() => return,
+            Surface::Document => document_id(),
+            Surface::Root { .. } => ViewportId::ROOT,
+        };
+        ctx.send_viewport_cmd_to(target, ViewportCommand::Title(self.title()));
+    }
+
+    /// The window's title now.
+    pub(super) fn title(&self) -> String {
+        match self.titled_unread {
+            0 => self.window.title.clone(),
+            n => format!("({n}) {}", self.window.title),
+        }
     }
 
     /// Opens the conversation a notification asked for, once the chat list has it and the hidden
@@ -334,10 +407,7 @@ impl UiApp {
                     }
                     self.focus_search();
                 }
-                LaunchIntent::FindPhone(phone) => {
-                    self.section = Section::Contacts;
-                    self.contacts.find_phone(core, &phone);
-                }
+                LaunchIntent::FindPhone(who) => self.link_ask.push(who),
                 LaunchIntent::JoinGroup(link) => {
                     crate::group_admin::request(
                         ctx,
@@ -354,9 +424,20 @@ impl UiApp {
                 },
             }
         }
+        // One question at a time: after the "Send to..." picker, which would cover it.
+        if self.send_to.is_none()
+            && let Some(who) = self.link_ask.show(ctx)
+        {
+            self.section = Section::Contacts;
+            self.contacts.find_phone(core, &who);
+        }
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);
-        for share in shares {
+        for mut share in shares {
+            // A target from the share sheet may be stale, or hidden since.
+            share.target = share
+                .target
+                .filter(|c| core.state().conversation(c).is_some() && !core.state().is_hidden(c));
             let files = share.files.clone();
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),
@@ -375,19 +456,31 @@ impl UiApp {
                 let files = dialog.files().to_vec();
                 let text = dialog.text().map(str::to_owned);
                 self.send_to = None;
-                for conv in &targets {
-                    AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
-                    self.attach.sent.add(conv, &files);
-                    if let Some(text) = &text {
-                        let command = core.state_mut().send_text(conv, text, time_fmt::now());
-                        core.dispatch_all(command);
-                    }
-                }
+                self.send_to_chats(core, &targets, &files, text.as_deref());
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;
                     let commands = core.state_mut().open_conversation(conv);
                     core.dispatch_all(commands);
                 }
+            }
+        }
+    }
+
+    /// What "Send to..." sends: the files and then the text, to each chat once. The commands
+    /// are the composer's own, so they wait in the queue like any other.
+    pub(super) fn send_to_chats(
+        &mut self,
+        core: &mut ModelCore,
+        targets: &[zalor_model::ConvId],
+        files: &[std::path::PathBuf],
+        text: Option<&str>,
+    ) {
+        for conv in targets {
+            self.attach.send_paths(core, conv, files.to_vec());
+            self.attach.sent.add(conv, files);
+            if let Some(text) = text {
+                let command = core.state_mut().send_text(conv, text, time_fmt::now());
+                core.dispatch_all(command);
             }
         }
     }

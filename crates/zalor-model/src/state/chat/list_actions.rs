@@ -518,8 +518,17 @@ impl State {
         }
         .to_owned();
         self.edit_labels(|labels| {
-            let id = labels.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-            let offset = labels.iter().map(|l| l.offset).max().map_or(0, |o| o + 1);
+            let id = labels
+                .iter()
+                .map(|l| l.id)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let offset = labels
+                .iter()
+                .map(|l| l.offset)
+                .max()
+                .map_or(0, |o| o.saturating_add(1));
             labels.push(Label {
                 id,
                 text,
@@ -639,6 +648,14 @@ impl State {
             }
             ListEvent::Settled { ticket, error } => {
                 let undo = self.list.undo.remove(&ticket);
+                if error.is_none()
+                    && let Some(Undo::Delete { conv, .. }) = &undo
+                {
+                    self.log_history(crate::state::HistoryOp::DropChat {
+                        conv: conv.id.clone(),
+                        up_to: conv.last_activity,
+                    });
+                }
                 if let (Some(error), Some(undo)) = (error, undo) {
                     self.row_action_failed(&undo, &error);
                     self.roll_back(undo);

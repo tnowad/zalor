@@ -24,6 +24,7 @@
 //! 3. the emoji font.
 
 use crate::tokens::radius;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -122,59 +123,29 @@ pub fn installed(ctx: &Context) -> Option<Arc<Installed>> {
 
 // ---- zalor's own art ----------------------------------------------------------------------------
 
-/// The atlas of [`faces`]: [`OWN_COLUMNS`] pictures across, [`faces::CELL`] pixels each.
-struct Own {
-    texture: TextureHandle,
-    rows: usize,
-}
+/// The textures of [`faces`], one per picture, each drawn when it is first shown: drawing all of
+/// them at once cost the first chat opened about 6 MB and most of its first frame.
+type OwnArt = Arc<std::sync::Mutex<HashMap<char, Option<TextureHandle>>>>;
 
-const OWN_COLUMNS: usize = 10;
-
-impl Own {
-    #[expect(clippy::cast_precision_loss, reason = "atlas sides are tiny")]
-    fn uv(&self, c: char) -> Option<Rect> {
-        let n = faces::KEYS.iter().position(|k| *k == c)?;
-        let (col, row) = (n % OWN_COLUMNS, n / OWN_COLUMNS);
-        let (w, h) = (1.0 / OWN_COLUMNS as f32, 1.0 / self.rows as f32);
-        Some(Rect::from_min_size(
-            pos2(col as f32 * w, row as f32 * h),
-            vec2(w, h),
-        ))
-    }
-}
-
-fn build_own(ctx: &Context) -> Option<Own> {
-    let cell = faces::CELL;
-    let rows = faces::KEYS.len().div_ceil(OWN_COLUMNS);
-    let mut atlas = ColorImage::filled([cell * OWN_COLUMNS, cell * rows], Color32::TRANSPARENT);
-    for (n, c) in faces::KEYS.iter().enumerate() {
-        let Some(picture) = faces::render(*c) else {
-            continue;
-        };
-        let (x0, y0) = ((n % OWN_COLUMNS) * cell, (n / OWN_COLUMNS) * cell);
-        for y in 0..cell {
-            let from = y * cell;
-            let to = (y0 + y) * atlas.size[0] + x0;
-            atlas.pixels[to..to + cell].copy_from_slice(&picture.pixels[from..from + cell]);
-        }
-    }
-    let options = TextureOptions {
-        mipmap_mode: Some(egui::TextureFilter::Linear),
-        ..TextureOptions::LINEAR
-    };
-    let texture = crate::texture::load(ctx, "zalor-emoji-art", atlas, options)?;
-    Some(Own { texture, rows })
-}
-
-/// The atlas of zalor's own art, drawn on first use.
-fn own(ctx: &Context) -> Option<Arc<Own>> {
-    let id = Id::unique("zalor-emoji-own-art");
-    if let Some(found) = ctx.data(|d| d.get_temp::<Option<Arc<Own>>>(id)) {
-        return found;
-    }
-    let built = build_own(ctx).map(Arc::new);
-    ctx.data_mut(|d| d.insert_temp(id, built.clone()));
-    built
+/// The texture of zalor's own picture of `c`.
+fn own(ctx: &Context, c: char) -> Option<TextureHandle> {
+    let cache: OwnArt = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<OwnArt>(Id::unique("zalor-emoji-own-art"))
+            .clone()
+    });
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache
+        .entry(c)
+        .or_insert_with(|| {
+            let options = TextureOptions {
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+                ..TextureOptions::LINEAR
+            };
+            crate::texture::load(ctx, "zalor-emoji-art", faces::render(c)?, options)
+        })
+        .clone()
 }
 
 /// The code point whose own art stands for `key`: the emoji itself, or for a classic emoticon
@@ -244,6 +215,10 @@ fn is_modifier(c: char) -> bool {
     matches!(u32::from(c), 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F)
 }
 
+/// The most characters of one emoji. The longest real sequences have about ten; a text can join
+/// thousands, which would be one "emoji" as long as the message.
+const MAX_CLUSTER_CHARS: usize = 16;
+
 /// The byte ranges of the emoji clusters in `text`, in order.
 pub fn clusters(text: &str) -> Vec<Range<usize>> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -265,7 +240,7 @@ pub fn clusters(text: &str) -> Vec<Range<usize>> {
         if is_regional(c) && chars.get(i).is_some_and(|x| is_regional(x.1)) {
             i += 1;
         }
-        loop {
+        while i - start < MAX_CLUSTER_CHARS {
             match chars.get(i).map(|x| x.1) {
                 Some(m) if is_modifier(m) => i += 1,
                 Some('\u{200D}')
@@ -449,6 +424,10 @@ pub fn paint(painter: &Painter, galley: &egui::Galley, pos: Pos2, fallback_color
     let sheet = installed(painter.ctx());
     for spot in spots {
         let rect = spot.rect.translate(pos.to_vec2());
+        // A message can hold thousands; only what shows is drawn.
+        if !painter.clip_rect().intersects(rect) {
+            continue;
+        }
         let what = What {
             key: &spot.key,
             fallback: &spot.fallback,
@@ -471,6 +450,17 @@ pub fn paint_galley(
     paint(painter, galley, pos, fallback_color);
 }
 
+/// The most characters of one line that are laid out: more than any window shows.
+const LINE_CHARS: usize = 512;
+
+/// The part of `text` that one line can show. Names and previews come from outside and may be
+/// of any length, and everything given to a layout is shaped, shown or not.
+pub fn line_of(text: &str) -> &str {
+    text.char_indices()
+        .nth(LINE_CHARS)
+        .map_or(text, |(at, _)| &text[..at])
+}
+
 /// A one-line job of `text` (cut where it does not fit once the caller sets the wrap width), the
 /// replacement of `LayoutJob::simple_singleline` for user text: its emoji and emoticons are drawn
 /// by [`paint_galley`].
@@ -478,7 +468,7 @@ pub fn single_line(text: &str, font: FontId, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     append_text(
         &mut job,
-        text,
+        line_of(text),
         0.0,
         &TextFormat {
             font_id: font,
@@ -568,13 +558,12 @@ fn draw(painter: &Painter, sheet: Option<&Installed>, what: &What, rect: Rect, c
             crate::tokens::overlay::UNTINTED,
         );
     } else if let Some(c) = own_char(what.key, what.fallback)
-        && let Some(own) = own(painter.ctx())
-        && let Some(uv) = own.uv(c)
+        && let Some(own) = own(painter.ctx(), c)
     {
         painter.image(
-            own.texture.id(),
+            own.id(),
             target,
-            uv,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             crate::tokens::overlay::UNTINTED,
         );
     } else {

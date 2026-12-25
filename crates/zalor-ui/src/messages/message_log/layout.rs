@@ -2,20 +2,23 @@
 
 use super::blocks::live_poll_id;
 use super::blocks::poll_event_id;
+use super::metrics::BODY_LINE;
 use super::metrics::CAPTION_BOTTOM;
 use super::metrics::CAPTION_MIN_WIDTH;
 use super::metrics::CAPTION_PAD_X;
 use super::metrics::CAPTION_TOP;
+use super::metrics::COLLAPSE_OVER;
+use super::metrics::COLLAPSED_LINES;
 use super::metrics::FILE_CARD_HEIGHT;
 use super::metrics::FILE_CARD_WIDTH;
 use super::metrics::MAX_PICTURE;
 use super::metrics::MIN_QUOTE_WIDTH;
-use super::metrics::MIN_TEXT_BUBBLE;
+use super::metrics::MIN_TEXT_WIDTH;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
 use super::metrics::NAME_SIZE;
-use super::metrics::PAD;
 use super::metrics::PILL_TEXT;
+use super::metrics::REACT_SIZE;
 use super::metrics::SEPARATOR;
 use super::metrics::STICKER;
 use super::metrics::TIME_GAP;
@@ -43,10 +46,12 @@ use super::text::big_emoji_job;
 use super::text::body_job;
 use super::text::body_text;
 use super::text::css_lines;
+use super::text::is_theme_change;
 use super::text::line_job;
 use super::text::scale_text;
 use crate::group_tools::cards;
 use crate::i18n::t;
+use crate::i18n::tf;
 use crate::log_extras as extras;
 use crate::message_parts as parts;
 use crate::message_parts::CardLayout;
@@ -107,10 +112,11 @@ impl Visual {
         if spec.hidden {
             return Self::Hidden;
         }
-        if body.is_notice() {
+        if body.is_notice() || is_theme_change(body) {
             return Self::Notice;
         }
         let media_max = max_bubble.min(MAX_PICTURE);
+        let pad = spec.density.pad();
         match body {
             MessageBody::Attachment(_) if spec.album > 1 => Self::Album {
                 size: parts::album_size(usize::from(spec.album), max_bubble),
@@ -133,7 +139,7 @@ impl Visual {
                 },
                 AttachmentKind::Voice | AttachmentKind::File => Self::File {
                     size: vec2(
-                        (max_bubble - 2.0 * PAD.x).min(FILE_CARD_WIDTH),
+                        (max_bubble - 2.0 * pad.x).min(FILE_CARD_WIDTH),
                         FILE_CARD_HEIGHT,
                     ),
                 },
@@ -232,6 +238,10 @@ pub(super) struct RowLayout {
     pub(super) ttl_mark: Option<(f32, i64)>,
     /// The "View more" pill above the row ([`RowSpec::more`]).
     pub(super) more: Option<Arc<Galley>>,
+    /// The pill above the row loads missing messages ([`RowSpec::hole`]).
+    pub(super) hole: Option<bool>,
+    /// "Show more" or "Show less" under a long text.
+    pub(super) fold: Option<Arc<Galley>>,
     /// The card of a poll under its newest notice: the poll, and the width and height of the
     /// content inside the card's padding.
     pub(super) poll_card: Option<(PollId, Vec2)>,
@@ -292,7 +302,7 @@ pub(super) fn layout_group(
     let p = theme::palette(ui);
     let scale = crate::chat_prefs::get(ui.ctx()).text_scale();
     let max_bubble = max_bubble_width(width);
-    let inner_max = max_bubble - 2.0 * PAD.x;
+    let inner_max = max_bubble - 2.0 * spec.density.pad().x;
 
     let separator = spec.separator.map(|sep| {
         let today = time_fmt::local_date(time_fmt::now());
@@ -338,6 +348,21 @@ pub(super) fn layout_group(
     let ttl_line = (visual == Visual::Notice)
         .then(|| crate::vanish_ui::event_line(state, m))
         .flatten();
+    // A long text is folded until the user asks for all of it.
+    let mut folds = false;
+    let mut lay = |job: LayoutJob| {
+        let galley = painter.layout_job(job);
+        if galley.rows.len() <= COLLAPSE_OVER {
+            return galley;
+        }
+        folds = true;
+        if spec.expanded {
+            return galley;
+        }
+        let mut job = (*galley.job).clone();
+        job.wrap.max_rows = COLLAPSED_LINES;
+        painter.layout_job(job)
+    };
     let (body, links) = match (visual, &m.body) {
         (Visual::Notice, body) if is_poll_event(body) => {
             let asked = match body {
@@ -369,6 +394,22 @@ pub(super) fn layout_group(
                 Vec::new(),
             )
         }
+        (Visual::Notice, body) if is_theme_change(body) => {
+            let name = state.display_name(&m.sender);
+            let text = if m.outgoing {
+                t("msg.theme_changed_you").to_owned()
+            } else {
+                tf("msg.theme_changed_by", &[("name", name)])
+            };
+            let bold: Vec<_> = (!m.outgoing && text.starts_with(name))
+                .then_some(0..name.len())
+                .into_iter()
+                .collect();
+            (
+                parts::notice_galley(painter, p, &text, width, &bold),
+                Vec::new(),
+            )
+        }
         (Visual::Notice, body) => {
             let text = parts::notice_text(body).unwrap_or_default();
             let bold = notice_bold(state, m, &text);
@@ -382,21 +423,17 @@ pub(super) fn layout_group(
         (Visual::Text, body) if let Some(mut job) = big_emoji_job(body, p, inner_max) => {
             css_lines(&mut job, p);
             scale_text(&mut job, scale);
-            (painter.layout_job(job), Vec::new())
+            (lay(job), Vec::new())
         }
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
         // composer's renderer (composer::styled) so sent and received text look the same.
         (Visual::Text, body)
-            if let Some((mut job, links)) = crate::composer::styled::message_job(
-                body,
-                p,
-                ui.visuals().dark_mode,
-                inner_max,
-            ) =>
+            if let Some((mut job, links)) =
+                crate::composer::styled::message_job(body, p, inner_max) =>
         {
             css_lines(&mut job, p);
             scale_text(&mut job, scale);
-            (painter.layout_job(job), links)
+            (lay(job), links)
         }
         (Visual::Text, body) => {
             let (text, muted) = body_text(body);
@@ -404,11 +441,11 @@ pub(super) fn layout_group(
                 let mut job = parts::muted_job(&text, p, inner_max);
                 css_lines(&mut job, p);
                 scale_text(&mut job, scale);
-                (painter.layout_job(job), Vec::new())
+                (lay(job), Vec::new())
             } else {
                 let (mut job, links) = body_job(&text, p, inner_max);
                 scale_text(&mut job, scale);
-                (painter.layout_job(job), links)
+                (lay(job), links)
             }
         }
         // An album's caption, under the grid and as wide as it.
@@ -430,6 +467,11 @@ pub(super) fn layout_group(
             );
             scale_text(&mut job, scale);
             (painter.layout_job(job), links)
+        }
+        (Visual::Card { .. }, MessageBody::Link(l)) if !l.text.is_empty() => {
+            let (mut job, links) = body_job(&l.text, p, inner_max);
+            scale_text(&mut job, scale);
+            (lay(job), links)
         }
         _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
     };
@@ -461,6 +503,19 @@ pub(super) fn layout_group(
         .body
         .urgency()
         .filter(|_| visual == Visual::Text || caption);
+    let fold = folds.then(|| {
+        let label = if spec.expanded {
+            t("msg.show_less")
+        } else {
+            t("msg.show_more")
+        };
+        painter.layout_job(line_job(
+            label,
+            theme::semibold(text::BODY),
+            p.primary,
+            BODY_LINE * scale,
+        ))
+    });
     let poll_pill = visual == Visual::Notice && is_poll_event(&m.body);
     let poll_link = (visual == Visual::Notice)
         .then(|| poll_event_id(&m.body))
@@ -482,12 +537,13 @@ pub(super) fn layout_group(
             p.primary,
         )
     });
-    let more = spec.more.then(|| {
-        painter.layout_no_wrap(
-            t("parts.view_more").to_owned(),
-            theme::regular(text::BODY),
-            p.primary,
-        )
+    let more = (spec.more || spec.hole.is_some()).then(|| {
+        let (label, color) = match spec.hole {
+            Some(false) => ("chat.history_gap", p.primary),
+            Some(true) => ("chat.history_gap_none", p.text_secondary),
+            None => ("parts.view_more", p.primary),
+        };
+        painter.layout_no_wrap(t(label).to_owned(), theme::regular(text::BODY), color)
     });
     // The poll's card under its newest notice, when the poll is known.
     let poll_card = (visual == Visual::Notice)
@@ -558,7 +614,9 @@ pub(super) fn layout_group(
             ttl_link: change_link,
             ttl_mark: None,
             more,
+            hole: spec.hole,
             poll_card,
+            fold: None,
         };
     }
     // A disappearing message keeps room before its time for the countdown circle.
@@ -613,7 +671,7 @@ pub(super) fn layout_group(
     let framed = !media;
     let pad = match visual {
         Visual::Card { .. } if live_poll.is_some() => Vec2::splat(cards::CARD_PAD),
-        Visual::Text | Visual::File { .. } | Visual::Card { .. } => PAD,
+        Visual::Text | Visual::File { .. } | Visual::Card { .. } => spec.density.pad(),
         _ => Vec2::ZERO,
     };
     let mut inner = match visual {
@@ -625,6 +683,14 @@ pub(super) fn layout_group(
         | Visual::Card { size } => size,
         Visual::Notice | Visual::Hidden => Vec2::ZERO,
     };
+    if matches!(visual, Visual::Card { .. }) && !body.is_empty() {
+        inner.x = inner.x.max(body.size().x);
+        inner.y += body.size().y + TIME_GAP;
+    }
+    if let Some(fold) = &fold {
+        inner.x = inner.x.max(fold.size().x);
+        inner.y += fold.size().y;
+    }
     if caption {
         inner.x = inner.x.max(body.size().x + 2.0 * CAPTION_PAD_X);
         inner.y += CAPTION_TOP + body.size().y + CAPTION_BOTTOM;
@@ -655,8 +721,13 @@ pub(super) fn layout_group(
         inner.y += TIME_GAP + meta.size().y;
     }
     let mut bubble = inner + 2.0 * pad;
+    // The react button and the chips straddle the bottom edge. With no time line under the
+    // content, the padding alone may be too thin to keep them off the last line.
+    if framed && reactions.is_some() && meta.is_none() {
+        bubble.y += (REACT_SIZE / 2.0 + 2.0 - pad.y).max(0.0);
+    }
     if visual == Visual::Text {
-        bubble.x = bubble.x.max(MIN_TEXT_BUBBLE);
+        bubble.x = bubble.x.max(MIN_TEXT_WIDTH + 2.0 * pad.x);
     }
     RowLayout {
         visual,
@@ -685,7 +756,9 @@ pub(super) fn layout_group(
         ttl_link: None,
         ttl_mark,
         more,
+        hole: spec.hole,
         poll_card: None,
+        fold,
     }
 }
 

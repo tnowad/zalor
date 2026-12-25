@@ -21,25 +21,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use zalo_client::sync2::HistoryStore;
-use zalor_model::storage::{ConvKind, ConvUsage, DiskSpace, MediaItem, MediaType, StorageReport};
+use zalo_client::accounts::{AccountDir, Holds, PER_ACCOUNT, account_entries};
+use zalor_model::storage::{
+    ConvKind, ConvUsage, DiskSpace, HistoryAsk, HistoryKeep, MediaItem, MediaType, StorageReport,
+};
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
 
+use crate::cache::history::History;
 use crate::real::download_index;
-
-/// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
-const CACHE_PER_ACCOUNT: [&str; 2] = ["search-index", "sticker-store"];
-/// Directories of `<data>` that hold one `<uid>.json` per account and are system data.
-const SYSTEM_PER_ACCOUNT: [&str; 7] = [
-    "chat-cache",
-    "list-cache",
-    "settings-cache",
-    "drafts",
-    "todo",
-    "download-index",
-    "recent-search",
-];
 
 /// Finds a history imported by an earlier desktop version that is not `account`'s: whose it is
 /// and its file. Only the desktop app reads imported histories.
@@ -109,10 +99,6 @@ fn remove_counted(path: &Path) -> io::Result<u64> {
     result.map(|()| bytes)
 }
 
-/// The per-account folders of `<data>` besides the ones above, whose files are also named for
-/// their account.
-const OTHER_PER_ACCOUNT: [&str; 4] = ["imported-history", "attachments", "queues", "history"];
-
 /// The ids the files and folders of `dir` are named for.
 fn named_in(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -128,14 +114,15 @@ fn named_in(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The folders of the accounts' files here that a removal may take.
+fn account_dirs() -> impl Iterator<Item = &'static AccountDir> {
+    PER_ACCOUNT.iter().filter(|d| d.holds != Holds::Keys)
+}
+
 /// Every account that has files here.
 fn known_accounts(dirs: &Dirs) -> HashSet<String> {
-    let mut found: HashSet<String> = CACHE_PER_ACCOUNT
-        .iter()
-        .chain(&SYSTEM_PER_ACCOUNT)
-        .chain(&OTHER_PER_ACCOUNT)
-        .chain(&["media"])
-        .flat_map(|dir| named_in(&dirs.data.join(dir)))
+    let mut found: HashSet<String> = account_dirs()
+        .flat_map(|dir| named_in(&dirs.data.join(dir.name)))
         .collect();
     if let Some(config) = &dirs.config {
         found.extend(named_in(&config.join(zalor_ui::account_prefs::DIR)));
@@ -146,32 +133,19 @@ fn known_accounts(dirs: &Dirs) -> HashSet<String> {
 /// Everything `uid` has on disk besides its login and keys.
 fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
     let data = &dirs.data;
-    let mut files: Vec<PathBuf> = CACHE_PER_ACCOUNT
-        .iter()
-        .chain(&SYSTEM_PER_ACCOUNT)
-        .chain(&["imported-history", "attachments", "queues"])
-        .map(|dir| data.join(dir).join(format!("{uid}.json")))
-        .collect();
-    files.push(data.join("recent-search").join(format!("{uid}.words.json")));
-    if let Some(config) = &dirs.config {
-        let dir = config.join(zalor_ui::account_prefs::DIR);
-        files.push(dir.join(format!("{uid}.json")));
-    }
-    // The chat cache is more than its `<uid>.json`.
+    // The chat cache first: its folder goes before the stub.
     let mut paths = crate::cache::account_paths(data, uid);
-    files.retain(|file| !paths.contains(file));
-    for file in files {
-        // What a killed process left while writing it, and what was set aside as damaged.
-        let [first, last] = zalo_client::seal::ASIDE_SUFFIXES;
-        for suffix in [".tmp", ".bad", ".bad2", first, last] {
-            let mut beside = file.clone().into_os_string();
-            beside.push(suffix);
-            paths.push(PathBuf::from(beside));
+    let config = dirs
+        .config
+        .iter()
+        .map(|c| c.join(zalor_ui::account_prefs::DIR));
+    for folder in account_dirs().map(|d| data.join(d.name)).chain(config) {
+        for path in account_entries(&folder, uid) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
         }
-        paths.push(file);
     }
-    paths.push(HistoryStore::dir_in(data, uid));
-    paths.push(data.join("media").join(uid));
     paths
 }
 
@@ -184,9 +158,9 @@ fn cache_paths(dirs: &Dirs, account: &str) -> Vec<PathBuf> {
         dirs.temp.clone(),
     ];
     paths.extend(
-        CACHE_PER_ACCOUNT
-            .iter()
-            .map(|dir| dirs.data.join(dir).join(format!("{account}.json"))),
+        account_dirs()
+            .filter(|d| d.holds == Holds::Cache)
+            .map(|d| dirs.data.join(d.name).join(format!("{account}.json"))),
     );
     paths
 }
@@ -265,7 +239,11 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .filter(|p| p.starts_with(data))
         .map(|p| size_of(p))
         .sum();
+    let history = crate::cache::history::path_for(data, account);
+    report.history = history.map_or(0, |dir| size_of(&dir));
+    report.history_ask = history_ask(data, account);
     report.system = size_of(data)
+        .saturating_sub(report.history)
         .saturating_sub(report.chat_data)
         .saturating_sub(others_in_data)
         .saturating_sub(cache_in_data);
@@ -414,7 +392,8 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
         return Err(io::Error::other("no account is signed in"));
     }
     // Not under a cache write that is still of an account signed in a moment ago.
-    let _files = crate::cache::files();
+    let mut files = crate::cache::files(&dirs.data);
+    files.removing();
     let mut paths: Vec<PathBuf> = known_accounts(dirs)
         .iter()
         .filter(|uid| *uid != account)
@@ -434,6 +413,33 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
         }
     }
     failure.map_or(Ok(freed), Err)
+}
+
+fn record_limits(data: &Path, keep: HistoryKeep) {
+    let Ok(entries) = fs::read_dir(data.join(crate::cache::history::DIR_NAME)) else {
+        return;
+    };
+    let _files = crate::cache::files(data);
+    for entry in entries.flatten() {
+        let uid = entry.file_name().into_string().unwrap_or_default();
+        if let Some(history) = History::open(data, &uid)
+            && history.exists()
+            && let Err(e) = history.set_limits(keep)
+        {
+            log::warn!("cannot record the history limits: {}", e.kind());
+        }
+    }
+}
+
+/// Whether the account's history and Settings disagree on the limits.
+fn history_ask(data: &Path, account: &str) -> Option<HistoryAsk> {
+    let history = History::open(data, account).filter(History::exists)?;
+    let set = crate::real::file_prefs::current().history_keep();
+    match history.limits() {
+        Ok(Some(kept)) => (kept != set).then_some(HistoryAsk::Differs(kept)),
+        Ok(None) if set.keeps_everything() => None,
+        _ => Some(HistoryAsk::Unknown),
+    }
 }
 
 // ---- the runner ------------------------------------------------------------------------------
@@ -475,6 +481,9 @@ impl StorageRunner {
 
     /// Starts `request` on its own thread. Ignored while another job runs.
     pub fn start(&self, request: StorageRequest) {
+        if let StorageJob::HistoryLimits(keep) = request.job {
+            return self.record_limits(keep);
+        }
         {
             let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
             if status.busy {
@@ -499,10 +508,28 @@ impl StorageRunner {
         }
     }
 
+    /// Records the chosen limits with every account's history, also while a job runs.
+    fn record_limits(&self, keep: HistoryKeep) {
+        let (data, runner) = (self.dirs.data.clone(), self.clone());
+        let spawned = std::thread::Builder::new()
+            .name("zalor-storage".into())
+            .spawn(move || {
+                record_limits(&data, keep);
+                runner.update(|s| {
+                    if let Some(report) = &mut s.report {
+                        report.history_ask = None;
+                    }
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot record the history limits: {e}");
+        }
+    }
+
     fn run(&self, request: &StorageRequest) {
         let (dirs, account) = (&self.dirs, request.account.as_str());
         let cleared = match &request.job {
-            StorageJob::Scan => None,
+            StorageJob::Scan | StorageJob::HistoryLimits(_) => None,
             StorageJob::ClearCache => Some((StorageJobKind::Cache, clear_cache(dirs, account))),
             StorageJob::ClearConversations { convs, types } => Some((
                 StorageJobKind::Conversations,
@@ -644,6 +671,37 @@ mod tests {
         put(&d.cache.join("media").join("pic"), 200);
         put(&d.cache.join("resp_cache").join("404.json"), 30);
         put(&d.temp.join("video").join("v.mp4"), 500);
+    }
+
+    /// Another account's unsent messages, the copies of their files and the pictures of its
+    /// drafts go with the rest, also when that is all it left; the signed-in account's stay.
+    #[test]
+    fn removing_other_accounts_takes_their_unsent_messages() {
+        let root = TempDir::new("zalor-storage-outbox");
+        let d = dirs(&root);
+        let of = |uid: &str| {
+            [
+                format!("outbox/{uid}.json"),
+                format!("outbox/{uid}.json.tmp"),
+                format!("outbox/{uid}.json.bad"),
+                format!("outbox/{uid}.times.json"),
+                format!("outbox/{uid}/a/photo.jpg"),
+                format!("drafts/{uid}/pasted.png"),
+            ]
+            .map(|p| d.data.join(p))
+        };
+        for path in of("you").iter().chain(&of("me")) {
+            put(path, 3);
+        }
+        let report = scan(&d, "me", 0);
+        assert_eq!((report.other_account_count, report.other_accounts), (1, 18));
+        clear_other_accounts(&d, "me").unwrap();
+        for path in of("you") {
+            assert!(!path.exists(), "{}", path.display());
+        }
+        for path in of("me") {
+            assert!(path.exists(), "{}", path.display());
+        }
     }
 
     #[test]

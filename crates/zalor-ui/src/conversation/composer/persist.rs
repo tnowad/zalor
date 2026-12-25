@@ -7,27 +7,45 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-use zalor_model::{ConvId, State};
+use zalor_model::{ConvId, DraftImage, State};
 
-use super::ComposerOutput;
 use super::draft::Draft;
+use super::{ComposerOutput, PastedImage};
 
 /// Seconds the text must stay unchanged before it is saved (the chat list and the disk follow
 /// the typing at this pace).
 const IDLE: f64 = 0.8;
 
-/// A fingerprint of what a draft saves: the text and the reply. Style-only changes are picked up
-/// with the next text change or when the conversation is left.
+/// A fingerprint of what a draft saves: the text, its formatting, the reply and the pictures.
 fn fingerprint(d: &Draft) -> u64 {
+    // All blank inputs are the same nothing, whatever their empty lines carry.
+    if is_blank(d) {
+        return 0;
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     d.text.hash(&mut h);
     d.quote.as_ref().map(|q| q.msg.as_str()).hash(&mut h);
+    d.styles().hash(&mut h);
+    d.line_styles().hash(&mut h);
+    for a in &d.attachments {
+        // An edited picture is another allocation.
+        (a.id, Arc::as_ptr(&a.image)).hash(&mut h);
+    }
     h.finish()
 }
 
 fn is_blank(d: &Draft) -> bool {
-    d.text.trim().is_empty() && d.quote.is_none()
+    d.text.trim().is_empty() && d.quote.is_none() && d.attachments.is_empty()
+}
+
+fn pasted(image: &DraftImage, id: u64) -> PastedImage {
+    let size = [image.width as usize, image.height as usize];
+    PastedImage {
+        id,
+        image: Arc::new(egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)),
+    }
 }
 
 /// What the composer has told the model, per conversation.
@@ -39,6 +57,9 @@ pub(super) struct Persist {
     saved: HashMap<ConvId, u64>,
     /// The conversation shown last frame, its fingerprint and the time it last changed.
     current: Option<(ConvId, u64, f64)>,
+    /// The stored form of each picture by its attachment, made once: hashing and converting a
+    /// screenshot is not for every save.
+    images: HashMap<u64, (usize, DraftImage)>,
 }
 
 impl Persist {
@@ -49,6 +70,7 @@ impl Persist {
         drafts: &mut HashMap<ConvId, Draft>,
         state: &State,
         conv: &ConvId,
+        next_image: &mut u64,
     ) {
         if self.filled.contains(conv) || !state.drafts_loaded() {
             return;
@@ -58,18 +80,40 @@ impl Persist {
             return;
         };
         let existing = drafts.get(conv);
-        if existing.is_some_and(|d| !d.text.is_empty()) {
+        if existing.is_some_and(|d| !d.text.is_empty() || !d.attachments.is_empty()) {
             return;
         }
         let mut d = Draft::from_rich(&stored.text, stored.quote.clone());
-        if let Some(old) = existing {
-            if old.quote.is_some() {
-                d.quote.clone_from(&old.quote);
+        if let Some(old) = existing
+            && old.quote.is_some()
+        {
+            d.quote.clone_from(&old.quote);
+        }
+        for image in &stored.images {
+            if image.rgba.len() as u64 == 4 * u64::from(image.width) * u64::from(image.height) {
+                *next_image += 1;
+                let a = pasted(image, *next_image);
+                let key = Arc::as_ptr(&a.image) as usize;
+                self.images.insert(a.id, (key, image.clone()));
+                d.attachments.push(a);
             }
-            d.attachments.clone_from(&old.attachments);
         }
         self.saved.insert(conv.clone(), fingerprint(&d));
         drafts.insert(conv.clone(), d);
+    }
+
+    /// Hands what is known of `conv`'s draft to the composer that shows it from now on.
+    pub(super) fn move_to(&mut self, to: &mut Self, conv: &ConvId) {
+        if self.filled.remove(conv) {
+            to.filled.insert(conv.clone());
+        }
+        // The model may not have the newest text yet: the next pause, or leaving, hands it over.
+        if let Some(saved) = self.saved.remove(conv) {
+            to.saved.insert(conv.clone(), saved);
+        }
+        if self.current.as_ref().is_some_and(|(c, ..)| c == conv) {
+            self.current = None;
+        }
     }
 
     /// After a frame of `conv`'s composer: hands the model a changed draft once the typing paused
@@ -120,6 +164,19 @@ impl Persist {
         }
     }
 
+    /// [`Self::flush`] without waiting for a pause, as when the composer's window closes. An
+    /// input that was never used does not clear a saved draft it has not been filled with.
+    pub(super) fn flush_now(
+        &mut self,
+        drafts: &HashMap<ConvId, Draft>,
+        conv: &ConvId,
+        out: &mut Vec<ComposerOutput>,
+    ) {
+        if self.saved.contains_key(conv) || drafts.get(conv).is_some_and(|d| !is_blank(d)) {
+            self.flush(drafts, conv, out);
+        }
+    }
+
     /// Hands the model `conv`'s draft if it differs from what was handed over.
     fn flush(
         &mut self,
@@ -134,9 +191,28 @@ impl Persist {
         if self.saved.insert(conv.clone(), fp) == Some(fp) {
             return;
         }
+        let images = d.attachments.iter().map(|a| self.stored(a)).collect();
         out.push(ComposerOutput::Draft {
             conv: conv.clone(),
             draft: (!is_blank(d)).then(|| (d.to_rich(), d.quote.clone())),
+            images,
         });
+    }
+
+    fn stored(&mut self, a: &PastedImage) -> DraftImage {
+        let key = Arc::as_ptr(&a.image) as usize;
+        if let Some((_, image)) = self.images.get(&a.id).filter(|(k, _)| *k == key) {
+            return image.clone();
+        }
+        let rgba: Vec<u8> = a
+            .image
+            .pixels
+            .iter()
+            .flat_map(egui::Color32::to_srgba_unmultiplied)
+            .collect();
+        let [w, h] = a.image.size.map(|n| u32::try_from(n).unwrap_or(0));
+        let image = DraftImage::new(w, h, rgba.into());
+        self.images.insert(a.id, (key, image.clone()));
+        image
     }
 }

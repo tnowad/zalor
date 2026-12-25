@@ -288,7 +288,7 @@ fn ownerless_rig(dir: &std::path::Path) -> (Rig, Headless) {
     (rig, ui)
 }
 
-fn press_text(rig: &mut Rig, ui: &mut Headless, text: &str) {
+pub(super) fn press_text(rig: &mut Rig, ui: &mut Headless, text: &str) {
     let shown = ui.painted(rig);
     let pos = *shown
         .get(text)

@@ -4,8 +4,9 @@ use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
     fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
-    link, load_conversations, load_group_history, load_synced_history, map, mark_group_read,
-    my_profile, presence, privacy, recent_store, social, t, todo, translate, vanish, voice_text,
+    link, load_conversations, load_group_history, load_synced_history, local_history, map,
+    mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
+    translate, vanish, voice_text,
 };
 
 impl<P: Platform> Runner<P> {
@@ -19,6 +20,14 @@ impl<P: Platform> Runner<P> {
         {
             return;
         }
+        // Sends go through the queue.
+        let command = match &live {
+            Some(live) => match outbox::intercept(live, command) {
+                Some(command) => command,
+                None => return,
+            },
+            None => command,
+        };
         match command {
             Command::StartQrLogin if live.is_some() => {
                 log::info!("already signed in; not starting a QR login");
@@ -57,7 +66,7 @@ impl<P: Platform> Runner<P> {
                 }
                 (Some(live), Some((ThreadKind::User, uid))) => {
                     let uid = uid.to_owned();
-                    tokio::spawn(load_synced_history(live, conv, uid, before));
+                    tokio::spawn(load_synced_history(live, conv, uid, before, limit));
                 }
                 (None, _) => self.emit(ClientEvent::HistoryUnavailable {
                     conv,
@@ -68,6 +77,35 @@ impl<P: Platform> Runner<P> {
                     reason: zalor_ui::i18n::t("err.unknown_conv").to_owned(),
                 }),
             },
+            Command::LoadHistoryUntil {
+                conv,
+                target,
+                before,
+            } => {
+                if let Some(live) = live {
+                    tokio::spawn(local_history::load_until(live, conv, target, before));
+                } else {
+                    // The log waits for an answer before it loads anything else.
+                    self.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
+                }
+            }
+            Command::SearchHistory {
+                conv,
+                query,
+                filter,
+            } => {
+                if let Some(live) = live {
+                    let asked = live
+                        .history_searches
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        + 1;
+                    tokio::spawn(local_history::search(live, conv, query, filter, asked));
+                }
+            }
             Command::SendText {
                 conv,
                 local_id,
@@ -112,6 +150,11 @@ impl<P: Platform> Runner<P> {
                     tokio::spawn(presence::load_last_online(live, user));
                 }
             }
+            Command::FollowRedirect { url } => {
+                if let Some(live) = live {
+                    files::allow_redirect(&live, url);
+                }
+            }
             Command::FetchMedia { url } => match live {
                 Some(live) => {
                     tokio::spawn(fetch_media(live, url));
@@ -138,6 +181,10 @@ impl<P: Platform> Runner<P> {
             }
             Command::OpenFile { url, name } => self.download(live, url, name, true),
             Command::SaveFile { url, name } => self.download(live, url, name, false),
+            Command::KeepFile { url, name } => match live {
+                Some(live) => files::autodl::keep(&live, url, name),
+                None => self.emit(ClientEvent::FileKept { url, path: None }),
+            },
             c @ (Command::React { .. }
             | Command::LoadPins { .. }
             | Command::Pin { .. }
@@ -220,10 +267,26 @@ impl<P: Platform> Runner<P> {
                     e2ee::trust::acknowledge(&live, &conv, off);
                 }
             }
+            Command::E2eeSetup(c) => match live {
+                Some(live) => e2ee::setup::command(live, c),
+                // Still signing in: nothing is sent, and the dialog that waits is told.
+                None => self.emit(ClientEvent::E2eeSetup(zalor_model::e2ee::E2eeSetup {
+                    keys: zalor_model::e2ee::SetupKeys::Unknown,
+                    step: zalor_model::e2ee::SetupStep::Failed(
+                        zalor_model::e2ee::SetupProblem::Offline,
+                    ),
+                })),
+            },
             Command::DisableE2ee(conv) => {
                 if let Some(live) = live {
                     e2ee::off::command(live, conv);
                 }
+            }
+            // Asked while a stored session is still signing in: the dialog that waits is told.
+            Command::Vanish(zalor_model::vanish::VanishCommand::LoadSharing) if live.is_none() => {
+                self.emit(ClientEvent::Sharing(
+                    zalor_model::sharing::SharingEvent::Failed,
+                ));
             }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
@@ -300,7 +363,8 @@ impl<P: Platform> Runner<P> {
                     }
                 }
             }
-            Command::Shutdown => {}
+            // Signed out: there is no queue.
+            Command::Shutdown | Command::Outbox(_) => {}
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
             | Command::Recall { .. }
@@ -442,6 +506,12 @@ impl<P: Platform> Runner<P> {
             }
             CallCommand::Hold { on } => {
                 self.call_input(call::CallInput::Hold(on));
+            }
+            CallCommand::BoostVolume => {
+                self.call_input(call::CallInput::BoostVolume);
+            }
+            CallCommand::TestCamera { on } => {
+                self.call_input(call::CallInput::TestCamera(on));
             }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));

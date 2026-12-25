@@ -45,6 +45,18 @@ pub(super) fn star_item(
     }
 }
 
+/// "Add to collection": what can be starred, except a disappearing message.
+fn collect_item(ui: &mut Ui, state: &State, m: &Message, actions: &mut Vec<LogAction>) {
+    if !zalor_model::starred::starrable(m) || state.message_ttl(m) != 0 {
+        return;
+    }
+    let label = format!("{} {}", icons::FOLDER, t("collections.add"));
+    if ui.button(label).clicked() {
+        actions.push(LogAction::Collect(m.uid));
+        ui.close();
+    }
+}
+
 /// The bubble's menu ([`menu_body`]).
 pub(super) fn menu_items(
     ui: &mut Ui,
@@ -113,6 +125,7 @@ fn menu_list(
             ui.close();
         }
         star_item(ui, state, conv, m, actions);
+        collect_item(ui, state, m, actions);
     }
     // With part of the text selected, "Quote" takes the place of "Reply".
     let part = found.selected.as_deref().filter(|selected| {
@@ -205,7 +218,7 @@ fn menu_list(
     }
     if reactable
         && !blocked
-        && state.e2ee(conv).is_none()
+        && state.may_look_up(conv)
         && m.body
             .text()
             .is_some_and(|text| zalor_model::translate::detect(text).is_some())
@@ -338,6 +351,7 @@ pub(super) fn file_items(
     if copyable {
         items.push((FileAction::CopyImage, "files.copy_image"));
         items.push((FileAction::ScanQr, "qr.scan"));
+        items.push((FileAction::ScanDocument, "scan.title"));
     }
     // A phone has no folder to show; its menu has "Share" (`msg_menu`).
     if crate::platform::get().is_none() {

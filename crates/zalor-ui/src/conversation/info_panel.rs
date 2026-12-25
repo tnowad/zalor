@@ -42,6 +42,12 @@ pub struct InfoPanel {
     mutes: Vec<crate::mute::MuteRequest>,
     /// The quick action "Add members" was clicked ([`InfoPanel::take_add_members`]).
     add_members: bool,
+    /// "Export chat" was clicked for this chat ([`InfoPanel::take_export`]).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
+    export: Option<ConvId>,
     /// The group board rows that are open, by key.
     boards: HashSet<&'static str>,
 }
@@ -109,7 +115,7 @@ impl InfoPanel {
             vec2(WIDTH, screen.height())
         };
         let style = ctx.style_of(ctx.theme());
-        let p = theme::palette_of(style.visuals.dark_mode);
+        let p = theme::palette_in(ctx, style.visuals.dark_mode);
         let id = egui::Id::unique("zalor-info-drawer");
         let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, Vec2::ZERO);
         let mut close = false;
@@ -159,6 +165,15 @@ impl InfoPanel {
         std::mem::take(&mut self.add_members)
     }
 
+    /// The chat whose "Export chat" was clicked since the last call.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
+    pub(crate) fn take_export(&mut self) -> Option<ConvId> {
+        self.export.take()
+    }
+
     /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
     #[expect(clippy::too_many_lines, reason = "the sections of one panel")]
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
@@ -201,6 +216,9 @@ impl InfoPanel {
                 crate::vanish_ui::info_row(ui, state, conv);
             }
             crate::sharing_ui::info_row(ui, state, conv);
+            if row(ui, icons::IMAGE, t("look.background_chat")) {
+                crate::backdrop_ui::request(ui.ctx(), Some(conv.clone()));
+            }
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {
@@ -275,6 +293,10 @@ impl InfoPanel {
                 self.section(ui, t("info.privacy"), |ui| {
                     crate::group_admin::rows(ui, state, conv);
                 });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if row(ui, crate::icons::DOWNLOAD_SIMPLE, t("export.title")) {
+                self.export = Some(conv.clone());
             }
             ui.add_space(space::XL);
             self.shared = Some((conv.clone(), rev, shared));

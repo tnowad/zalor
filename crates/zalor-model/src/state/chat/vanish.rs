@@ -89,6 +89,7 @@ impl State {
                 }
             }
             VanishEvent::SetFailed { reason, .. } => self.set_outside_error(reason),
+            VanishEvent::Unchecked { conv, ttl_ms } => self.ttl_unchecked(conv, ttl_ms),
         }
     }
 
@@ -136,6 +137,39 @@ impl State {
         self.message_received(change.conv, message);
     }
 
+    /// The quiet line that says the time could not be checked.
+    fn ttl_unchecked(&mut self, conv: ConvId, ttl_ms: i64) {
+        let Some(me) = self.my_id().cloned() else {
+            return;
+        };
+        let ts = self
+            .windows
+            .get(&conv)
+            .and_then(|w| w.iter().next_back())
+            .map_or(crate::ids::Timestamp(0), |m| m.ts);
+        let (key, fallback) = if ttl_ms > 0 {
+            (
+                "vanish.unchecked_time",
+                "The disappearing-message setting could not be checked. Sending with the last one known.",
+            )
+        } else {
+            (
+                "vanish.unchecked",
+                "Disappearing-message settings could not be checked.",
+            )
+        };
+        let time = token(&format!("dur:{ttl_ms}"));
+        let message = IncomingMessage {
+            server_id: MsgId::new(format!("ev:ttlcheck:{}", ts.millis())),
+            local_id: None,
+            sender: me,
+            ts,
+            body: MessageBody::Notice(encode(fallback, key, &[("t", &time)])),
+            reactions: Reactions::default(),
+        };
+        self.message_received(conv, message);
+    }
+
     /// Whether the log already has this change from a moment ago.
     fn echoed(&self, change: &TtlChange) -> bool {
         self.windows.get(&change.conv).is_some_and(|w| {
@@ -157,6 +191,27 @@ impl State {
     pub(in crate::state) fn stamp_ttl(&mut self, conv: &ConvId, uid: u64) {
         let ttl = self.vanish.conv_ttl(conv);
         self.vanish.set_by_uid(uid, ttl);
+    }
+
+    /// When [`Self::sweep_vanished`] next has something to delete, in milliseconds.
+    pub fn next_vanish_ms(&self) -> Option<i64> {
+        if !self.vanish.any_message() {
+            return None;
+        }
+        self.windows
+            .values()
+            .flat_map(crate::window::MessageWindow::iter)
+            .filter(|m| {
+                !matches!(
+                    m.status,
+                    DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
+                )
+            })
+            .filter_map(|m| {
+                let ttl = self.message_ttl(m);
+                (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+            })
+            .min()
     }
 
     /// Deletes the messages whose time is up, from the log, the chat list's line and the stars,
@@ -214,6 +269,11 @@ impl State {
                 self.vanish.forget(uid, server_id.as_ref());
                 if let Some(id) = server_id {
                     self.drop_star(&conv, &id);
+                    self.withdraw(&conv, &id);
+                    self.log_history(crate::state::HistoryOp::Delete {
+                        conv: conv.clone(),
+                        msg: id.clone(),
+                    });
                     ids.push(id);
                 }
             }
@@ -260,9 +320,33 @@ impl State {
         self.sharing_blocked.contains(conv)
     }
 
+    /// Whether it is known in which chats sharing is blocked: `Some(true)` once the list was
+    /// read, `Some(false)` when that failed, `None` while nothing has answered. Until it is
+    /// `Some(true)`, [`Self::sharing_blocked`] says `false` of chats that may block it.
+    pub fn sharing_read(&self) -> Option<bool> {
+        self.sharing_read
+    }
+
+    /// Asks for the list again, unless it was read.
+    pub fn request_sharing(&mut self) -> Option<Command> {
+        self.account()?;
+        if self.sharing_read == Some(true) {
+            return None;
+        }
+        self.sharing_read = None;
+        Some(Command::Vanish(VanishCommand::LoadSharing))
+    }
+
     pub(in crate::state) fn apply_sharing(&mut self, event: SharingEvent) {
         match event {
-            SharingEvent::Loaded(list) => self.sharing_blocked = list.into_iter().collect(),
+            SharingEvent::Loaded(list) => {
+                self.sharing_blocked = list.into_iter().collect();
+                self.sharing_read = Some(true);
+            }
+            SharingEvent::Failed => {
+                // A list read earlier stays the best that is known.
+                self.sharing_read.get_or_insert(false);
+            }
             SharingEvent::Changed { conv, blocked } => {
                 if blocked {
                     self.sharing_blocked.insert(conv);

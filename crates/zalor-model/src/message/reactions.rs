@@ -20,6 +20,8 @@ use crate::state::State;
 const MAX_PENDING: usize = 200;
 /// Applied server reactions remembered per message.
 const MAX_APPLIED: usize = 100;
+/// Different icons on one message: a sender can make up as many as they like.
+const MAX_ICONS: usize = 64;
 
 /// The reactions on one message: icon (an emoji, or Zalo's icon text when it has no emoji) →
 /// user → how many times they reacted with it.
@@ -71,6 +73,9 @@ impl Reactions {
             return;
         }
         if !self.seen.iter().any(|s| s == icon) {
+            if self.seen.len() >= MAX_ICONS {
+                return;
+            }
             self.seen.push(icon.to_owned());
         }
         *self
@@ -267,6 +272,13 @@ impl State {
                 return;
             }
         }
+        self.log_history(crate::HistoryOp::React {
+            conv: conv.clone(),
+            msg: msg.clone(),
+            user: user.clone(),
+            icon: icon.clone(),
+            action: action.map(str::to_owned),
+        });
         if self.my_id() == Some(user)
             && let Some(i) = self
                 .pending_reactions

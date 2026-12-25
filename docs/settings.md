@@ -24,7 +24,7 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
 | (desktop action only) | `muted_until_ms` | "Mute notifications for 1 hour" from the launcher's right-click menu (`zalor-desktop --toggle-mute`); see `launch.md`. |
 | Close to the tray | `close_to_tray` | |
-| Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
+| Keep my sign-in in the system password store | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
 
 ## Damaged files
@@ -49,6 +49,8 @@ with what Zalo PC does, in [re/storage-management.md](re/storage-management.md).
 |---|---|---|
 | Save file in folder | `files.save_dir` | Empty is the system downloads folder. Applies to the next save. |
 | Auto-download | `files.auto_download` (default on) | Files and voice messages of at most 30 MB that arrive live are fetched ahead; `.zip` never. |
+| Message history: keep at most | `files.history_max_mb` (default 0, everything) | [history.md](history.md) |
+| Message history: keep messages for | `files.history_max_days` (default 0, everything) | |
 | Allowed extensions | `files.trusted_extensions` | Extensions that open without the "open this file?" question, added by its "Always open" box. |
 
 The page also measures zalor's data (media messages, saved files, cache, system data, other
@@ -86,12 +88,15 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   It keeps the autostart switches, `store_in_keyring`, the save folder, trusted file types, the
   window's place, running mutes and do-not-disturb timers, the account's chat mutes and its
   consent to translate. It can turn message previews and desktop search off but not on, and
-  screen-lock locking on but not off.
+  screen-lock locking on but not off. A background picture is a path on the machine that made
+  the archive: it is never taken, and one chosen here stays.
 - Export and restore are for the signed-in account (`apps/zalor/src/backup/scope.rs`): its chat
   cache, drafts and imported history, and `settings.json` without other accounts' app-lock
   hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
   version that holds every account, writes no other account's file, keeps a passcode set on this
   computer, sets imported messages that name no account aside, and says what it left out.
+- Messages waiting to be sent (`outbox/`) are in no backup, and a restore writes nothing there:
+  an old queue is never sent again.
 
 ## Signing out
 
@@ -197,9 +202,28 @@ thread reads the settings for every message, so a change applies at once. Muted 
 also left out of the unread count on the tray badge and the launcher badge, unless the conversation
 holds an unread mention.
 
+A message that is recalled, deleted or disappears leaves what was shown of it: the model thread
+keeps the time of the next disappearing message, so this needs no window. On the desktop the
+conversation's notification closes if it shows that message (Linux; macOS and Windows cannot close
+one), and one still held back is not shown.
+
 The tray menu lists the five most recently active unread conversations with their counts (same
 rule); clicking one opens it. The tray also has the do-not-disturb submenu and "Mute all" switch.
 Windows and macOS trays keep the older menu without these.
+
+### Sounds, quiet and the lock
+
+- Each kind of notification has its own sound (Chime, Knock or Off): direct messages, groups,
+  mentions, reactions, and reminders with birthdays (`desktop.sounds`). "Play a sound" still
+  switches all of them off. On Windows and macOS the sound belongs to the notification, so Focus
+  and Do Not Disturb silence both; there Chime and Knock are two of the system's sounds.
+- When the app lock engages, message notifications already on screen are withdrawn (Linux only;
+  Windows and macOS offer no way to take one back through the library used, and Settings says so),
+  and a ringing call names nobody: one already on screen is replaced (Linux).
+- Reply, "Mark as read", replacing per chat and withdrawing need a freedesktop notification
+  server. Windows and macOS show one notification per batch, without actions.
+- macOS shows the unread count on the Dock icon; Windows in the window title; Linux on the
+  launcher icon. The tray icon carries the count (1 to 9, "9+") on all three.
 
 ### Linux desktop integration
 
@@ -328,6 +352,29 @@ changes:
 `packaging/flatpak/cargo-sources.json` is not committed; the release flow regenerates it whenever
 `Cargo.lock` changes.
 
+## Global shortcuts
+
+Settings > General, off by default (`desktop.global_shortcuts`): show zalor, and mute or unmute the
+running call, while another application has the keyboard (`apps/zalor/src/global_keys/`).
+While zalor is locked the key still mutes, but does not unmute: unlock first.
+
+- Linux: the GlobalShortcuts portal. The desktop asks you and chooses the keys (zalor suggests
+  Ctrl+Alt+Z and Ctrl+Alt+M). Without the portal the card says that it is unavailable.
+- Windows: Ctrl+Alt+Z and Ctrl+Alt+M. macOS: Cmd+Option+Z and Cmd+Option+M. A combination that
+  another program holds is skipped (Windows; macOS may give it to both). On keyboard layouts
+  where AltGr is Ctrl+Alt, zalor takes AltGr+Z and AltGr+M while this is on.
+
+## Check for updates
+
+Settings > About (Help). The button asks GitHub for the project's public releases and compares
+versions; pre-releases count only when you run one. A final release asks only for the latest
+final release, a pre-release for the newest 30. The page offered is the project's own, built from
+the release's tag. "Check automatically" (`desktop.check_updates`,
+off by default) does the same 30 seconds after start and then daily, and shows one notification per
+new version. The request carries `User-Agent: zalor` and nothing about you or your computer.
+Nothing is downloaded or installed; "Open the release page" opens the browser. Code:
+`apps/zalor/src/update/`.
+
 ## Keyboard shortcuts
 
 `crates/zalor-ui/src/app/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
@@ -353,6 +400,37 @@ files name; the global ones follow other chat clients. `Ctrl+Tab` may be taken b
 or by egui's focus handling on some setups, which is why `Ctrl+PageDown` is bound too.
 
 ## Backup and restore
+
+### Automatic backup
+
+Settings, Sync & backup, "Automatic backup" (`crates/zalor-backend/src/backup/auto.rs`), desktop
+and Android. Choose a folder (Android: the system's folder picker, no storage permission), set a
+passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 days, keeping 3, 5,
+10 or 30. Android can wait for unmetered Wi-Fi and for the charger; Linux for mains power.
+
+- The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
+  (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
+- The message history is left out unless "Include message history" is on; the card shows about
+  how much it adds. As in the manual export only the newest 128 MB of messages go in, and the card
+  says when that cut some off. "Restore" adds what is there to the history on the device.
+- The passphrase is not kept. The key derived from it is, in the system's secret store: the
+  keyring the login uses on the desktop (none while "Keep my sign-in in the system password store" is off), a file
+  sealed with the Android Keystore on a phone. `<data>/auto-backup/<uid>.json` holds only the salt
+  and the schedule. With no secret store, or a key that can no longer be read, the key stays in
+  memory only and the passphrase is asked for again at the next backup (with one notification).
+  Builds that wrote the key into that file have it moved out at the next start. Sign-out removes
+  the file and the stored key.
+- A backup is written as `….zalorbak.part`, read back and opened, and then renamed. Where an
+  Android folder cannot rename, an empty `….part.ok` beside it marks it as whole instead. An
+  interrupted one never counts as a backup, and goes after a day. One that reads back different is
+  removed. Only this account's automatic backups beyond the number kept are deleted.
+- "Restore" and "Test restore" use the newest backup that reads, opens and holds what it should,
+  passing over up to four that do not, and say which one was used.
+- "Restore" adds back the chat cache and drafts of the signed-in account and keeps what is newer
+  here: a chat that has a draft now keeps it. "Test restore" changes nothing.
+- It runs while zalor runs (on Android, while its process does, which background delivery keeps
+  alive). A missed backup is made at the next start. A failure is notified once, then retried
+  hourly.
 
 Settings, Sync & backup. Jobs run on a thread of their own; the page shows the step, a progress bar
 and the result, and its buttons are off while one runs.
@@ -422,3 +500,22 @@ forgotten. Without one the file is readable by anyone who has it, so keep it som
   notification click sends). A friend with no conversation yet opens an empty one.
 - With zalor not running there is no owner of the name, so the shells show nothing from it.
 - Switching the setting off makes every call answer empty at once; no restart.
+
+## Help and diagnostics
+
+Settings, Help holds the diagnostics page and "What's new". The diagnostics files are in
+`diagnostics/` in zalor's data folder, readable by the user only, and are removed at sign-out,
+also by `zalor logout` (the list is `zalo_redact::report::ACCOUNT_FILES`):
+
+| File | What |
+| --- | --- |
+| `log.txt`, `log.old.txt` | The log, at most 256 KiB each. A message built from values is kept only as fixed error words, short codes and salted id codes (`zalo_redact::report`). |
+| `detail-until` | When the detailed level turns itself off. |
+| `crash.txt` | This run's panics: place and stack names, never the message. A panic caught by `zalo_redact::catching` writes nothing, and a run that ends normally removes the file. |
+| `last-crash.txt`, `crash-offer` | What the run before left, or Android's exit reason; the marker is there until the crash is offered. |
+| `last-sync`, `zalor-report.txt` | The end of the last sync from the phone; the copy of a report handed to Android's export. |
+| `exit-seen` | The newest Android exit record looked at. Stays at sign-out. |
+| `live-checks.json` | The results and notes of the live checks. |
+| `welcome-seen`, `seen-version` | So the welcome and "What's new" show once. These stay at sign-out. |
+
+A report is made only when asked and leaves the device only if the user shares it.

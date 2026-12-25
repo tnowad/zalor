@@ -53,6 +53,7 @@ pub mod rtcp;
 pub mod rtp;
 pub mod signal;
 pub mod srtp;
+pub mod upgrade;
 pub mod video;
 pub mod zrtp;
 

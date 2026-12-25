@@ -60,6 +60,9 @@ pub struct Deck {
     player: Player,
     /// The voice message the player holds.
     active: Option<String>,
+    /// The chat whose card was last pressed: what plays in turn follows it, whichever window
+    /// it is in.
+    origin: Option<zalor_model::ConvId>,
     /// Called when a decode finishes (the UI wakes up).
     wake: Box<dyn Fn()>,
     /// The voice message seen playing last frame, to notice that it ended.
@@ -78,6 +81,7 @@ impl Deck {
             done: Done::default(),
             player: Player::new(output),
             active: None,
+            origin: None,
             wake,
             was_playing: None,
             senders: HashMap::new(),
@@ -122,6 +126,8 @@ impl Deck {
 
     /// Pauses what plays (a call started).
     pub fn pause(&mut self) {
+        // Nor does one still being fetched start by itself later.
+        self.autoplay.clear();
         self.player.pause();
     }
 
@@ -359,6 +365,9 @@ impl Deck {
     }
 }
 
+/// How often a playing voice message is redrawn.
+const PROGRESS_REPAINT: std::time::Duration = std::time::Duration::from_millis(50);
+
 thread_local! {
     static DECK: RefCell<Option<Deck>> = const { RefCell::new(None) };
 }
@@ -378,9 +387,27 @@ pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
     })
 }
 
-/// The URL of the voice message after the one at `url` in the open conversation.
-fn next_voice(state: &zalor_model::State, url: &str) -> Option<String> {
-    let log = state.messages(state.active()?)?;
+fn drawing_id() -> egui::Id {
+    egui::Id::unique("zalor-voice-drawing")
+}
+
+/// Says whose messages are painted from here on (each window paints its own chat).
+pub fn set_drawing(ctx: &egui::Context, conv: &zalor_model::ConvId) {
+    ctx.data_mut(|d| d.insert_temp(drawing_id(), conv.clone()));
+}
+
+/// The URL of the voice message after the one at `url` in the chat it was started from (else
+/// the open one). A chat hidden since and no longer open does not go on by itself.
+fn next_voice(
+    state: &zalor_model::State,
+    origin: Option<&zalor_model::ConvId>,
+    url: &str,
+) -> Option<String> {
+    let conv = origin.or_else(|| state.active())?;
+    if state.is_hidden(conv) && state.active() != Some(conv) {
+        return None;
+    }
+    let log = state.messages(conv)?;
     let mut voices = log.iter().filter_map(|m| match &m.body {
         zalor_model::MessageBody::Attachment(a) if a.kind == zalor_model::AttachmentKind::Voice => {
             a.url.as_deref()
@@ -400,9 +427,14 @@ pub fn after_frame(
     use zalor_model::Media;
     with_deck(ctx, |deck| {
         let (wanted, taken) = deck.drain_requests();
+        // A second press on one that leads off Zalo follows it.
         let mut commands: Vec<_> = wanted
             .iter()
-            .filter_map(|url| state.request_media(url))
+            .flat_map(|url| {
+                let mut commands = state.follow_redirect(url);
+                commands.extend(state.request_media(url));
+                commands
+            })
             .collect();
         for url in deck
             .entries
@@ -429,13 +461,18 @@ pub fn after_frame(
         }
         if let Some(ended) = deck.take_ended()
             && crate::chat_prefs::get(ctx).play_voices_in_sequence
-            && let Some(next) = next_voice(state, &ended)
+            && let Some(next) = next_voice(state, deck.origin.as_ref(), &ended)
+            // One kept on another site waits for its own press, and ends the sequence.
+            && !crate::media::held(ctx, &next)
         {
             deck.click(&next);
             ctx.request_repaint();
         }
-        if deck.poll() || deck.is_busy() {
+        if deck.poll() {
             ctx.request_repaint();
+        } else if deck.is_busy() {
+            // The progress of a playing clip moves slowly: no need for every frame.
+            ctx.request_repaint_after(PROGRESS_REPAINT);
         }
         commands
     })
@@ -519,6 +556,11 @@ pub fn paint(
         )
     });
     let mut actions = Vec::new();
+    // Sent on to a site that is not Zalo's: the card names it before the press that goes there.
+    let elsewhere = (!playing)
+        .then(|| crate::media::moved_to(ui.ctx(), url))
+        .flatten()
+        .map(|host| crate::media::shown_host(Some(&host), url));
     // The bars stand a whole number of points apart, as many as fit: a narrow card draws fewer
     // of them rather than unevenly spaced ones.
     let levels = bar_levels(entry.as_ref());
@@ -549,10 +591,10 @@ pub fn paint(
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if playing {
-            crate::i18n::t("chat.voice_pause")
-        } else {
-            crate::i18n::t("chat.voice_play")
+        .on_hover_text(match &elsewhere {
+            _ if playing => crate::i18n::t("chat.voice_pause").to_owned(),
+            Some(host) => crate::i18n::tf("media.load_from", &[("host", host)]),
+            None => crate::i18n::t("chat.voice_play").to_owned(),
         });
     let wave_response = ui
         .interact(
@@ -566,6 +608,10 @@ pub fn paint(
         Click::OpenExternally => open = true,
         Click::Handled | Click::Fetch => {}
     };
+    if button.clicked() || wave_response.clicked() {
+        let from = ui.ctx().data(|d| d.get_temp(drawing_id()));
+        with_deck(ui.ctx(), |d| d.origin = from);
+    }
     if button.clicked() {
         clicked(with_deck(ui.ctx(), |d| d.click(url)));
     } else if wave_response.clicked()
@@ -614,11 +660,19 @@ pub fn paint(
         ),
         _ => zalor_model::format_duration(u32::try_from(total / 1000).unwrap_or(0)),
     };
-    let galley = ui.painter().layout_no_wrap(
-        label,
-        crate::theme::regular(text::CAPTION),
-        p.text_secondary,
-    );
+    let font = crate::theme::regular(text::CAPTION);
+    let galley = match &elsewhere {
+        Some(host) => crate::media::host_label(
+            ui.painter(),
+            "media.load_from",
+            host,
+            &font,
+            p.text_secondary,
+            right - wave.min.x,
+            1,
+        ),
+        None => ui.painter().layout_no_wrap(label, font, p.text_secondary),
+    };
     ui.painter().galley(
         Pos2::new(wave.min.x, rect.max.y - 4.0 - galley.size().y),
         galley,
@@ -695,6 +749,18 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the decoder did not finish");
+    }
+
+    #[test]
+    fn a_message_that_arrives_after_a_pause_does_not_play_by_itself() {
+        let (mut d, _out) = deck();
+        assert_eq!(d.click("u"), Click::Fetch);
+        // A call connects.
+        d.pause();
+        d.on_bytes("u", wav(1000));
+        settle(&mut d);
+        assert!(matches!(d.entries.get("u"), Some(Entry::Ready { .. })));
+        assert!(!d.player.is_playing());
     }
 
     #[test]
@@ -816,6 +882,50 @@ mod tests {
         }
     }
 
+    /// A voice message sent on to another site says which before the press that goes there.
+    #[test]
+    fn a_moved_message_names_the_site_before_the_second_press() {
+        use zalor_model::{Account, ClientEvent, State, UserId};
+        let url = "https://voice.zadn.vn/a.m4a";
+        let ctx = egui::Context::default();
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(state.request_media(url).is_some());
+        state.apply(ClientEvent::MediaMoved {
+            url: url.into(),
+            host: "other.test".into(),
+        });
+        state.apply(ClientEvent::MediaFailed {
+            url: url.into(),
+            reason: String::new(),
+        });
+        crate::media::set_hold_foreign(&ctx, true);
+        crate::media::after_frame(&ctx, &mut state);
+        let attachment = zalor_model::Attachment {
+            kind: zalor_model::AttachmentKind::Voice,
+            url: Some(url.to_owned()),
+            ..zalor_model::Attachment::default()
+        };
+        let mut drawn = String::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(260.0, 56.0));
+            let tile = egui::Rect::from_min_size(rect.min, egui::vec2(40.0, 40.0));
+            paint(ui, rect, tile, rect.max.x, 1, "You", &attachment);
+        });
+        for clipped in &out.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                drawn.push_str(text.galley.text());
+            }
+        }
+        out.textures_delta.clear();
+        assert!(drawn.contains("other.test"), "{drawn:?}");
+    }
+
     #[test]
     fn failed_downloads_can_be_retried() {
         let (mut d, _out) = deck();
@@ -833,5 +943,48 @@ mod tests {
         settle(&mut d);
         assert!(matches!(d.entry("u"), Some(Entry::Failed(_))));
         assert!(!d.is_playing("u"));
+    }
+
+    #[test]
+    fn what_plays_next_follows_the_chat_it_was_started_from() {
+        use zalor_model::{ClientEvent, ConvId, IncomingMessage, MessageBody, MsgId};
+        let mut state = zalor_model::State::new();
+        state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        for (n, (conv, url)) in [("a", "a1"), ("a", "a2"), ("b", "b1"), ("b", "b2")]
+            .into_iter()
+            .enumerate()
+        {
+            state.apply(ClientEvent::MessageReceived {
+                conv: ConvId::new(conv),
+                message: IncomingMessage {
+                    server_id: MsgId::new(url),
+                    local_id: None,
+                    sender: zalor_model::UserId::new("bob"),
+                    ts: zalor_model::Timestamp(1_700_000_000_000 + i64::try_from(n).unwrap()),
+                    body: MessageBody::Attachment(zalor_model::Attachment {
+                        kind: zalor_model::AttachmentKind::Voice,
+                        url: Some(url.into()),
+                        ..zalor_model::Attachment::default()
+                    }),
+                    reactions: zalor_model::Reactions::default(),
+                },
+            });
+        }
+        let commands = state.open_conversation(&ConvId::new("a"));
+        drop(commands);
+        let next = |state: &zalor_model::State, from: Option<&str>, url: &str| {
+            next_voice(state, from.map(ConvId::new).as_ref(), url)
+        };
+        assert_eq!(next(&state, Some("b"), "b1").as_deref(), Some("b2"));
+        assert_eq!(next(&state, None, "a1").as_deref(), Some("a2"));
+        state.apply(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+            ConvId::new("b"),
+        ])));
+        assert_eq!(next(&state, Some("b"), "b1"), None);
     }
 }

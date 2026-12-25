@@ -1,6 +1,7 @@
 package io.github.tnowad.zalor;
 
 import android.Manifest;
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.app.Application;
@@ -17,6 +18,8 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
@@ -28,7 +31,9 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Notifications, the background service and what the system says about the app and the network.
@@ -48,17 +53,24 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     private static final String CHANNEL_MESSAGES = "messages";
     private static final String CHANNEL_QUIET = "messages_silent";
+    /** By kind: one-to-one, groups, mentions, the rest (mobile_notify::Channel). */
+    private static final String[] MESSAGE_CHANNELS =
+            {CHANNEL_MESSAGES, "groups", "mentions", "other"};
     private static final String CHANNEL_CALLS = "calls";
     static final String CHANNEL_SERVICE = "background";
+    private static final String CHANNEL_BACKUP = "backup";
     private static final String GROUP = "messages";
     private static final int ID_MESSAGE = 1;
     private static final int ID_SUMMARY = 2;
     private static final int ID_CALL = 3;
     static final int ID_SERVICE = 4;
     static final int ID_CALL_SERVICE = 5;
+    private static final int ID_BACKUP = 6;
     private static final long RING_MS = 60_000;
 
     private static Notify instance;
+
+    private final Map<String, Shown> lines = new ConcurrentHashMap<>();
 
     private final Context context;
     private final NotificationManager manager;
@@ -157,7 +169,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             if (conv == null && !answer) {
                 return;
             }
-            ours = notify.token().equals(intent.getStringExtra(EXTRA_TOKEN));
+            ours = token(notify.preferences()).equals(intent.getStringExtra(EXTRA_TOKEN));
             callId = intent.getIntExtra(EXTRA_ANSWER, 0);
             intent.removeExtra(EXTRA_CONV);
             intent.removeExtra(EXTRA_ANSWER);
@@ -173,11 +185,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     /** Random, kept in the app's private preferences so that a tap still works after a restart. */
-    private synchronized String token() {
-        String token = preferences().getString("token", null);
+    private static synchronized String token(SharedPreferences preferences) {
+        String token = preferences.getString("token", null);
         if (token == null) {
             token = UUID.randomUUID().toString();
-            preferences().edit().putString("token", token).apply();
+            preferences.edit().putString("token", token).apply();
         }
         return token;
     }
@@ -209,7 +221,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     // ---- called from Rust -----------------------------------------------------------------------
 
     /** labels: messages, quiet, calls, service channel; service text; read; reply; reply hint;
-     *  lock-screen text; "you"; not sent; decline; answer; call in progress. */
+     *  lock-screen text; "you"; not sent; decline; answer; call in progress; the channels of
+     *  groups, mentions and other notices. */
     public synchronized void configure(String[] labels) {
         serviceText = labels[4];
         readLabel = labels[5];
@@ -221,10 +234,19 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         declineLabel = labels[11];
         acceptLabel = labels[12];
         inCallText = labels[13];
+        // The last four, whatever else the list grows.
+        int n = labels.length;
+        Permissions.setReasons(labels[n - 4], labels[n - 3], labels[n - 2], labels[n - 1]);
 
         NotificationChannel messages = new NotificationChannel(
                 CHANNEL_MESSAGES, labels[0], NotificationManager.IMPORTANCE_HIGH);
         messages.enableVibration(true);
+        for (int i = 1; i < MESSAGE_CHANNELS.length; i++) {
+            NotificationChannel kind = new NotificationChannel(
+                    MESSAGE_CHANNELS[i], labels[13 + i], NotificationManager.IMPORTANCE_HIGH);
+            kind.enableVibration(true);
+            manager.createNotificationChannel(kind);
+        }
         NotificationChannel quiet = new NotificationChannel(
                 CHANNEL_QUIET, labels[1], NotificationManager.IMPORTANCE_DEFAULT);
         quiet.setSound(null, null);
@@ -246,8 +268,14 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         syncCallService();
     }
 
+    /**
+     * channel: an index of MESSAGE_CHANNELS. named: the chat is named and its text shown.
+     * timeout: milliseconds until all of it has disappeared, or 0.
+     */
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
-            long[] times, boolean actions, boolean alert, boolean silent) {
+            long[] times, boolean actions, boolean alert, boolean silent, int channel,
+            String avatar, boolean named, long timeout) {
+        Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
             style = new Notification.MessagingStyle(new Person.Builder().setName(you).build());
@@ -259,9 +287,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             style.setConversationTitle(title);
         }
         for (int i = 0; i < texts.length; i++) {
-            style.addMessage(texts[i], times[i], senders[i]);
+            if (Build.VERSION.SDK_INT >= 28) {
+                Person.Builder sender = new Person.Builder().setName(senders[i]);
+                // A group's picture is the group's, not the sender's.
+                if (picture != null && !group) {
+                    sender.setIcon(Icon.createWithAdaptiveBitmap(picture));
+                }
+                style.addMessage(new Notification.MessagingStyle.Message(
+                        texts[i], times[i], sender.build()));
+            } else {
+                style.addMessage(texts[i], times[i], senders[i]);
+            }
         }
-        Notification.Builder builder = base(silent ? CHANNEL_QUIET : CHANNEL_MESSAGES)
+        Notification.Builder builder =
+                base(silent ? CHANNEL_QUIET : MESSAGE_CHANNELS[channel])
                 .setStyle(style)
                 .setContentTitle(title)
                 .setContentText(texts[texts.length - 1])
@@ -271,6 +310,24 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setOnlyAlertOnce(!alert)
                 .setContentIntent(openIntent(conv))
                 .setDeleteIntent(broadcast(ACTION_DISMISS, conv, false));
+        if (picture != null) {
+            builder.setLargeIcon(Icon.createWithAdaptiveBitmap(picture));
+        }
+        if (timeout > 0) {
+            builder.setTimeoutAfter(timeout);
+        }
+        if (named) {
+            lines.put(conv, new Shown(title, senders, texts));
+        } else {
+            lines.remove(conv);
+        }
+        // A chat with a shortcut is a "conversation" to the system, and may bubble. With an
+        // app lock neither is offered: a bubble would show the chat without the passcode.
+        if (named && Build.VERSION.SDK_INT >= 30 && !Guard.locks(context)) {
+            Shortcuts.push(context, conv, title, picture);
+            builder.setShortcutId(conv);
+            builder.setBubbleMetadata(bubble(conv, title, picture));
+        }
         if (actions) {
             RemoteInput input = new RemoteInput.Builder(KEY_REPLY).setLabel(replyHint).build();
             // Mutable: the system writes the typed reply into it. The intent is explicit.
@@ -294,9 +351,60 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setContentIntent(openIntent(null))
                 .build();
         manager.notify(ID_SUMMARY, summary);
+        BubbleActivity.changed(conv);
+    }
+
+    @TargetApi(30)
+    private Notification.BubbleMetadata bubble(String conv, String title, Bitmap picture) {
+        Intent intent = new Intent(context, BubbleActivity.class)
+                .setData(Uri.fromParts("zalor-conv", conv, null))
+                .putExtra(EXTRA_CONV, conv);
+        // Mutable: the system adds to a bubble's intent. It is explicit and not exported.
+        PendingIntent open = PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
+        Icon icon = picture != null ? Icon.createWithAdaptiveBitmap(picture)
+                : Icon.createWithResource(context, R.mipmap.ic_launcher);
+        return new Notification.BubbleMetadata.Builder(open, icon)
+                .setDesiredHeight(600)
+                .build();
+    }
+
+    /** What the notification of a chat shows now, for its bubble. */
+    static final class Shown {
+        final String title;
+        final String[] senders;
+        final String[] texts;
+
+        Shown(String title, String[] senders, String[] texts) {
+            this.title = title;
+            this.senders = senders;
+            this.texts = texts;
+        }
+    }
+
+    Shown shown(String conv) {
+        return lines.get(conv);
+    }
+
+    String replyLabel() {
+        return replyLabel;
+    }
+
+    String you() {
+        return you;
+    }
+
+    String failedText() {
+        return failedText;
     }
 
     public void cancel(String conv) {
+        // Cancelling takes the bubble with it, under the user's eyes.
+        if (BubbleActivity.isOpen(conv)) {
+            return;
+        }
+        lines.remove(conv);
         manager.cancel(conv, ID_MESSAGE);
         // The group's summary goes with its last conversation.
         for (StatusBarNotification shown : manager.getActiveNotifications()) {
@@ -307,7 +415,15 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         manager.cancel(ID_SUMMARY);
     }
 
+    /** Nothing of the chat's notification is left: it goes, and its bubble with it. */
+    public void gone(String conv) {
+        BubbleActivity.close(conv);
+        cancel(conv);
+    }
+
     public void cancelAll() {
+        lines.clear();
+        BubbleActivity.closeAll();
         manager.cancelAll();
     }
 
@@ -320,6 +436,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setContentIntent(openIntent(conv))
                 .build();
         manager.notify(conv, ID_MESSAGE, failed);
+    }
+
+    /** Messages that wait for the user, by number only; an empty line takes it down. */
+    void unsent(String line) {
+        if (line.isEmpty()) {
+            manager.cancel("unsent", ID_MESSAGE);
+            return;
+        }
+        manager.notify("unsent", ID_MESSAGE, base(CHANNEL_QUIET)
+                .setContentTitle("zalor")
+                .setContentText(line)
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(null))
+                .build());
     }
 
     /** A reply typed into a notification that outlived its process. */
@@ -357,7 +487,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .setData(Uri.fromParts("zalor-call", Integer.toString(id), null))
                 .putExtra(EXTRA_ANSWER, id)
-                .putExtra(EXTRA_TOKEN, token());
+                .putExtra(EXTRA_TOKEN, token(preferences()));
         builder.addAction(new Notification.Action.Builder(null,
                 acceptLabel,
                 PendingIntent.getActivity(context, id, accept,
@@ -385,9 +515,53 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
     }
 
+    /** What the widget and the launcher show (zalor_ui::home_view); names may be empty. */
+    public void home(String account, String[] hidden, String headline, String[] unread,
+            String[] unreadNames, int[] counts, String[] recent, String[] recentNames,
+            String[] avatars) {
+        SharedPreferences preferences = preferences();
+        String before = preferences.getString("home_account", "");
+        if (!account.equals(before)) {
+            preferences.edit().putString("home_account", account).apply();
+            // Another account, or none: the last one's chats stay nowhere.
+            if (!before.isEmpty()) {
+                cancelAll();
+                Shortcuts.clear(context);
+            }
+        }
+        for (String conv : hidden) {
+            gone(conv);
+        }
+        Shortcuts.forget(context, hidden);
+        ChatsWidget.update(context, headline, unread, unreadNames, counts);
+        if (recent.length == 0) {
+            Shortcuts.clear(context);
+        } else {
+            Shortcuts.set(context, recent, recentNames, avatars);
+        }
+    }
+
+    /** An automatic backup failed. */
+    public void backupFailed(String channelName, String text) {
+        manager.createNotificationChannel(new NotificationChannel(
+                CHANNEL_BACKUP, channelName, NotificationManager.IMPORTANCE_DEFAULT));
+        manager.notify(ID_BACKUP, new Notification.Builder(context, CHANNEL_BACKUP)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("zalor")
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(null))
+                .build());
+    }
+
     public synchronized void service(boolean wanted) {
         serviceWanted = wanted;
         syncService();
+    }
+
+    /** The running call, for the picture-in-picture window and its buttons. */
+    public void callState(boolean running, boolean muted, boolean video, boolean cameraOn) {
+        CallPip.set(activity, running, muted, video, cameraOn);
     }
 
     public synchronized void callService(boolean wanted) {
@@ -471,10 +645,24 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setContentText(publicText)
                 .build();
         // The lock screen shows names and text only if the user lets it show private content.
+        // Ringing shows on the lock screen whatever the settings say: it is answered there.
+        boolean secret = !CHANNEL_CALLS.equals(channel) && !Guard.onLockScreen(context);
         return new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setVisibility(secret
+                        ? Notification.VISIBILITY_SECRET : Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(generic);
+    }
+
+    /** An intent that opens a chat, carrying our token (see open). */
+    static Intent openChat(Context context, String conv) {
+        SharedPreferences preferences =
+                context.getSharedPreferences("notify", Context.MODE_PRIVATE);
+        return new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .setData(Uri.fromParts("zalor-conv", conv, null))
+                .putExtra(EXTRA_CONV, conv)
+                .putExtra(EXTRA_TOKEN, token(preferences));
     }
 
     PendingIntent openIntent(String conv) {
@@ -484,7 +672,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             // The data makes one PendingIntent per conversation.
             intent.setData(Uri.fromParts("zalor-conv", conv, null))
                     .putExtra(EXTRA_CONV, conv)
-                    .putExtra(EXTRA_TOKEN, token());
+                    .putExtra(EXTRA_TOKEN, token(preferences()));
         }
         return PendingIntent.getActivity(context, 0, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

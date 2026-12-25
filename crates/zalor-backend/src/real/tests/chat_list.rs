@@ -445,6 +445,29 @@ fn a_failed_hidden_list_fetch_reveals_no_chat() {
     }
 }
 
+/// While nothing says which chats are hidden the client keeps asking by itself.
+#[test]
+fn the_hidden_chats_are_asked_for_again_without_the_user() {
+    let device = device();
+    let session = stored_session(&device);
+    let mut h = Harness::start(Some(session), &device, |http| {
+        me_reply(http);
+        http.push_ok(&url::<ListHidden>(), 200, &api_error(160));
+        chat_replies_after_hidden(http);
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    assert!(h.state.hidden_check_failed());
+    h.http.push_ok(
+        &url::<ListHidden>(),
+        200,
+        &encrypted(&json!({"pin": null, "threads": [{"thread_id": "u3", "is_group": 0}]})),
+    );
+    h.run_until("the hidden chats", |s, _| s.hidden_known());
+    assert!(!h.state.hidden_withheld());
+    assert!(h.state.is_hidden(&u3()));
+    assert!(!h.state.is_hidden(&g1()));
+}
+
 /// An account that never hid anything may answer without data, or with data that says nothing:
 /// that is "none hidden", not an answer that could not be read.
 #[test]
@@ -504,4 +527,23 @@ fn the_pin_is_known_with_the_hidden_set_although_the_list_fails() {
     });
     h.run_until("the PIN", |s, _| s.is_hidden_pin("1234"));
     assert!(h.state.hidden_known());
+}
+
+/// "Delete all" of a folder asks for many at once; the server gets a few at a time.
+#[test]
+fn many_deletes_reach_the_server_a_few_at_a_time() {
+    let (mut h, _conn) = restored();
+    let delete = h.state.delete_conversation(&g1()).unwrap();
+    let to = url::<DeleteGroupConversation>();
+    h.http
+        .route(&to, |_| Ok(reply(encrypted(&json!({"status": 0})))));
+    let held: Vec<_> = (0..6).map(|_| h.http.hold(&to)).collect();
+    for _ in 0..6 {
+        h.send(delete.clone());
+    }
+    h.requests_to(&to, 4);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(h.http.requests_to(&to).len(), 4);
+    drop(held);
+    h.requests_to(&to, 6);
 }

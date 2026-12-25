@@ -16,6 +16,7 @@ pub mod launch;
 pub mod logging;
 pub mod signals;
 pub mod single_instance;
+pub mod usage;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,7 +56,10 @@ impl StartGuard {
     /// Called after the first painted frames, or on a clean exit.
     pub fn clear(&mut self) {
         if let Err(e) = fs::remove_file(&self.marker) {
-            log::warn!("cannot remove {}: {e}", self.marker.display());
+            log::warn!(
+                "cannot remove {}: {e}",
+                zalo_redact::file_label(&self.marker)
+            );
         }
     }
 }

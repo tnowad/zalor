@@ -55,7 +55,7 @@ original.height, "", 0, isGroup, original.url, retry, {src, contentId: id}, ...)
 [visibility], src, ttl, toid | grid, clientId: String}`. Group: `visibility` before `src`, `grid`
 without its `g` prefix. PC puts `params` in the query of an empty POST; zalor sends it as the form
 body like its other sends [U]. The answer is the usual `{msgId}` [U]. End-to-end encrypted chats
-use `signalProtocolManager` (`sendGif` @13051482); zalor refuses a GIF there.
+use `signalProtocolManager` (`sendGif` @13051482): zalor sends `.../e2ee/pc/{message,group}/gif` (docs/re/e2ee.md §5.6), unverified.
 
 A pending message shows at once as a `chat.gif` attachment (`url` = original, `thumb` = normal);
 the server's copy replaces it. Retrying a failed one sends the same item again.

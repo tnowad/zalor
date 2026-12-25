@@ -60,7 +60,7 @@ fn found_id(url: &str) -> Id {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn detect(ctx: &Context, url: &str, bytes: &[u8]) {
     // A picture is someone else's data: a failure inside the reader only loses this search.
-    let codes = std::panic::catch_unwind(|| crate::picture::decode(bytes).map(|img| decode(&img)));
+    let codes = zalo_redact::catching(|| crate::picture::decode(bytes).map(|img| decode(&img)));
     if let Ok(Ok(codes)) = codes
         && !codes.is_empty()
     {

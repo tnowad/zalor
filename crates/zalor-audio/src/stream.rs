@@ -19,6 +19,8 @@ struct Buf {
     base_ms: u64,
     /// Nothing more will be pushed.
     ended: bool,
+    /// How much faster than recorded the samples are played; `None` is as recorded.
+    speed: Option<f32>,
 }
 
 #[derive(Debug, Default)]
@@ -41,8 +43,9 @@ impl Stream {
         if out_channels == 0 || out_rate == 0 || feed.pcm.rate == 0 || !feed.lock().playing {
             return;
         }
-        let step = f64::from(feed.pcm.rate) / f64::from(out_rate);
         let mut b = self.lock();
+        let speed = f64::from(b.speed.unwrap_or(1.0));
+        let step = f64::from(feed.pcm.rate) / f64::from(out_rate) * speed;
         for chunk in out.chunks_exact_mut(out_channels) {
             let have = b.queue.len() / src_ch;
             // Two frames to interpolate; the last frame of a finished stream stands alone.
@@ -106,10 +109,19 @@ impl Feed {
     /// Drops what is queued and makes `media_ms` the clock's time (a seek).
     pub fn restart(&self, media_ms: u64) {
         if let Some(mut b) = self.stream_buf() {
+            let speed = b.speed;
             *b = Buf {
+                speed,
                 base_ms: media_ms,
                 ..Buf::default()
             };
+        }
+    }
+
+    /// Plays a stream faster or slower (the pitch follows). The clock stays in media time.
+    pub fn set_speed(&self, speed: f32) {
+        if let Some(mut b) = self.stream_buf() {
+            b.speed = Some(speed.clamp(0.25, 4.0));
         }
     }
 
@@ -262,5 +274,17 @@ mod tests {
         assert!((heard[2] - 1.0).abs() < 1e-6);
         assert!((heard[3] - 0.5).abs() < 1e-6);
         assert_eq!(feed.clock_ms(), 2);
+    }
+
+    #[test]
+    fn a_faster_stream_moves_the_clock_faster_and_keeps_its_speed_after_a_seek() {
+        let (mut player, out) = player();
+        let feed = player.load_stream(1000, 1);
+        player.play().unwrap();
+        feed.set_speed(2.0);
+        feed.restart(100);
+        feed.push(&[0.0; 1000]);
+        out.pull(100, 1000, 1);
+        assert_eq!(feed.clock_ms(), 300);
     }
 }

@@ -8,6 +8,8 @@
 //! ```
 //! The decompressed payload is the concatenation of all files in TOC order.
 
+mod bounded;
+pub use bounded::memory_budget;
 mod crypto;
 pub mod messages;
 pub mod sqlite;
@@ -42,6 +44,9 @@ pub enum BackupError {
     UnsafeName(String),
     #[error("no SQLite database found in backup")]
     NoDatabase,
+    /// It is read in memory: `size` bytes of it, where `limit` can be taken now.
+    #[error("the backup is too large for this device's free memory")]
+    TooLarge { size: u64, limit: u64 },
 }
 
 /// One file stored in a backup container.
@@ -62,8 +67,17 @@ impl Entry {
 
 /// Decrypts and unpacks a backup held in memory.
 pub fn decrypt(ciphertext: &[u8], private_key: &str) -> Result<Vec<Entry>, BackupError> {
+    decrypt_within(ciphertext, private_key, memory_budget())
+}
+
+/// [`decrypt`] that unpacks no more than `limit` bytes.
+fn decrypt_within(
+    ciphertext: &[u8],
+    private_key: &str,
+    limit: u64,
+) -> Result<Vec<Entry>, BackupError> {
     let pt = decrypt_container(ciphertext, &derive_key_v2(private_key))?;
-    unpack(&pt)
+    unpack(&pt, limit)
 }
 
 /// Decrypts `input` and writes every contained file into `out_dir`.
@@ -169,7 +183,7 @@ fn decrypt_container(ct: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, BackupError> 
     Err(BackupError::BadMagic)
 }
 
-fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
+fn unpack(pt: &[u8], limit: u64) -> Result<Vec<Entry>, BackupError> {
     let mut cur = Cursor {
         buf: pt,
         pos: TOC_OFFSET,
@@ -184,21 +198,36 @@ fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
         toc.push((sanitize(&String::from_utf8_lossy(raw))?, size));
     }
 
-    let payload = decompress(&pt[cur.pos..])?;
-    let mut off = 0usize;
-    toc.into_iter()
+    // Refused before unpacking, from what the table of contents says.
+    let total: u64 = toc.iter().map(|(_, size)| *size as u64).sum();
+    let too_large = BackupError::TooLarge { size: total, limit };
+    if total > limit {
+        return Err(too_large);
+    }
+    let mut payload = Vec::new();
+    // In one piece: growing would take the old and the new copy at once.
+    if usize::try_from(total).map_or(true, |n| payload.try_reserve_exact(n).is_err()) {
+        return Err(too_large);
+    }
+    // The decoder panics on some damaged streams.
+    let mut payload = zalo_redact::catching(move || decompress(&pt[cur.pos..], payload, limit))
+        .unwrap_or(Err(BackupError::Decompress))?;
+    if (payload.len() as u64) < total {
+        return Err(BackupError::Truncated("payload"));
+    }
+    // Cut from the end, so that no file is held twice.
+    payload.truncate(usize::try_from(total).unwrap_or(usize::MAX));
+    let mut entries: Vec<Entry> = toc
+        .into_iter()
+        .rev()
         .map(|(name, size)| {
-            let end = off
-                .checked_add(size)
-                .ok_or(BackupError::Truncated("payload"))?;
-            let data = payload
-                .get(off..end)
-                .ok_or(BackupError::Truncated("payload"))?
-                .to_vec();
-            off = end;
-            Ok(Entry { name, data })
+            let data = payload.split_off(payload.len() - size);
+            payload.shrink_to_fit();
+            Entry { name, data }
         })
-        .collect()
+        .collect();
+    entries.reverse();
+    Ok(entries)
 }
 
 /// Reject names that could escape the output directory.
@@ -211,25 +240,24 @@ fn sanitize(name: &str) -> Result<String, BackupError> {
         .ok_or_else(|| BackupError::UnsafeName(name.to_owned()))
 }
 
-fn decompress(data: &[u8]) -> Result<Vec<u8>, BackupError> {
-    let mut out = Vec::new();
+fn decompress(data: &[u8], mut out: Vec<u8>, budget: u64) -> Result<Vec<u8>, BackupError> {
     if data.starts_with(XZ_MAGIC) {
         // Zalo pads after the XZ footer with random bytes; cut at the last "YZ".
         let end = data
             .windows(2)
             .rposition(|w| w == XZ_FOOTER)
             .map_or(data.len(), |p| p + 2);
-        if lzma_rs::xz_decompress(&mut &data[..end], &mut out).is_ok() {
+        if bounded::xz(&data[..end], &mut out, budget) {
             return Ok(out);
         }
         out.clear();
     }
     let unpadded = strip_pkcs7(data);
-    if lzma_rs::lzma_decompress(&mut &unpadded[..], &mut out).is_ok() {
+    if bounded::lzma(unpadded, &mut out, budget) {
         return Ok(out);
     }
     out.clear();
-    if lzma_rs::xz_decompress(&mut &unpadded[..], &mut out).is_ok() {
+    if bounded::xz(unpadded, &mut out, budget) {
         return Ok(out);
     }
     Err(BackupError::Decompress)
@@ -275,6 +303,28 @@ mod tests {
         assert_eq!(sanitize("../../etc/passwd").unwrap(), "passwd");
         assert!(sanitize("..").is_err());
         assert!(sanitize("").is_err());
+    }
+
+    #[test]
+    fn a_backup_over_the_memory_limit_is_refused_and_one_at_it_is_read() {
+        let entry = |name: &str, len: usize| Entry {
+            name: name.to_owned(),
+            data: vec![b'x'; len],
+        };
+        let packed = build(&[entry("a.db", 4000), entry("b.db", 3000)], "key");
+        let read = decrypt_within(&packed, "key", 7000).unwrap();
+        let sizes: Vec<_> = read
+            .iter()
+            .map(|e| (e.name.as_str(), e.data.len()))
+            .collect();
+        assert_eq!(sizes, [("a.db", 4000), ("b.db", 3000)]);
+        assert!(matches!(
+            decrypt_within(&packed, "key", 6999),
+            Err(BackupError::TooLarge {
+                size: 7000,
+                limit: 6999
+            })
+        ));
     }
 
     #[test]
@@ -378,7 +428,7 @@ mod tests {
             usize::try_from(x % below as u64).unwrap()
         };
         for end in 0..plain.len() {
-            let _ = unpack(&plain[..end]);
+            let _ = unpack(&plain[..end], 1 << 20);
         }
         for _ in 0..3000 {
             let mut bad = plain.clone();
@@ -386,7 +436,7 @@ mod tests {
                 let at = next(bad.len());
                 bad[at] = next(256) as u8;
             }
-            let _ = unpack(&bad);
+            let _ = unpack(&bad, 1 << 20);
         }
         for _ in 0..600 {
             let mut bad = db[..db.len() - next(2) * next(db.len())].to_vec();
@@ -401,6 +451,40 @@ mod tests {
                     let _ = opened.rows(&table);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn damaged_containers_are_refused_without_a_panic() {
+        let entries = [Entry {
+            name: "msg.db".into(),
+            data: (0..3000_u32).map(|i| (i % 251) as u8).collect(),
+        }];
+        let ct = build(&entries, "k");
+        let pt = decrypt_container(&ct, &derive_key_v2("k")).unwrap();
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for round in 0..3000 {
+            let mut data = pt.clone();
+            for _ in 0..=next(6) {
+                // Past the magic, mostly near the table of contents and the stream headers.
+                let at = TOC_OFFSET
+                    + next(if round % 2 == 0 {
+                        80
+                    } else {
+                        data.len() - TOC_OFFSET
+                    });
+                data[at] = next(256) as u8;
+            }
+            if round % 5 == 0 {
+                data.truncate(TOC_OFFSET + next(data.len() - TOC_OFFSET));
+            }
+            let _ = unpack(&data, 1 << 20);
         }
     }
 }

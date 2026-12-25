@@ -65,13 +65,12 @@ pub(super) fn paint_header(
         t("conv.beginning")
     };
     if !text.is_empty() {
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            text,
-            theme::regular(text::CAPTION),
-            theme::palette(ui).text_secondary,
-        );
+        let painter = ui.painter();
+        let color = theme::palette(ui).text_secondary;
+        let galley = painter.layout_no_wrap(text.to_owned(), theme::regular(text::CAPTION), color);
+        let at = Rect::from_center_size(rect.center(), galley.size());
+        crate::chat_bg::backing(ui.ctx(), painter, at.expand2(vec2(8.0, 3.0)), 8);
+        painter.galley(at.min, galley, Color32::PLACEHOLDER);
     }
 }
 
@@ -90,6 +89,7 @@ pub(super) fn paint_intro(
         zalor_model::ConversationKind::Group { member_count } => *member_count as usize,
         zalor_model::ConversationKind::Direct { .. } => 0,
     };
+    crate::chat_bg::backing(ui.ctx(), ui.painter(), rect.shrink2(vec2(EDGE, 4.0)), 12);
     paint_intro_name(ui, name, rect);
     // Who to show: the loaded member list, else the first members the chat list carries.
     let people: Vec<(String, String, Option<String>)> =

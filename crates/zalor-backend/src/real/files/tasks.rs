@@ -2,6 +2,7 @@
 //! of one URL.
 
 use super::*;
+use crate::lock_order::{self, Rank};
 
 /// The downloads that can be cancelled: file saves and opens, and video fetches, by URL.
 pub(super) static RUNNING: Mutex<Option<HashMap<String, AbortHandle>>> = Mutex::new(None);
@@ -69,6 +70,7 @@ impl Fence {
     /// Runs `write` (which blocks), unless the fence is closed. `write` must not call this again:
     /// that deadlocks with [`Self::wait`].
     pub(in crate::real) fn write<R>(&self, write: impl FnOnce() -> R) -> Option<R> {
+        let _order = lock_order::enter(Rank::Writing);
         let _writing = self
             .0
             .writing
@@ -86,6 +88,7 @@ impl Fence {
         &self,
         write: impl FnOnce() -> R,
     ) -> Option<R> {
+        let _order = lock_order::enter(Rank::Writing);
         let _writing = self
             .0
             .writing
@@ -102,6 +105,7 @@ impl Fence {
     /// Runs `send` (an event of this sign-in, which must not block), unless signed out: the
     /// model has forgotten the account, and would keep what comes late for the next one.
     pub(in crate::real) fn send(&self, send: impl FnOnce()) {
+        let _order = lock_order::enter(Rank::SignedOut);
         let signed_out = self
             .0
             .signed_out
@@ -114,6 +118,7 @@ impl Fence {
 
     /// Nothing is sent after this returns. Not for an expired session, whose chats stay.
     pub(in crate::real) fn mute(&self) {
+        let _order = lock_order::enter(Rank::SignedOut);
         *self
             .0
             .signed_out
@@ -140,6 +145,7 @@ impl Fence {
     /// Blocks until the writes under way at [`Self::close`] have finished: call before removing
     /// what they write.
     pub(in crate::real) fn wait(&self) {
+        let _order = lock_order::enter(Rank::Writing);
         drop(
             self.0
                 .writing
@@ -248,8 +254,13 @@ mod tests {
 
         keep_picture(&closed, &cache, "late", b"picture");
         keep_missing(&closed, &missing, "https://f.test/late", 100);
+        let plain = || {
+            let mut f = temp_in(dir.path()).unwrap();
+            std::io::Write::write_all(&mut f, b"plain").unwrap();
+            f
+        };
         assert_eq!(
-            write_decrypted(&closed, &video, b"plain"),
+            write_decrypted(&closed, &video, plain()),
             Err("signed out".to_owned())
         );
         assert_eq!(cache.get("late"), None);
@@ -259,7 +270,7 @@ mod tests {
 
         keep_picture(&open, &cache, "late", b"picture");
         keep_missing(&open, &missing, "https://f.test/late", 100);
-        write_decrypted(&open, &video, b"plain").unwrap();
+        write_decrypted(&open, &video, plain()).unwrap();
         assert_eq!(cache.get("late"), Some(b"picture".to_vec()));
         assert!(missing.has("https://f.test/late", 100));
         assert_eq!(std::fs::read(&video).unwrap(), b"plain");

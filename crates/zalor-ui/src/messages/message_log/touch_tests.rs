@@ -89,6 +89,10 @@ fn state_from(sender: &str, bodies: Vec<MessageBody>) -> State {
         phone: None,
         avatar_url: None,
     }));
+    state.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     let conv = ConvId::new("a");
     state.apply(ClientEvent::ConversationsLoaded(vec![
         zalor_model::Conversation::new(
@@ -193,6 +197,23 @@ impl Rig {
             .iter()
             .find_map(|s| walk(&s.shape, want).filter(|r| s.clip_rect.intersects(*r)))
             .map(|r| r.center())
+    }
+
+    /// The left edge of the first painted text containing `want`.
+    fn at_left(&self, want: &str) -> f32 {
+        fn walk(shape: &egui::Shape, want: &str) -> Option<f32> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text().contains(want) => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).min.x)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, want)),
+                _ => None,
+            }
+        }
+        self.shapes
+            .iter()
+            .find_map(|s| walk(&s.shape, want))
+            .unwrap_or_else(|| panic!("{want:?} is not painted"))
     }
 
     fn at(&self, want: &str) -> Pos2 {
@@ -420,6 +441,48 @@ fn a_tap_reaches_the_react_button() {
         assert_eq!(buttons.len(), 2, "{platform:?}: a tap on a bubble shows it");
         rig.tap(buttons[0]);
         assert!(rig.reacted(), "{platform:?}: and a tap on it reacts");
+    }
+}
+
+/// Compact bubbles keep no room for the react button: what a tap on the next message hits is that
+/// message, not a target of the one above that is not seen.
+#[test]
+fn a_tap_on_the_next_message_does_not_react_to_the_one_above() {
+    for platform in PLATFORMS {
+        let next = "the second, a good deal longer than the first";
+        let mut rig = Rig::new(platform, state_of(vec![text("first one"), text(next)]));
+        let first = rig.at("first one");
+        rig.tap(first);
+        let top = first.y;
+        let button = rig
+            .react_buttons()
+            .into_iter()
+            .find(|p| p.y > top)
+            .expect("the tapped bubble's button");
+        rig.actions.clear();
+        rig.tap(Pos2::new(button.x, rig.at(next).y));
+        assert!(!rig.reacted(), "{platform:?}");
+    }
+}
+
+/// "Show more" stands right under the folded text: its target must not take the last line's taps.
+#[test]
+fn a_tap_on_a_link_in_the_last_shown_line_opens_it() {
+    for platform in PLATFORMS {
+        let mut lines: Vec<String> = (0..30).map(|i| format!("line {i}")).collect();
+        lines[14] = "https://a.vn/last".into();
+        let mut rig = Rig::new(platform, one(&lines.join("\n")));
+        let middle = rig.at("line 0");
+        let more = rig.at("Show more");
+        let left = rig.at_left("line 0");
+        // A first touch, beside the bubble, so that the targets are a finger's.
+        rig.tap(Pos2::new(390.0, 300.0));
+        // The galley is 15 lines; a tap low on its last one.
+        let line = 22.0;
+        rig.tap(Pos2::new(left + 30.0, middle.y + 7.5 * line - 4.0));
+        assert!(rig.opened("https://a.vn/last"), "{platform:?}");
+        rig.tap(more);
+        assert!(rig.find("line 29").is_some(), "{platform:?}: unfolded");
     }
 }
 
@@ -748,10 +811,14 @@ fn reaction_targets_are_apart_for_a_finger() {
     let mut rig = Rig::new(Platform::Winit, state);
     rig.tap(Pos2::new(350.0, 100.0));
     let bubble = Rect::from_min_size(Pos2::new(66.0, 100.0), vec2(120.0, 60.0));
-    let react = super::hover::react_target(&rig.ctx, bubble);
+    let react = super::hover::react_target(&rig.ctx, bubble, true);
     assert!(react.width() >= 44.0 && react.height() >= 44.0);
     assert!(react.min.y >= bubble.max.y - 13.0);
-    assert!(react.max.y <= bubble.max.y + super::metrics::TOUCH_REACT_SPACE);
+    assert!(
+        react.max.y
+            <= bubble.max.y
+                + super::metrics::touch_react_space(crate::look::Density::default().pad().y)
+    );
 }
 
 /// A voice message and, if `reacted`, an own newest message with a reaction.
@@ -783,6 +850,28 @@ fn a_tap_on_to_text_converts_and_does_not_save() {
             );
         }
         assert!(rig.find(crate::icons::DOWNLOAD_SIMPLE).is_none());
+    }
+}
+
+/// A voice message of an encrypted chat, or of one not known to be plain, has no "to text"
+/// (the recording would go to Zalo AI), by button or by the setting; saving stays.
+#[test]
+fn an_encrypted_or_unknown_chat_offers_no_to_text() {
+    for platform in PLATFORMS {
+        let mut state = voice_state();
+        state.apply(ClientEvent::E2eeListed {
+            peers: false,
+            groups: false,
+        });
+        let mut rig = Rig::new(platform, state);
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        assert!(rig.find(crate::icons::TEXT_AA).is_none(), "{platform:?}");
+        assert!(
+            !rig.actions
+                .iter()
+                .any(|a| matches!(a, LogAction::VoiceToText(_)))
+        );
     }
 }
 
@@ -824,6 +913,7 @@ fn a_tap_on_a_link_card_opens_it() {
             thumb_url: None,
             site: String::new(),
             sticker_pack: None,
+            text: String::new(),
         });
         let mut rig = Rig::new(platform, state_of(vec![card]));
         let p = rig.at("A page");
@@ -1062,5 +1152,57 @@ fn the_jump_button_keeps_off_the_status_pill() {
             above >= 0.0,
             "{size:?}: button {button:?}, pill {pill:?}: {above}"
         );
+    }
+}
+
+/// A short message without a time line: its reactions and the react button stay under the text.
+#[test]
+fn the_reactions_of_a_short_message_stay_off_its_text() {
+    fn text_bottom(shape: &egui::Shape, want: &str) -> Option<f32> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => Some(t.pos.y + t.galley.rect.max.y),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| text_bottom(s, want)),
+            _ => None,
+        }
+    }
+    for density in [
+        crate::look::Density::Compact,
+        crate::look::Density::Comfortable,
+    ] {
+        for sender in ["lan", "me"] {
+            for words in ["ok", "a message a good deal longer than the pills under it"] {
+                let mut state = state_from(sender, vec![text(words), text("and the time")]);
+                state.apply(ClientEvent::ReactionChanged {
+                    conv: ConvId::new("a"),
+                    msg: MsgId::new("m0"),
+                    user: UserId::new("lan"),
+                    emoji: Some("👍".into()),
+                    action: None,
+                });
+                let mut rig = Rig::new(Platform::Winit, state);
+                let look = crate::look::LookPrefs {
+                    density,
+                    ..Default::default()
+                };
+                crate::look::set(&rig.ctx, &look, &std::sync::Arc::default());
+                rig.idle(6);
+                let bottom = rig
+                    .shapes
+                    .iter()
+                    .find_map(|s| text_bottom(&s.shape, words))
+                    .expect("the message");
+                // The one of this message: the nearest to its text.
+                let react = rig
+                    .react_buttons()
+                    .into_iter()
+                    .min_by(|a, b| (a.y - bottom).abs().total_cmp(&(b.y - bottom).abs()))
+                    .expect("its react button");
+                assert!(
+                    react.y - super::metrics::REACT_SIZE / 2.0 >= bottom,
+                    "{density:?} {sender} {words:?}: {} over {bottom}",
+                    react.y
+                );
+            }
+        }
     }
 }

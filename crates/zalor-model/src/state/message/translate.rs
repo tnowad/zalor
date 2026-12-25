@@ -27,7 +27,7 @@ impl State {
         target: Option<TransLang>,
     ) -> Option<Command> {
         self.account()?;
-        if self.e2ee(conv).is_some() {
+        if !self.may_look_up(conv) {
             return None;
         }
         self.translator
@@ -51,13 +51,15 @@ impl State {
         self.voice_text_rev
     }
 
-    /// Asks for the text of the voice message at `url`, unless it is coming or known.
-    pub fn request_voice_text(&mut self, url: &str) -> Option<Command> {
+    /// Asks for the text of the voice message at `url` in `conv`, unless it is coming or
+    /// known. Zalo AI fetches the recording itself, so only for a chat known not to be
+    /// end-to-end encrypted ([`Self::may_look_up`]).
+    pub fn request_voice_text(&mut self, conv: &ConvId, url: &str) -> Option<Command> {
         let ask = matches!(
             self.voice_texts.get(url),
             None | Some(VoiceText::Failed { retry: true })
         );
-        if !ask || url.is_empty() || self.account().is_none() {
+        if !ask || url.is_empty() || self.account().is_none() || !self.may_look_up(conv) {
             return None;
         }
         self.set_voice_text(url.to_owned(), VoiceText::Pending);

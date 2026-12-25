@@ -25,6 +25,11 @@ impl State {
         has_quote: bool,
     ) -> Option<Command> {
         self.account()?;
+        if !self.may_look_up(conv) {
+            // A card looked up before the chat turned out to be encrypted goes too.
+            self.link_previews.take_for_send(conv);
+            return None;
+        }
         self.link_previews
             .text_changed(conv, text, pasted, has_quote)
             .map(Command::Link)
@@ -83,7 +88,8 @@ impl State {
         link: OutLink,
         now: Timestamp,
     ) -> Option<Command> {
-        let local_id: LocalId = self.insert_pending(conv, MessageBody::Link(link.card()), now)?;
+        let local_id: LocalId =
+            self.insert_pending(conv, MessageBody::Link(link.card(&text.text)), now)?;
         self.link_previews
             .remember_sent(local_id, text.clone(), link.clone());
         Some(Command::Link(LinkCommand::Send {

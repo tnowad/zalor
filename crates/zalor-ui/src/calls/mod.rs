@@ -3,10 +3,14 @@
 pub(crate) mod call_bar;
 pub mod call_devices_ui;
 pub(crate) mod call_text;
+pub(crate) mod device_test;
 pub(crate) mod group_call_add;
+pub(crate) mod history;
+pub(crate) mod pop_out;
 pub(crate) mod video_view;
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // Call controls only some platforms have (Android's loudspeaker and camera switches). The app
 // installs them; a call view shows a control only when they are there.
@@ -20,6 +24,30 @@ pub struct CallControls {
     pub set_speaker: fn(bool),
     /// The other camera (front or back).
     pub flip_camera: fn(),
+    /// Whether the app may use the microphone or the camera. With `true` the user is asked
+    /// first if need be; with `false` it only says how that stands.
+    pub access: fn(Capture, bool) -> zalor_audio::MicAccess,
+    /// The system's page about this app, where permissions are changed.
+    pub app_settings: fn(),
+}
+
+/// What the system asks the user about before it is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capture {
+    Microphone,
+    Camera,
+}
+
+static PICTURE_IN_PICTURE: AtomicBool = AtomicBool::new(false);
+
+/// The platform shrank the app to a small floating window (Android picture in picture): a
+/// running call draws only itself, its buttons being the system's.
+pub fn set_picture_in_picture(on: bool) {
+    PICTURE_IN_PICTURE.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn picture_in_picture() -> bool {
+    PICTURE_IN_PICTURE.load(Ordering::Relaxed)
 }
 
 static CONTROLS: OnceLock<CallControls> = OnceLock::new();

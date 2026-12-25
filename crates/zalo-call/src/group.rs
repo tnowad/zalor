@@ -643,6 +643,8 @@ pub struct GroupRequestCallResponse {
     pub to_ids: Vec<u32>,
     /// `noise`: the Zalo ids, as sent (a list in `toId` order or a map).
     pub noise: Value,
+    /// Who could not be rung, with why ([`crate::group_call::MemberOutcome::from_failed_code`]).
+    pub failed: Vec<(String, i64)>,
 }
 
 zalo_redact::redacted_debug!(struct GroupRequestCallResponse { status, call_id, host_call, group_id, ping_interval_ms });
@@ -674,6 +676,25 @@ fn uid_list(v: Option<&Value>) -> Vec<u32> {
     }
 }
 
+/// `failedId`: `{"<zalo id>": code}`, the people the server could not ring (read from the
+/// Android client, never seen on the wire).
+fn failed_ids(v: Option<&Value>) -> Vec<(String, i64)> {
+    let parsed;
+    let v = match v {
+        Some(Value::String(s)) => {
+            parsed = serde_json::from_str(s).unwrap_or(Value::Null);
+            &parsed
+        }
+        Some(v) => v,
+        None => return Vec::new(),
+    };
+    v.as_object().map_or_else(Vec::new, |m| {
+        m.iter()
+            .filter_map(|(k, v)| Some((k.clone(), json::int(Some(v))?)))
+            .collect()
+    })
+}
+
 impl GroupRequestCallResponse {
     pub fn parse(data: &Value) -> Self {
         let m = merged(data);
@@ -692,6 +713,7 @@ impl GroupRequestCallResponse {
             setting: GroupCallSetting::parse(m.get("callSetting")),
             to_ids: uid_list(m.get("toId")),
             noise,
+            failed: failed_ids(m.get("failedId")),
         }
     }
 
@@ -884,10 +906,13 @@ impl GroupInvite {
 pub enum GroupControl {
     /// `group_request`: a group call rings us.
     Request(Box<GroupInvite>),
-    /// `group_answer`: `who` joined (our own UID: we answered on another device).
+    /// `group_answer`: `who` answered (our own UID: we answered on another device). `status`
+    /// 0 (or absent): joined; else why not (Android's reading of it, unverified on the PC
+    /// session).
     Answer {
         call_id: Option<u32>,
         who: u32,
+        status: i64,
     },
     /// `group_ring_ring`: `who` is being rung.
     RingRing {
@@ -895,9 +920,11 @@ pub enum GroupControl {
         who: u32,
     },
     /// `group_end_call`: `who` left (ours: we were dropped, or the echo of our 12438).
+    /// `status` 1: their connection failed (Android's reading, unverified).
     EndCall {
         call_id: Option<u32>,
         who: u32,
+        status: i64,
     },
     /// `group_cancel`: the caller gave up (or we declined elsewhere).
     Cancel {
@@ -941,9 +968,17 @@ impl GroupControl {
             .unwrap_or(0);
         Ok(match act {
             "group_request" => Self::Request(Box::new(GroupInvite::parse(d)?)),
-            "group_answer" => Self::Answer { call_id, who },
+            "group_answer" => Self::Answer {
+                call_id,
+                who,
+                status: json::int(d.get("status")).unwrap_or(0),
+            },
             "group_ring_ring" => Self::RingRing { call_id, who },
-            "group_end_call" => Self::EndCall { call_id, who },
+            "group_end_call" => Self::EndCall {
+                call_id,
+                who,
+                status: json::int(d.get("status")).unwrap_or(0),
+            },
             "group_cancel" => Self::Cancel { call_id, who },
             "group_broadcast" => Self::Broadcast {
                 call_id,
@@ -983,9 +1018,25 @@ impl GroupControl {
         };
         match self {
             Self::Request(i) => ("group_request".into(), i.to_data()),
-            Self::Answer { call_id, who } => ("group_answer".into(), base(call_id, *who)),
+            Self::Answer {
+                call_id,
+                who,
+                status,
+            } => {
+                let mut d = base(call_id, *who);
+                d["status"] = json!(status);
+                ("group_answer".into(), d)
+            }
             Self::RingRing { call_id, who } => ("group_ring_ring".into(), base(call_id, *who)),
-            Self::EndCall { call_id, who } => ("group_end_call".into(), base(call_id, *who)),
+            Self::EndCall {
+                call_id,
+                who,
+                status,
+            } => {
+                let mut d = base(call_id, *who);
+                d["status"] = json!(status);
+                ("group_end_call".into(), d)
+            }
             Self::Cancel { call_id, who } => ("group_cancel".into(), base(call_id, *who)),
             Self::Broadcast {
                 call_id,

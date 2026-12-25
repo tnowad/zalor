@@ -36,13 +36,17 @@ impl Pcm {
     }
 }
 
+/// The most samples one file decodes to (about twenty minutes of stereo, 400 MB of memory).
+/// A small file can hold days of near-silence; longer ones go to the system's player.
+pub(crate) const MAX_PCM_SAMPLES: usize = 100_000_000;
+
 /// Decodes `bytes`, whatever the format is.
 pub fn decode(bytes: &[u8]) -> Result<Pcm, DecodeError> {
     match detect(bytes) {
         Format::Wav => wav(bytes),
         Format::Mp3 => mp3(bytes),
         Format::Aac => aac::adts(bytes),
-        Format::Mp4 => std::panic::catch_unwind(|| aac::m4a(bytes))
+        Format::Mp4 => zalo_redact::catching(|| aac::m4a(bytes))
             .unwrap_or(Err(DecodeError::Damaged("bad MP4 file"))),
         Format::Ogg => ogg_opus::decode(bytes),
         other => Err(DecodeError::Unsupported(other)),
@@ -50,6 +54,16 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, DecodeError> {
 }
 
 fn mp3(bytes: &[u8]) -> Result<Pcm, DecodeError> {
+    // Counted before decoding: walking the frames allocates nothing.
+    let samples: usize = nanomp3::frames(bytes)
+        .map(|f| f.samples * usize::from(f.channels.num()))
+        .try_fold(0_usize, |sum, n| {
+            sum.checked_add(n).filter(|sum| *sum <= MAX_PCM_SAMPLES)
+        })
+        .ok_or(DecodeError::Unsupported(Format::Mp3))?;
+    if samples == 0 {
+        return Err(DecodeError::Damaged("no MP3 frames"));
+    }
     let decoded = nanomp3::decode_all::<f32>(bytes);
     let channels = decoded
         .channels

@@ -2,7 +2,7 @@
 
 use super::{
     ApmConfig, Audio, AudioProcessor, AudioReceiver, AudioSender, CallProblem, Duration,
-    EncoderConfig, JitterConfig, PcmQueue, UnboundedSender,
+    EncoderConfig, Instant, JitterConfig, NoiseWatch, PcmQueue, UnboundedSender,
 };
 
 /// Keeps the sound card open while alive.
@@ -17,6 +17,7 @@ pub trait AudioIo: Send + 'static {
         mic: PcmQueue,
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
+        ask: bool,
     ) -> Box<dyn AudioGuard>;
 
     /// What the desktop does while the call's audio runs (stay awake, pause other players).
@@ -50,10 +51,12 @@ impl AudioIo for CpalIo {
         mic: PcmQueue,
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
+        ask: bool,
     ) -> Box<dyn AudioGuard> {
         if let Some(open) = crate::platform_media::audio() {
-            return open_platform_audio(open, mic, speaker, errors);
+            return open_platform_audio(open, mic, speaker, errors, ask);
         }
+        let _ = ask;
         let _ = errors.send("this build has no audio support (feature call-audio)".to_owned());
         Box::new(())
     }
@@ -79,10 +82,13 @@ impl AudioIo for CpalIo {
         mic: PcmQueue,
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
+        ask: bool,
     ) -> Box<dyn AudioGuard> {
         if let Some(open) = crate::platform_media::audio() {
-            return open_platform_audio(open, mic, speaker, errors);
+            return open_platform_audio(open, mic, speaker, errors, ask);
         }
+        // A desktop asks nobody.
+        let _ = ask;
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let spawned = std::thread::Builder::new()
             .name("zalor-audio".into())
@@ -124,6 +130,7 @@ pub(super) fn open_platform_audio(
     mic: PcmQueue,
     speaker: PcmQueue,
     errors: UnboundedSender<String>,
+    ask: bool,
 ) -> Box<dyn AudioGuard> {
     Box::new(open(
         mic,
@@ -131,7 +138,115 @@ pub(super) fn open_platform_audio(
         Box::new(move |e| {
             let _ = errors.send(e);
         }),
+        ask,
     ))
+}
+
+/// How long after a device broke it is opened again.
+const REOPEN_AFTER: Duration = Duration::from_secs(1);
+/// Openings in a row that may fail before the call gives up and says so.
+const REOPEN_TRIES: u8 = 5;
+/// A stream that ran this long was fine: the next failure starts the count again.
+const REOPEN_HEALTHY: Duration = Duration::from_secs(30);
+
+/// Which devices a call's audio runs on, and the repair of a stream that broke.
+#[derive(Default)]
+pub(super) struct Devices {
+    /// Microphone and speaker as picked when they were opened.
+    opened: (Option<String>, Option<String>),
+    retry_at: Option<Instant>,
+    reopened_at: Option<Instant>,
+    tries: u8,
+    /// The system refused the microphone in this call: reopening does not ask again.
+    mic_refused: bool,
+}
+
+fn picked() -> (Option<String>, Option<String>) {
+    let d = zalor_audio::devices::current();
+    (d.input, d.output)
+}
+
+impl Devices {
+    pub(super) fn now_open() -> Self {
+        Self {
+            opened: picked(),
+            ..Self::default()
+        }
+    }
+
+    /// The device says the microphone is refused. Returns whether that is known already.
+    pub(super) fn refuse_microphone(&mut self) -> bool {
+        std::mem::replace(&mut self.mic_refused, true)
+    }
+
+    pub(super) fn allow_microphone(&mut self) {
+        self.mic_refused = false;
+    }
+
+    /// A device error while the call runs. `true`: it will be opened again, say nothing.
+    /// `opening` errors count only while reopening: the first opening's failure is reported.
+    pub(super) fn failed(&mut self, opening: bool, now: Instant) -> bool {
+        if opening && self.tries == 0 {
+            return false;
+        }
+        if self
+            .reopened_at
+            .is_some_and(|t| now.saturating_duration_since(t) >= REOPEN_HEALTHY)
+        {
+            self.tries = 0;
+        }
+        if self.tries >= REOPEN_TRIES {
+            return false;
+        }
+        self.retry_at.get_or_insert(now + REOPEN_AFTER);
+        true
+    }
+
+    /// Whether the devices have to be opened now: a broken stream is due, or the user picked
+    /// other ones in Settings.
+    pub(super) fn due(&mut self, now: Instant) -> bool {
+        let want = picked();
+        if want != self.opened {
+            self.opened = want;
+            self.retry_at = None;
+            self.tries = 0;
+            return true;
+        }
+        if self.retry_at.is_some_and(|t| now >= t) {
+            self.retry_at = None;
+            self.tries += 1;
+            self.reopened_at = Some(now);
+            return true;
+        }
+        false
+    }
+}
+
+impl Audio {
+    /// Swaps the sound card under a running call: the queues, the codec and the echo canceller
+    /// stay.
+    #[expect(
+        clippy::used_underscore_binding,
+        reason = "`_device` is only held, and here replaced"
+    )]
+    pub(super) fn follow_devices(
+        &mut self,
+        now: Instant,
+        io: &mut impl AudioIo,
+        errors: &UnboundedSender<String>,
+    ) {
+        if self.devices.due(now) {
+            log::info!("call audio: opening the devices again");
+            // The old stream first: the new one may be the same device.
+            self._device = Box::new(());
+            self._device = io.start(
+                self.mic.clone(),
+                self.speaker.clone(),
+                errors.clone(),
+                !self.devices.mic_refused,
+            );
+        }
+    }
 }
 
 /// How the errors of a sound card or camera that does not open begin; those get a dialog, the
@@ -183,7 +298,7 @@ pub(super) fn start_audio(
     // 200 ms each way at most.
     let mic = PcmQueue::new(10);
     let speaker = PcmQueue::new(10);
-    let device = io.start(mic.clone(), speaker.clone(), errors.clone());
+    let device = io.start(mic.clone(), speaker.clone(), errors.clone(), true);
     let desktop = io.call_media();
     Ok(Audio {
         sender,
@@ -194,5 +309,69 @@ pub(super) fn start_audio(
         _desktop: desktop,
         encode_errors: 0,
         apm: AudioProcessor::new(apm),
+        devices: Devices::now_open(),
+        noise: NoiseWatch::default(),
+        boosted: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_stream_is_opened_again_a_few_times() {
+        let t0 = Instant::now();
+        let mut d = Devices::now_open();
+        assert!(!d.failed(true, t0), "the first opening's failure is told");
+        assert!(!d.due(t0));
+        let mut now = t0;
+        for _ in 0..REOPEN_TRIES {
+            assert!(d.failed(false, now));
+            assert!(!d.due(now), "not at once");
+            now += REOPEN_AFTER;
+            assert!(d.due(now));
+        }
+        assert!(!d.failed(true, now), "gives up and says so");
+        // One that ran well for a while starts over.
+        assert!(d.failed(false, now + REOPEN_HEALTHY));
+    }
+
+    /// Devices that note whether the user may be asked.
+    #[derive(Default)]
+    struct Asked(Vec<bool>);
+
+    impl AudioIo for Asked {
+        fn start(
+            &mut self,
+            _mic: PcmQueue,
+            _speaker: PcmQueue,
+            _errors: UnboundedSender<String>,
+            ask: bool,
+        ) -> Box<dyn AudioGuard> {
+            self.0.push(ask);
+            Box::new(())
+        }
+    }
+
+    #[test]
+    fn a_refused_microphone_is_not_asked_for_when_the_devices_reopen() {
+        let (errors, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut io = Asked::default();
+        let mut audio =
+            start_audio(ApmConfig::default(), None, false, &mut io, &errors).expect("a codec");
+        let mut now = Instant::now();
+        let mut reopen = |audio: &mut Audio, io: &mut Asked| {
+            now += REOPEN_AFTER;
+            assert!(audio.devices.failed(false, now));
+            now += REOPEN_AFTER;
+            audio.follow_devices(now, io, &errors);
+        };
+        assert!(!audio.devices.refuse_microphone(), "the first time is told");
+        reopen(&mut audio, &mut io);
+        assert!(audio.devices.refuse_microphone(), "and only the first");
+        audio.devices.allow_microphone();
+        reopen(&mut audio, &mut io);
+        assert_eq!(io.0, [true, false, true]);
+    }
 }

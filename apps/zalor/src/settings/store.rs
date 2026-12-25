@@ -47,7 +47,10 @@ pub fn load(dir: &Path) -> Settings {
         // The settings' copy was lost or is behind: it is written again at once.
         settings.app_lock = app_lock;
         if let Err(e) = stored::save(&path, &settings) {
-            log::warn!("cannot save settings to {}: {e}", dir.display());
+            log::warn!(
+                "cannot save settings to {}: {e}",
+                zalo_redact::file_label(dir)
+            );
         }
     }
     (settings.accounts, settings.unowned) = zalor_ui::account_prefs::load(dir);
@@ -110,9 +113,12 @@ impl SharedSettings {
             let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
             // Read again: a later change may already be in, and must not be written over.
             if let Err(e) = save(dir, &self.get()) {
-                log::warn!("cannot save settings to {}: {e}", dir.display());
+                log::warn!(
+                    "cannot save settings to {}: {e}",
+                    zalo_redact::file_label(dir)
+                );
             } else {
-                log::info!("settings saved: {now:?}");
+                log::info!("settings saved");
             }
         }
         now
@@ -140,6 +146,15 @@ mod tests {
         prefs.switch_account(Some(uid));
         settings.set_app_prefs(&prefs);
         settings
+    }
+
+    /// Whatever logs the settings shows none of what they hold.
+    #[test]
+    fn the_settings_print_nothing_of_the_user() {
+        let mut settings = Settings::default();
+        settings.sync_handled.insert("123456789012345".to_owned());
+        let printed = format!("{settings:?}");
+        assert_eq!(printed, "Settings { .. }");
     }
 
     #[test]
@@ -187,6 +202,33 @@ mod tests {
             },
             suggest_mentions: false,
             avatar_background: true,
+            pictures_from_anywhere: true,
+            look: zalor_ui::look::LookPrefs {
+                accent: zalor_ui::look::Accent::Teal,
+                density: zalor_ui::look::Density::Comfortable,
+                backdrop: zalor_ui::look::Backdrop::Picture {
+                    path: "/srv/pictures/a.jpg".into(),
+                    dim: 55,
+                },
+            },
+            chat_backdrops: [("u:9".to_owned(), zalor_ui::look::Backdrop::Pattern(1))].into(),
+            access: zalor_ui::AccessPrefs {
+                keys: zalor_ui::keymap::Keys(
+                    [(
+                        "palette".to_owned(),
+                        zalor_ui::keymap::KeyChord {
+                            command: true,
+                            mac_ctrl: false,
+                            alt: false,
+                            shift: false,
+                            key: "J".to_owned(),
+                        },
+                    )]
+                    .into(),
+                ),
+                high_contrast: true,
+                reduce_motion: true,
+            },
             screenshot_keys: {
                 let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
                 keys.capture.key = 'Q';
@@ -233,6 +275,19 @@ mod tests {
             },
             quick_reaction: "\u{2764}".into(),
             react_button: false,
+            desktop: zalor_ui::desktop_prefs::DesktopPrefs {
+                sounds: zalor_ui::desktop_prefs::KindSounds {
+                    groups: zalor_ui::desktop_prefs::SoundChoice::Off,
+                    mentions: zalor_ui::desktop_prefs::SoundChoice::Knock,
+                    ..zalor_ui::desktop_prefs::KindSounds::default()
+                },
+                global_shortcuts: true,
+                check_updates: true,
+            },
+            emoji: zalor_ui::KeptEmoji {
+                recent: vec!["\u{1f600}".into()],
+                favorites: vec!["\u{2764}".into()],
+            },
             account: Some("7".into()),
             unowned_declined: "1.0.0.0".into(),
             accounts: [(
@@ -249,6 +304,8 @@ mod tests {
                 auto_download: false,
                 auto_download_videos: true,
                 auto_download_max_mb: 100,
+                history_max_mb: 256,
+                history_max_days: 365,
                 save_dir: Some("/srv/zalo files".into()),
                 trusted_extensions: vec!["appimage".into()],
             },

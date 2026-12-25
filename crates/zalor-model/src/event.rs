@@ -3,6 +3,7 @@
 mod command;
 pub use command::*;
 
+use crate::MessageBody;
 use crate::attach::AttachEvent;
 use crate::compose::{ComposerLoad, GroupMembers, QuickMessage, StickerInfo, StickerPack};
 use crate::contacts::ContactsEvent;
@@ -82,6 +83,21 @@ pub enum ClientEvent {
         reason: Option<String>,
     },
     Connection(ConnectionState),
+    /// The whole queue of messages not yet at the server, in sending order
+    /// ([`crate::outbox`]).
+    Outbox(Vec<crate::outbox::OutboxEntry>),
+    /// The answer to [`OutboxCommand::Delete`](crate::outbox::OutboxCommand::Delete), and said
+    /// with `removed` false of any message the user took back that was on its way already.
+    OutboxRemoved {
+        local_id: LocalId,
+        removed: bool,
+    },
+    /// The answer to [`OutboxCommand::Edit`](crate::outbox::OutboxCommand::Edit): whether the
+    /// message left the queue. Told before the queue without it.
+    OutboxTaken {
+        local_id: LocalId,
+        taken: bool,
+    },
     ProfilesLoaded(Vec<Profile>),
     /// The conversation list (or a page of it). Existing conversations are updated in place.
     ConversationsLoaded(Vec<Conversation>),
@@ -268,12 +284,45 @@ pub enum ClientEvent {
         url: String,
         bytes: Vec<u8>,
     },
+    /// The Zalo address `url` sends a download on to `host`, which is not Zalo's: it was not
+    /// followed ([`Command::FollowRedirect`]). Comes before the failure it explains.
+    MediaMoved {
+        url: String,
+        host: String,
+    },
     /// [`Command::FetchMedia`] failed. The model does not ask for `url` again this session.
     MediaFailed {
         url: String,
         reason: String,
     },
     /// The sender recalled `msg`: its content is replaced by the recall notice.
+    /// A page read from the history on this device ([`Command::LoadHistory`]): shown like
+    /// [`Self::HistoryLoaded`], not stored again.
+    LocalHistoryLoaded {
+        conv: ConvId,
+        messages: Vec<IncomingMessage>,
+        has_older: bool,
+    },
+    /// The server has no message of the group `conv` before `before`.
+    HistoryEmptyBefore {
+        conv: ConvId,
+        before: MsgId,
+    },
+    /// The stored messages of `conv` that match a search ([`Command::SearchHistory`]), oldest
+    /// first.
+    HistorySearched {
+        conv: ConvId,
+        query: String,
+        filter: crate::search_filter::Filter,
+        hits: Vec<(MsgId, Timestamp)>,
+    },
+    /// The answer to [`Command::LoadHistoryUntil`], after the messages themselves. `found` is
+    /// `None` when this device does not have it.
+    HistoryLocated {
+        conv: ConvId,
+        target: crate::HistoryTarget,
+        found: Option<MsgId>,
+    },
     MessageRecalled {
         conv: ConvId,
         msg: MsgId,
@@ -283,6 +332,12 @@ pub enum ClientEvent {
         conv: ConvId,
         msg: MsgId,
         text: String,
+    },
+    /// The message `msg`, shown as unreadable, was decrypted: a key arrived.
+    MessageRevealed {
+        conv: ConvId,
+        msg: MsgId,
+        body: MessageBody,
     },
     /// A file asked for with [`Command::OpenFile`] or [`Command::SaveFile`] is on disk at
     /// `path` (and was handed to the system's default app when `opened`).
@@ -295,6 +350,11 @@ pub enum ClientEvent {
     FileFailed {
         url: String,
         reason: String,
+    },
+    /// The end of a [`Command::KeepFile`]: where the file is, `None` if it could not be had.
+    FileKept {
+        url: String,
+        path: Option<String>,
     },
     /// Files of earlier sessions that are still on this computer (url, path), sent after
     /// signing in.
@@ -452,6 +512,12 @@ pub enum ClientEvent {
         conv: ConvId,
         status: Option<crate::E2eeStatus>,
     },
+    /// Which chats without an [`Self::E2eeStatus`] are now known not to be encrypted: 1-1
+    /// chats (`peers`), groups (`groups`).
+    E2eeListed {
+        peers: bool,
+        groups: bool,
+    },
     /// A device of the contact in `conv` could not take an encrypted message: the user may
     /// turn encryption off for this chat ([`Command::DisableE2ee`]).
     E2eeDowngradeOffer {
@@ -461,6 +527,8 @@ pub enum ClientEvent {
     Unencrypted {
         msgs: Vec<MsgId>,
     },
+    /// Where setting this device up for encrypted chats stands ([`crate::e2ee`]).
+    E2eeSetup(crate::e2ee::E2eeSetup),
     /// What `conv` has to tell about its encryption; empty when there is nothing any more.
     E2eeNotice {
         conv: ConvId,
@@ -494,6 +562,11 @@ pub enum ClientEvent {
     Forwarded {
         sent: Vec<ConvId>,
         failed: Vec<(ConvId, String)>,
+    },
+    /// A forwarded photo or video arrived but its caption did not and will not go by itself:
+    /// it is in the queue, so that a retry, also after a restart, sends the caption alone.
+    CaptionFailed {
+        reason: String,
     },
     /// A [`Command::Recall`] failed; `code` is Zalo's `error_code` when it sent one (211: the
     /// recipient's Zalo cannot recall).
@@ -538,6 +611,9 @@ zalo_redact::redacted_debug!(
         LoggedOut,
         SessionUnavailable,
         Connection,
+        Outbox,
+        OutboxTaken,
+        OutboxRemoved,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,
@@ -571,10 +647,18 @@ zalo_redact::redacted_debug!(
         CallPeerCamera,
         MediaLoaded,
         MediaFailed,
+        MediaMoved,
+        LocalHistoryLoaded,
+        HistorySearched,
+        HistoryEmptyBefore,
+        HistoryLocated,
         MessageRecalled,
         NoticeUpdated,
+        MessageRevealed,
         FileDownloaded,
         FileFailed,
+        FileKept,
+        FileKept,
         FilesOnDevice,
         FileProgress,
         MediaProgress,
@@ -603,14 +687,17 @@ zalo_redact::redacted_debug!(
         VoiceText,
         MyProfile,
         E2eeStatus,
+        E2eeListed,
         E2eeDowngradeOffer,
         Unencrypted,
         E2eeNotice,
+        E2eeSetup,
         EmojiSheetLoaded,
         GroupCreated,
         GroupTopMembers,
         MessageDeleted,
         Forwarded,
+        CaptionFailed,
         RecallFailed,
         DeleteFailed,
         MembersAdded,

@@ -47,6 +47,18 @@ fn remove_account_files(root: &Path, uid: Option<&str>) -> anyhow::Result<()> {
         zalo_client::accounts::remember_accounts(root, [uid]).context("noting the account")?;
         note_signed_out(root, uid).context("noting what the app has to remove")?;
     }
+    if uid.is_some() {
+        // The desktop app's log, crash records and reports.
+        let diagnostics = root.join(zalo_redact::report::FOLDER);
+        for name in zalo_redact::report::ACCOUNT_FILES {
+            match std::fs::remove_file(diagnostics.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).context("removing the diagnostics files");
+                }
+                _ => {}
+            }
+        }
+    }
     FileQueueStore::remove_account(root, uid).context("removing the realtime queue cursors")?;
     // The sync identity key and the history synced from the phone (`zalor sync`).
     let key = root.join(IDENTITY_FILE);
@@ -100,7 +112,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zalor-cli-logout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let theirs = ["queues/222.json", "history/222/u_1.json", "sync2.json"];
-        let mine = ["queues.json", "queues/100.json", "history/100/u_1.json"];
+        let mine = [
+            "queues.json",
+            "queues/100.json",
+            "history/100/u_1.json",
+            "diagnostics/log.txt",
+            "diagnostics/live-checks.json",
+            "diagnostics/last-crash.txt",
+        ];
         for file in theirs.iter().chain(&mine) {
             let path = dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -110,7 +129,10 @@ mod tests {
             )
             .unwrap();
         }
+        // A mark that says nothing about an account.
+        std::fs::write(dir.join("diagnostics/welcome-seen"), "1").unwrap();
         remove_account_files(&dir, Some("100")).unwrap();
+        assert!(dir.join("diagnostics/welcome-seen").exists());
         for file in theirs {
             assert!(dir.join(file).exists(), "{file}");
         }

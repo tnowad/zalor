@@ -76,6 +76,7 @@ fn preview_markers_become_icons() {
 
 /// Draws a list with every row variant (group, pinned, unread, media preview) headless.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one list with a row of every kind")]
 fn rows_draw_headless() {
     use zalor_model::{Account, ClientEvent, ConversationKind, Preview, UserId};
 
@@ -134,10 +135,19 @@ fn rows_draw_headless() {
     other.tab = ChatTab::Other;
     other.marked_unread = true;
     other.last_activity = time_fmt::now();
+    let mut official = Conversation::new(
+        ConvId::new("oa"),
+        ConversationKind::Direct {
+            peer: UserId::new("oa"),
+        },
+        "Zalo",
+    );
+    official.special = zalor_model::SpecialChat::Official { verified: true };
+    official.unread = 1;
     state.apply(ClientEvent::ConversationsLoaded(vec![
-        group, direct, stranger, other,
+        group, direct, stranger, other, official,
     ]));
-    assert_eq!(state.chat_list(ChatTab::Focused).len(), 3);
+    assert_eq!(state.chat_list(ChatTab::Focused).len(), 4);
 
     let ctx = egui::Context::default();
     crate::fonts::install(&ctx);
@@ -152,15 +162,282 @@ fn rows_draw_headless() {
     }
     for (tab, strangers) in [(ChatTab::Focused, true), (ChatTab::Other, false)] {
         list.tab = tab;
-        list.strangers = strangers;
+        list.folder = strangers.then_some(folder::Folder::Strangers);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             list.show(ui, &state);
         });
         out.textures_delta.clear();
     }
+    list.tab = ChatTab::Focused;
+    list.folder = Some(folder::Folder::MediaBox);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        list.show(ui, &state);
+    });
+    out.textures_delta.clear();
+    assert_eq!(list.folder, Some(folder::Folder::MediaBox));
+    assert_eq!(list.nth(&state, 1), Some(ConvId::new("oa")));
     list.search = "zzz".into();
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         list.show(ui, &state);
     });
     out.textures_delta.clear();
+}
+
+/// Messages arriving while a search is up do not run it again each time: once a second at most.
+/// A new query runs at once, and a chat hidden meanwhile leaves the results at once.
+#[test]
+fn an_open_search_is_not_repeated_for_every_message() {
+    use zalor_model::{
+        Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, ListEvent,
+        MessageBody, Reactions, Timestamp, UserId,
+    };
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Tôi".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    let conv = ConvId::new("u:1");
+    state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+        conv.clone(),
+        ConversationKind::Direct {
+            peer: UserId::new("1"),
+        },
+        "Bình",
+    )]));
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    theme::apply(&ctx);
+    let mut list = ChatList {
+        search: "binh".into(),
+        ..ChatList::default()
+    };
+    let frame = |list: &mut ChatList, state: &State, time: f64| {
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            list.show(ui, state);
+        })
+        .textures_delta
+        .clear();
+    };
+    let found = |list: &ChatList| list.cached.as_ref().unwrap().results.contacts.len();
+    frame(&mut list, &state, 1.0);
+    assert_eq!((list.searches, found(&list)), (1, 1));
+    for n in 0..10 {
+        state.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: IncomingMessage {
+                server_id: MsgId::new(format!("m{n}")),
+                local_id: None,
+                sender: UserId::new("1"),
+                ts: Timestamp(1_700_000_000_000 + n),
+                body: MessageBody::Text("chào".into()),
+                reactions: Reactions::default(),
+            },
+        });
+        frame(
+            &mut list,
+            &state,
+            1.0 + 0.01 * f64::from(u8::try_from(n).unwrap()),
+        );
+    }
+    assert_eq!(list.searches, 1);
+    frame(&mut list, &state, 2.5);
+    assert_eq!(list.searches, 2);
+    list.search = "chao".into();
+    frame(&mut list, &state, 2.6);
+    assert_eq!(list.searches, 3);
+    list.search = "binh".into();
+    frame(&mut list, &state, 2.7);
+    state.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv])));
+    frame(&mut list, &state, 2.8);
+    assert_eq!((list.searches, found(&list)), (4, 0));
+}
+
+/// A search through more messages than one frame looks at takes several, shows nothing of an
+/// older query meanwhile, and finds what the last conversation holds.
+#[test]
+fn a_long_search_is_spread_over_frames() {
+    use zalor_model::{
+        Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, ListEvent,
+        MessageBody, Reactions, Timestamp, UserId,
+    };
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Tôi".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    let chats = 30;
+    state.apply(ClientEvent::ConversationsLoaded(
+        (0..chats)
+            .map(|c| {
+                Conversation::new(
+                    ConvId::new(format!("u:{c}")),
+                    ConversationKind::Direct {
+                        peer: UserId::new(format!("{c}")),
+                    },
+                    format!("Bạn {c}"),
+                )
+            })
+            .collect(),
+    ));
+    for c in 0..chats {
+        state.apply(ClientEvent::HistoryLoaded {
+            conv: ConvId::new(format!("u:{c}")),
+            messages: (0..400)
+                .map(|n| IncomingMessage {
+                    server_id: MsgId::new(format!("{c}-{n}")),
+                    local_id: None,
+                    sender: UserId::new(format!("{c}")),
+                    ts: Timestamp(1_700_000_000_000 + n),
+                    body: MessageBody::Text(format!("kim số {c} {n}")),
+                    reactions: Reactions::default(),
+                })
+                .collect(),
+            has_older: false,
+        });
+    }
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    theme::apply(&ctx);
+    let mut list = ChatList {
+        search: "kim".into(),
+        ..ChatList::default()
+    };
+    let frame = |list: &mut ChatList, state: &State| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.show(ui, state);
+        })
+        .textures_delta
+        .clear();
+    };
+    let until_done = |list: &mut ChatList, state: &State| {
+        let mut frames = 0;
+        loop {
+            frame(list, state);
+            frames += 1;
+            if list.cached.is_some() {
+                return frames;
+            }
+            assert!(frames < 20);
+        }
+    };
+    assert!(until_done(&mut list, &state) > 1);
+    let total = |list: &ChatList| {
+        let results = &list.cached.as_ref().unwrap().results;
+        results.per_conv.iter().map(|c| c.count).sum::<usize>()
+    };
+    assert_eq!(total(&list), 12_000);
+    // Another query: the old results go at once.
+    list.search = "số 7".into();
+    frame(&mut list, &state);
+    assert!(list.cached.is_none());
+    until_done(&mut list, &state);
+    assert_ne!(total(&list), 12_000);
+}
+
+fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+        _ => {}
+    }
+}
+
+/// A folder's "Mark all as read" reads only the chats the filters let through.
+#[test]
+fn mark_all_read_of_a_folder_leaves_what_a_filter_hides() {
+    use zalor_model::{ClientEvent, ConversationKind, State, UserId};
+    let mut unread = zalor_model::Conversation::new(
+        ConvId::new("oa"),
+        ConversationKind::Direct {
+            peer: UserId::new("oa"),
+        },
+        "oa",
+    );
+    unread.special = zalor_model::SpecialChat::Official { verified: true };
+    unread.unread = 2;
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::ConversationsLoaded(vec![unread]));
+    for (mention_days, read) in [(Some(7), 0), (None, 1)] {
+        let mut list = ChatList {
+            mention_days,
+            folder: Some(folder::Folder::MediaBox),
+            ..ChatList::default()
+        };
+        list.folder_action(
+            &state,
+            folder::Folder::MediaBox,
+            folder::FolderAction::MarkAllRead,
+        );
+        assert_eq!(list.out.intents.len(), read, "{mention_days:?}");
+    }
+}
+
+#[test]
+fn delete_all_of_a_folder_leaves_what_a_filter_hides() {
+    use zalor_model::{ClientEvent, ConversationKind, State, UserId};
+    let official = |id: &str, unread: u32| {
+        let mut c = zalor_model::Conversation::new(
+            ConvId::new(id),
+            ConversationKind::Direct {
+                peer: UserId::new(id),
+            },
+            id,
+        );
+        c.special = zalor_model::SpecialChat::Official { verified: true };
+        c.unread = unread;
+        c
+    };
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::ConversationsLoaded(vec![
+        official("seen", 0),
+        official("new", 2),
+    ]));
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    theme::apply(&ctx);
+    let mut list = ChatList {
+        unread_only: true,
+        folder: Some(folder::Folder::MediaBox),
+        ..ChatList::default()
+    };
+    list.folder_action(
+        &state,
+        folder::Folder::MediaBox,
+        folder::FolderAction::DeleteAll,
+    );
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.select.dialogs(ui.ctx(), &state);
+        });
+        out.textures_delta.clear();
+        shown.clear();
+        for s in &out.shapes {
+            texts(&s.shape, &mut shown);
+        }
+    }
+    let want = crate::i18n::tf("select.delete_confirm", &[("n", "1")]);
+    assert!(shown.contains(&want), "{shown:?}");
 }

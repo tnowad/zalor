@@ -369,7 +369,7 @@ fn push_file(conn: &ServerConn, msg_id: &str, name: &str, href: &str, size: u64)
 /// Opening or playing a file whose auto-download is still running waits for it. Part of the
 /// test below: it needs the switch on.
 fn open_while_downloading_ahead(h: &mut Harness, conn: &ServerConn) {
-    let url = "https://f.test/media-rules/slow.pdf";
+    let url = "https://f.zdn.vn/media-rules/slow.pdf";
     h.http.serve_bytes(url, 200, b"%PDF-1.4 slow".to_vec());
     let release = h.http.hold_bytes(url);
     push_file(conn, "83", "slow.pdf", url, 13);
@@ -414,9 +414,9 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
         )))
     });
     let (auto, off, big) = (
-        "https://f.test/media-rules/auto.pdf",
-        "https://f.test/media-rules/off.pdf",
-        "https://f.test/media-rules/big.pdf",
+        "https://f.zdn.vn/media-rules/auto.pdf",
+        "https://f.zdn.vn/media-rules/off.pdf",
+        "https://f.zdn.vn/media-rules/big.pdf",
     );
     for u in [auto, off, big] {
         h.http.serve_bytes(u, 200, b"%PDF-1.4 auto".to_vec());
@@ -456,6 +456,15 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert_eq!(fs::read(dir.join("auto.pdf")).unwrap(), b"%PDF-1.4 auto");
+    assert!(h.http.kept_on_zalo().iter().any(|u| u == auto));
+    // A file that a sender keeps on a site of their own is not fetched until it is pressed:
+    // fetching would tell that site the message arrived, and from where.
+    let foreign = "https://evil.test/media-rules/x.pdf";
+    h.http.serve_bytes(foreign, 200, b"%PDF-1.4 x".to_vec());
+    push_file(&conn, "84", "x.pdf", foreign, 10);
+    seen_message(&mut h, "84");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(downloads_of(&h, foreign), 0);
     // Opening it later does not download again.
     h.send(Command::OpenFile {
         url: auto.into(),
@@ -486,4 +495,21 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
         crate::real::SystemPlatform.downloads_dir(),
         Some(std::path::PathBuf::from("/srv/zalo files"))
     );
+}
+
+/// A picture loads by itself: the download of one from Zalo stays there on every redirect.
+/// Another site's, which only a press asks for, is fetched as it is.
+#[test]
+fn pictures_from_zalo_stay_on_zalo() {
+    let (mut h, _conn) = restored();
+    let ours = "https://f.zdn.vn/media-rules/a.jpg";
+    let theirs = "https://pics.test/media-rules/a.jpg";
+    for url in [ours, theirs] {
+        h.http.serve_bytes(url, 200, vec![1]);
+        h.send(Command::FetchMedia { url: url.into() });
+    }
+    h.run_until("both", |_, seen| {
+        done(seen, 2, |e| matches!(e, ClientEvent::MediaLoaded { .. }))
+    });
+    assert_eq!(h.http.kept_on_zalo(), [ours]);
 }

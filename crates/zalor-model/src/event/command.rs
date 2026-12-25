@@ -26,6 +26,20 @@ pub enum Command {
         before: Option<MsgId>,
         limit: u32,
     },
+    /// What the user did with a queued message ([`crate::outbox`]).
+    Outbox(crate::outbox::OutboxCommand),
+    /// Load what the history on this device holds from `target` up to `before` (a jump).
+    LoadHistoryUntil {
+        conv: ConvId,
+        target: crate::HistoryTarget,
+        before: Option<MsgId>,
+    },
+    /// Find the messages of `conv` in the history on this device that match.
+    SearchHistory {
+        conv: ConvId,
+        query: String,
+        filter: crate::search_filter::Filter,
+    },
     SendText {
         conv: ConvId,
         local_id: LocalId,
@@ -191,6 +205,12 @@ pub enum Command {
     FetchMedia {
         url: String,
     },
+    /// The user asked for what `url` sends on to another site
+    /// ([`ClientEvent::MediaMoved`](crate::ClientEvent::MediaMoved)): later fetches of it
+    /// follow.
+    FollowRedirect {
+        url: String,
+    },
     /// Download `url` (a video, voice message or file) to a temporary file and open it with the
     /// system's default app. Answered with [`ClientEvent::FileDownloaded`](crate::ClientEvent::FileDownloaded) or
     /// [`ClientEvent::FileFailed`](crate::ClientEvent::FileFailed).
@@ -204,6 +224,13 @@ pub enum Command {
     /// tells the user to open them in the system's player.
     FetchVideo {
         url: String,
+    },
+    /// Download the file at `url` to where opened files are kept, without opening it or
+    /// saying so (the export's "download the rest"). Ends with
+    /// [`ClientEvent::FileKept`](crate::ClientEvent::FileKept).
+    KeepFile {
+        url: String,
+        name: String,
     },
     /// Download `url` into the user's downloads folder as `name` (made unique).
     SaveFile {
@@ -244,6 +271,9 @@ pub enum Command {
     Vanish(crate::vanish::VanishCommand),
     /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`](crate::ClientEvent::E2eeDowngradeOffer)).
     DisableE2ee(ConvId),
+    /// Set this device up for encrypted chats, or ask the phone again; send it through
+    /// [`crate::State::start_e2ee_setup`], only after the user confirmed.
+    E2eeSetup(crate::e2ee::SetupCommand),
     /// Close the encryption notice of a chat ([`ClientEvent::E2eeNotice`](crate::ClientEvent::E2eeNotice)):
     /// with `off` (it said encryption was turned off), sends go without it from now on.
     AcknowledgeSecurity {
@@ -324,6 +354,8 @@ zalo_redact::redacted_debug!(
         LogInAgain,
         LoadConversations,
         LoadHistory,
+        LoadHistoryUntil,
+        SearchHistory,
         SendText,
         SendRich,
         SendUrgent,
@@ -364,20 +396,24 @@ zalo_redact::redacted_debug!(
         SendTyping,
         LoadLastOnline,
         FetchMedia,
+        FollowRedirect,
         OpenFile,
         FetchVideo,
+        KeepFile,
         SaveFile,
         CancelDownload,
         Attach,
         Vanish,
         DisableE2ee,
         AcknowledgeSecurity,
+        E2eeSetup,
         VoiceToText,
         Forward,
         ForwardMany,
         Recall,
         DeleteMessage,
         AddMembers,
+        Outbox,
         Shutdown,
     },
     nested {

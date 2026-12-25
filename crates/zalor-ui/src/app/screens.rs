@@ -7,16 +7,14 @@ use crate::tokens::pad;
 impl UiApp {
     #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
     pub(super) fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        self.resolve_jump(ui.ctx(), core.state());
+        self.resolve_jump(ui.ctx(), core);
         let p = theme::palette(ui);
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
         for action in crate::shortcuts::poll(ui.ctx()) {
             self.run_shortcut(&ui.ctx().clone(), core, action);
         }
-        if ui.input_mut(|i| i.consume_shortcut(&layout::SIDEBAR_SHORTCUT)) {
-            self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
-        }
+        self.command_palette(ui.ctx(), core);
         let in_conversation = matches!(self.section, Section::Messages | Section::Starred)
             && core.state().active().is_some();
         let rail_action = if !mode.single_pane() {
@@ -84,16 +82,19 @@ impl UiApp {
                 .state()
                 .call()
                 .filter(|c| VideoView::staged(c) && c.phase != zalor_model::CallPhase::Incoming)
+                .filter(|_| !self.video.popped())
             {
                 let call = call_bar::shown(core.state(), call.clone());
                 self.video.show_mini(ui.ctx(), &call, time_fmt::now());
             }
         }
+        self.call_window(ui.ctx(), core);
         if self.dialog.is_some()
             && let Some(desktop) = &mut self.desktop
         {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
+            self.desktop_info = desktop.hooks.desktop_info();
         }
         if let Some(desktop) = &mut self.desktop {
             crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
@@ -106,13 +107,23 @@ impl UiApp {
             backup: &self.backup_status,
             storage: &self.storage_status,
             page: &mut self.settings_page,
+            video: core.video(),
+            desktop: &self.desktop_info,
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
-            if let DialogAction::Backup(request) = action {
+            if matches!(action, DialogAction::Export) {
+                self.dialog = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.export.open(None);
+            } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
                     desktop.hooks.backup_request(request);
                     self.backup_status.busy = true;
                     self.backup_status.outcome = None;
+                }
+            } else if action == DialogAction::CheckUpdates {
+                if let Some(desktop) = &mut self.desktop {
+                    desktop.hooks.check_for_updates();
                 }
             } else if let DialogAction::Storage(job) = action {
                 let account = core
@@ -126,15 +137,25 @@ impl UiApp {
                         desktop.hooks.app_prefs_changed(&self.app_prefs);
                         self.reported_app_prefs = self.app_prefs.clone();
                     }
+                    // Recorded beside whatever else is running.
+                    let limits = matches!(job, crate::StorageJob::HistoryLimits(_));
                     desktop
                         .hooks
                         .storage_request(crate::StorageRequest { account, job });
-                    self.storage_status.busy = true;
-                    self.storage_status.outcome = None;
+                    if !limits {
+                        self.storage_status.busy = true;
+                        self.storage_status.outcome = None;
+                    }
                 }
+            } else if action == DialogAction::Logout && !core.state().outbox().is_empty() {
+                self.unsent_logout = true;
             } else {
                 Self::dialog_action(core, &action);
             }
+        }
+        let in_call = core.state().call().is_some();
+        if let Some(on) = self.settings_page.calls.test.end_frame(in_call) {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TestCamera { on }));
         }
         match self.settings_page.ownerless.request.take() {
             Some(ownerless::Request::Claim) => self.claim_ownerless(),
@@ -158,6 +179,9 @@ impl UiApp {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }
+        if let Some((conv, uids)) = self.admin.take_forward() {
+            self.conversation.open_forward_many(conv, uids);
+        }
         let mutes = self.admin.take_mutes();
         self.apply_mutes(mutes);
         self.invite.show(&ctx, core);
@@ -174,6 +198,8 @@ impl UiApp {
             None => {}
         }
         self.catalog_ui.show(&ctx, core);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.export.show(&ctx, core, &self.app_prefs.files);
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core
@@ -192,10 +218,19 @@ impl UiApp {
             self.section = Section::Messages;
         }
         self.tools_ui.show(&ctx, core);
+        self.call_history_ui(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
-        self.copy_toast.show(&ctx, "e2ee-copy");
+        crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
+        if let Some((conv, msg)) = self.collections.show(&ctx, core) {
+            self.leave(core, Leave::chat(conv, Some(msg), None));
+        }
         self.maintenance_ui
             .show(&ctx, core.state(), time_fmt::now());
+        // Last: it also opens from Settings and from a chat's notice, and lies over them.
+        if let Some(command) = crate::e2ee_setup_ui::dialog(&ctx, core.state()) {
+            let command = core.state_mut().start_e2ee_setup(command);
+            core.dispatch_all(command);
+        }
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -209,6 +244,7 @@ impl UiApp {
         match tool {
             crate::rail::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
             crate::rail::Tool::AutoReply => crate::autoreply_ui::request(ctx),
+            crate::rail::Tool::CallHistory => self.call_history.open(),
             crate::rail::Tool::Labels => {
                 // The label dialog is drawn with the chat list.
                 self.section = Section::Messages;
@@ -216,6 +252,28 @@ impl UiApp {
                 self.chat_list.open_labels();
             }
         }
+    }
+
+    fn call_history_ui(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        use crate::calls::history::HistoryAction;
+        let Some(action) = self.call_history.show(ctx, core.state()) else {
+            return;
+        };
+        let (conv, video) = match action {
+            HistoryAction::Open(conv) => (conv, None),
+            HistoryAction::CallBack { conv, video } => (conv, Some(video)),
+        };
+        self.dialog = None;
+        self.leave(
+            core,
+            Leave::chat(conv.clone(), None, Some(Section::Messages)),
+        );
+        let call = match video {
+            Some(true) => core.state_mut().start_video_call(&conv),
+            Some(false) => core.state_mut().start_call(&conv),
+            None => None,
+        };
+        core.dispatch_all(call);
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).
@@ -323,6 +381,8 @@ impl UiApp {
                 StarAction::Unstar(conv, msg) => {
                     core.state_mut().unstar(&conv, &msg);
                 }
+                StarAction::Collections => self.collections.open(),
+                StarAction::Collect(item) => self.collections.add(*item),
             }
         }
     }
@@ -334,6 +394,9 @@ impl UiApp {
             if !marked.remove(conv.as_str()) {
                 marked.insert(conv.as_str().to_owned());
             }
+        }
+        if let Some(conv) = self.chat_list.take_window_wanted() {
+            self.pop_out(core, &conv);
         }
         if let Some(page) = self.chat_list.take_open_settings() {
             self.dialog = Some(Dialog::Settings(page));
@@ -380,6 +443,7 @@ impl UiApp {
 
     fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
         crate::presence::tick(ui.ctx(), core);
+        self.keep_popouts_apart(core);
         let active = core.state().active().cloned();
         if mode.single_pane() {
             // One pane: the list, or the open conversation with a back button.
@@ -389,7 +453,7 @@ impl UiApp {
                         .frame(Self::list_frame(ui))
                         .show(ui, |ui| self.chat_list_pane(ui, core));
                 }
-                Some(conv) => self.conversation_pane(ui, core, &conv, mode),
+                Some(conv) => self.conversation_pane(ui, core, &conv, mode, false),
             }
         } else {
             if self.prefs.sidebar_collapsed {
@@ -426,7 +490,7 @@ impl UiApp {
                         .frame(egui::Frame::new().fill(theme::palette(ui).surface))
                         .show(ui, crate::welcome::show);
                 }
-                Some(conv) => self.conversation_pane(ui, core, &conv, mode),
+                Some(conv) => self.conversation_pane(ui, core, &conv, mode, false),
             }
         }
         if mode.info_docked() || core.state().active().is_none() {
@@ -443,8 +507,14 @@ impl UiApp {
                 self.tools.handle(core, intent);
             }
         }
+        crate::composer::outbox_without_chat(ui, core);
         let mutes = self.info.take_mutes();
         self.apply_mutes(mutes);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(conv) = self.info.take_export() {
+            self.info_drawer = false;
+            self.export.open(Some(conv));
+        }
         if self.info.take_add_members()
             && let Some(conv) = core.state().active().cloned()
         {
@@ -457,14 +527,17 @@ impl UiApp {
 
     /// The open conversation, with the docked info panel in the wide layout.
     #[expect(clippy::too_many_lines, reason = "one arm per conversation action")]
-    fn conversation_pane(
+    pub(super) fn conversation_pane(
         &mut self,
         ui: &mut Ui,
         core: &mut ModelCore,
         conv: &ConvId,
         mode: LayoutMode,
+        popout: bool,
     ) {
-        let docked = mode.info_docked() && self.info_open;
+        crate::voice::set_drawing(ui.ctx(), conv);
+        // A window of its own has the conversation alone: no info panel, nowhere to go back to.
+        let docked = !popout && mode.info_docked() && self.info_open;
         if docked {
             let intents = egui::Panel::right("zalor-info")
                 .exact_size(info_panel::WIDTH)
@@ -482,12 +555,13 @@ impl UiApp {
             } else {
                 self.info_drawer
             },
-            back: mode.single_pane(),
+            back: !popout && mode.single_pane(),
             compact: mode.single_pane(),
             search_open: false,
+            alone: popout,
         };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new())
+            .frame(egui::Frame::new().fill(theme::palette(ui).surface))
             .show(ui, |ui| {
                 self.attach.show(ui, core, conv);
                 for action in self.conversation.show(ui, core.state(), conv, chrome) {
@@ -529,6 +603,21 @@ impl UiApp {
                         ConversationAction::Log(LogAction::LoadOlder) => {
                             core.state_mut().request_older_at(conv, time_fmt::now())
                         }
+                        ConversationAction::Log(LogAction::LoadGap(uid)) => {
+                            let state = core.state_mut();
+                            state
+                                .history_gaps(conv)
+                                .into_iter()
+                                .find(|gap| gap.0 == uid)
+                                .and_then(|gap| state.request_gap(conv, &gap.1))
+                        }
+                        ConversationAction::SearchHistory { query, filter } => Some(
+                            core.state_mut()
+                                .request_history_search(conv, &query, &filter),
+                        ),
+                        ConversationAction::LoadHistoryAt(target) => {
+                            core.state_mut().request_history_at(conv, target)
+                        }
                         ConversationAction::Log(LogAction::Retry(local_id)) => {
                             core.state_mut().retry_send(conv, local_id)
                         }
@@ -536,10 +625,6 @@ impl UiApp {
                             core.state_mut().react(conv, uid, emoji.as_deref())
                         }
                         ConversationAction::Log(LogAction::SetPinned { uid, pin }) => {
-                            if pin && crate::e2ee::copies_text(core.state(), conv, uid) {
-                                let now = ui.input(|i| i.time);
-                                self.copy_toast.say(crate::i18n::t("e2ee.copy_pin"), now);
-                            }
                             core.state_mut().set_pinned(conv, uid, pin)
                         }
                         // Local only: the star is kept in the chat cache, nothing is sent.
@@ -548,14 +633,17 @@ impl UiApp {
                                 .set_starred(conv, uid, star, time_fmt::now());
                             None
                         }
+                        ConversationAction::Log(LogAction::Collect(uid)) => {
+                            if let Some(item) = core.state().collectable(conv, uid, time_fmt::now())
+                            {
+                                self.collections.add(item);
+                            }
+                            None
+                        }
                         ConversationAction::Log(LogAction::VoiceToText(url)) => {
-                            core.state_mut().request_voice_text(&url)
+                            core.state_mut().request_voice_text(conv, &url)
                         }
                         ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
-                            if crate::e2ee::copies_text(core.state(), conv, uid) {
-                                let now = ui.input(|i| i.time);
-                                self.copy_toast.say(crate::i18n::t("e2ee.copy_cloud"), now);
-                            }
                             zalor_model::my_docs::cloud_conv(core.state())
                                 .and_then(|cloud| core.state_mut().forward(conv, uid, &[cloud], ""))
                         }

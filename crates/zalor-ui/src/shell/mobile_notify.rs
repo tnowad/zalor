@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use zalor_model::{ConvId, MuteUpdate};
+use zalor_model::{ConvId, MsgId, MuteUpdate, State};
 
 use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 use crate::notify_rules::{Toast, newly_read};
-use crate::shell::MessageNotice;
+use crate::shell::{MessageNotice, NoticeKind, ShellStatus};
 
 // ---- the background delivery switch -----------------------------------------------------------
 
@@ -67,6 +67,11 @@ pub struct StoredPrefs {
     #[serde(skip)]
     pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
+    /// Auto-download and how much message history is kept.
+    pub files: zalor_model::storage::FilePrefs,
+    pub look: crate::look::LookPrefs,
+    /// Keys, contrast and motion.
+    pub access: crate::app_prefs::AccessPrefs,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -85,6 +90,9 @@ impl StoredPrefs {
             accounts: prefs.all_accounts(),
             unowned: prefs.unowned.as_deref().cloned(),
             app_lock: (*prefs.app_lock).clone(),
+            files: prefs.files.clone(),
+            look: prefs.look.clone(),
+            access: prefs.access.clone(),
             extra: serde_json::Map::new(),
         }
     }
@@ -97,6 +105,9 @@ impl StoredPrefs {
             accounts: Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(Arc::new),
             app_lock: Arc::new(self.app_lock.clone()),
+            files: self.files.clone(),
+            look: self.look.clone(),
+            access: self.access.clone(),
             ..AppPrefs::default()
         }
     }
@@ -139,10 +150,31 @@ pub struct Line {
     pub sender: String,
     pub text: String,
     pub ts_ms: i64,
+    /// The message the line tells, if it tells one.
+    pub msg: Option<MsgId>,
+    /// When that message disappears, in milliseconds.
+    pub expires_ms: Option<i64>,
+}
+
+/// Which notification channel a post belongs to, so that each kind can be set up by itself in
+/// the system's settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Channel {
+    #[default]
+    Direct,
+    Group,
+    /// A message that mentions the account or everyone.
+    Mention,
+    /// Reminders, reactions, birthdays and friend requests.
+    Other,
 }
 
 /// A conversation's notification as it should look now.
 #[derive(Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one post"
+)]
 pub struct Post {
     pub conv: ConvId,
     pub title: String,
@@ -153,6 +185,31 @@ pub struct Post {
     pub actions: bool,
     /// Make a sound (or vibrate); otherwise update quietly.
     pub alert: bool,
+    pub channel: Channel,
+    /// The conversation's picture; none where the chat is not named.
+    pub avatar_url: Option<String>,
+    /// The chat is named and its text shown: it may get a shortcut and a bubble.
+    pub named: bool,
+}
+
+impl Post {
+    /// When every line has disappeared, so the system may take the whole notification down
+    /// even if the app is not running by then; `None` while one of them stays.
+    #[must_use]
+    pub fn gone_at(&self) -> Option<i64> {
+        self.lines
+            .iter()
+            .try_fold(0, |latest, line| Some(latest.max(line.expires_ms?)))
+    }
+}
+
+/// What to do with a notification a message was taken out of.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Withdrawn {
+    /// Nothing is left of it.
+    Cancel(ConvId),
+    /// Show it again, without it and without a sound.
+    Update(Box<Post>),
 }
 
 zalo_redact::redacted_debug!(struct Line { ts_ms });
@@ -164,6 +221,8 @@ struct Thread {
     alerted: Option<Instant>,
     /// Whether the last message's text could show.
     preview: bool,
+    /// The last post, without its lines.
+    post: Option<Post>,
 }
 
 /// The conversation notifications on screen.
@@ -172,9 +231,31 @@ pub struct Board {
     threads: BTreeMap<ConvId, Thread>,
     /// The conversations with unread messages at the last report, sorted.
     unread: Vec<ConvId>,
+    /// The messages that needed the user at the last report.
+    unsent: usize,
+}
+
+/// What a report of the queue does to the notification about unsent messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsent {
+    /// Say that this many were not sent.
+    Say(usize),
+    /// None is left.
+    TakeDown,
 }
 
 impl Board {
+    /// Takes how many queued messages need the user. It is said when the number grows while
+    /// the app is not on screen (on screen the app says it itself).
+    pub fn unsent(&mut self, count: usize, visible: bool) -> Option<Unsent> {
+        let before = std::mem::replace(&mut self.unsent, count);
+        match count {
+            0 if before > 0 => Some(Unsent::TakeDown),
+            _ if count > before && !visible => Some(Unsent::Say(count)),
+            _ => None,
+        }
+    }
+
     /// Adds `notice`. `preview`: its text may be shown; `locked`: the app lock is on.
     pub fn push(
         &mut self,
@@ -187,6 +268,17 @@ impl Board {
         let (group, ts_ms) = (notice.group, notice.ts.millis());
         let hidden = locked || notice.private;
         let request = notice.request;
+        let channel = if request || notice.reminder || notice.kind != NoticeKind::Message {
+            Channel::Other
+        } else if notice.mention {
+            Channel::Mention
+        } else if group {
+            Channel::Group
+        } else {
+            Channel::Direct
+        };
+        let avatar_url = notice.avatar_url.clone().filter(|_| !hidden);
+        let (msg, expires_ms) = (notice.msg.clone(), notice.expires_ms);
         let conv_name = notice.conv_name.clone();
         let sender_name = notice.sender_name.clone();
         let (heading, mut text) = Toast::Conversation {
@@ -215,6 +307,8 @@ impl Board {
             sender,
             text,
             ts_ms,
+            msg,
+            expires_ms,
         });
         while thread.lines.len() > MAX_LINES {
             thread.lines.pop_front();
@@ -225,14 +319,43 @@ impl Board {
         if alert {
             thread.alerted = Some(now);
         }
-        Post {
+        let post = Post {
             conv,
             title,
             group: group && !hidden,
-            lines: thread.lines.iter().cloned().collect(),
+            lines: Vec::new(),
             actions: !hidden && !request,
             alert,
+            channel,
+            avatar_url,
+            named: !hidden && !request && preview,
+        };
+        thread.post = Some(post.clone());
+        Post {
+            lines: thread.lines.iter().cloned().collect(),
+            ..post
         }
+    }
+
+    /// Takes the message `msg` of `conv` out: it was recalled, deleted or disappeared. `None`
+    /// when no notification holds it.
+    pub fn withdraw(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Withdrawn> {
+        let thread = self.threads.get_mut(conv)?;
+        let before = thread.lines.len();
+        thread.lines.retain(|line| line.msg.as_ref() != Some(msg));
+        if thread.lines.len() == before {
+            return None;
+        }
+        let post = thread.post.clone().filter(|_| !thread.lines.is_empty());
+        let Some(post) = post else {
+            self.threads.remove(conv);
+            return Some(Withdrawn::Cancel(conv.clone()));
+        };
+        Some(Withdrawn::Update(Box::new(Post {
+            lines: thread.lines.iter().cloned().collect(),
+            alert: false,
+            ..post
+        })))
     }
 
     /// Takes the report of which conversations have unread messages (sorted) and returns those
@@ -251,6 +374,64 @@ impl Board {
     /// Forgets `conv` (dismissed, read or replied to). Returns whether it was there.
     pub fn remove(&mut self, conv: &ConvId) -> bool {
         self.threads.remove(conv).is_some()
+    }
+}
+
+/// Whether a reply or "mark as read" from `conv`'s notification may be carried out: not for a
+/// chat that is gone or hidden meanwhile, another account's, or behind the lock.
+#[must_use]
+pub fn actionable(state: &State, conv: &ConvId, locked: bool) -> bool {
+    state.account().is_some()
+        && state.conversation(conv).is_some()
+        && !state.is_hidden(conv)
+        && !locked
+}
+
+/// The sign-in and the app lock as last reported.
+#[derive(Default)]
+pub struct Watch {
+    pub signed_in: bool,
+    pub locked: bool,
+}
+
+/// What a report of the two does to the notifications on screen.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Every one goes: the lock engaged, or the account signed out.
+    pub cancel_all: bool,
+    /// These were read, here or on another device.
+    pub cancel: Vec<ConvId>,
+    /// Signed in or out since the last report.
+    pub signed_in_changed: bool,
+    /// The lock engaged.
+    pub locked_now: bool,
+}
+
+impl Board {
+    /// Takes a report of the window: signed in, locked, and the unread conversations.
+    pub fn status(&mut self, watch: &mut Watch, status: &ShellStatus) -> Seen {
+        let locked_now = status.locked && !watch.locked;
+        let signed_in_changed = status.signed_in != watch.signed_in;
+        (watch.signed_in, watch.locked) = (status.signed_in, status.locked);
+        // What is held was written before the lock.
+        if locked_now {
+            self.clear();
+        }
+        let signed_out = signed_in_changed && !status.signed_in;
+        let cancel = if status.signed_in {
+            self.unread(&status.unread_convs)
+        } else {
+            if signed_out {
+                *self = Self::default();
+            }
+            Vec::new()
+        };
+        Seen {
+            cancel_all: locked_now || signed_out,
+            cancel,
+            signed_in_changed,
+            locked_now,
+        }
     }
 }
 
@@ -305,7 +486,6 @@ mod tests {
     use zalor_model::{MuteEntry, Timestamp};
 
     use super::*;
-    use crate::shell::NoticeKind;
 
     fn notice(conv: &str, text: &str) -> MessageNotice {
         MessageNotice {
@@ -319,10 +499,113 @@ mod tests {
             mention: false,
             everyone: false,
             reminder: false,
+            msg: None,
+            expires_ms: None,
             avatar_url: None,
             private: false,
             kind: NoticeKind::Message,
         }
+    }
+
+    #[test]
+    fn the_lock_and_a_sign_out_take_every_notification_away() {
+        let mut board = Board::default();
+        let mut watch = Watch::default();
+        let report = |signed_in, locked, unread: &[&str]| ShellStatus {
+            signed_in,
+            locked,
+            unread_convs: unread.iter().map(|c| ConvId::new(*c)).collect(),
+            ..ShellStatus::default()
+        };
+        let seen = board.status(&mut watch, &report(true, false, &["a", "b"]));
+        assert!(seen.signed_in_changed && !seen.cancel_all);
+        let push = |board: &mut Board, conv| {
+            board.push(notice(conv, "x"), true, false, Instant::now());
+        };
+        push(&mut board, "a");
+        push(&mut board, "b");
+        let seen = board.status(&mut watch, &report(true, false, &["b"]));
+        assert_eq!(seen.cancel, [ConvId::new("a")]);
+        let seen = board.status(&mut watch, &report(true, true, &["b"]));
+        assert!(seen.cancel_all && seen.locked_now);
+        assert!(!board.remove(&ConvId::new("b")));
+        // Staying locked takes nothing more away.
+        push(&mut board, "b");
+        assert!(
+            !board
+                .status(&mut watch, &report(true, true, &["b"]))
+                .cancel_all
+        );
+        let seen = board.status(&mut watch, &report(false, false, &[]));
+        assert!(seen.cancel_all && seen.signed_in_changed && seen.cancel.is_empty());
+        assert!(!board.remove(&ConvId::new("b")));
+    }
+
+    #[test]
+    fn a_notification_acts_only_on_a_chat_that_may_be_touched() {
+        let mut state = State::new();
+        let conv = ConvId::new("a");
+        assert!(!actionable(&state, &conv, false), "signed out");
+        state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(!actionable(&state, &conv, false), "no such chat");
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                conv.clone(),
+                zalor_model::ConversationKind::Direct {
+                    peer: zalor_model::UserId::new("a"),
+                },
+                "A",
+            ),
+        ]));
+        assert!(actionable(&state, &conv, false));
+        assert!(!actionable(&state, &conv, true), "behind the lock");
+    }
+
+    #[test]
+    fn a_withdrawn_message_leaves_its_notification() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        let push = |board: &mut Board, id: &str, text: &str| {
+            let mut n = notice("g", text);
+            n.msg = Some(MsgId::new(id));
+            board.push(n, true, false, now)
+        };
+        push(&mut board, "1", "one");
+        push(&mut board, "2", "two");
+        let conv = ConvId::new("g");
+        assert!(board.withdraw(&conv, &MsgId::new("9")).is_none());
+        let Some(Withdrawn::Update(post)) = board.withdraw(&conv, &MsgId::new("2")) else {
+            panic!("an update");
+        };
+        let texts: Vec<_> = post.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!((texts, post.alert), (vec!["one"], false));
+        // What comes later does not bring it back.
+        assert_eq!(push(&mut board, "3", "three").lines.len(), 2);
+        board.withdraw(&conv, &MsgId::new("1"));
+        assert!(matches!(
+            board.withdraw(&conv, &MsgId::new("3")),
+            Some(Withdrawn::Cancel(c)) if c == conv
+        ));
+        assert!(!board.remove(&conv));
+    }
+
+    #[test]
+    fn a_notification_goes_by_itself_only_when_all_of_it_disappears() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        let mut push = |expires_ms| {
+            let mut n = notice("g", "x");
+            n.expires_ms = expires_ms;
+            board.push(n, true, false, now).gone_at()
+        };
+        assert_eq!(push(Some(5)), Some(5));
+        assert_eq!(push(Some(3)), Some(5));
+        assert_eq!(push(None), None);
     }
 
     #[test]
@@ -452,6 +735,8 @@ mod tests {
         prefs.notify.preview = false;
         prefs.language = Some(Lang::Vi);
         Arc::make_mut(&mut prefs.mutes).mute("a", i64::MAX);
+        prefs.access.high_contrast = true;
+        prefs.access.reduce_motion = true;
         let stored = StoredPrefs::from_prefs(&prefs, false);
         let json = serde_json::to_string(&stored).unwrap();
         // The account's part is kept in its own file, not here.
@@ -482,5 +767,50 @@ mod tests {
         assert!(!gate.available(3, t + RECONNECT_GAP * 2));
         assert!(gate.woke(t + RECONNECT_GAP * 3));
         assert!(!gate.woke(t + RECONNECT_GAP * 3 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn posts_say_their_channel_and_keep_hidden_chats_unnamed() {
+        let mut board = Board::default();
+        let push = |board: &mut Board, change: fn(&mut MessageNotice), preview, locked| {
+            let mut n = notice("g", "hi");
+            n.avatar_url = Some("https://example.test/a.jpg".into());
+            change(&mut n);
+            board.push(n, preview, locked, Instant::now())
+        };
+        let post = push(&mut board, |_| {}, true, false);
+        assert_eq!(post.channel, Channel::Group);
+        assert!(post.named && post.avatar_url.is_some());
+        assert_eq!(
+            push(&mut board, |n| n.group = false, true, false).channel,
+            Channel::Direct
+        );
+        assert_eq!(
+            push(&mut board, |n| n.mention = true, true, false).channel,
+            Channel::Mention
+        );
+        assert_eq!(
+            push(&mut board, |n| n.reminder = true, true, false).channel,
+            Channel::Other
+        );
+        assert!(!push(&mut board, |_| {}, false, false).named);
+        for post in [
+            push(&mut board, |n| n.private = true, true, false),
+            push(&mut board, |_| {}, true, true),
+        ] {
+            assert!(!post.named && post.avatar_url.is_none(), "{:?}", post.group);
+        }
+    }
+
+    #[test]
+    fn unsent_messages_are_told_of_while_the_app_is_away_and_once() {
+        let mut board = Board::default();
+        assert_eq!(board.unsent(0, false), None);
+        assert_eq!(board.unsent(1, false), Some(Unsent::Say(1)));
+        assert_eq!(board.unsent(1, false), None, "not again");
+        assert_eq!(board.unsent(3, false), Some(Unsent::Say(3)));
+        assert_eq!(board.unsent(2, false), None);
+        assert_eq!(board.unsent(0, false), Some(Unsent::TakeDown));
+        assert_eq!(board.unsent(1, true), None, "on screen");
     }
 }

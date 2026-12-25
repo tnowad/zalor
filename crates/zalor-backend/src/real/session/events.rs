@@ -1,7 +1,7 @@
 //! Realtime events.
 
 use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 
 use zalo_realtime::ChatMessage;
 
@@ -43,12 +43,12 @@ impl<P: Platform> Runner<P> {
     /// A chat message off the socket: decrypted, parsed and shown. A panic on the way would
     /// stop the backend, and again at every start when the queue sends the message again: it is
     /// caught, and a message that was not shown yet is set aside as it came.
-    fn chat_message(&self, live: &Arc<Live<P::Transport>>, mut m: Box<ChatMessage>) {
+    fn chat_message(live: &Arc<Live<P::Transport>>, mut m: Box<ChatMessage>) {
         let shown = Cell::new(false);
-        let handled = catch_unwind(AssertUnwindSafe(|| {
+        let handled = zalo_redact::catching(AssertUnwindSafe(|| {
             if remote_delete::is_delete(&m) {
                 for event in remote_delete::events_for(live, &m) {
-                    self.emit(event);
+                    live.emit(event);
                 }
                 return;
             }
@@ -75,8 +75,18 @@ impl<P: Platform> Runner<P> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // one flow, step by step
+    /// Handles one event off the socket. A panic costs that event, never the backend, which
+    /// would die again at every start when the queue sends it again. A chat message is set
+    /// aside instead ([`Self::chat_message`]).
     pub(in crate::real) fn realtime_event(&mut self, event: RealtimeEvent) {
+        let name = short_name(&event);
+        if zalo_redact::catching(AssertUnwindSafe(|| self.handle_event(event))).is_err() {
+            log::warn!("a realtime event could not be handled: {name}");
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one flow, step by step
+    fn handle_event(&mut self, event: RealtimeEvent) {
         let Some(live) = self.live.clone() else {
             return;
         };
@@ -86,9 +96,14 @@ impl<P: Platform> Runner<P> {
         if self.connection_event(&event) || self.sync_event(&event, &live.imei) {
             return;
         }
+        #[cfg(test)]
+        if let RealtimeEvent::Control(c) | RealtimeEvent::Action(c) = &event {
+            let asked = c.data.to_string().contains(zalor_model::PANIC_SEAM);
+            assert!(!asked, "the panic a test asked for");
+        }
         match event {
             RealtimeEvent::Checkpoint(checkpoint) => delivery::mark(&live, checkpoint),
-            RealtimeEvent::Message(m) => self.chat_message(&live, m),
+            RealtimeEvent::Message(m) => Self::chat_message(&live, m),
             e @ (RealtimeEvent::Delivered(_)
             | RealtimeEvent::Seen(_)
             | RealtimeEvent::Typing(_)
@@ -111,7 +126,7 @@ impl<P: Platform> Runner<P> {
             }
             RealtimeEvent::Undo(u) => match &u.target_msg_id {
                 Some(target) if !target.is_empty() && target != "0" => {
-                    self.emit(ClientEvent::MessageRecalled {
+                    live.emit(ClientEvent::MessageRecalled {
                         conv: map::conv_id(u.thread, &u.thread_id),
                         msg: MsgId::new(target),
                     });

@@ -22,6 +22,7 @@ use egui::Ui;
 use egui::Vec2;
 use egui::vec2;
 use zalor_model::AttachmentKind;
+use zalor_model::ConvId;
 use zalor_model::Message;
 use zalor_model::MessageBody;
 use zalor_model::State;
@@ -43,24 +44,28 @@ pub(super) fn file_tile_colors(ext: &str) -> (Color32, Color32) {
     (c(top), c(bottom))
 }
 
-/// "☁ In cloud" after a file's size on the My Cloud chat, clipped at `max_x`.
+/// "☁ In cloud" after a file's size on the My Cloud chat. `max_x` is where the save button
+/// begins: the words are left out when they do not fit before it, the icon too.
 pub(super) fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, color: Color32) {
-    let text = t("parts.in_cloud");
-    let icon = painter.text(
-        Pos2::new(detail.max.x + 8.0, detail.center().y),
-        Align2::LEFT_CENTER,
-        extras::icons::CLOUD_CHECK,
+    let icon = painter.layout_no_wrap(
+        extras::icons::CLOUD_CHECK.to_owned(),
         FontId::proportional(size::ICON),
         color,
     );
-    if icon.max.x + 4.0 < max_x {
-        painter.text(
-            Pos2::new(icon.max.x + 4.0, detail.center().y),
-            Align2::LEFT_CENTER,
-            text,
-            theme::regular(text::SMALL),
-            color,
-        );
+    let words = painter.layout_no_wrap(
+        t("parts.in_cloud").to_owned(),
+        theme::regular(text::SMALL),
+        color,
+    );
+    let mut x = detail.max.x + 8.0;
+    for part in [icon, words] {
+        let width = part.size().x;
+        if x + width > max_x {
+            return;
+        }
+        let at = Pos2::new(x, detail.center().y - part.size().y / 2.0);
+        painter.galley(at, part, color);
+        x += width + 4.0;
     }
 }
 
@@ -74,6 +79,7 @@ pub(super) fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, 
 pub(super) fn paint_file_card(
     ui: &Ui,
     state: &State,
+    conv: &ConvId,
     m: &Message,
     rect: Rect,
     response: &egui::Response,
@@ -250,7 +256,7 @@ pub(super) fn paint_file_card(
     };
     if voice
         && input_mode::is_touch(ui.ctx())
-        && crate::voice_text_ui::offers_button(state, &m.body)
+        && crate::voice_text_ui::offers_button(state, conv, &m.body)
     {
         return actions;
     }
@@ -316,4 +322,40 @@ pub(super) fn paint_file_card(
         }
     }
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a narrow card the words are dropped, never painted under the save button.
+    #[test]
+    fn the_cloud_line_stays_clear_of_the_button() {
+        for room in [0.0, 30.0, 70.0, 400.0] {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            crate::theme::apply(&ctx);
+            let detail = Rect::from_min_size(Pos2::new(10.0, 10.0), egui::vec2(40.0, 14.0));
+            let max_x = detail.max.x + room;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                crate::i18n::with_lang(crate::i18n::Lang::Vi, || {
+                    paint_in_cloud(ui.painter(), detail, max_x, Color32::WHITE);
+                });
+            });
+            out.textures_delta.clear();
+            let painted: Vec<f32> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.pos.x + t.galley.size().x),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                painted.iter().all(|end| *end <= max_x),
+                "{room}: {painted:?}"
+            );
+            assert_eq!(painted.len() == 2, room >= 400.0, "{room}: {painted:?}");
+        }
+    }
 }

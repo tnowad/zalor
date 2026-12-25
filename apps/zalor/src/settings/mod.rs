@@ -16,9 +16,14 @@ pub use store::{AppDirs, SharedSettings, load};
 
 pub(crate) const FILE_NAME: &str = "settings.json";
 
+// Account ids, chosen folders and device names: a log line must not be able to hold them.
+zalo_redact::redacted_debug!(
+    struct Settings {}
+);
+
 /// The user's desktop-integration preferences. Unknown fields are ignored and missing ones take
 /// their default, so the file survives version changes in both directions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 #[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
 pub struct Settings {
@@ -108,6 +113,15 @@ pub struct Settings {
     pub chat: zalor_ui::ChatPrefs,
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
+    /// Fetch pictures messages link to on other sites without asking.
+    pub pictures_from_anywhere: bool,
+    /// Accent, message density and the background of every chat.
+    pub look: zalor_ui::look::LookPrefs,
+    /// Chats with a background of their own.
+    #[serde(skip)]
+    pub chat_backdrops: zalor_ui::look::ChatBackdrops,
+    /// The chosen shortcuts, high contrast and reduced motion.
+    pub access: zalor_ui::AccessPrefs,
     /// The screenshot shortcuts.
     pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Conversations allowed to be translated by Zalo AI.
@@ -143,6 +157,9 @@ pub struct Settings {
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
     pub react_button: bool,
+    /// Sounds per kind, global shortcuts and the check for new versions.
+    pub desktop: zalor_ui::desktop_prefs::DesktopPrefs,
+    pub emoji: zalor_ui::KeptEmoji,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -194,6 +211,10 @@ impl Settings {
             suggest_mentions: self.suggest_mentions,
             chat: self.chat,
             avatar_background: self.avatar_background,
+            pictures_from_anywhere: self.pictures_from_anywhere,
+            look: self.look.clone(),
+            chat_backdrops: std::sync::Arc::new(self.chat_backdrops.clone()),
+            access: self.access.clone(),
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             favorites: std::sync::Arc::new(self.favorites.clone()),
@@ -209,10 +230,12 @@ impl Settings {
             files: self.files.clone(),
             quick_reaction: self.quick_reaction.clone(),
             react_button: self.react_button,
+            emoji: std::sync::Arc::new(self.emoji.clone()),
             account: self.account.clone(),
             unowned_declined: self.unowned_declined.clone(),
             accounts: std::sync::Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(std::sync::Arc::new),
+            desktop: self.desktop,
         }
     }
 
@@ -248,12 +271,18 @@ impl Settings {
         self.files = prefs.files.clone();
         self.quick_reaction.clone_from(&prefs.quick_reaction);
         self.react_button = prefs.react_button;
+        self.desktop = prefs.desktop;
+        self.emoji.clone_from(&prefs.emoji);
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
         self.suggest_mentions = prefs.suggest_mentions;
         self.chat = prefs.chat;
         self.avatar_background = prefs.avatar_background;
+        self.pictures_from_anywhere = prefs.pictures_from_anywhere;
+        self.look = prefs.look.clone();
+        self.chat_backdrops.clone_from(&prefs.chat_backdrops);
+        self.access.clone_from(&prefs.access);
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.favorites.clone_from(&prefs.favorites);
@@ -349,6 +378,10 @@ impl Default for Settings {
             chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
+            pictures_from_anywhere: false,
+            look: zalor_ui::look::LookPrefs::default(),
+            chat_backdrops: std::collections::BTreeMap::new(),
+            access: zalor_ui::AccessPrefs::default(),
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             translate_allowed: std::collections::BTreeSet::new(),
             favorites: std::collections::BTreeSet::new(),
@@ -363,10 +396,12 @@ impl Default for Settings {
             files: zalor_model::storage::FilePrefs::default(),
             quick_reaction: String::new(),
             react_button: true,
+            emoji: zalor_ui::KeptEmoji::default(),
             account: None,
             unowned_declined: String::new(),
             accounts: std::collections::BTreeMap::new(),
             unowned: None,
+            desktop: zalor_ui::desktop_prefs::DesktopPrefs::default(),
             extra: serde_json::Map::new(),
         }
     }

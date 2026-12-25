@@ -83,7 +83,7 @@ fn portal_capture() -> Result<RgbaImage, String> {
         .map_err(|()| "the portal answered with a non-file screenshot".to_string())?;
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&path);
-    image::load_from_memory(&bytes)
+    crate::picture::decode_own(&bytes)
         .map(|img| img.to_rgba8())
         .map_err(|e| e.to_string())
 }

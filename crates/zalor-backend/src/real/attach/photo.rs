@@ -1,20 +1,20 @@
 //! Photo preparation before upload, as Zalo PC does it (`docs/re/attachments.md` §3):
 //! fit into 2560×2560, re-encode as JPEG starting at quality 0.9 and lowering it by ×0.9 until
 //! the result is at most 5 MB (at most 100 tries), and drop the metadata (re-encoding does).
-//! GIFs are sent unchanged (PC keeps them, up to 3 MB, outside albums).
+//! GIFs keep their pictures (PC sends them as they are, up to 3 MB, outside albums) but lose
+//! their comments and XMP.
 //!
 //! "HD" is Zalo Android's choice: a larger box and size cap ([`HD_MAX_DIMENSION`],
 //! [`HD_MAX_BYTES`], the upper ends of its server-tuned `photoHDSize` / `maxHDSize`). It is not
 //! PC's paid ORIGINAL mode: the picture is still re-encoded and its metadata dropped.
 
-use std::io::Cursor;
-
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat};
 use zalo_client::api::upload::{
     PHOTO_MAX_BYTES, PHOTO_MAX_DIMENSION, PHOTO_MAX_INPUT_BYTES, PHOTO_MAX_INPUT_DIMENSION,
     PHOTO_QUALITY_STEP, PHOTO_START_QUALITY,
 };
+use zalor_ui::picture;
 
 /// The box an HD photo is fitted into (Android `photoHDSize`, 1024..=4096).
 pub const HD_MAX_DIMENSION: u32 = 4096;
@@ -36,34 +36,33 @@ pub struct Prepared {
     pub gif: bool,
 }
 
-/// The most pixels of a picture to send: its samples are held whole while it is resized, and an
-/// allocation that fails aborts the app, whatever a file of a few bytes claims.
-const MAX_INPUT_PIXELS: u64 = 200_000_000;
-
 /// Prepares `bytes` (any format `image` reads) named `name`, at HD size with `hd`.
 pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     if bytes.len() as u64 > PHOTO_MAX_INPUT_BYTES {
         return Err(zalor_ui::i18n::t("err.photo_bytes").to_owned());
     }
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let format = reader.format();
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    // The app's one way in for pictures from outside: what a file claims is checked before
+    // anything is allocated for it (a file received and sent on can claim anything).
+    let bounds = picture::Bounds {
+        side: PHOTO_MAX_INPUT_DIMENSION,
+        ..picture::OWN
+    };
+    let format = image::guess_format(bytes).ok();
+    let mut decoder = picture::decoder_within(bytes, bounds).map_err(|e| match e {
+        picture::Error::TooLarge { .. } => zalor_ui::i18n::t("err.photo_pixels").to_owned(),
+        picture::Error::Bad(e) => e.to_string(),
+    })?;
     let orientation = decoder.orientation().ok();
     let (w, h) = decoder.dimensions();
-    if w > PHOTO_MAX_INPUT_DIMENSION
-        || h > PHOTO_MAX_INPUT_DIMENSION
-        || u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS
-    {
-        return Err(zalor_ui::i18n::t("err.photo_pixels").to_owned());
-    }
     if format == Some(ImageFormat::Gif) {
         if bytes.len() as u64 > GIF_MAX_BYTES {
             return Err("GIFs over 3 MB cannot be sent as photos; send it as a file".into());
         }
+        // As it is, without its comments and XMP, which may say where it was made.
+        let mut data = bytes.to_vec();
+        zalor_video::scrub::scrub(&mut data).map_err(|e| e.to_string())?;
         return Ok(Prepared {
-            data: bytes.to_vec(),
+            data,
             file_name: name.to_owned(),
             width: w,
             height: h,
@@ -222,8 +221,28 @@ fn jpeg_name(name: &str) -> String {
     format!("{stem}.jpg")
 }
 
+/// The longest side of an encrypted photo's own thumbnail.
+const THUMB_MAX_SIDE: u32 = 360;
+const THUMB_MAX_BYTES: u64 = 200 * 1024;
+
+/// A small JPEG of a prepared photo, `None` when it is small already or cannot be made. An
+/// encrypted photo needs its own: the server cannot shrink ciphertext.
+pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    let img = picture::decode_own(data).ok()?;
+    if img.width().max(img.height()) <= THUMB_MAX_SIDE {
+        return None;
+    }
+    encode_jpeg_under(
+        &img.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE),
+        THUMB_MAX_BYTES,
+    )
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     /// A file received and sent on can claim any size; none of it is allocated.

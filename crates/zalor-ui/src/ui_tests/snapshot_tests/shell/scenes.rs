@@ -75,12 +75,8 @@ pub(in crate::ui_tests::snapshot_tests) fn trust_off(size: [usize; 2]) -> Shell 
 }
 
 /// An encrypted chat with one message from somebody else, to copy text out of: a group, or
-/// with `direct` a chat with one person. `link` puts a link's card above the composer.
-pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(
-    direct: bool,
-    link: bool,
-    size: [usize; 2],
-) -> Shell {
+/// with `direct` a chat with one person.
+pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(direct: bool, size: [usize; 2]) -> Shell {
     Shell::build(
         |core| {
             main_shell(core);
@@ -101,33 +97,75 @@ pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(
                 )],
                 has_older: false,
             });
-            if link {
-                let url = "https://example.com/trip";
-                let Some(Command::Link(zalor_model::link_preview::LinkCommand::Load {
-                    url, ..
-                })) = core.state_mut().link_text_changed(&id, url, true, false)
-                else {
-                    panic!("no card to load");
-                };
-                core.apply(ClientEvent::Link(
-                    zalor_model::link_preview::LinkEvent::Loaded {
-                        conv: id,
-                        url,
-                        link: Some(zalor_model::link_preview::OutLink {
-                            href: "https://example.com/trip".into(),
-                            title: "Trip plan".into(),
-                            desc: "Where we meet and what to bring".into(),
-                            src: "example.com".into(),
-                            media: "{}".into(),
-                            ..Default::default()
-                        }),
-                    },
-                ));
-            }
         },
         &[],
         size,
     )
+}
+
+/// Where an encrypted chat's setup is looked at from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui_tests::snapshot_tests) enum SetupView {
+    /// The chat's notice.
+    Notice,
+    /// The dialog over the chat.
+    Dialog,
+    /// The card on the privacy page.
+    Card,
+}
+
+/// An encrypted chat on a computer whose setup stands at `setup`.
+pub(in crate::ui_tests::snapshot_tests) fn e2ee_setup(
+    setup: zalor_model::e2ee::E2eeSetup,
+    online: bool,
+    view: SetupView,
+    size: [usize; 2],
+) -> Shell {
+    let ready = matches!(setup.keys, zalor_model::e2ee::SetupKeys::Registered { .. });
+    let replaced = setup.keys == zalor_model::e2ee::SetupKeys::Replaced;
+    let mut shell = Shell::build(
+        |core| {
+            main_shell(core);
+            let id = ConvId::new("u:1");
+            open(core, "u:1");
+            core.apply(ClientEvent::Connection(if online {
+                zalor_model::ConnectionState::Online
+            } else {
+                zalor_model::ConnectionState::Offline
+            }));
+            core.apply(ClientEvent::E2eeStatus {
+                conv: id,
+                status: Some(if ready {
+                    zalor_model::E2eeStatus::Ready
+                } else {
+                    let key = if replaced {
+                        "e2ee.replaced"
+                    } else {
+                        "e2ee.not_set_up"
+                    };
+                    zalor_model::E2eeStatus::NotReady(key.into())
+                }),
+            });
+            core.apply(ClientEvent::E2eeSetup(setup));
+        },
+        &[],
+        size,
+    );
+    // A narrow window starts on the chat list.
+    if size[0] < 700 {
+        shell.click_text("Dang Quan");
+    }
+    match view {
+        SetupView::Notice => {}
+        SetupView::Dialog => {
+            let state = shell.model.lock().state().clone();
+            crate::e2ee_setup_ui::open(&shell.ctx, &state);
+        }
+        SetupView::Card => shell.open_privacy_page(),
+    }
+    // Past the dialog's fade.
+    shell.frames(20);
+    shell
 }
 
 pub(in crate::ui_tests::snapshot_tests) fn login() -> Shell {
@@ -304,6 +342,7 @@ fn rich_history(core: &mut ModelCore) {
                 thumb_url: None,
                 site: host.into(),
                 sticker_pack: None,
+                text: String::new(),
             }),
         )
     };

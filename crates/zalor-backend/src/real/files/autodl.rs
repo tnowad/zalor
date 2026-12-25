@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 use zalo_client::Transport;
 use zalo_realtime::ThreadKind;
 use zalor_model::storage::{AUTO_DOWNLOAD_GROUP_MEMBERS, FilePrefs};
-use zalor_model::{AttachmentKind, MessageBody};
+use zalor_model::{AttachmentKind, ClientEvent, MessageBody};
 
 use super::{Live, download_index, file_prefs, files};
 
@@ -98,6 +98,30 @@ pub(in crate::real) fn consider<T: Transport + 'static>(
     });
 }
 
+/// [`zalor_model::Command::KeepFile`]: [`prefetch`], with the end of it reported.
+pub(in crate::real) fn keep<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    url: String,
+    name: String,
+) {
+    let live = live.clone();
+    tokio::spawn(async move {
+        let task = async {
+            if let Err(reason) = prefetch(&live, &url, &name).await {
+                log::debug!("a download for keeping failed: {reason}");
+            }
+            let path = files::known_file(&live, &url)
+                .await
+                .map(|p| p.to_string_lossy().into_owned());
+            live.emit(ClientEvent::FileKept {
+                url: url.clone(),
+                path,
+            });
+        };
+        live.fence.run(task).await;
+    });
+}
+
 async fn prefetch<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     url: &str,
@@ -110,8 +134,9 @@ async fn prefetch<T: Transport + 'static>(
     if files::known_file(live, url).await.is_some() {
         return Ok(());
     }
-    let bytes = files::fetch(live, url).await?;
-    if bytes.len() as u64 > file_prefs::current().auto_download_max_bytes() {
+    let max = file_prefs::current().auto_download_max_bytes();
+    let bytes = files::fetch_unasked(live, url, max).await?;
+    if bytes.len() as u64 > max {
         return Err(format!("{} bytes is over the limit", bytes.len()));
     }
     let (live, url, name) = (live.clone(), url.to_owned(), files::safe_name(name));

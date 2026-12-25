@@ -11,12 +11,12 @@
 
 use crate::i18n::{t, tf};
 use crate::time_fmt::{Duration, Instant};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::panic::AssertUnwindSafe;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use zalor_model::{ClientEvent, Command, State, VideoFeed};
+use zalor_model::{ClientEvent, Command, ConvId, MsgId, State, VideoFeed};
 
 use crate::shell::{CallNotice, MessageNotice, NoticeKind, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
@@ -62,6 +62,10 @@ pub trait NoticeSink: Send {
     /// A realtime message from someone else arrived. `status` is the window state at the time.
     fn message_arrived(&mut self, notice: MessageNotice, status: &ShellStatus);
 
+    /// Messages that were recalled, deleted or disappeared: what was shown of them goes. Called
+    /// after the notices of the same batch.
+    fn withdrawn(&mut self, _gone: &[(ConvId, MsgId)]) {}
+
     /// A call rings, or stopped ringing.
     fn call(&mut self, _notice: CallNotice, _status: &ShellStatus) {}
 
@@ -71,6 +75,10 @@ pub trait NoticeSink: Send {
     /// A batch of events has been applied: `status` is the state after it. Runs whether or not
     /// a window draws.
     fn batch_applied(&mut self, _status: &ShellStatus) {}
+
+    /// How many queued messages need the user after a batch: failed, unconfirmed or held. A
+    /// count alone: nothing of the messages or their chats.
+    fn unsent(&mut self, _count: usize, _status: &ShellStatus) {}
 }
 
 /// What should be heard about the call: a ringtone while one rings us, a ringback tone while
@@ -104,6 +112,11 @@ impl CallTone {
 pub struct ModelCore {
     /// The day whose birthdays were announced.
     birthdays_noticed: Option<zalor_model::contacts::Date>,
+    birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
+    /// Tells the reminder thread when to look next; `None` where there is none.
+    reminders: Option<Sender<Option<zalor_model::Timestamp>>>,
+    /// What it was told last.
+    scheduled: Option<zalor_model::Timestamp>,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -119,7 +132,18 @@ pub struct ModelCore {
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
+    /// The conversation whose own window has the keyboard.
+    watched: Option<zalor_model::ConvId>,
+    /// Messages announced so far, and the chat of the newest.
+    arrivals: (u64, Option<zalor_model::ConvId>),
+    /// Events applied so far, part of [`Self::revision`].
+    applied: u64,
+    /// The unread figures of the status, for the revision they were counted at.
+    unread_cache: std::cell::RefCell<Option<UnreadCache>>,
 }
+
+/// The revision the unread total and conversations were counted at, and both.
+type UnreadCache = ((u64, u64), u32, Arc<[zalor_model::ConvId]>);
 
 impl ModelCore {
     /// The pictures of the running video call.
@@ -154,18 +178,52 @@ impl ModelCore {
         }
     }
 
+    /// Moves whenever an event was applied or an intent changed what is kept of the model:
+    /// while it stands, the chats, their unread counts and their names are as they were.
+    pub(crate) fn revision(&self) -> (u64, u64) {
+        (self.applied, self.state.changes())
+    }
+
+    /// The unread total and the unread conversations, counted again only after a change.
+    fn unread(&self) -> (u32, Arc<[zalor_model::ConvId]>) {
+        let key = self.revision();
+        let mut cache = self.unread_cache.borrow_mut();
+        match &*cache {
+            Some((at, total, convs)) if *at == key => (*total, convs.clone()),
+            _ => {
+                let total = self.state.total_unread();
+                let convs = self.state.unread_conversations();
+                *cache = Some((key, total, convs.clone()));
+                (total, convs)
+            }
+        }
+    }
+
     /// What the desktop side (tray, notifier) sees.
     pub fn status(&self) -> ShellStatus {
+        let (unread, unread_convs) = self.unread();
+        // A conversation's own window with the keyboard is where the user is.
+        let watched = self.watched.clone().filter(|_| !self.background);
         ShellStatus {
             signed_in: self.state.account().is_some(),
-            unread: self.state.total_unread(),
-            visible: self.visible,
-            focused: self.focused,
-            active: self.state.active().cloned(),
-            unread_convs: self.state.unread_conversations(),
+            unread,
+            visible: self.visible || watched.is_some(),
+            focused: self.focused || watched.is_some(),
+            active: watched.or_else(|| self.state.active().cloned()),
+            unread_convs,
             top_unread: std::sync::Arc::from([]),
             busy: self.state.user_mode().is_busy(),
             locked: crate::app_lock_ui::is_locked(),
+        }
+    }
+
+    /// The UI reports which conversation's own window has the keyboard: what arrives there is
+    /// read.
+    pub fn set_watched(&mut self, conv: Option<zalor_model::ConvId>) {
+        if self.watched != conv {
+            self.watched.clone_from(&conv);
+            let commands = self.state.set_watched(conv);
+            self.dispatch_all(commands);
         }
     }
 
@@ -193,17 +251,27 @@ impl ModelCore {
         self.background = background;
         if background {
             self.went_to_background = true;
+            self.set_watched(None);
             self.set_presence(false, false);
         }
+        // No wake-ups for reminders while in the background.
+        self.reschedule();
     }
 
     /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
+        self.apply_event(event)
+            .map(|notice| (notice, self.status()))
+    }
+
+    /// [`Self::apply`] without the status: a batch builds one for all its notices.
+    fn apply_event(&mut self, event: ClientEvent) -> Option<MessageNotice> {
+        self.applied += 1;
         let pending = match &event {
             // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
-                catch_unwind(AssertUnwindSafe(|| {
+                zalo_redact::catching(AssertUnwindSafe(|| {
                     PendingNotice::check(&self.state, conv, message)
                 }))
                 .ok()
@@ -229,7 +297,7 @@ impl ModelCore {
                 .reminder_notice(conv, title, emoji, *at)
                 .redacted_if_hidden(&self.state);
             self.state.apply(event);
-            return Some((notice, self.status()));
+            return Some(notice);
         }
         if let ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(request)) = &event
             && self.state.account().is_some()
@@ -244,7 +312,7 @@ impl ModelCore {
             let notice = Self::request_notice(request);
             let follow_ups = self.state.apply(event);
             self.dispatch_all(follow_ups);
-            return Some((notice, self.status()));
+            return Some(notice);
         }
         let extra = self.extra_notice(&event);
         let ringing = self.ringing_call_id();
@@ -266,10 +334,17 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        pending
-            .and_then(|p| catch_unwind(AssertUnwindSafe(|| p.finish(&self.state))).ok())
-            .or(extra)
-            .map(|notice| (notice, self.status()))
+        let message = pending
+            .and_then(|p| zalo_redact::catching(AssertUnwindSafe(|| p.finish(&self.state))).ok());
+        if let Some(notice) = &message {
+            self.arrivals = (self.arrivals.0 + 1, Some(notice.conv.clone()));
+        }
+        message.or(extra)
+    }
+
+    /// How many new messages from others there have been, and the chat of the newest.
+    pub(crate) fn arrivals(&self) -> (u64, Option<&zalor_model::ConvId>) {
+        (self.arrivals.0, self.arrivals.1.as_ref())
     }
 
     /// The notice of a reaction or of today's birthdays ([`crate::extra_notices`]). Birthdays
@@ -328,6 +403,8 @@ impl ModelCore {
             mention: false,
             everyone: false,
             reminder: true,
+            msg: None,
+            expires_ms: None,
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
             kind: NoticeKind::Message,
             private: false,
@@ -352,6 +429,8 @@ impl ModelCore {
             mention: false,
             everyone: false,
             reminder: false,
+            msg: None,
+            expires_ms: None,
             avatar_url: None,
             kind: NoticeKind::Message,
             private: false,
@@ -457,6 +536,79 @@ impl ModelCore {
         self.call_notices.push(notice);
     }
 
+    /// When the reminders are next to be looked at (in the past when one is overdue); `None`
+    /// while there is nothing to remind of, and in the background.
+    pub fn next_reminder(
+        &self,
+        now: zalor_model::Timestamp,
+        today: zalor_model::contacts::Date,
+    ) -> Option<zalor_model::Timestamp> {
+        if self.background {
+            return None;
+        }
+        let birthday = crate::extra_notices::next_birthday_ahead(
+            &self.state,
+            today,
+            self.state.organizer().birthday_days_before,
+            self.birthdays_ahead_noticed,
+        );
+        self.state
+            .next_task_reminder(now)
+            .into_iter()
+            .chain(birthday)
+            .min()
+    }
+
+    /// Call after a change that may move the next reminder: tells the reminder thread.
+    pub(crate) fn reschedule(&mut self) {
+        if self.reminders.is_none() {
+            return;
+        }
+        let next = self.next_reminder(crate::time_fmt::now(), crate::extra_notices::today());
+        if next != self.scheduled {
+            self.scheduled = next;
+            if let Some(tx) = &self.reminders {
+                // A reminder thread that is gone has nothing to be told.
+                let _ = tx.send(next);
+            }
+        }
+    }
+
+    /// The local reminders that have come due: to-do tasks and birthdays ahead. Nothing is
+    /// asked of Zalo.
+    pub fn due_notices(&mut self, now: zalor_model::Timestamp) -> Vec<MessageNotice> {
+        if self.state.account().is_none() {
+            return Vec::new();
+        }
+        let days = self.state.organizer().birthday_days_before;
+        let mut notices: Vec<MessageNotice> = self
+            .state
+            .take_task_reminders(now)
+            .into_iter()
+            .map(|task| self.task_notice(&task))
+            .collect();
+        let today = crate::extra_notices::today();
+        if days > 0
+            && self.birthdays_ahead_noticed != Some(today)
+            && let Some(notice) = crate::extra_notices::birthdays_ahead(&self.state, today, days)
+        {
+            self.birthdays_ahead_noticed = Some(today);
+            notices.push(notice);
+        }
+        notices
+    }
+
+    fn task_notice(&self, task: &zalor_model::Task) -> MessageNotice {
+        let conv = task
+            .conv
+            .clone()
+            .unwrap_or_else(|| zalor_model::direct_conv_id(&task.creator));
+        let at = zalor_model::Timestamp(task.due.unwrap_or_default());
+        let mut notice = self.reminder_notice(&conv, &task.content, "✅", at);
+        t("todo.due_notice").clone_into(&mut notice.sender_name);
+        notice.redacted_if_hidden(&self.state)
+    }
+
     /// Call notices collected since the last call.
     pub fn take_call_notices(&mut self) -> Vec<CallNotice> {
         std::mem::take(&mut self.call_notices)
@@ -474,8 +626,8 @@ impl ModelCore {
     /// [`Self::apply`] for the queue of events: a panic costs that event, not the model. The
     /// model is locked and stays usable, and a message that panics is undone and set aside by
     /// the state itself ([`State::take_rejected`]).
-    fn apply_caught(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
-        catch_unwind(AssertUnwindSafe(|| self.apply(event))).unwrap_or_else(|_| {
+    fn apply_caught(&mut self, event: ClientEvent) -> Option<MessageNotice> {
+        zalo_redact::catching(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
             log::warn!("an event could not be applied");
             self.state.repair();
             None
@@ -495,28 +647,38 @@ impl ModelCore {
             disconnected: false,
         };
         let cap = self.max_events_per_batch.max(1);
+        let mut arrived = Vec::new();
         if let Some(event) = first {
             pump.applied += 1;
-            notices.extend(self.apply_caught(event));
+            arrived.extend(self.apply_caught(event));
         }
         // Also bounded in time: a burst of heavy events (history pages during a sync) must not
         // hold the lock the UI draws under for longer than a frame's slice.
         let started = Instant::now();
+        let mut drained = false;
         while pump.applied < cap && started.elapsed() < MAX_BATCH_TIME {
             match events.try_recv() {
                 Ok(event) => {
                     pump.applied += 1;
-                    notices.extend(self.apply_caught(event));
+                    arrived.extend(self.apply_caught(event));
                 }
-                Err(TryRecvError::Empty) => return pump,
+                Err(TryRecvError::Empty) => {
+                    drained = true;
+                    break;
+                }
                 Err(TryRecvError::Disconnected) => {
+                    drained = true;
                     pump.disconnected = true;
                     self.client_gone = true;
-                    return pump;
+                    break;
                 }
             }
         }
-        pump.more_pending = true;
+        pump.more_pending = !drained;
+        if !arrived.is_empty() {
+            let status = self.status();
+            notices.extend(arrived.into_iter().map(|notice| (notice, status.clone())));
+        }
         pump
     }
 }
@@ -533,6 +695,9 @@ impl SharedModel {
             commands,
             max_events_per_batch: options.max_events_per_batch,
             birthdays_noticed: None,
+            birthdays_ahead_noticed: None,
+            reminders: None,
+            scheduled: None,
             client_gone: false,
             visible: false,
             focused: false,
@@ -540,6 +705,10 @@ impl SharedModel {
             went_to_background: false,
             call_notices: Vec::new(),
             video: options.video.clone(),
+            watched: None,
+            arrivals: (0, None),
+            applied: 0,
+            unread_cache: std::cell::RefCell::new(None),
         };
         // No window yet: nobody is reading.
         core.set_presence(false, false);
@@ -566,6 +735,57 @@ impl SharedModel {
     }
 }
 
+/// The longest the reminder thread sleeps while a reminder is set: its timer does not run while
+/// the computer sleeps, and the clock can be changed.
+const MAX_REMINDER_SLEEP: Duration = Duration::from_mins(5);
+
+type SharedSink = Arc<Mutex<Box<dyn NoticeSink>>>;
+
+/// Gives the local reminders when they fall due, also with no window. Sleeps until the next one,
+/// or until the model says it moved; ends when the model thread drops its sender.
+fn remind(
+    model: &SharedModel,
+    moved: &Receiver<Option<zalor_model::Timestamp>>,
+    sink: &SharedSink,
+) {
+    let mut next: Option<zalor_model::Timestamp> = None;
+    let mut fired = false;
+    loop {
+        let got = match next {
+            None => moved.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(at) => {
+                let ms = u64::try_from(at.millis() - crate::time_fmt::now().millis()).unwrap_or(0);
+                // Never a busy loop, should something stay overdue.
+                let floor = if fired { 1_000 } else { 0 };
+                let wait = Duration::from_millis(ms.max(floor)).min(MAX_REMINDER_SLEEP);
+                moved.recv_timeout(wait)
+            }
+        };
+        fired = false;
+        match got {
+            Ok(at) => next = at,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let now = crate::time_fmt::now();
+        if next.is_none_or(|at| at > now) {
+            continue;
+        }
+        fired = true;
+        let (due, status) = {
+            let mut core = model.lock();
+            let due = core.due_notices(now);
+            next = core.next_reminder(now, crate::extra_notices::today());
+            core.scheduled = next;
+            (due, core.status())
+        };
+        let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
+        for notice in due {
+            sink.message_arrived(notice.tidied(), &status);
+        }
+    }
+}
+
 /// The thread that applies client events to a [`SharedModel`].
 pub struct ModelThread {
     handle: JoinHandle<()>,
@@ -577,34 +797,84 @@ impl ModelThread {
         model: SharedModel,
         events: Receiver<ClientEvent>,
         waker: Waker,
-        mut notices: Option<Box<dyn NoticeSink>>,
+        notices: Option<Box<dyn NoticeSink>>,
     ) -> std::io::Result<Self> {
+        let notices: Option<SharedSink> = notices.map(|sink| Arc::new(Mutex::new(sink)));
+        if let Some(sink) = &notices {
+            let (tx, moved) = std::sync::mpsc::channel();
+            let (shared, sink) = (model.clone(), sink.clone());
+            thread::Builder::new()
+                .name("zalor-reminders".into())
+                .spawn(move || remind(&shared, &moved, &sink))?;
+            let mut core = model.lock();
+            core.reminders = Some(tx);
+            core.reschedule();
+        }
         let handle = thread::Builder::new()
             .name("zalor-model".into())
             .spawn(move || {
                 let mut batch = Vec::new();
                 let mut tone = None;
                 loop {
-                    let Ok(first) = events.recv() else {
-                        model.lock().client_gone = true;
-                        waker.wake();
-                        log::debug!("model thread finished");
-                        return;
+                    // Woken for the next disappearing message too, so that its notification
+                    // goes with no window drawing.
+                    let due = notices
+                        .is_some()
+                        .then(|| model.lock().state().next_vanish_ms())
+                        .flatten();
+                    let first = match due {
+                        Some(at) => {
+                            let wait = at.saturating_sub(crate::time_fmt::now().millis()).max(1);
+                            events.recv_timeout(Duration::from_millis(wait.unsigned_abs()))
+                        }
+                        None => events.recv().map_err(RecvTimeoutError::from),
                     };
-                    let (pump, calls, status, now_tone) = {
+                    let first = match first {
+                        Ok(event) => Some(event),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            let mut core = model.lock();
+                            core.client_gone = true;
+                            core.reminders = None;
+                            drop(core);
+                            waker.wake();
+                            log::debug!("model thread finished");
+                            return;
+                        }
+                    };
+                    let (pump, calls, status, now_tone, gone, unsent) = {
                         let mut core = model.lock();
-                        let pump = core.apply_batch(Some(first), &events, &mut batch);
+                        let pump = core.apply_batch(first, &events, &mut batch);
+                        if notices.is_some() {
+                            let now = crate::time_fmt::now().millis();
+                            let purge = core.state_mut().sweep_vanished(now);
+                            core.dispatch_all(purge);
+                        }
+                        core.reschedule();
                         let now_tone = CallTone::of(core.state());
-                        (pump, core.take_call_notices(), core.status(), now_tone)
+                        let gone = core.state_mut().take_withdrawn();
+                        (
+                            pump,
+                            core.take_call_notices(),
+                            core.status(),
+                            now_tone,
+                            gone,
+                            core.state().outbox_stuck(),
+                        )
                     };
-                    if let Some(sink) = &mut notices {
+                    if let Some(sink) = &notices {
+                        let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
                         for (notice, status) in batch.drain(..) {
-                            sink.message_arrived(notice, &status);
+                            sink.message_arrived(notice.tidied(), &status);
+                        }
+                        if !gone.is_empty() {
+                            sink.withdrawn(&gone);
                         }
                         for notice in calls {
-                            sink.call(notice, &status);
+                            sink.call(notice.tidied(), &status);
                         }
                         sink.batch_applied(&status);
+                        sink.unsent(unsent, &status);
                         // A call placed or answered in the window changes the state before
                         // the client says anything; its next event brings us here.
                         if now_tone != tone {
@@ -615,6 +885,7 @@ impl ModelThread {
                     batch.clear();
                     waker.wake();
                     if pump.disconnected {
+                        model.lock().reminders = None;
                         log::debug!("model thread finished");
                         return;
                     }
@@ -753,6 +1024,31 @@ mod tests {
         }
     }
 
+    /// The unread figures are counted once per change, not once per look.
+    #[test]
+    fn status_counts_again_only_after_a_change() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("an", 2), ("binh", 1)]);
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        let first = core.status();
+        assert_eq!(first.unread, 3);
+        assert!(Arc::ptr_eq(
+            &first.unread_convs,
+            &core.status().unread_convs
+        ));
+        // An intent without an event.
+        let commands = core.state_mut().mark_conversation_read(&ConvId::new("an"));
+        core.dispatch_all(commands);
+        assert_eq!(core.status().unread, 1);
+        core.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("binh"),
+            message: message("1", "binh"),
+        });
+        assert_eq!(core.status().unread, 2);
+    }
+
     /// A repeat (the queue is pulled again) is not announced: not a message already there, a
     /// recalled one, or a friend request already listed.
     #[test]
@@ -788,6 +1084,78 @@ mod tests {
         };
         assert!(core.apply(request()).is_some());
         assert!(core.apply(request()).is_none());
+    }
+
+    fn task_due(id: &str, due: i64) -> zalor_model::Task {
+        zalor_model::Task {
+            id: id.into(),
+            creator: UserId::new("me"),
+            assignees: Vec::new(),
+            watchers: Vec::new(),
+            content: "Nộp báo cáo".into(),
+            description: String::new(),
+            due: Some(due),
+            date_type: 0,
+            status: zalor_model::TodoStatus::Waiting,
+            updated: 0,
+            conv: None,
+            msg_id: None,
+            schedule: None,
+        }
+    }
+
+    fn stored(tasks: Vec<zalor_model::Task>) -> ClientEvent {
+        ClientEvent::Todo(zalor_model::TodoEvent::Stored(tasks))
+    }
+
+    #[test]
+    fn nothing_is_scheduled_without_a_reminder_or_in_the_background() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("an", 0)]);
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        let now = crate::time_fmt::now();
+        let today = crate::extra_notices::today();
+        assert_eq!(core.next_reminder(now, today), None);
+        core.apply(stored(vec![task_due("t", now.millis() + 7_200_000)]));
+        assert!(core.next_reminder(now, today) > Some(now));
+        core.set_background(true);
+        assert_eq!(core.next_reminder(now, today), None);
+    }
+
+    struct Heard(mpsc::Sender<String>);
+
+    impl NoticeSink for Heard {
+        fn message_arrived(&mut self, notice: MessageNotice, _status: &ShellStatus) {
+            let _ = self.0.send(notice.preview);
+        }
+    }
+
+    /// A due task is announced with no window, and Zalo is asked for nothing.
+    #[test]
+    fn the_reminder_thread_gives_a_due_task_without_asking_for_the_board() {
+        let (model, commands) = model(64);
+        let (tx, rx) = event_channel();
+        let (notices, shown) = mpsc::channel();
+        let thread = ModelThread::spawn(
+            model.clone(),
+            rx,
+            Waker::default(),
+            Some(Box::new(Heard(notices))),
+        )
+        .unwrap();
+        signed_in_with(&tx, &[("an", 0)]);
+        let now = crate::time_fmt::now().millis();
+        tx.send(stored(vec![task_due("t", now + 60_000)]));
+        let said = shown.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(said.contains("Nộp báo cáo"), "{said}");
+        assert!(
+            commands.try_iter().all(|c| !matches!(c, Command::Todo(_))),
+            "the board is read only when it is opened"
+        );
+        drop(tx);
+        assert!(thread.join(Duration::from_secs(10)));
     }
 
     #[test]
@@ -1010,5 +1378,35 @@ mod tests {
                 group: true,
             }]
         );
+    }
+    /// With no window drawing and no further event, the model thread still takes a message
+    /// out when its time is up and says so to the notifier.
+    #[test]
+    fn a_disappearing_message_is_withdrawn_with_no_window() {
+        struct Gone(mpsc::Sender<Vec<(ConvId, MsgId)>>);
+        impl NoticeSink for Gone {
+            fn message_arrived(&mut self, _: MessageNotice, _: &ShellStatus) {}
+            fn withdrawn(&mut self, gone: &[(ConvId, MsgId)]) {
+                let _ = self.0.send(gone.to_vec());
+            }
+        }
+        let (model, _commands) = model(1024);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("u:lan", 0)]);
+        let mut message = message("m1", "u:lan");
+        message.ts = crate::time_fmt::now();
+        tx.send(ClientEvent::MessageReceived {
+            conv: ConvId::new("u:lan"),
+            message,
+        });
+        tx.send(ClientEvent::Vanish(zalor_model::VanishEvent::MessageTtls(
+            vec![(MsgId::new("m1"), 200)],
+        )));
+        let (gone_tx, gone) = mpsc::channel();
+        let thread = ModelThread::spawn(model, rx, Waker::new(), Some(Box::new(Gone(gone_tx))));
+        let told = gone.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert_eq!(told, [(ConvId::new("u:lan"), MsgId::new("m1"))]);
+        drop(tx);
+        assert!(thread.unwrap().join(Duration::from_secs(60)));
     }
 }

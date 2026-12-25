@@ -7,6 +7,8 @@ mod composer;
 mod conversations;
 mod group;
 mod guard;
+mod history_log;
+mod history_query;
 mod media;
 mod message;
 mod messaging;
@@ -19,6 +21,7 @@ mod top_members_tests;
 mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
+mod organizer;
 pub(crate) mod presence;
 mod snapshot;
 mod todo;
@@ -44,7 +47,10 @@ use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
+pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
+pub use history_log::HistoryOp;
+pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
@@ -134,9 +140,13 @@ zalo_redact::redacted_debug!(
 /// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
 /// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
 #[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // unrelated facts, not one state
 pub struct State {
     session: Session,
     connection: ConnectionState,
+    /// Whether the client has said anything about the connection: until then, "offline" is
+    /// only where it starts.
+    connection_reported: bool,
     conversations: HashMap<ConvId, Conversation>,
     order: Vec<ConvId>,
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
@@ -145,6 +155,8 @@ pub struct State {
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,
+    /// See [`State::set_watched`].
+    watched: Option<ConvId>,
     last_error: Option<String>,
     terminated: Option<String>,
     /// The session expired ([`ClientEvent::SessionExpired`]) and the user has not yet asked to log
@@ -157,10 +169,18 @@ pub struct State {
     call: Option<Call>,
     /// The last call that did not get through ([`State::redial`]).
     pub(crate) redial: Option<crate::call::Redial>,
+    /// Who was rung into which running group call (the limit on ringing again).
+    pub(crate) rung: Vec<(u32, UserId)>,
+    /// The call that is offered a louder speaker ([`State::volume_offer`]).
+    pub(crate) volume_offer: Option<u32>,
+    /// Why nobody joined the last group call we made ([`State::member_outcomes`]).
+    pub(crate) member_outcomes: Option<crate::call::MemberOutcomes>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
     pub(crate) call_problem: Option<crate::call::CallProblem>,
+    /// The call (by its id) that may not use the microphone ([`State::microphone_off`]).
+    pub(crate) microphone_off: Option<u32>,
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
@@ -170,17 +190,24 @@ pub struct State {
     expired: HashSet<String>,
     voice_texts: HashMap<String, crate::voice_text::VoiceText>,
     voice_text_rev: u64,
+    /// URLs [`Command::KeepFile`] could not get.
+    keep_failed: HashSet<String>,
     /// Bytes received so far of the files and pictures downloading ([`crate::transfer`]).
     transfers: HashMap<String, crate::transfer::Transfer>,
     /// URLs whose download the user cancelled, until they start it again.
     cancelled: HashSet<String>,
     /// Videos fetched for the in-app player.
     videos: HashMap<String, VideoLoad>,
+    /// Zalo addresses that send a download on to another host, not followed unasked.
+    moved: HashMap<String, String>,
     /// A one-off message for the user (a file was saved).
     info: Option<String>,
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
     /// Starred messages ([`crate::starred`]); local only, kept in the chat cache.
     stars: crate::starred::StarStore,
+    /// The Media Box settings, collections and notes ([`crate::organizer`]); local only, kept in
+    /// the chat cache.
+    organizer: crate::organizer::Organizer,
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
@@ -188,9 +215,13 @@ pub struct State {
     /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
+    history_log: history_log::HistoryLog,
+    history_queries: history_query::HistoryQueries,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,
+    /// Messages not yet at the server ([`crate::outbox`]).
+    pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
     /// [`crate::recent_search`].
@@ -201,6 +232,8 @@ pub struct State {
     /// What a retry of an own send needs that the message does not keep.
     pending_quotes: HashMap<LocalId, Quote>,
     pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
+    /// The attachment sends not yet acknowledged, one item each.
+    pending_sends: HashMap<LocalId, crate::attach::AttachCommand>,
     /// The composers' link previews and what a retry of a link message needs.
     link_previews: crate::link_preview::LinkPreviews,
     /// The GIF tab's lists and what a retry of a GIF message needs.
@@ -225,6 +258,8 @@ pub struct State {
     vanish: crate::vanish::Vanish,
     /// The conversations with block sharing on ([`crate::sharing`]).
     sharing_blocked: std::collections::HashSet<ConvId>,
+    /// Whether that list was read (`Some(true)`), could not be, or has not answered yet.
+    sharing_read: Option<bool>,
     /// Important / urgent marks ([`crate::urgency`]).
     urgency: crate::urgency::Urgencies,
     /// Auto-reply rules ([`crate::auto_reply`]).
@@ -242,8 +277,11 @@ pub struct State {
     list: crate::list_actions::ListMeta,
     /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
+    /// Whether a 1-1 chat, and a group, without a status is known not to be encrypted.
+    e2ee_listed: (bool, bool),
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
+    pub(crate) e2ee_setup: crate::e2ee::E2eeSetup,
     /// Messages of encrypted chats that came in the clear; kept in the snapshot.
     pub(crate) unencrypted: std::collections::BTreeSet<crate::MsgId>,
     /// Notices about keys and encryption, kept by the backend.
@@ -267,6 +305,8 @@ pub struct State {
     signed_out: Option<UserId>,
     /// See [`State::expired_in`].
     expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::take_withdrawn`].
+    withdrawn: Vec<(ConvId, crate::MsgId)>,
     /// See [`State::on_change`].
     listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -292,12 +332,25 @@ impl State {
     }
 
     /// Whether `conv` is end-to-end encrypted, and what this computer can do there.
+    /// Encryption state belongs to one account.
+    pub(crate) fn forget_e2ee(&mut self) {
+        self.e2ee.clear();
+        self.e2ee_offer = None;
+        self.e2ee_notices.clear();
+        self.e2ee_setup = crate::e2ee::E2eeSetup::default();
+    }
+
     pub fn e2ee(&self, conv: &ConvId) -> Option<&crate::E2eeStatus> {
         self.e2ee.get(conv)
     }
 
     pub fn connection(&self) -> ConnectionState {
         self.connection
+    }
+
+    /// Whether [`Self::connection`] is what the client found, not just where it starts.
+    pub fn connection_reported(&self) -> bool {
+        self.connection_reported
     }
 
     /// Conversations in chat-list order: pinned first, then by last activity, newest first.
@@ -329,9 +382,9 @@ impl State {
         !self.away
     }
 
-    /// `conv` is open and the user is looking at it.
+    /// `conv` is on screen and the user is looking at it.
     fn reading(&self, conv: &ConvId) -> bool {
-        !self.away && self.active.as_ref() == Some(conv)
+        (!self.away && self.active.as_ref() == Some(conv)) || self.watched.as_ref() == Some(conv)
     }
 
     pub fn last_error(&self) -> Option<&str> {

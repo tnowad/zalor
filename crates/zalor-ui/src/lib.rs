@@ -18,6 +18,8 @@ mod chats;
 mod components;
 mod contacts;
 mod conversation;
+pub mod diagnostics;
+pub mod export_ui;
 mod groups;
 pub mod i18n;
 mod media;
@@ -38,9 +40,14 @@ mod ui_tests;
 // Public modules keep their paths.
 pub use account::account_prefs;
 pub use account::app_lock_ui;
+pub use app::keymap;
 pub use app::shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
+pub use emoji_picker::KeptEmoji;
+pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
@@ -49,14 +56,18 @@ pub use platform::files::calendar_dir;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
+pub use settings::desktop_prefs;
 pub use settings::screenshot_keys;
+pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
 pub use shell::mobile_notify;
 pub use shell::mute;
 pub use shell::notify_rules;
+pub use style::contrast;
 pub use style::fonts;
 pub use style::icons;
+pub use style::look;
 pub use style::theme;
 pub use style::zalo_icons;
 
@@ -67,9 +78,9 @@ use account::{
 use app::{frame_stats, lifecycle, model, window_state, wiring};
 use calls::{call_bar, call_text, group_call_add, video_view};
 use chats::{
-    banners, busy_ui, chat_list, chat_list_menu, chat_select, favorites, hidden_chats,
-    my_docs_picker, my_docs_ui, noti_center, pin_limit, rail, row_dialogs, starred_list,
-    sync_suggest, undo_delete, welcome,
+    banners, busy_ui, chat_list, chat_list_menu, chat_select, collections_ui, favorites,
+    hidden_chats, my_docs_picker, my_docs_ui, noti_center, pin_limit, rail, row_dialogs,
+    starred_list, sync_suggest, undo_delete, welcome,
 };
 use conversation::{
     chat_bg, composer, e2ee, info_panel, jump_buttons, last_pos, pin_banner, presence, sharing_ui,
@@ -95,15 +106,16 @@ pub use platform::stored;
 use platform::web_back;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
-use search::{recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui, privacy_ui,
-    settings_search, settings_ui, storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
+    maintenance_ui, muted_callers_ui, privacy_ui, settings_search, settings_ui, storage_job,
+    storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
 use stickers::{
-    emoji_art, emoji_data, emoji_picker, gif_anim, sticker_pack_dialog, sticker_store_dialog,
-    sticker_view,
+    emoji_art, emoji_data, emoji_picker, emoji_vi, gif_anim, sticker_pack_dialog,
+    sticker_store_dialog, sticker_view,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
@@ -115,15 +127,19 @@ pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
 pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
-pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
+pub use app_prefs::{
+    AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
+};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
-pub use calls::{CallControls, call_controls, set_call_controls};
+pub use calls::{CallControls, Capture, call_controls, set_call_controls, set_picture_in_picture};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use settings::auto_backup;
+pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

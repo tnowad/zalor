@@ -474,6 +474,12 @@ fn link(c: &Value, p: &Value) -> Link {
     let media = first(p, &["mediaTitle"]);
     let title = first(c, &["title"]);
     let description = first(c, &["description"]);
+    // With a media title the card has its own, and the typed text stands above it.
+    let text = if media.is_empty() {
+        String::new()
+    } else {
+        title.clone()
+    };
     let (title, description) = if !media.is_empty() {
         (media, or(description, first(p, &["artist"])))
     } else if title.is_empty() {
@@ -488,6 +494,7 @@ fn link(c: &Value, p: &Value) -> Link {
         site,
         url,
         sticker_pack: 0,
+        text,
     }
 }
 
@@ -740,9 +747,10 @@ fn poll_line(
         Value::String(s) => s == "1" || s == "true",
         _ => false,
     });
+    // Once each: a template that repeats a placeholder would multiply a long question.
     let line = template
-        .replace("%2$s", question)
-        .replace("%1$s", &actor)
+        .replacen("%2$s", question, 1)
+        .replacen("%1$s", &actor, 1)
         .trim()
         .to_owned();
     if anonymous && !has_actor {

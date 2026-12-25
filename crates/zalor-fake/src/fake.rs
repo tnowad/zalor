@@ -29,6 +29,7 @@ use data::{catalog, fake_list_command, fake_pin_command, history_page, profiles}
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use zalor_model::e2ee::{E2eeSetup, SetupKeys, SetupStep};
 
 use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(not(feature = "calls"))]
@@ -260,6 +261,24 @@ impl Backend for FakeBackend {
                         shared.emit(event);
                     });
                 }
+                // The fake account keeps no history on disk.
+                Command::LoadHistoryUntil { conv, target, .. } => {
+                    shared.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
+                }
+                Command::SearchHistory {
+                    conv,
+                    query,
+                    filter,
+                } => shared.emit(ClientEvent::HistorySearched {
+                    conv,
+                    query,
+                    filter,
+                    hits: Vec::new(),
+                }),
                 Command::SendText {
                     conv,
                     local_id,
@@ -308,6 +327,9 @@ impl Backend for FakeBackend {
                         url,
                         reason: "no files in the demo backend".into(),
                     });
+                }
+                Command::KeepFile { url, .. } => {
+                    shared.emit(ClientEvent::FileKept { url, path: None });
                 }
                 Command::CancelDownload { url } => {
                     // Nothing downloads in the demo; the answer keeps the model's marks right.
@@ -389,7 +411,7 @@ impl Backend for FakeBackend {
                     message: "Not simulated in the demo.".into(),
                 }),
                 Command::SendTyping { .. } | Command::LoadLastOnline { .. } => {}
-                Command::NetworkChanged => {}
+                Command::NetworkChanged | Command::FollowRedirect { .. } => {}
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }
@@ -444,6 +466,14 @@ impl Backend for FakeBackend {
                 Command::DisableE2ee(conv) => {
                     shared.emit(ClientEvent::E2eeStatus { conv, status: None });
                 }
+                // The made-up phone answers at once.
+                Command::E2eeSetup(_) => shared.emit(ClientEvent::E2eeSetup(E2eeSetup {
+                    keys: SetupKeys::Registered {
+                        since: Some(Timestamp(1_800_000_000_000)),
+                        devices: vec![0, 1],
+                    },
+                    step: SetupStep::Done,
+                })),
                 // The fake keeps no notices.
                 Command::AcknowledgeSecurity { .. } => {}
                 Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
@@ -525,6 +555,8 @@ impl Backend for FakeBackend {
                 }),
                 Command::Invite(c) => crate::group_admin::invite(&shared, c),
                 Command::Shutdown => break,
+                // The demo sends at once: nothing is ever queued.
+                Command::Outbox(_) => {}
             }
         }
         #[cfg(feature = "calls")]
@@ -612,12 +644,21 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         phone: None,
         avatar_url: None,
     }));
+    // No demo chat is encrypted until one says so.
+    shared.emit(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     // The demo account has important and urgent marks turned on.
     shared.emit(ClientEvent::UrgencyConfig(zalor_model::UrgencyConfig {
         enabled: true,
         ..zalor_model::UrgencyConfig::default()
     }));
     shared.emit(ClientEvent::ProfilesLoaded(profiles()));
+    shared.emit(ClientEvent::E2eeSetup(E2eeSetup {
+        keys: SetupKeys::None,
+        step: SetupStep::Idle,
+    }));
     rt::sleep(Duration::from_millis(300)).await;
     shared.emit(ClientEvent::Connection(ConnectionState::Online));
 }

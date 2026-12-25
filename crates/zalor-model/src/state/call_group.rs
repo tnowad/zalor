@@ -2,17 +2,27 @@
 
 use super::State;
 use crate::call::{
-    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
+    CallCommand, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
+    GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
 use crate::domain::{Call, CallPhase, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
 
+/// The most times one person is rung into a group call that already runs.
+const RINGS_PER_CALL: usize = 3;
+
 impl State {
     /// A group call that can be joined from conversation `conv`.
     pub fn ongoing_group_call(&self, conv: &ConvId) -> Option<&OngoingGroupCall> {
         self.ongoing_calls.iter().find(|o| &o.conv == conv)
+    }
+
+    /// Whether the running call may not use the microphone: the others hear nothing.
+    pub fn microphone_off(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|c| c.call_id.is_some() && c.call_id == self.microphone_off)
     }
 
     /// The call device problem to show, until [`Self::dismiss_call_problem`].
@@ -33,7 +43,10 @@ impl State {
     /// Calls group `conv` (voice, or video). `None` when a call runs or `conv` is no group.
     pub fn start_group_call(&mut self, conv: &ConvId, video: bool) -> Option<Command> {
         self.account()?;
-        if self.call.is_some() || self.community_restricted(conv) {
+        let restricted = self.community_restricted(conv);
+        // With the member list hidden, only the owner and the deputies can be rung.
+        let admins = self.callable_admins(conv);
+        if self.call.is_some() || (restricted && admins.is_empty()) {
             return None;
         }
         let c = self.conversations.get(conv)?;
@@ -42,17 +55,20 @@ impl State {
         }
         let title = c.name.clone();
         let me = self.my_id().cloned();
-        let invitees: Vec<UserId> = self
-            .composer
-            .members(conv)
-            .map(|m| {
-                m.members
-                    .iter()
-                    .filter(|u| Some(*u) != me.as_ref())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let invitees: Vec<UserId> = if restricted {
+            admins
+        } else {
+            self.composer
+                .members(conv)
+                .map(|m| {
+                    m.members
+                        .iter()
+                        .filter(|u| Some(*u) != me.as_ref())
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let members = invitees
             .iter()
             .map(|u| CallMember {
@@ -119,6 +135,53 @@ impl State {
         Some(Command::Call(CallCommand::JoinGroupCall { call_id, video }))
     }
 
+    /// The owner and deputies of `conv` other than the account: whom a member of a community
+    /// with a hidden member list may call ("Bạn chỉ có thể gọi cho trưởng/phó nhóm").
+    pub fn callable_admins(&self, conv: &ConvId) -> Vec<UserId> {
+        let me = self.my_id();
+        self.composer.members(conv).map_or_else(Vec::new, |m| {
+            m.owner
+                .iter()
+                .chain(&m.admins)
+                .filter(|u| Some(*u) != me)
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Whether `user` may still be rung into the running call: each person at most
+    /// [`RINGS_PER_CALL`] times, and in a community with a hidden member list only the owner
+    /// and the deputies.
+    fn may_ring(&self, user: &UserId) -> bool {
+        let Some(c) = &self.call else { return false };
+        let rung = self
+            .rung
+            .iter()
+            .filter(|(id, u)| Some(*id) == c.call_id && u == user)
+            .count();
+        rung < RINGS_PER_CALL
+            && (!self.community_restricted(&c.conv) || self.role_of(&c.conv, user).is_admin())
+    }
+
+    /// Whether the tile of `user`, who did not make it, offers "Ring again". Not after a block
+    /// or an app that cannot: ringing again would change nothing.
+    pub fn can_ring_again(&self, user: &UserId) -> bool {
+        self.call
+            .as_ref()
+            .filter(|c| c.phase == CallPhase::Connected)
+            .and_then(|c| c.group.as_ref())
+            .is_some_and(|g| {
+                g.tiles().any(|m| {
+                    m.user.as_ref() == Some(user)
+                        && matches!(m.state, CallMemberState::Failed(why) if !matches!(
+                            why,
+                            CallMemberOutcome::Blocked | CallMemberOutcome::Unsupported
+                        ))
+                })
+            })
+            && self.may_ring(user)
+    }
+
     /// The members of the running group call's group who can be rung into it: not us and not
     /// already there. Empty until the group's members are loaded
     /// ([`State::request_group_members`]).
@@ -133,7 +196,8 @@ impl State {
         self.composer.members(&c.conv).map_or_else(Vec::new, |m| {
             m.members
                 .iter()
-                .filter(|u| Some(*u) != me && !g.tiles().any(|t| t.user.as_ref() == Some(*u)))
+                .filter(|u| self.may_ring(u))
+                .filter(|u| Some(*u) != me && !g.present().any(|t| t.user.as_ref() == Some(*u)))
                 .cloned()
                 .collect()
         })
@@ -143,14 +207,24 @@ impl State {
     /// such call, nobody new is named, or the call would hold more than
     /// [`MAX_GROUP_CALL_USERS`].
     pub fn invite_to_group_call(&mut self, users: &[UserId]) -> Option<Command> {
-        let candidates = self.group_call_candidates();
+        // Someone who did not make it can be rung again before the member list is loaded.
+        let mut candidates = self.group_call_candidates();
+        if let Some(g) = self.call.as_ref().and_then(|c| c.group.as_ref()) {
+            candidates.extend(
+                g.members
+                    .iter()
+                    .filter(|m| matches!(m.state, CallMemberState::Failed(_)))
+                    .filter_map(|m| m.user.clone())
+                    .filter(|u| self.may_ring(u)),
+            );
+        }
         let invitees: Vec<UserId> = users
             .iter()
             .filter(|u| candidates.contains(u))
             .cloned()
             .collect();
         let call = self.call.as_ref()?;
-        let tiles = call.group.as_ref()?.tiles().count();
+        let tiles = call.group.as_ref()?.present().count();
         if call.phase != CallPhase::Connected
             || invitees.is_empty()
             || tiles + 1 + invitees.len() > MAX_GROUP_CALL_USERS
@@ -178,7 +252,35 @@ impl State {
             .members
             .retain(|m| m.user.as_ref().is_none_or(|u| !invitees.contains(u)));
         group.members.extend(new);
+        let call_id = self.call.as_ref()?.call_id?;
+        self.rung.retain(|(id, _)| *id == call_id);
+        self.rung
+            .extend(invitees.iter().map(|u| (call_id, u.clone())));
         Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
+    }
+
+    /// Whether the running call asks "turn up the volume?".
+    pub fn volume_offer(&self) -> bool {
+        self.volume_offer.is_some()
+            && self.call.as_ref().and_then(|c| c.call_id) == self.volume_offer
+    }
+
+    /// The answer to it.
+    pub fn answer_volume_offer(&mut self, turn_up: bool) -> Option<Command> {
+        let offered = self.volume_offer();
+        self.volume_offer = None;
+        (offered && turn_up).then_some(Command::Call(CallCommand::BoostVolume))
+    }
+
+    /// Why nobody joined the group call we just made, while no other call runs.
+    pub fn member_outcomes(&self) -> Option<&MemberOutcomes> {
+        self.member_outcomes
+            .as_ref()
+            .filter(|_| self.call.is_none())
+    }
+
+    pub fn dismiss_member_outcomes(&mut self) {
+        self.member_outcomes = None;
     }
 
     /// The call to offer again in its conversation, while no other call runs.
@@ -334,6 +436,7 @@ impl State {
             CallUpdate::OngoingGone { call_id } => {
                 self.ongoing_calls.retain(|o| o.call_id != call_id);
             }
+            CallUpdate::Noisy { call_id } => self.volume_offer = Some(call_id),
             CallUpdate::PeerHold { call_id, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
                     c.peer_held = on;
@@ -362,6 +465,15 @@ impl State {
                 self.call_problem = Some(problem);
                 if refused {
                     self.call = None;
+                }
+                if problem == CallProblem::MicrophoneDenied {
+                    self.microphone_off = self.call.as_ref().and_then(|c| c.call_id);
+                }
+            }
+            CallUpdate::MicrophoneAllowed => {
+                self.microphone_off = None;
+                if self.call_problem == Some(CallProblem::MicrophoneDenied) {
+                    self.call_problem = None;
                 }
             }
         }
@@ -651,6 +763,44 @@ mod tests {
             members: Vec::new(),
         }));
         assert_eq!(s.call().unwrap().call_id, Some(5));
+    }
+
+    #[test]
+    fn a_refused_microphone_shows_for_its_call_until_allowed() {
+        let call = |id| {
+            let mut call = group_call(
+                Some(id),
+                ConvId::new("g:7"),
+                "Team".into(),
+                true,
+                false,
+                CallPhase::Connected,
+                GroupCall::default(),
+            );
+            call.group = None;
+            call
+        };
+        let mut s = signed_in();
+        assert!(!s.microphone_off());
+        let refused = || {
+            ClientEvent::CallUpdate(CallUpdate::Problem {
+                problem: CallProblem::MicrophoneDenied,
+                refused: false,
+            })
+        };
+        // Nothing is said without a call.
+        s.apply(refused());
+        assert!(!s.microphone_off());
+        s.call = Some(call(1));
+        s.apply(refused());
+        assert!(s.microphone_off());
+        s.dismiss_call_problem();
+        assert!(s.microphone_off(), "closing the dialog changes nothing");
+        s.apply(ClientEvent::CallUpdate(CallUpdate::MicrophoneAllowed));
+        assert!(!s.microphone_off());
+        s.apply(refused());
+        s.call = Some(call(2));
+        assert!(!s.microphone_off(), "the next call starts clean");
     }
 }
 

@@ -15,6 +15,10 @@
 //! The "Assign task" dialog follows the editor's checks: content, an assignee and a due time not
 //! in the past (`onConfirm`, `generateError`).
 
+mod calendar;
+
+use calendar::DueFilter;
+
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_area::TextArea;
@@ -50,6 +54,9 @@ pub struct OpenChat {
 }
 
 /// How long a toast stays.
+/// Below this height under the title the whole board scrolls, not the rows alone.
+const SHORT_PANE: f32 = 520.0;
+
 const FLASH_SECONDS: f64 = 4.0;
 
 /// The due date choices of the editor (`TODO_DATE_TYPE`).
@@ -106,6 +113,9 @@ pub struct TodoUi {
     flash: Option<(String, f64)>,
     /// "Search To-Do" (`STR_SEARCH_TODO`).
     search: String,
+    due: DueFilter,
+    /// The month view, with its chosen day.
+    month: Option<NaiveDate>,
 }
 
 impl Default for TodoUi {
@@ -118,6 +128,8 @@ impl Default for TodoUi {
             confirm_delete: None,
             flash: None,
             search: String::new(),
+            due: DueFilter::Any,
+            month: None,
         }
     }
 }
@@ -355,6 +367,28 @@ impl TodoUi {
             }
         }
         ui.add_space(space::S);
+        // A short window (a phone held sideways) has no room for rows under fixed controls:
+        // there everything below the title scrolls together.
+        if ui.available_height() < SHORT_PANE {
+            let scrolled = ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| self.board(ui, core, now, false));
+            finger_scroll(ui, &scrolled);
+            open = scrolled.inner.or(open);
+        } else {
+            open = self.board(ui, core, now, true).or(open);
+        }
+        open
+    }
+
+    /// The tabs, search and options over the tasks, which scroll on their own when `scrolls`.
+    fn board(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        now: i64,
+        scrolls: bool,
+    ) -> Option<OpenChat> {
         self.tabs(ui, core.state(), now);
         ui.add_space(space::S);
         TextField::search("todo-search", &mut self.search)
@@ -362,8 +396,47 @@ impl TodoUi {
             .style(FieldStyle::Filled)
             .show(ui);
         ui.add_space(space::S);
-        open = self.list(ui, core, now).or(open);
-        open
+        self.options(ui, core);
+        self.list(ui, core, now, scrolls)
+    }
+
+    /// The due filter, the month view and the reminder switch.
+    fn options(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        ui.horizontal_wrapped(|ui| {
+            if self.month.is_none() {
+                let choices = DueFilter::ALL.map(|f| (f, f.label()));
+                Dropdown::new("todo-due-filter", t("todo.filter")).show(
+                    ui,
+                    &choices,
+                    &mut self.due,
+                );
+            }
+            let label = if self.month.is_some() {
+                t("todo.view.list")
+            } else {
+                t("todo.view.calendar")
+            };
+            if Button::secondary(label).show(ui).clicked() {
+                self.month = self.month.xor(Some(calendar::today()));
+                self.selected = None;
+            }
+            let on = !core.state().organizer().task_reminders_off;
+            let id = egui::Id::unique("todo-remind");
+            if Checkbox::new(id, on, t("todo.remind_me"))
+                .show(ui)
+                .clicked()
+            {
+                core.state_mut().organize(|o| {
+                    o.task_reminders_off = on;
+                    true
+                });
+                core.reschedule();
+            }
+            if let Some(limit) = reminder_limit(cfg!(target_os = "android")) {
+                ui.label(egui::RichText::new(limit).weak().size(text::CAPTION));
+            }
+        });
+        ui.add_space(space::S);
     }
 
     /// Moves a pending notice of the model into a toast.
@@ -442,7 +515,13 @@ impl TodoUi {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui, core: &mut ModelCore, now: i64) -> Option<OpenChat> {
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        now: i64,
+        scrolls: bool,
+    ) -> Option<OpenChat> {
         let p = theme::palette(ui);
         let me = core.state().account().map(|a| a.user_id.clone())?;
         let todo = core.state().todo();
@@ -459,26 +538,52 @@ impl TodoUi {
             loading::show(ui, Some(t("todo.loading")));
             return None;
         }
-        let tasks: Vec<Task> = todo
-            .view(self.tab, self.section, &me, now)
-            .into_iter()
+        // The month view shows open and finished tasks alike.
+        let sections = if self.month.is_some() {
+            &[Section::Doing, Section::Done][..]
+        } else {
+            std::slice::from_ref(&self.section)
+        };
+        let today = calendar::today();
+        let mut tasks: Vec<Task> = sections
+            .iter()
+            .flat_map(|section| todo.view(self.tab, *section, &me, now))
             .filter(|task| shown(core.state(), task))
             .filter(|task| matches(core.state(), task, &self.search))
+            .filter(|task| self.month.is_some() || self.due.admits(task.due, today))
             .cloned()
             .collect();
-        if tasks.is_empty() {
+        if tasks.is_empty() && self.month.is_none() {
             self.empty(ui);
             return None;
         }
         let mut open = None;
         let mut commands = Vec::new();
-        let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let mut rows = |ui: &mut Ui| {
+            if let Some(day) = &mut self.month {
+                let days: Vec<_> = tasks
+                    .iter()
+                    .filter_map(|t| t.due.and_then(calendar::day_of))
+                    .collect();
+                calendar::show(ui, day, |d| days.iter().filter(|x| **x == d).count());
+                let day = *day;
+                tasks.retain(|t| t.due.and_then(calendar::day_of) == Some(day));
+                ui.separator();
+                if tasks.is_empty() {
+                    EmptyState::new(t("todo.day.empty")).show(ui);
+                }
+            }
             for task in &tasks {
                 self.row(ui, core.state(), task, &me, now, &mut open, &mut commands);
                 ui.separator();
             }
-        });
-        finger_scroll(ui, &scrolled);
+        };
+        if scrolls {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, rows);
+            finger_scroll(ui, &scrolled);
+        } else {
+            rows(ui);
+        }
         for command in commands {
             match command {
                 Act::Status(id, status) => {
@@ -899,6 +1004,11 @@ fn shown(state: &State, task: &Task) -> bool {
     !task.conv.as_ref().is_some_and(|c| state.is_hidden(c))
 }
 
+/// What the to-do reminders cannot do here: on Android nothing runs them once zalor is closed.
+fn reminder_limit(android: bool) -> Option<&'static str> {
+    android.then(|| t("todo.remind_android"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -950,5 +1060,63 @@ mod tests {
         assert!(empty_text(Tab::Received, Section::Doing).is_some());
         assert!(empty_text(Tab::Assigned, Section::Overdue).is_some());
         assert!(empty_text(Tab::Follow, Section::Accepted).is_none());
+    }
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use zalor_model::{ClientEvent, Task, TodoEvent, TodoStatus};
+
+    use super::*;
+
+    #[test]
+    fn the_month_view_fits_a_finger() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let mut core = model.lock();
+        let tasks = (0..3)
+            .map(|n| Task {
+                id: n.to_string(),
+                creator: UserId::new("boss"),
+                assignees: vec![zalor_model::Assignee {
+                    user: UserId::new("me"),
+                    status: TodoStatus::Waiting,
+                }],
+                watchers: Vec::new(),
+                content: "Chuẩn bị báo cáo cuối năm cho cả phòng".into(),
+                description: String::new(),
+                due: Some(time_fmt::now().millis()),
+                date_type: 0,
+                status: TodoStatus::Waiting,
+                updated: 0,
+                conv: None,
+                msg_id: None,
+                schedule: None,
+            })
+            .collect();
+        core.state_mut().apply(ClientEvent::Todo(TodoEvent::Synced {
+            tasks,
+            deleted: Vec::new(),
+        }));
+        let mut todo = TodoUi {
+            month: Some(calendar::today()),
+            ..TodoUi::default()
+        };
+        crate::responsive_tests::fits_a_finger("to-do month", |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 12)))
+                .show(ui, |ui| {
+                    todo.pane(ui, &mut core);
+                });
+        });
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    #[test]
+    fn only_android_says_that_reminders_need_zalor_open() {
+        assert!(super::reminder_limit(false).is_none());
+        let said = super::reminder_limit(true).unwrap();
+        assert!(said.contains("zalor"), "{said}");
     }
 }

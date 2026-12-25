@@ -268,6 +268,24 @@ fn optional(what: &str, r: Result<Value>) -> Value {
     })
 }
 
+async fn hidden_answer<T: Transport>(client: &ApiClient<T>, codec: &SessionCodec) -> Result<Value> {
+    match client.call_api_raw(&ListHidden, codec).await {
+        // An answered call without data: the account has nothing hidden.
+        Ok(v) if is_empty_data(&v) => Ok(Value::Object(serde_json::Map::new())),
+        answer => answer,
+    }
+}
+
+/// `hiddenconvers/get-all` on its own, as the chat list reads it: the hidden threads (`None`
+/// for an answer of an unexpected shape) and the answer itself.
+pub async fn fetch_hidden<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+) -> Result<(Option<HashSet<ConvKey>>, Value)> {
+    let answer = hidden_answer(client, codec).await?;
+    Ok((hidden_keys(&answer), answer))
+}
+
 /// Whether an answer's `data` says nothing at all: `null`, `""` or an empty array.
 fn is_empty_data(data: &Value) -> bool {
     data.is_null() || data.as_str() == Some("") || data.as_array().is_some_and(Vec::is_empty)
@@ -399,9 +417,7 @@ pub async fn fetch_chat_list_reporting<T: Transport>(
     now_ms: u64,
     on_hidden: impl FnOnce(Option<&HashSet<ConvKey>>, &Value),
 ) -> Result<(ChatList, ListCache)> {
-    let hidden = match client.call_api_raw(&ListHidden, codec).await {
-        // An answered call without data: the account has nothing hidden.
-        Ok(v) if is_empty_data(&v) => Value::Object(serde_json::Map::new()),
+    let hidden = match hidden_answer(client, codec).await {
         Err(e) if e.is_session_expired() => {
             on_hidden(None, &Value::Null);
             return Err(e);
@@ -591,6 +607,8 @@ pub struct ChatRow {
     pub from_uid: String,
     /// The last message ([`GroupMsg::list_preview`]); empty when there is none.
     pub preview: String,
+    /// The last message disappears after a while: a copy of the row should not repeat it.
+    pub disappearing: bool,
     /// `None` when the server said nothing about this thread.
     pub unread: Option<i64>,
     /// Pin order, higher first; `None` when not pinned.
@@ -662,6 +680,7 @@ pub fn merge_chats(
         row.msg_id = id;
         row.ts = m.ts_ms();
         row.preview = m.list_preview(mine);
+        row.disappearing = m.ttl > 0;
         row.from_uid = if mine {
             self_uid.to_owned()
         } else {
@@ -716,6 +735,7 @@ pub fn empty_row(group: bool, id: &str, name: &str) -> ChatRow {
         from: String::new(),
         from_uid: String::new(),
         preview: String::new(),
+        disappearing: false,
         unread: None,
         pin_ts: None,
         other_tab: false,

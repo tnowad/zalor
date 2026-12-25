@@ -10,11 +10,11 @@
 //! Set `RUST_LOG=zalo_client=debug` to see each step (commands, statuses, batch indices, sizes;
 //! never keys, URLs' queries or message text).
 
+pub use crate::cli::SyncArgs;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use chrono::{Local, TimeZone as _};
-use clap::Args;
 use tokio::sync::{mpsc, oneshot, watch};
 use zalo_client::compose::fetch_names;
 use zalo_client::realtime::config_with_file_queues;
@@ -27,25 +27,6 @@ use zalo_realtime::{EventReceiver, RealtimeClient, RealtimeEvent, RealtimeHandle
 use crate::account::now_ms;
 use crate::chat::Ctx;
 use crate::table::Table;
-
-#[derive(Args)]
-pub struct SyncArgs {
-    /// Ask for the last N days of history
-    #[arg(long, value_name = "N", default_value_t = 30, conflicts_with = "all")]
-    pub days: u32,
-    /// Ask for all the history the phone has
-    #[arg(long)]
-    pub all: bool,
-    /// Only the conversation list, no messages
-    #[arg(long)]
-    pub conversations_only: bool,
-    /// Seconds to wait for you to confirm on the phone
-    #[arg(long, value_name = "SECS", default_value_t = 120)]
-    pub confirm_timeout: u64,
-    /// Seconds to wait between two batches from the phone
-    #[arg(long, value_name = "SECS", default_value_t = 30)]
-    pub batch_timeout: u64,
-}
 
 /// How long to wait for the websocket to authenticate.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -217,11 +198,25 @@ pub async fn run(ctx: &Ctx, args: &SyncArgs) -> anyhow::Result<()> {
     forward.abort();
 
     let result = result.context("the sync failed")?;
-    let (written, added) = store
-        .save(&result, now_ms())
-        .context("saving the synced history")?;
+    let root = zalo_client::session::data_dir().context("finding the data directory")?;
+    let (written, added) = keep(&store, &result, &root, &ctx.uid)?;
     print_summary(ctx, &result, &store, written, added).await;
     Ok(())
+}
+
+/// Saves what was synced. The phone still has what was removed on this computer, so that is
+/// taken out again, as the app does.
+fn keep(
+    store: &HistoryStore,
+    result: &SyncResult,
+    root: &std::path::Path,
+    uid: &str,
+) -> anyhow::Result<(usize, usize)> {
+    let counts = store
+        .save(result, now_ms())
+        .context("saving the synced history")?;
+    zalor_backend::real::scrub_restored(root, uid);
+    Ok(counts)
 }
 
 async fn print_summary(
@@ -303,4 +298,54 @@ async fn print_summary(
         println!("The sync stopped early ({why}); what arrived before was saved.");
     }
     println!("Read a chat with `zalor history --user <ID>` or `zalor history --group <ID>`.");
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use zalo_client::sync2::{SyncedConversation, SyncedMessage};
+    use zalor_backend::cache::history::History;
+    use zalor_model::{ConvId, HistoryOp, MsgId};
+
+    use super::*;
+
+    #[test]
+    fn a_sync_does_not_bring_back_what_was_removed_here() {
+        let root = tempfile::tempdir().unwrap();
+        let history = History::open(root.path(), "100").unwrap();
+        history
+            .apply(&[HistoryOp::Delete {
+                conv: ConvId::new("u:7"),
+                msg: MsgId::new("1"),
+            }])
+            .unwrap();
+        let message = |id: &str| SyncedMessage {
+            msg_id: id.into(),
+            cli_msg_id: id.into(),
+            uid_from: Some("7".into()),
+            sender_gid: String::new(),
+            ts: 1_700_000_000_000,
+            msg_type: 1,
+            status: 4,
+            content: format!("message {id}"),
+            meta: None,
+        };
+        let result = SyncResult {
+            conversations: vec![SyncedConversation {
+                partition: "oneone/7".into(),
+                global_id: "7".into(),
+                group: false,
+                thread_id: Some("7".into()),
+                last_ts: 1_700_000_000_000,
+                last_msg_id: "2".into(),
+                responded_by_me: false,
+                messages: vec![message("1"), message("2")],
+            }],
+            ..SyncResult::default()
+        };
+        let store = HistoryStore::open(HistoryStore::dir_in(root.path(), "100"));
+        keep(&store, &result, root.path(), "100").unwrap();
+        let stored = store.load(false, "7").unwrap().unwrap();
+        let ids: Vec<_> = stored.messages.iter().map(|m| m.msg_id.as_str()).collect();
+        assert_eq!(ids, ["2"]);
+    }
 }

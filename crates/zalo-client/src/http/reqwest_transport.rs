@@ -20,6 +20,9 @@ const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
 /// The URL fragment that keeps a download on Zalo's hosts, every redirect included (the same
 /// text as `zalor_model::links::ZALO_ONLY`).
 pub const ZALO_ONLY: &str = "zalor-zalo-only";
+/// What the error of a [`ZALO_ONLY`] download sent elsewhere starts with; the host follows.
+pub const NOT_ZALO: &str = "refused: not a Zalo host: ";
+
 /// Most redirects a download follows (reqwest's own default).
 const MAX_REDIRECTS: usize = 10;
 
@@ -106,8 +109,9 @@ impl ReqwestTransport {
         // Asked for without the user doing anything: it stays with Zalo, or is not fetched.
         let zalo_only = url.fragment() == Some(ZALO_ONLY);
         for _ in 0..=MAX_REDIRECTS {
-            if zalo_only && !is_zalo_host(&url) {
-                return Err(TransportError::Other("refused: not a Zalo host".into()));
+            if zalo_only && !stays_with_zalo(&url) {
+                let host = url.host_str().unwrap_or_default();
+                return Err(TransportError::Other(format!("{NOT_ZALO}{host}")));
             }
             guard::check(&url, self.loopback, self.behind_proxy)
                 .await
@@ -346,6 +350,18 @@ fn download_cookie(jar: &CookieJar, url: &Url) -> Option<String> {
     (url.scheme() == "https" && is_zalo_host(url))
         .then(|| jar.cookie_header(url))
         .flatten()
+}
+
+/// Where a download that nobody pressed for may go: Zalo's own hosts, and the two more its
+/// files and videos come from (the same list as `zalor_model::links::is_zalo_media`). Those
+/// two never get cookies.
+fn stays_with_zalo(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    is_zalo_host(url)
+        || ["dlfl.vn", "dlmd.me"].iter().any(|d| {
+            host.strip_suffix(d)
+                .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+        })
 }
 
 /// The domains Zalo serves its API, login and chat from.

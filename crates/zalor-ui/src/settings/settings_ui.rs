@@ -29,8 +29,9 @@ use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{loading, radio};
 use crate::dialogs::{DialogAction, zoom_row};
 use crate::i18n::{Lang, t, tf};
+use crate::look::Density;
 use crate::screenshot_keys::{self, ShotKeys};
-use crate::shortcuts::{self, Action, BINDINGS, Scope};
+use crate::shortcuts::{self, Action, Scope};
 use crate::theme;
 use crate::tokens::{space, text};
 
@@ -48,6 +49,8 @@ pub(crate) struct SettingsState {
     /// The password for the next export, typed twice; empty for none.
     export_password: String,
     export_again: String,
+    /// Put the message history into the export.
+    export_history: bool,
     /// The password typed for the archive being restored.
     restore_password: String,
     /// A file dialog that is open.
@@ -55,6 +58,8 @@ pub(crate) struct SettingsState {
     /// The do-not-disturb fields as typed.
     dnd_start: Option<String>,
     dnd_end: Option<String>,
+    /// The shortcuts being changed.
+    keys: crate::settings::keys_ui::KeysState,
     /// The last screenshot chord picked was in use.
     shortcut_taken: bool,
     /// The Privacy page: whether the block list is open.
@@ -67,6 +72,10 @@ pub(crate) struct SettingsState {
     pub(crate) storage: crate::storage_ui::PageState,
     /// The Data & storage page's card for the data that names no owner.
     pub(crate) ownerless: crate::ownerless::Card,
+    /// The Help page.
+    pub(crate) help: crate::diagnostics::page::HelpState,
+    /// What is typed in the settings' own search.
+    pub(crate) query: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +159,7 @@ impl SettingsState {
                 Some(BackupRequest::Export {
                     path,
                     password: Password(std::mem::take(&mut self.export_password)),
+                    history: self.export_history,
                 })
             }
         }
@@ -172,6 +182,25 @@ const LANGUAGE_WIDTH: f32 = 160.0;
 
 // ---- general ---------------------------------------------------------------------------------
 
+/// A phone's: whether message notifications show on its lock screen.
+fn lock_screen_row(ui: &mut Ui) {
+    let Some(device) = crate::platform::device::device() else {
+        return;
+    };
+    let mut shown = device.on_lock_screen();
+    let was = shown;
+    switch::setting(
+        ui,
+        &mut shown,
+        t("settings.notify_lock_screen"),
+        Some(t("settings.notify_lock_screen_hint")),
+        true,
+    );
+    if shown != was {
+        device.set_on_lock_screen(shown);
+    }
+}
+
 /// The first card of the Notifications page.
 fn notification_switches(
     ui: &mut Ui,
@@ -183,6 +212,7 @@ fn notification_switches(
         // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
         ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
     }
+    lock_screen_row(ui);
     if Button::secondary(t("autoreply.manage")).show(ui).clicked() {
         crate::autoreply_ui::request(ui.ctx());
     }
@@ -219,21 +249,24 @@ fn notification_switches(
         Some(t("settings.notify_preview_hint")),
         on,
     );
+    // Indented: these two are parts of the switch above, which turns them off too.
     let previews = on && *preview;
-    switch::setting(
-        ui,
-        preview_direct,
-        t("settings.notify_preview_direct"),
-        None,
-        previews && *direct,
-    );
-    switch::setting(
-        ui,
-        preview_groups,
-        t("settings.notify_preview_groups"),
-        None,
-        previews && *groups,
-    );
+    ui.indent("notify-previews", |ui| {
+        switch::setting(
+            ui,
+            preview_direct,
+            t("settings.notify_preview_direct"),
+            None,
+            previews && *direct,
+        );
+        switch::setting(
+            ui,
+            preview_groups,
+            t("settings.notify_preview_groups"),
+            None,
+            previews && *groups,
+        );
+    });
     switch::setting(ui, reactions, t("settings.notify_reactions"), None, on);
     switch::setting(ui, birthdays, t("settings.notify_birthdays"), None, on);
     switch::setting(
@@ -389,7 +422,10 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
     ] {
         let mut rows: Vec<(String, String)> = Vec::new();
         let mut seen = Vec::new();
-        for binding in BINDINGS.iter().filter(|b| b.scope == scope) {
+        for binding in crate::keymap::live(&ctx)
+            .iter()
+            .filter(|b| b.scope == scope)
+        {
             let action = binding.action;
             if seen.contains(&action) {
                 continue;
@@ -439,6 +475,7 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
 }
 
 pub(crate) fn shortcuts_page(ui: &mut Ui, prefs: &mut AppPrefs, page: &mut SettingsState) {
+    page.keys.show(ui, prefs);
     screenshot_card(ui, prefs, &mut page.shortcut_taken);
     card(ui, t("settings.shortcuts"), |ui| {
         shortcut_list(ui);
@@ -485,8 +522,9 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
             });
         }
         if next != now {
-            *taken = !(screenshot_keys::usable(next.capture, next.hidden)
-                && screenshot_keys::usable(next.hidden, next.capture));
+            let keys = &prefs.access.keys;
+            *taken = !(screenshot_keys::usable_with(next.capture, next.hidden, keys)
+                && screenshot_keys::usable_with(next.hidden, next.capture, keys));
             if !*taken {
                 prefs.screenshot_keys = next;
             }
@@ -599,6 +637,15 @@ pub(crate) fn backup(
             password_field(ui, "export-again", &mut page.export_again, again);
             note(ui, t("backup.password_warning"));
         }
+        let label = t("backup.with_history");
+        let id = ui.scope_id().with("export-history");
+        let hint = Some(t("backup.with_history_hint"));
+        if Checkbox::new(id, page.export_history, label)
+            .show_row(ui, hint)
+            .clicked()
+        {
+            page.export_history = !page.export_history;
+        }
         let matching = page.export_password.is_empty() || page.export_password == page.export_again;
         ui.horizontal_wrapped(|ui| {
             if Button::secondary(t("backup.export"))
@@ -654,6 +701,15 @@ pub(crate) fn backup(
     });
 
     progress(ui, status);
+    // Easily taken for the backup above: the export to files a person can read. Below the
+    // outcome, which stays beside its buttons.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        note(ui, t("backup.not_export"));
+        if Button::text(t("backup.to_export")).show(ui).clicked() {
+            actions.push(DialogAction::ShowPage(crate::dialogs::Page::Storage));
+        }
+    }
 }
 
 /// The width of the backup page's fields, where there is room.
@@ -690,17 +746,23 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
         BackupOutcome::Imported {
             messages,
             conversations,
-        } => (
-            tf(
+            cut,
+        } => {
+            let mut said = tf(
                 "backup.done_imported",
                 &[
                     ("messages", &messages.to_string()),
                     ("conversations", &conversations.to_string()),
                 ],
-            ),
-            p.text,
-        ),
+            );
+            if *cut {
+                said.push('\n');
+                said.push_str(t("backup.import_cut"));
+            }
+            (said, if *cut { p.error } else { p.text })
+        }
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
+        BackupOutcome::ExportedRecent => (t("backup.done_exported_recent").to_owned(), p.text),
         BackupOutcome::Deleted => (t("backup.done_deleted").to_owned(), p.text),
         BackupOutcome::Restored(left_out) => {
             let mut said = t("backup.done_restored").to_owned();
@@ -722,6 +784,12 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
         BackupOutcome::WrongPassword => (t("backup.err_password").to_owned(), p.error),
         BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
         BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
+        BackupOutcome::TooLarge { size, limit } => {
+            let size = crate::message_log::human_size(*size);
+            let limit = crate::message_log::human_size(*limit);
+            let said = tf("backup.err_memory", &[("size", &size), ("limit", &limit)]);
+            (said, p.error)
+        }
         BackupOutcome::Failed(detail) => (tf("backup.err_failed", &[("detail", detail)]), p.error),
     }
 }
