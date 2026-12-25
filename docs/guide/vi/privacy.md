@@ -1,0 +1,41 @@
+# Quyền riêng tư và khóa ứng dụng
+
+## Khóa zalor bằng mã
+
+1. Mở **Cài đặt** > **Cài đặt chung**, rồi **Khóa màn hình Zalo**.
+2. Nhập mã gồm 4 ký tự, nhập lại, rồi bấm **Tạo mã khóa**.
+3. Khóa bất cứ lúc nào bằng Ctrl+L (trên máy Mac là Cmd+L).
+
+Muốn mở, nhập mã rồi bấm **Mở**. Trên Linux, **Khóa zalor cùng màn hình** khóa zalor khi máy tính
+khóa màn hình.
+
+Quên mã thì bấm **Đăng xuất** ở màn hình khóa. Trò chuyện và file đã tải của tài khoản sẽ bị xóa
+khỏi thiết bị. Sau đó đăng nhập lại.
+
+Khóa chỉ che zalor trên màn hình, không mã hóa các file trong ổ đĩa.
+
+## Ẩn trò chuyện
+
+1. Bấm chuột phải vào cuộc trò chuyện và chọn **Ẩn trò chuyện**.
+2. Lần đầu, đặt mã PIN 4 số.
+3. Muốn xem trò chuyện ẩn, gõ mã PIN vào ô tìm kiếm. Bấm **Bỏ ẩn** để đưa về danh sách.
+
+## Không để nội dung tin hiện trên thông báo
+
+Trong **Cài đặt** > **Thông báo**, tắt **Hiển thị nội dung tin nhắn**. Dùng **Không làm phiền**
+cho giờ nghỉ.
+
+## Ai liên lạc được với bạn
+
+Mở **Cài đặt** > **Quyền riêng tư** để chỉnh **Hiển thị trạng thái truy cập**,
+**Hiện trạng thái "Đã xem"**, **Cho phép nhắn tin**, **Cho phép gọi điện**, và người lạ có tìm
+được bạn qua số điện thoại không. Các mục này thay đổi tài khoản Zalo, không chỉ riêng zalor.
+
+Muốn chặn ai, mở trang cá nhân của họ và chọn **Chặn tin nhắn và cuộc gọi**. Bỏ chặn ở
+**Danh bạ** > **Danh sách chặn**.
+
+## Thông tin đăng nhập
+
+Khi **Lưu đăng nhập trong kho khóa của hệ thống** đang bật (**Cài đặt** > **Cài đặt chung**),
+thông tin đăng nhập nằm trong kho mật khẩu của hệ điều hành. Nếu không có kho, nó nằm trong một
+file riêng tư.

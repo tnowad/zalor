@@ -2,6 +2,80 @@
 
 zalor is an unofficial Zalo client. It is not affiliated with Zalo or VNG.
 
+## Build from source and run
+
+Rust 1.95 or newer (`rust-version` in `Cargo.toml`). On Linux, `zalo-client`'s keyring backend
+needs the D-Bus headers (`libdbus-1-dev` / `dbus-devel`) and `pkg-config`; calls need the ALSA
+headers (`libasound2-dev` / `alsa-lib`). The full list is in
+[docs/packaging.md](docs/packaging.md).
+
+egui, eframe and winit come from the storytold fork (Vietnamese IME patches), fetched by git.
+`.cargo/config.toml` sets `net.git-fetch-with-cli`, so a git config that rewrites GitHub URLs
+to ssh works too.
+
+```sh
+cargo run -p zalor              # desktop app: QR login, chats, realtime
+cargo run -p zalor -- --fake    # scripted fake backend, no account (or ZALOR_FAKE=1)
+cargo run -p zalor-cli -- login # CLI, see docs/cli.md
+cargo build --release
+packaging/linux/install-files.sh target/release ~/.local   # per-user install on Linux
+```
+
+The web build (the UI on the fake backend) is described in [docs/web.md](docs/web.md).
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `crates/zalo-proto` | Wire formats: TLV/BinNet, pre-login `ParamCipher`, session cipher, websocket frames |
+| `crates/zalo-redact` | Scrubs secrets, ids and message content from text before it is logged |
+| `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls, Sync V2 (`src/sync2`) |
+| `crates/zalo-realtime` | Realtime websocket client: handshake, keepalive, reconnect, typed events |
+| `crates/zalo-sync` | Sync V2 session crypto, chunk and history codecs, trusted-device linking (pure; `zalo-client` drives it) |
+| `crates/zalo-backup` | Zalo PC `ZDB4.0` backup decryption |
+| `crates/zalo-call` | 1-1 and group call wire formats and state machines: RTP/RTCP, SRTP, relay/SFU media, ZRTP framing (pure) |
+| `crates/zalo-call-media` | Call audio and video media (Opus, OpenH264) |
+| `crates/zalo-e2ee` | End-to-end encrypted chats |
+| `crates/zalor-audio`, `crates/zalor-video` | Voice message and video message decoding and playback |
+| `crates/zalor-model` | Desktop app state and reducer (no egui, no async runtime) |
+| `crates/zalor-backend` | The live backend between the UI's commands and the protocol crates, shared by the desktop and Android apps |
+| `crates/zalor-fake` | Scripted fake backend (no network), for `--fake`, the web build and the Android demo |
+| `crates/zalor-ui` | egui screens and widgets, the only library crate that uses egui/eframe |
+| `apps/zalor-cli` | `zalor` command-line binary |
+| `apps/zalor` | `zalor-desktop` egui desktop app |
+| `apps/zalor-web` | WebAssembly build of the UI on the fake backend ([docs/web.md](docs/web.md)) |
+| `apps/zalor-android` | Android app ([docs/android-build.md](docs/android-build.md)) |
+| `tools/capture` | Capture tools for the official client and Zalo Web, and the fixture converter |
+
+## Screenshots and the user guide
+
+`scripts/screenshots.sh` draws the pictures in `docs/screenshots` again (headless, invented
+chats). The guide is in `docs/guide`; a test checks the on-screen words it quotes against the
+language files (see [docs/guide/README.md](docs/guide/README.md)).
+
+## Capture tools
+
+`tools/capture` records what the official Zalo PC client (through zalo-for-linux) or Zalo Web
+sends and receives, redacts it, and converts it into test fixtures under
+`crates/*/tests/fixtures/captured/`. Those fixtures stay out of git until reviewed, and the
+tests skip without them. See [tools/capture/README.md](tools/capture/README.md) and
+[tools/capture/web/README.md](tools/capture/web/README.md). The capture tools also need a
+throwaway account.
+
+## Zalo's icons (optional)
+
+zalor ships [Phosphor](https://phosphoricons.com) icons. If you have Zalo PC, you can have zalor
+draw its icons instead. They are VNG's artwork: they are copied from your own install to your own
+data directory and are never part of zalor.
+
+```sh
+zalor icons extract /path/to/zalo   # the directory holding pc-dist (unpack app.asar first)
+# from a source tree: cargo run --release -p zalor-cli -- icons extract /path/to/zalo
+```
+
+Restart zalor afterwards. Delete `zalo-icons` in zalor's data directory
+(`~/.local/share/zalor/zalo-icons` on Linux) to go back.
+
 ## Build and test
 
 ```sh
