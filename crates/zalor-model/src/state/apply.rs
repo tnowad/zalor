@@ -261,6 +261,7 @@ impl State {
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
             | ClientEvent::DraftsRecovered(_)
+            | ClientEvent::AtRest(_)
             | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
@@ -455,6 +456,7 @@ impl State {
                 | ClientEvent::OutboxRemoved { .. }
                 | ClientEvent::DraftsLoaded(_)
             | ClientEvent::DraftsRecovered(_)
+            | ClientEvent::AtRest(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }

@@ -257,6 +257,15 @@ pub(crate) fn data(
         actions.push(DialogAction::Storage(StorageJob::Scan));
     }
     card(ui, t("hub.data"), |ui| {
+        if let Some(at_rest) = state.at_rest() {
+            let words = match at_rest {
+                zalor_model::AtRest::Encrypted => "hub.at_rest_on",
+                zalor_model::AtRest::ChangingOver => "hub.at_rest_changing",
+                zalor_model::AtRest::NoStore => "hub.at_rest_no_store",
+                zalor_model::AtRest::Locked => "hub.at_rest_locked",
+            };
+            crate::components::note::muted(ui, t(words));
+        }
         let report = status.report.as_ref();
         for (kind, bytes) in [
             (

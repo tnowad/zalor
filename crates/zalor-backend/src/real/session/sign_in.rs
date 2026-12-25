@@ -12,6 +12,7 @@ use crate::real::{
 use zalo_client::Transport;
 use zalo_client::at_rest::NoKey;
 use zalo_client::at_rest::account as data_key;
+use zalor_model::AtRest;
 
 /// How long a sign-in waits for the secret store.
 /// Offers the drafts that were out of reach once a late key is there.
@@ -24,6 +25,8 @@ fn recover_drafts<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &
         let Some(live) = live.upgrade() else {
             return;
         };
+        // What was written meanwhile changes over at the next start.
+        live.emit(ClientEvent::AtRest(AtRest::ChangingOver));
         let found = tokio::task::spawn_blocking({
             let live = live.clone();
             move || {
@@ -387,15 +390,16 @@ impl<P: Platform> Runner<P> {
         let uid = uid.to_owned();
         let mut fetch =
             tokio::task::spawn_blocking(move || data_key::open(&root, &uid, keyring.as_deref()));
-        let locked = match tokio::time::timeout(KEY_WAIT, &mut fetch).await {
-            Ok(Ok(Ok(()))) => false,
+        let at_rest = match tokio::time::timeout(KEY_WAIT, &mut fetch).await {
+            Ok(Ok(Ok(()))) => AtRest::ChangingOver,
             Ok(Ok(Err(NoKey::NoStore))) => {
                 log::info!("no secret store: the message history is not encrypted");
-                false
+                AtRest::NoStore
             }
-            Ok(Ok(Err(NoKey::Locked)) | Err(_)) | Err(_) => true,
+            Ok(Ok(Err(NoKey::Locked)) | Err(_)) | Err(_) => AtRest::Locked,
         };
-        if locked {
+        self.emit(ClientEvent::AtRest(at_rest));
+        if at_rest == AtRest::Locked {
             self.emit(ClientEvent::Error {
                 message: t("err.history_locked").into(),
             });
