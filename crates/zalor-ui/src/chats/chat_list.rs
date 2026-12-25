@@ -208,6 +208,9 @@ enum Line<'a> {
     },
 }
 
+/// The narrowest the search field is left beside the header's buttons while it has words.
+const CRAMPED_SEARCH: f32 = 160.0;
+
 impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
@@ -236,6 +239,13 @@ impl ChatList {
             spacing.item_spacing.x = 0.0;
             ui.add_space(inset);
             let width = (ui.available_width() - inset - space::S - 3.0 * side - 4.0).max(80.0);
+            // A zoomed phone: what is being typed needs the whole row.
+            let cramped = !self.search.is_empty() && width < CRAMPED_SEARCH;
+            let width = if cramped {
+                (ui.available_width() - inset).max(80.0)
+            } else {
+                width
+            };
             ui.allocate_ui(vec2(width, side), |ui| {
                 let field = TextField::search("zalor-chat-search", &mut self.search)
                     .hint(t("chats.search"))
@@ -249,6 +259,9 @@ impl ChatList {
                     field.request_focus();
                 }
             });
+            if cramped {
+                return;
+            }
             ui.add_space(space::S);
             if IconButton::new(icons::LIGHTNING, t("catchup.title"))
                 .show(ui)

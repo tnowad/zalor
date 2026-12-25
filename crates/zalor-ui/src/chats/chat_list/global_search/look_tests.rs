@@ -89,6 +89,10 @@ fn the_results_draw_at_every_size() {
             out.textures_delta.clear();
         }
         assert_eq!(list.search, query);
+        crate::responsive_tests::fits_a_finger(name, |ui| {
+            // In a panel, as in the app: the list draws out to the panel's edges.
+            egui::CentralPanel::default().show(ui, |ui| list.show(ui, &state));
+        });
         crate::ui_tests::snapshot_tests::look_at(name, &|_, _| Vec::new(), &mut |ui| {
             let width = ui.available_width().min(360.0);
             let height = ui.available_height();
@@ -97,4 +101,17 @@ fn the_results_draw_at_every_size() {
             });
         });
     }
+}
+
+#[test]
+fn saved_and_recent_searches_fit_a_finger() {
+    let mut state = state();
+    state.save_search("từ:an loại:file báo cáo tuần với những chữ rất dài");
+    state.save_search("is:unread");
+    let mut list = ChatList::default();
+    crate::responsive_tests::fits_a_finger("saved searches", |ui| {
+        // The box has the focus: what was saved and searched is listed under it.
+        list.focus_search();
+        egui::CentralPanel::default().show(ui, |ui| list.show(ui, &state));
+    });
 }

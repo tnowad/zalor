@@ -2,14 +2,11 @@
 //! highlighted (`docs/re/chat-list-actions.md` §9). Replaces the chat list while the search
 //! field has text.
 
-use crate::components::scroll::finger_scroll;
 use std::collections::HashMap;
 use std::ops::Range;
 
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{
-    Color32, CornerRadius, Pos2, Rect, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, vec2,
-};
+use egui::{Color32, CornerRadius, Pos2, Rect, Role, Sense, TextFormat, Ui, WidgetInfo, vec2};
 use zalor_model::list_actions::SearchScope;
 use zalor_model::search::{MessageHit, NameHit, SearchResults};
 use zalor_model::{ConvId, MsgId, State, UserId};
@@ -190,21 +187,16 @@ impl SearchPanel {
             picks: &mut drawn,
             picked: None,
         };
-        let scrolled = ScrollArea::vertical()
-            .auto_shrink(false)
-            .id_salt(("zalor-search-results", self.files))
-            .show(ui, |ui| {
-                if !self.files {
-                    self.names(ui, state, results, &mut rows);
-                }
-                self.message_groups(ui, state, results, &hits, &mut rows);
-                if told.searching {
-                    line(ui, t("find.searching"));
-                } else if told.scope.is_some_and(|s| s.more) {
-                    line(ui, t("find.more"));
-                }
-            });
-        finger_scroll(ui, &scrolled);
+        // The caller scrolls: the filters above go up with the results on a short window.
+        if !self.files {
+            self.names(ui, state, results, &mut rows);
+        }
+        self.message_groups(ui, state, results, &hits, &mut rows);
+        if told.searching {
+            line(ui, t("find.searching"));
+        } else if told.scope.is_some_and(|s| s.more) {
+            line(ui, t("find.more"));
+        }
         let picked = rows.picked;
         self.rows = drawn;
         if let Some(pick) = &picked {

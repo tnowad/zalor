@@ -4,6 +4,7 @@
 use super::ChatList;
 use super::rows::{find_phone_row, looks_like_phone};
 use crate::components::button::Button;
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::search_panel::{Keys, SearchPick, Told};
 use crate::tokens::space;
@@ -41,6 +42,17 @@ impl ChatList {
     /// The global search results in place of the list. A click opens the conversation (and
     /// remembers the message to scroll to, see [`ChatList::drive`]).
     pub(super) fn show_search(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        // All of it in one scroll: on a short window the filters leave the results no room of
+        // their own.
+        let scrolled = egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt(("zalor-search-results", self.panel.files))
+            .show(ui, |ui| self.search_view(ui, state));
+        finger_scroll(ui, &scrolled);
+        scrolled.inner
+    }
+
+    fn search_view(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         if let Some(pick) = self.stepped.take() {
             return self.open_result(pick);
         }

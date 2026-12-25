@@ -2179,7 +2179,6 @@ search.yesterday = Yesterday
 search.last_7_days = Last 7 days
 search.last_30_days = Last 30 days
 search.mention = Mention…
-search.in = Search in
 search.in_count = {name} ({n})
 search.in_one = In {name}
 search.in_all = All chats
