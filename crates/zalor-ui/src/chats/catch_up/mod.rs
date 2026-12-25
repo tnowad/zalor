@@ -1,0 +1,306 @@
+//! The "Catch up" page, in the chat list's place: what is new, in order of importance
+//! ([`zalor_model::State::catch_up`]), who waits for an answer, and the page's own choices.
+//! Everything is worked out on this device; nothing here asks anyone.
+
+mod options;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use egui::{Context, RichText, ScrollArea, Ui};
+use zalor_model::{CatchUpItem, ConvId, MsgId, State, Timestamp, UserId, WaitingList};
+
+use crate::components::button::Button;
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::scroll::finger_scroll;
+use crate::components::{section, tabs};
+use crate::i18n::t;
+use crate::model::ModelCore;
+use crate::mute::MuteList;
+use crate::tokens::{space, text};
+use crate::{icons, theme, time_fmt};
+
+/// How long "Undo" stays; only then is anything told to the server.
+pub(crate) const UNDO_SECONDS: f64 = 5.0;
+/// Lines drawn at first, and added by "Show more".
+const PAGE: usize = 60;
+
+/// What the user wants to go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CatchUpAction {
+    Back,
+    Open(ConvId, Option<MsgId>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    New,
+    Waiting,
+    Options,
+}
+
+/// A line marked as handled that can still be taken back.
+struct Held {
+    key: String,
+    before: Option<i64>,
+    /// The chat to read once the time is up.
+    read: Option<(ConvId, i64)>,
+    due: f64,
+    /// Whose it is: another account never sends it.
+    account: UserId,
+}
+
+/// What the lines were made for.
+type Made = (u64, u64, u64, i64, MuteList);
+
+#[derive(Default)]
+pub(crate) struct CatchUpPage {
+    pub(crate) tab: Tab,
+    shown: usize,
+    held: Vec<Held>,
+    lines: Option<(Made, Vec<CatchUpItem>, WaitingList)>,
+    /// The summary time as it is being typed.
+    time: Option<String>,
+}
+
+/// The chats whose mute holds at `now`, as the page asks.
+fn muted_at(mutes: &MuteList, now: Timestamp) -> impl Fn(&ConvId) -> bool + '_ {
+    move |conv| mutes.is_muted(conv.as_str(), now.millis())
+}
+
+pub(crate) fn utc_offset_s() -> i32 {
+    chrono::Local::now().offset().local_minus_utc()
+}
+
+impl CatchUpPage {
+    fn refresh(&mut self, state: &State, mutes: &MuteList, now: Timestamp) {
+        let made = (
+            state.changes(),
+            state.data_epoch(),
+            state.group_tools().rev(),
+            now.millis() / 60_000,
+            mutes.clone(),
+        );
+        if self.lines.as_ref().is_none_or(|l| l.0 != made) {
+            let muted = muted_at(mutes, now);
+            let items = state.catch_up(now, utc_offset_s(), &muted);
+            let waiting = state.waiting(now, &muted);
+            self.lines = Some((made, items, waiting));
+        }
+    }
+
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        mutes: &MuteList,
+    ) -> Option<CatchUpAction> {
+        let now = time_fmt::now();
+        self.refresh(core.state(), mutes, now);
+        self.shown = self.shown.max(PAGE);
+        let mut action = None;
+        let mut marks = Vec::new();
+        let p = theme::palette(ui);
+        ui.add_space(space::XXS);
+        ui.horizontal(|ui| {
+            if IconButton::new(icons::CARET_LEFT, t("catchup.back"))
+                .show(ui)
+                .clicked()
+            {
+                action = Some(CatchUpAction::Back);
+            }
+            ui.label(
+                RichText::new(t("catchup.title"))
+                    .font(theme::semibold(text::TITLE))
+                    .color(p.text),
+            );
+        });
+        tabs::show(
+            ui,
+            "zalor-catchup-tabs",
+            &[
+                (Tab::New, t("catchup.tab_new")),
+                (Tab::Waiting, t("catchup.tab_waiting")),
+                (Tab::Options, t("catchup.tab_options")),
+            ],
+            &mut self.tab,
+        );
+        ui.add_space(space::S);
+        if !self.held.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(t("catchup.marked")).color(p.text_secondary));
+                if Button::text(t("list.undo")).show(ui).clicked() {
+                    self.undo(core);
+                }
+            });
+        }
+        let scroll = ScrollArea::vertical()
+            .id_salt(("zalor-catchup", self.tab as u8))
+            .auto_shrink(false)
+            .show(ui, |ui| match self.tab {
+                Tab::New => self.new_tab(ui, core.state(), now, &mut action, &mut marks),
+                Tab::Waiting => self.waiting_tab(ui, core, now, &mut action),
+                Tab::Options => options::show(ui, core, &mut self.time),
+            });
+        finger_scroll(ui, &scroll);
+        if !marks.is_empty() {
+            let due = ui.input(|i| i.time) + UNDO_SECONDS;
+            self.mark(core, marks, due);
+            ui.ctx().request_repaint();
+        }
+        action
+    }
+
+    fn new_tab(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        now: Timestamp,
+        action: &mut Option<CatchUpAction>,
+        marks: &mut Vec<CatchUpItem>,
+    ) {
+        let Some((_, items, _)) = &self.lines else {
+            return;
+        };
+        // What became hidden since the lines were made is left out at once.
+        let visible = |i: &CatchUpItem| i.conv.as_ref().is_none_or(|c| !state.is_hidden(c));
+        if !items.iter().any(visible) {
+            EmptyState::new(t("catchup.empty"))
+                .detail(t("catchup.empty_detail"))
+                .icon(icons::CHECKS)
+                .show(ui);
+            return;
+        }
+        let p = theme::palette(ui);
+        ui.label(
+            RichText::new(t(if state.catch_up_data().send_seen {
+                "catchup.note_seen"
+            } else {
+                "catchup.note_quiet"
+            }))
+            .size(text::CAPTION)
+            .color(p.text_secondary),
+        );
+        if Button::text(t("catchup.mark_all")).show(ui).clicked() {
+            marks.extend(items.iter().filter(|i| visible(i)).cloned());
+        }
+        for item in items.iter().filter(|i| visible(i)).take(self.shown) {
+            rows::item(ui, state, item, now, action, marks);
+        }
+        if items.len() > self.shown && Button::secondary(t("catchup.more")).show(ui).clicked() {
+            self.shown += PAGE;
+        }
+    }
+
+    fn waiting_tab(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        now: Timestamp,
+        action: &mut Option<CatchUpAction>,
+    ) {
+        let Some((_, _, waiting)) = &self.lines else {
+            return;
+        };
+        if waiting.mine.is_empty() && waiting.theirs.is_empty() {
+            EmptyState::new(t("catchup.none_waiting"))
+                .icon(icons::CHECKS)
+                .show(ui);
+            return;
+        }
+        let mut dismissed = None;
+        let state = core.state();
+        for (title, list) in [
+            ("catchup.waiting_mine", &waiting.mine),
+            ("catchup.waiting_theirs", &waiting.theirs),
+        ] {
+            let list = list.iter().filter(|w| !state.is_hidden(&w.conv));
+            if list.clone().next().is_none() {
+                continue;
+            }
+            section::title(ui, t(title));
+            for w in list.take(self.shown) {
+                rows::waiting(ui, state, w, now, action, &mut dismissed);
+            }
+        }
+        let more = waiting.mine.len().max(waiting.theirs.len()) > self.shown;
+        if more && Button::secondary(t("catchup.more")).show(ui).clicked() {
+            self.shown += PAGE;
+        }
+        // No undo: it comes back with the next question.
+        if let Some((key, stamp)) = dismissed {
+            core.state_mut().mark_catch_up(&key, stamp);
+        }
+    }
+
+    /// Takes `items` off the page. Their chats are read once "Undo" has passed.
+    fn mark(&mut self, core: &mut ModelCore, items: Vec<CatchUpItem>, due: f64) {
+        let Some(account) = core.state().account().map(|a| a.user_id.clone()) else {
+            return;
+        };
+        for item in items {
+            let before = core.state_mut().mark_catch_up(&item.key, item.stamp);
+            let read = item
+                .conv
+                .filter(|_| item.why.is_of_messages())
+                .map(|conv| (conv, item.stamp));
+            self.held.push(Held {
+                key: item.key,
+                before,
+                read,
+                due,
+                account: account.clone(),
+            });
+        }
+    }
+
+    pub(crate) fn undo(&mut self, core: &mut ModelCore) {
+        for held in self.held.drain(..).rev() {
+            if core
+                .state()
+                .account()
+                .is_some_and(|a| a.user_id == held.account)
+            {
+                core.state_mut()
+                    .restore_catch_up_mark(&held.key, held.before);
+            }
+        }
+    }
+
+    /// Reads the chats whose "Undo" time is over; call every frame.
+    pub(crate) fn drive(&mut self, ctx: &Context, core: &mut ModelCore) {
+        if self.held.is_empty() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        self.finish(core, |h| h.due <= now);
+        if let Some(next) = self.held.iter().map(|h| h.due).min_by(f64::total_cmp) {
+            let wait = std::time::Duration::from_secs_f64((next - now).clamp(0.0, UNDO_SECONDS));
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    /// Quitting, or leaving the page: what waits for "Undo" is done now.
+    pub(crate) fn settle(&mut self, core: &mut ModelCore) {
+        self.finish(core, |_| true);
+    }
+
+    fn finish(&mut self, core: &mut ModelCore, over: impl Fn(&Held) -> bool) {
+        let (done, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|h| over(h));
+        self.held = keep;
+        for held in done {
+            let mine = core
+                .state()
+                .account()
+                .is_some_and(|a| a.user_id == held.account);
+            if let Some((conv, stamp)) = held.read.filter(|_| mine) {
+                let commands = core.state_mut().read_from_catch_up(&conv, stamp);
+                core.dispatch_all(commands);
+            }
+        }
+    }
+}

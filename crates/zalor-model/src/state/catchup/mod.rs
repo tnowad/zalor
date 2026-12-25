@@ -82,6 +82,18 @@ impl State {
         self.organize(|o| std::mem::replace(&mut o.catchup.send_seen, on) != on);
     }
 
+    /// Gives a summary every day at `minute` after local midnight, or none. `given` is today's
+    /// day number when that time has passed already, so that the first one comes tomorrow.
+    pub fn set_daily_summary(&mut self, minute: Option<u16>, given: i64) {
+        let minute = minute.filter(|m| *m < 24 * 60);
+        self.organize(|o| {
+            let changed = o.catchup.summary_minute != minute;
+            o.catchup.summary_minute = minute;
+            o.catchup.summary_day = o.catchup.summary_day.max(given);
+            changed
+        });
+    }
+
     /// The page was left.
     pub fn visited_catch_up(&mut self, now: Timestamp) {
         self.organize(|o| {

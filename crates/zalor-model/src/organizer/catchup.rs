@@ -51,6 +51,8 @@ pub struct CatchUpData {
     pub suggestions_off: bool,
     /// Marking as read on the page also tells the sender ("seen").
     pub send_seen: bool,
+    /// The minute after local midnight of the daily summary; `None`: no summary.
+    pub summary_minute: Option<u16>,
     /// The day (days since 1970, local) the daily summary was last given.
     pub summary_day: i64,
 }
@@ -109,6 +111,7 @@ impl CatchUpData {
         self.summary_day = self.summary_day.max(cached.summary_day);
         self.suggestions_off |= cached.suggestions_off;
         self.send_seen |= cached.send_seen;
+        self.summary_minute = self.summary_minute.or(cached.summary_minute);
         for (key, at) in cached.marks {
             let mine = self.marks.entry(key).or_insert(at);
             *mine = (*mine).max(at);
