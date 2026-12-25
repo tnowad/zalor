@@ -504,6 +504,7 @@ impl UiApp {
         self.mutes_known = (*prefs.mutes).clone();
         // A stored passcode locks the window from the first frame.
         self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
+        crate::restored_lock::note_all(&prefs.app_lock);
         self.app_prefs = prefs;
         self
     }
@@ -640,13 +641,15 @@ impl UiApp {
 
     /// Whether an account is signed in, and the unread count its badge shows.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn web_status(&self) -> (bool, u32) {
+    pub(crate) fn web_status(&self, ctx: &egui::Context) -> (bool, u32, Option<ConvId>, bool) {
         let core = self.model.lock();
         let state = core.state();
         let now = time_fmt::now().millis();
         (
             state.account().is_some(),
             counted_unread(state, &self.app_prefs.mutes, now).0,
+            state.active().cloned(),
+            self.chat_on_screen(ctx, &core).is_some(),
         )
     }
 
@@ -903,6 +906,11 @@ impl UiApp {
             // The desktop keeps showing what was last published: say it again, without names.
             self.media_frame(ui.ctx(), &mut core, true);
             self.drive_gallery(ui.ctx(), &mut core);
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
+        if self.restored_lock_gate(ui, &mut core) {
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -1197,7 +1205,6 @@ impl UiApp {
     /// in the composer, searches, open forms and lists. Conversation ids repeat across
     /// accounts (a friend or a group of both), so none of it may stay.
     fn forget_previous_account(&mut self) {
-        self.settings_page.moving = crate::move_ui::Page::default();
         self.conversation = ConversationView::default();
         self.chat_list = ChatList::default();
         self.palette = crate::palette::Palette::default();
@@ -1378,6 +1385,10 @@ mod a11y_walk_round4_tests;
 mod a11y_walk_tests;
 #[cfg(test)]
 mod covered_tests;
+#[cfg(test)]
+mod idle_lock_tests;
+#[cfg(test)]
+mod keys_tests;
 #[cfg(test)]
 mod paste_tests;
 #[cfg(test)]

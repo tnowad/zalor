@@ -13,6 +13,7 @@ use zalor_model::{
     Reactions, Timestamp, UserId,
 };
 use zalor_ui::ModelOptions;
+use zalor_ui::move_api::What;
 
 use super::channel::{Channel, commitment, key};
 use super::code::{self, Code};
@@ -564,8 +565,10 @@ fn a_hostile_sending_side_is_held_to_the_limits() {
     let manifest = |uid: &str, items| Manifest {
         version: VERSION,
         uid: uid.into(),
+        id: String::new(),
         cut: false,
         items,
+        unread: Vec::new(),
     };
     for bad in [
         manifest("42", vec![part(Kind::File, u64::MAX)]),
@@ -732,4 +735,117 @@ fn chats_shown_without_knowing_the_hidden_ones_are_not_sent() {
         assert!(!state.hidden_withheld());
     }
     assert_eq!(failed(a.send().as_ref()), Failure::HiddenUnknown);
+}
+
+/// Forwards one connection to `to`, `cut` bytes of its answers, and then nothing listens.
+fn once(to: SocketAddr, cut: usize) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (client, _) = listener.accept().unwrap();
+        drop(listener);
+        let server = TcpStream::connect(to).unwrap();
+        let (mut from, mut into) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut from, &mut into);
+        });
+        let _ = std::io::copy(&mut (&server).take(cut as u64), &mut (&client));
+        let _ = client.shutdown(std::net::Shutdown::Both);
+        let _ = server.shutdown(std::net::Shutdown::Both);
+    });
+    address
+}
+
+/// What a receiving device that closed has kept is completed with a new code of the same move.
+#[test]
+fn a_new_code_takes_up_what_had_arrived() {
+    let a = full_device();
+    let mut b = device("42");
+    b.transfer.limits.idle = Duration::from_secs(1);
+    let sender = a.send();
+    let shown = shown_code(sender.as_ref());
+    let cut = once(code::parse(&shown).unwrap().address, 2_500_000);
+    let receiver = b.transfer.receive(&through(&shown, cut));
+    confirm_both(sender.as_ref(), receiver.as_ref());
+    assert_eq!(failed(receiver.as_ref()), Failure::Expired);
+    let kept: u64 = std::fs::read_dir(b.dir.path().join(DIR).join("42"))
+        .unwrap()
+        .map(|f| f.unwrap().metadata().unwrap().len())
+        .sum();
+    assert!(kept > 1_000_000, "{kept}");
+    wait(sender.as_ref(), "the loss", |s| {
+        matches!(s, Stage::Lost { .. })
+    });
+    sender.renew();
+    let next = wait(
+        sender.as_ref(),
+        "a new code",
+        |s| matches!(s, Stage::Waiting { code, .. } if *code != shown),
+    );
+    let Stage::Waiting { code, .. } = next else {
+        unreachable!()
+    };
+    let receiver = b.transfer.receive(&code);
+    confirm_both(sender.as_ref(), receiver.as_ref());
+    received(receiver.as_ref());
+    receiver.apply();
+    done(receiver.as_ref());
+    assert_eq!(
+        b.downloaded("https://f/kept"),
+        Some(vec![7; 3 * 1024 * 1024])
+    );
+    assert!(b.staging_is_empty());
+}
+
+#[test]
+fn a_move_by_file_merges_what_a_move_would() {
+    let a = full_device();
+    let b = device("42");
+    let file = a.dir.path().join("out.zalorbak");
+    let password = |p: &str| zalor_ui::Password(p.into());
+    let options = SendOptions {
+        what: What::All,
+        ..SendOptions::default()
+    };
+    done(
+        a.transfer
+            .save_file(file.clone(), password("pw"), options)
+            .as_ref(),
+    );
+    let wrong = b.transfer.open_file(file.clone(), password("no"));
+    assert_eq!(failed(wrong.as_ref()), Failure::WrongPassword);
+    let other = device("43");
+    let theirs = other.transfer.open_file(file.clone(), password("pw"));
+    assert_eq!(failed(theirs.as_ref()), Failure::OtherAccount);
+    let open = b.transfer.open_file(file, password("pw"));
+    received(open.as_ref());
+    assert!(b.texts("u:7").is_empty(), "nothing before the yes");
+    open.apply();
+    done(open.as_ref());
+    assert_eq!(b.texts("u:7").len(), 2);
+    assert!(b.texts("u:8").is_empty(), "the hidden chat stayed");
+    assert!(
+        b.transfer
+            .model
+            .lock()
+            .state()
+            .draft(&ConvId::new("u:7"))
+            .is_some()
+    );
+    assert!(b.staging_is_empty());
+}
+
+#[test]
+fn a_part_that_cannot_be_read_is_said_and_the_rest_moves() {
+    let a = full_device();
+    std::fs::write(a.dir.path().join("drafts/42.json"), b"not json").unwrap();
+    let b = device("42");
+    let sender = a.send();
+    let receiver = b.transfer.receive(&shown_code(sender.as_ref()));
+    confirm_both(sender.as_ref(), receiver.as_ref());
+    received(receiver.as_ref());
+    assert!(sender.unread().drafts && receiver.unread().drafts);
+    receiver.apply();
+    done(receiver.as_ref());
+    assert!(!b.texts("u:7").is_empty());
 }

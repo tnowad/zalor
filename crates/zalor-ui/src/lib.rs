@@ -29,6 +29,7 @@ mod messages;
 mod ocr;
 pub mod picture;
 pub mod platform;
+pub use platform::desktop_facts;
 mod search;
 mod settings;
 mod shell;
@@ -44,6 +45,8 @@ mod writing;
 // Public modules keep their paths.
 pub use account::account_prefs;
 pub use account::app_lock_ui;
+pub(crate) use account::idle_lock;
+pub use account::restored_lock;
 pub use app::keymap;
 pub use app::shortcuts;
 #[cfg(not(target_arch = "wasm32"))]
@@ -141,7 +144,8 @@ use stickers::{
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
 use style::{
-    brand, covered, focus_keys, input_mode, layout, modal, swipe, texture, tokens, touch_guard, widgets,
+    brand, covered, focus_keys, front, input_mode, layout, modal, swipe, texture, tokens,
+    touch_guard, widgets,
 };
 #[cfg(test)]
 use ui_tests::{
@@ -402,8 +406,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
-        let (signed_in, unread) = self.inner.web_status();
-        web_bridge::follow(signed_in, unread);
+        let (signed_in, unread, chat, shown) = self.inner.web_status(ctx);
+        web_bridge::follow(signed_in, unread, chat, shown);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

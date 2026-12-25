@@ -13,6 +13,9 @@ impl UiApp {
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
         for action in crate::shortcuts::poll(ui.ctx()) {
+            if !self.shortcut_is_ours(ui.ctx(), action) {
+                continue;
+            }
             self.run_shortcut(&ui.ctx().clone(), core, action);
         }
         self.command_palette(ui.ctx(), core);

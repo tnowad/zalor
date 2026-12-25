@@ -1,8 +1,9 @@
 //! The sending side: a port that is open only while the move runs, one device at a time.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use rand_core::{OsRng, RngCore as _};
@@ -31,6 +32,7 @@ const WAIT_EVERY: Duration = Duration::from_millis(500);
 /// What lasts from one connection to the next.
 struct Host {
     payload: Payload,
+    address: SocketAddr,
     /// Where each item starts among all the bytes.
     starts: Vec<u64>,
     code: String,
@@ -98,6 +100,7 @@ pub(super) fn run(watch: &Watch, options: &SendOptions) -> Result<(), Failure> {
     let end = Instant::now() + limits.total;
     let mut host = Host {
         payload,
+        address: code.address,
         starts,
         code: text,
         qr: Arc::new(picture.ok_or(Failure::NoNetwork)?),
@@ -109,8 +112,14 @@ pub(super) fn run(watch: &Watch, options: &SendOptions) -> Result<(), Failure> {
         unconfirmed: 0,
         deadline: Instant::now() + limits.pairing,
     };
+    watch
+        .shared
+        .set_unread(payload::parts(&host.payload.list.unread));
     loop {
         watch.check()?;
+        if watch.shared.renew.swap(false, Ordering::SeqCst) {
+            host.renew(transfer.limits.pairing)?;
+        }
         let now = Instant::now();
         if now >= host.deadline || now >= end {
             return Err(Failure::Expired);
@@ -140,6 +149,26 @@ impl Host {
         self.bad
             .get(&from)
             .map_or(self.bad.len() < MAX_ADDRESSES, |bad| *bad < MAX_BAD)
+    }
+
+    /// A new code for the same move, for a device that lost the key with its restart.
+    fn renew(&mut self, pairing: Duration) -> Result<(), Failure> {
+        let mut secret = [0; SECRET];
+        OsRng
+            .try_fill_bytes(&mut secret)
+            .map_err(|_| Failure::NoNetwork)?;
+        let code = Code {
+            address: self.address,
+            secret,
+        };
+        self.code = code.text().ok_or(Failure::NoNetwork)?;
+        let picture = code.qr_text().as_deref().and_then(qr);
+        self.qr = Arc::new(picture.ok_or(Failure::NoNetwork)?);
+        self.psk = key(&secret);
+        self.resume = None;
+        self.paired = false;
+        self.deadline = Instant::now() + pairing;
+        Ok(())
     }
 
     fn total(&self) -> u64 {

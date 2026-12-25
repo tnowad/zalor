@@ -77,6 +77,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("messages", Holds::Data, true, false),
     // What a "Move to another device" has brought and not merged yet.
     dir("move-in", Holds::Data, true, false),
+    // A backup a phone wrote, until the user has said where it goes.
+    dir("move-out", Holds::Data, true, false),
     // The sticker sets kept, and the stickers made here.
     dir("my-stickers", Holds::Data, true, true),
     // The words read in photos, for search.

@@ -173,7 +173,12 @@ fn two_fingers_do_not_send_and_one_does() {
     input_mode::set(&bench.ctx, InputMode::Touch);
     bench.ctx.enable_accesskit();
     let conv = zalor_model::ConvId::new("u:2");
-    bench.app.model().lock().state_mut().open_conversation(&conv);
+    bench
+        .app
+        .model()
+        .lock()
+        .state_mut()
+        .open_conversation(&conv);
     bench.settle(20);
     let update = idle(&mut bench, 2).platform_output.accesskit_update;
     let field = update

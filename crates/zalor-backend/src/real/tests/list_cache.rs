@@ -429,10 +429,13 @@ fn loads_from_the_kept_list_check_the_groups_once_in_a_run() {
             Ok(reply(ok(&json!({"groupMsgs": [], "msgs": []}))))
         });
         http.route(&url::<GetGroupList>(), |_| {
-            Ok(reply(ok(&json!({"version": "1", "gridVerMap": {"g1": "3"}}))))
+            Ok(reply(ok(
+                &json!({"version": "1", "gridVerMap": {"g1": "3"}}),
+            )))
         });
     });
     // A reminder of a group, as the device's cache holds it.
+    h.run_until("the sign-in", |s, _| s.account().is_some());
     h.state.apply(ClientEvent::GroupTools(
         zalor_model::ToolEvent::ReminderUpdated(zalor_model::group_tools::Reminder {
             id: "r".into(),

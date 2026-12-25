@@ -27,6 +27,7 @@ impl UiApp {
             Session::SignedOut => crate::app_lock_ui::Who::Unknown,
         };
         self.lock.sync(who, &self.app_prefs.app_lock, time);
+        self.follow_idle(ui.ctx(), core.state());
         if !self.lock.is_locked() {
             self.answer_pending(core);
             return false;
@@ -37,6 +38,64 @@ impl UiApp {
         self.announcer.clear();
         core.set_watched(None);
         self.lock_screen(ui, core);
+        true
+    }
+
+    /// The lock after a time without use; also run with the window closed to the tray.
+    pub(super) fn follow_idle(&mut self, ctx: &egui::Context, state: &State) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let video = crate::video_viewer::now_playing().is_some_and(|video| video.playing);
+        #[cfg(target_arch = "wasm32")]
+        let video = false;
+        // A call somebody else is only ringing is not use: whoever keeps calling an unattended
+        // zalor must not keep it open.
+        let call = state
+            .call()
+            .is_some_and(|c| c.outgoing || c.connected_at.is_some());
+        // Speaking a voice message hands-free.
+        let recording = self.conversation.composer().mic_live();
+        self.lock.follow_idle(
+            ctx,
+            state.account().map(|a| a.user_id.as_str()),
+            &self.app_prefs.app_lock,
+            self.app_prefs.lock_after_idle,
+            call || recording || video,
+        );
+    }
+
+    /// The question after a restore of a backup that was made with a lock, before the chats.
+    pub(super) fn restored_lock_gate(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let Some(user) = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned())
+        else {
+            return false;
+        };
+        let set = self.app_prefs.app_lock.get(&user).is_some();
+        crate::restored_lock::note(&user, set);
+        if !crate::restored_lock::pending(&user) {
+            return false;
+        }
+        if set {
+            crate::restored_lock::answered();
+            return false;
+        }
+        self.dialog = None;
+        self.palette.close();
+        self.popouts.close_all(&mut self.conversation, core);
+        self.announcer.clear();
+        core.set_watched(None);
+        match crate::restored_lock::screen(ui) {
+            Some(crate::restored_lock::Answer::Set) => {
+                self.lock.open_dialog(&user, &self.app_prefs.app_lock);
+            }
+            Some(crate::restored_lock::Answer::NotNow) => crate::restored_lock::answered(),
+            None => {}
+        }
+        let time = ui.input(|i| i.time);
+        self.lock
+            .show_dialogs(ui.ctx(), Some(&user), &mut self.app_prefs.app_lock, time);
         true
     }
 
@@ -683,6 +742,20 @@ impl UiApp {
             Pick::Section(section) => self.leave(core, Leave::Section(section)),
             Pick::Settings(page) => self.dialog = Some(Dialog::Settings(page)),
         }
+    }
+
+    /// Whether a shortcut pressed now acts: behind a dialog or a viewer only those that leave
+    /// the chat alone do, and the palette's own key, which closes it.
+    pub(super) fn shortcut_is_ours(&self, ctx: &egui::Context, action: Action) -> bool {
+        !crate::front::window_covered(ctx)
+            || matches!(
+                action,
+                Action::ShowShortcuts
+                    | Action::OpenSettings
+                    | Action::LockApp
+                    | Action::ToggleSidebar
+            )
+            || action == Action::CommandPalette && self.palette.is_open()
     }
 
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).

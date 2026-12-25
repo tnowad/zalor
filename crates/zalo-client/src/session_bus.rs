@@ -63,6 +63,9 @@ fn autolaunched_here() -> bool {
 
 /// `~/.dbus/session-bus/<machine>-<display number>` names a bus daemon that is running and
 /// belongs to user `me`. A record left by one that is gone does not count.
+///
+/// `dbus-launch` itself finds that bus through the X server, so a daemon left alive by an earlier
+/// X server passes here and a new one is still started, once.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn recorded(
     home: &std::path::Path,

@@ -7,7 +7,12 @@
 3. Lock at any time with Ctrl+L (Cmd+L on a Mac).
 
 To open, type the code and press **Unlock**. On Linux, **Lock zalor with the screen** also locks
-zalor when your computer locks.
+zalor when your computer locks. Where zalor cannot tell that the screen locked, the setting says
+so.
+
+**Lock after a time without use** (off, 1, 5, 15 or 30 minutes, 1 hour) locks zalor when you have
+not typed, clicked or touched in any of its windows for that long. A call or a playing video
+counts as use. Time the computer slept counts too.
 
 If you forget the code, press **Sign out** on the lock screen. That removes the account's chats and
 downloads from this device. Then sign in again.

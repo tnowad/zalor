@@ -266,6 +266,11 @@ impl UiApp {
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
             self.apply_effects(ctx, effects);
         }
+        {
+            let model = self.model.clone();
+            let core = model.lock();
+            self.follow_idle(ctx, core.state());
+        }
         self.release_unseen_mic();
         self.sync();
         self.sync_title(ctx);

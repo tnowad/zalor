@@ -701,7 +701,7 @@ impl AutoBackup {
         setup: &Setup,
         password: &Password,
     ) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts, messages, stickers), used) =
+        let ((snapshot, drafts, messages, stickers, locked), used) =
             match self.open_newest(uid, setup, password) {
                 Ok(opened) => opened,
                 Err(e) => return (e, None),
@@ -736,18 +736,24 @@ impl AutoBackup {
         if self.gone(uid, session) {
             return (Outcome::Data, None);
         }
+        // Before anything of it is on the screen.
+        if locked {
+            zalor_ui::restored_lock::ask(uid);
+        }
         (self.0.app.restore)(uid, snapshot, drafts);
         (Outcome::Restored, Some(used))
     }
 }
 
 /// What a restore brings back.
-/// The chat cache, the drafts, the message history and the files of own stickers of a backup.
+/// The chat cache, the drafts, the message history and the files of own stickers of a backup,
+/// and whether it was made with an app lock.
 type Contents = (
     Option<Snapshot>,
     Drafts,
     Option<Vec<u8>>,
     Vec<(String, Vec<u8>)>,
+    bool,
 );
 
 /// The chats cache and drafts of `uid` in an archive's files.
@@ -778,7 +784,8 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
         .iter()
         .filter_map(|dir| find(&format!("{dir}/{uid}.json")).cloned())
         .collect();
-    Ok((snapshot, drafts, messages, stickers))
+    let locked = archive::had_app_lock(files, uid);
+    Ok((snapshot, drafts, messages, stickers, locked))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.

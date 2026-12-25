@@ -36,11 +36,11 @@ pub(crate) mod screen_size_tests;
 #[cfg(test)]
 pub(crate) mod signin_message_tests;
 #[cfg(test)]
-mod touch_flows;
-#[cfg(test)]
 pub(crate) mod snapshot_tests;
 #[cfg(test)]
 pub(crate) mod support;
+#[cfg(test)]
+mod touch_flows;
 #[cfg(test)]
 pub(crate) mod transfer_tests;
 #[cfg(test)]

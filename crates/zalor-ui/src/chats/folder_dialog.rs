@@ -274,7 +274,11 @@ fn grip(ui: &mut Ui, slot: Slot, name: &str, side: f32, act: &mut Option<Act>) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(side * 0.6, side), egui::Sense::hover());
     // The id is the slot's, so the drag goes on after the row has moved.
     let id = Id::unique(("zalor-folder-grip", slot_key(slot)));
-    let response = ui.interact(rect.expand2(egui::vec2(side * 0.2, 0.0)), id, egui::Sense::drag());
+    let response = ui.interact(
+        rect.expand2(egui::vec2(side * 0.2, 0.0)),
+        id,
+        egui::Sense::drag(),
+    );
     let hint = tf("folders.drag", &[("name", name)]);
     crate::components::named(&response, || hint.clone());
     let pulled = id.with("pulled");

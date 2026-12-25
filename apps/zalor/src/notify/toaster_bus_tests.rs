@@ -15,10 +15,10 @@ use zbus::zvariant::OwnedValue;
 use super::SystemToaster;
 use crate::notify::testing::notice;
 use crate::notify::{ShowOptions, Toast, Toaster};
+use crate::test_bus::on_a_private_bus;
 
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
-const INSIDE: &str = "ZALOR_TEST_PRIVATE_BUS";
 
 /// One `Notify` as the service got it.
 struct Sent {
@@ -216,7 +216,7 @@ fn everything(only_sender: bool) {
 #[test]
 fn after_a_restart_a_message_does_not_take_a_ringing_calls_place() {
     on_a_private_bus(
-        "after_a_restart_a_message_does_not_take_a_ringing_calls_place",
+        "notify::toaster::bus_tests::after_a_restart_a_message_does_not_take_a_ringing_calls_place",
         || {
             let (shell, requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
             let mut toaster = SystemToaster::new(shell);
@@ -265,39 +265,10 @@ fn after_a_restart_a_message_does_not_take_a_ringing_calls_place() {
     );
 }
 
-/// Runs `name` again inside `dbus-run-session`, never on the user's own bus.
-fn on_a_private_bus(name: &str, run: impl FnOnce()) {
-    if std::env::var_os(INSIDE).is_some() {
-        run();
-        return;
-    }
-    let out = std::process::Command::new("dbus-run-session")
-        .arg("--")
-        .arg(std::env::current_exe().unwrap())
-        .args([
-            &format!("notify::toaster::bus_tests::{name}"),
-            "--exact",
-            "--nocapture",
-        ])
-        .env(INSIDE, "1")
-        .env_remove("DBUS_SESSION_BUS_ADDRESS")
-        .output();
-    let Ok(out) = out else {
-        eprintln!("skipped: no dbus-run-session here");
-        return;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && text.contains("1 passed"),
-        "{text}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 #[test]
 fn a_service_that_never_answers_does_not_hang_the_notifier() {
     on_a_private_bus(
-        "a_service_that_never_answers_does_not_hang_the_notifier",
+        "notify::toaster::bus_tests::a_service_that_never_answers_does_not_hang_the_notifier",
         || {
             let silent = Connection::session().unwrap();
             silent.request_name(NAME).unwrap();
@@ -333,12 +304,18 @@ fn a_service_that_never_answers_does_not_hang_the_notifier() {
 
 #[test]
 fn a_service_that_signals_only_the_sender() {
-    on_a_private_bus("a_service_that_signals_only_the_sender", || {
-        everything(true);
-    });
+    on_a_private_bus(
+        "notify::toaster::bus_tests::a_service_that_signals_only_the_sender",
+        || {
+            everything(true);
+        },
+    );
 }
 
 #[test]
 fn a_service_that_signals_everybody() {
-    on_a_private_bus("a_service_that_signals_everybody", || everything(false));
+    on_a_private_bus(
+        "notify::toaster::bus_tests::a_service_that_signals_everybody",
+        || everything(false),
+    );
 }

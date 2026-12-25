@@ -2067,8 +2067,8 @@ fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
         .lock()
         .state_mut()
         .load_photo_texts(vec![entry.clone()]);
-    first.lock().state_mut().forget_photo_texts();
-    first.lock().state_mut().load_photo_texts(vec![entry]);
+    // Something to write.
+    first.lock().state_mut().photo_texts_not_stored();
     writer.tick(&first, d.path());
     let sealed = fs::read(&file).unwrap();
     assert!(!String::from_utf8_lossy(&sealed).contains("made-up"));
@@ -2081,7 +2081,12 @@ fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
     let locked = with_list();
     let mut writer = save_model(&locked, d.path());
     assert!(!locked.lock().state().photo_texts_loaded());
-    locked.lock().state_mut().forget_photo_texts();
+    locked.lock().state_mut().photo_texts_not_stored();
     writer.tick(&locked, d.path());
     assert_eq!(fs::read(&file).unwrap(), sealed, "not written over");
+
+    // Deleting the history does not need to read the file.
+    locked.lock().state_mut().forget_photo_texts();
+    writer.tick(&locked, d.path());
+    assert!(!file.exists());
 }
