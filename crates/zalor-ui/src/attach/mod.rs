@@ -1062,7 +1062,11 @@ mod tests {
         a.prefs.add_account(account("111"));
         a.save_prefs();
         a.bank = Some((ConvId::new("c"), BankDialog::default()));
+        // A file dialog still open: its answer must not be sent by the next account.
+        let (_answer, open) = std::sync::mpsc::channel();
+        a.dialogs.push((ConvId::new("c"), PickKind::Files, open));
         a.set_account(Some("2"));
+        assert!(a.dialogs.is_empty());
         assert!(a.prefs.bank_accounts.is_empty() && a.bank.is_none());
         a.prefs.add_account(account("222"));
         a.save_prefs();

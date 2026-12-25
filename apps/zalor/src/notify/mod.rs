@@ -918,5 +918,7 @@ mod tests {
         notifier.locked();
         wait_for(|| *all.0.lock().unwrap() == 1);
         assert_eq!(*all.0.lock().unwrap(), 1);
+        notifier.signed_out();
+        wait_for(|| *all.0.lock().unwrap() == 2);
     }
 }
