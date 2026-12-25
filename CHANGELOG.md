@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With push to talk, a Space that closed a dialog or pressed a button no longer opens the
+  microphone while it is held on: release it and press again to talk.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

@@ -71,6 +71,34 @@ pub(crate) struct CallTools {
     draft: Option<Draft>,
     /// When the held talk key was last said.
     talk_said: Option<Instant>,
+    /// The talk key as of the last frame.
+    space: SpaceHeld,
+}
+
+/// Space talks only if it was pressed for the open chat. Pressed while something lay over the
+/// window or a widget had the keyboard, it stays that widget's until released, even when it
+/// closes what it was pressed on.
+#[derive(Default)]
+struct SpaceHeld {
+    was_free: bool,
+    barred: bool,
+}
+
+impl SpaceHeld {
+    /// Whether the key held now is the talk key.
+    fn talks(&mut self, ctx: &Context) -> bool {
+        // Behind a dialog or a viewer Space is not ours: it would open the microphone unseen.
+        let free = crate::front::pane_has_input(ctx) && !ctx.egui_wants_keyboard_input();
+        let (down, pressed) = ctx.input(|i| {
+            (
+                i.key_down(egui::Key::Space),
+                i.key_pressed(egui::Key::Space),
+            )
+        });
+        self.barred = down && (self.barred || !free || (pressed && !self.was_free));
+        self.was_free = free;
+        down && !self.barred
+    }
 }
 
 impl CallTools {
@@ -131,6 +159,8 @@ impl CallTools {
 
     /// While muted with push to talk on: hold Space (outside a text field) or the button.
     fn push_to_talk(&mut self, ctx: &Context, core: &mut ModelCore, call: &Call) {
+        // Followed also while it is no talk key: Space on the mute button mutes.
+        let held_key = self.space.talks(ctx);
         let desk = core.state().call_desk();
         if !desk.push_to_talk || !call.muted {
             if desk.talking {
@@ -138,10 +168,6 @@ impl CallTools {
             }
             return;
         }
-        // Behind a dialog or a viewer Space is not ours: it would open the microphone unseen.
-        let held_key = crate::front::pane_has_input(ctx)
-            && !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_down(egui::Key::Space));
         let mut held_button = false;
         egui::Area::new(Id::unique("zalor-call-talk"))
             .order(egui::Order::Foreground)
