@@ -45,6 +45,8 @@ pub(crate) struct Announcer {
     second: bool,
     error: String,
     open: Option<Open>,
+    /// The chat on screen is read further up: its new messages are not in view.
+    pub scrolled_up: bool,
 }
 
 impl Announcer {
@@ -172,6 +174,13 @@ impl Announcer {
             return Some(due);
         }
         let waiting = std::mem::take(&mut open.waiting);
+        // Below what is in view: said to be there, and not read out.
+        if self.scrolled_up {
+            open.words = None;
+            open.said_ms = Some(now_ms);
+            self.say(crate::i18n::t("a11y.new_below").to_owned());
+            return None;
+        }
         if let Some(last) = window.iter().rev().find(new) {
             let name = crate::describe::name(core.state().display_name(&last.sender));
             let text = crate::describe::body(&last.body);
@@ -463,6 +472,25 @@ mod tests {
             text(&mut core, 0, "cũ");
             announcer.look(&core, &mutes, on, 4_000);
             assert!(announcer.message.is_empty(), "{}", announcer.message);
+        });
+    }
+
+    /// Read further up, the new message is not on screen: said to be there, not read out.
+    #[test]
+    fn scrolled_up_a_new_message_is_not_read_out() {
+        let (model, _commands) = model_with(20);
+        let mut core = model.lock();
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let conv = big_conv();
+        let on = Some(&conv);
+        let mutes = MuteList::default();
+        let mut announcer = Announcer::default();
+        with_lang(Lang::En, || {
+            announcer.look(&core, &mutes, on, 0);
+            announcer.scrolled_up = true;
+            text(&mut core, 1, "số thẻ");
+            announcer.look(&core, &mutes, on, 100);
+            assert_eq!(announcer.message, "New message below");
         });
     }
 

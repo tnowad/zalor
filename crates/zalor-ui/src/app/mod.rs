@@ -850,6 +850,9 @@ impl UiApp {
             self.main_screen(ui, &mut core);
             let now = time_fmt::now().millis();
             let on_screen = self.chat_on_screen(ui.ctx(), &core);
+            self.announcer.scrolled_up = on_screen
+                .as_ref()
+                .is_some_and(|c| !self.conversation.at_newest(c));
             self.announcer
                 .show(ui, &core, &self.app_prefs.mutes, on_screen.as_ref(), now);
             // What the main window just opened may be a chat that has its own.

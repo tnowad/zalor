@@ -2926,6 +2926,7 @@ settings.reduce_motion_hint = No sliding, fading or moving pictures. Also on whe
 a11y.new_message = New message from {name}, {count} unread
 a11y.open_message = {name}: {text}
 a11y.open_messages = {count} new messages. Latest from {name}: {text}
+a11y.new_below = New message below
 a11y.unread = {n} unread
 a11y.marked_unread = unread
 a11y.mentioned = you were mentioned

@@ -463,13 +463,22 @@ impl Composer {
                     row.max.y - (INPUT_HEIGHT - side) / 2.0,
                 ),
             );
+            // Left to right, so that Tab reaches the "like" button last: an Enter after a
+            // Tab from the empty box opens the emoji picker and sends nothing.
             let mut strip_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(strip)
-                    .layout(egui::Layout::right_to_left(egui::Align::Max)),
+                    .layout(egui::Layout::left_to_right(egui::Align::Max)),
             );
             let ui = &mut strip_ui;
             ui.spacing_mut().item_spacing.x = space::XS;
+            ui.add_space((strip.width() - 2.0 * side - space::XS).max(0.0));
+            let button = IconButton::new(crate::icons::SMILEY, t("composer.emoji"))
+                .thin(25.0)
+                .show(ui);
+            if button.clicked() {
+                self.emoji.tab = crate::emoji_picker::Tab::Emoji;
+            }
             let empty = draft.is_empty();
             let liked = if empty {
                 like_button(ui, t("composer.like"))
@@ -487,12 +496,6 @@ impl Composer {
                     send = true;
                 }
                 output.response.request_focus();
-            }
-            let button = IconButton::new(crate::icons::SMILEY, t("composer.emoji"))
-                .thin(25.0)
-                .show(ui);
-            if button.clicked() {
-                self.emoji.tab = crate::emoji_picker::Tab::Emoji;
             }
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

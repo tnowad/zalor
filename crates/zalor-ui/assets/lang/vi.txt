@@ -2926,6 +2926,7 @@ settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũ
 a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
 a11y.open_message = {name}: {text}
 a11y.open_messages = {count} tin nhắn mới. Mới nhất từ {name}: {text}
+a11y.new_below = Có tin nhắn mới ở bên dưới
 a11y.unread = {n} chưa đọc
 a11y.marked_unread = chưa đọc
 a11y.mentioned = bạn được nhắc đến

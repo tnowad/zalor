@@ -869,6 +869,11 @@ impl ConversationView {
         &mut self.composer
     }
 
+    /// Whether the open chat's newest message is in view ([`MessageLog::at_newest`]).
+    pub(crate) fn at_newest(&self, conv: &ConvId) -> bool {
+        self.log.at_newest(conv)
+    }
+
     /// Opens or closes the in-chat search bar.
     pub fn toggle_search(&mut self) {
         self.search.toggle();

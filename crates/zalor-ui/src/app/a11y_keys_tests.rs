@@ -311,6 +311,143 @@ fn arrows_go_up_the_messages_and_the_log_follows() {
     }
 }
 
+/// The log tells the announcer when it is read further up.
+#[test]
+fn a_message_that_arrives_below_the_view_is_not_read_out() {
+    let mut s = screen(OperatingSystem::Nix, 1000.0);
+    s.open_chat();
+    let line = |i: i64, words: String| zalor_model::IncomingMessage {
+        server_id: zalor_model::MsgId::new(format!("n{i}")),
+        local_id: None,
+        sender: zalor_model::UserId::new("lan"),
+        ts: zalor_model::Timestamp(1_700_000_100_000 + i * 1000),
+        body: zalor_model::MessageBody::Text(words),
+        reactions: zalor_model::Reactions::default(),
+    };
+    s.rig.events.send(zalor_model::ClientEvent::HistoryLoaded {
+        conv: zalor_model::ConvId::new(CONV),
+        messages: (0..60).map(|i| line(i, format!("line {i:02}"))).collect(),
+        has_older: false,
+    });
+    s.settle();
+    let at = egui::pos2(600.0, 300.0);
+    s.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..4 {
+        s.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 400.0),
+            source: egui::MouseWheelSource::Wheel,
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        }]);
+        s.settle();
+    }
+    s.rig.events.send(zalor_model::ClientEvent::List(
+        zalor_model::ListEvent::HiddenSet(Vec::new()),
+    ));
+    // What the history brought has been said: start over, further up.
+    s.rig.app.announcer.clear();
+    s.settle();
+    s.rig
+        .events
+        .send(zalor_model::ClientEvent::MessageReceived {
+            conv: zalor_model::ConvId::new(CONV),
+            message: line(99, "not to be heard".to_owned()),
+        });
+    s.settle();
+    // The live regions only: the chat list's row shows the words, which is not reading them out.
+    let said: Vec<String> = s
+        .tree()
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.live().is_some())
+        .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+        .collect();
+    assert_eq!(said, [crate::i18n::t("a11y.new_below")]);
+}
+
+/// Escape on the call's full view only makes it small, and what is typed stays through
+/// Escape closing the drawer, the suggestions and the list's search.
+#[test]
+fn escape_ends_no_call_and_loses_nothing_typed() {
+    for os in SYSTEMS {
+        let mut s = screen(os, 1000.0);
+        s.open_chat();
+        s.type_message("còn đây @");
+        let typed = |s: &Screen| {
+            let tree = s.tree();
+            let field = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == egui::accesskit::Role::MultilineTextInput);
+            field
+                .and_then(|(_, n)| n.value())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let before = typed(&s);
+        assert!(before.contains("còn đây"), "{before:?}");
+        // The mention list, then the drawer.
+        tap(&mut s, Key::Escape);
+        s.rig.app.info_drawer = true;
+        s.settle();
+        tap(&mut s, Key::Escape);
+        assert!(!s.rig.app.info_drawer, "{os:?}");
+        s.rig.app.focus_search();
+        s.settle();
+        tap(&mut s, Key::Escape);
+        assert!(!s.rig.app.chat_list.search_open(), "{os:?}");
+        assert_eq!(typed(&s), before, "{os:?}");
+
+        s.rig.events.send(zalor_model::ClientEvent::CallStarted {
+            call_id: 5,
+            conv: zalor_model::ConvId::new(CONV),
+            peer: zalor_model::UserId::new("lan"),
+            video: true,
+        });
+        s.settle();
+        let _ = s.rig.commands.try_iter().count();
+        assert_eq!(s.layers().first(), Some(&Layer::CallStage), "{os:?}");
+        for _ in 0..3 {
+            tap(&mut s, Key::Escape);
+        }
+        assert_eq!(s.layers(), [Layer::Conversation], "{os:?}");
+        assert!(s.rig.app.model().lock().state().call().is_some());
+        assert!(
+            !s.rig
+                .commands
+                .try_iter()
+                .any(|c| matches!(c, zalor_model::Command::Call(_))),
+            "{os:?}: the call was touched"
+        );
+        assert_eq!(typed(&s), before, "{os:?}");
+    }
+}
+
+/// With an empty box the "like" button comes after the emoji button: a Tab from the box and
+/// an Enter send nothing.
+#[test]
+fn tab_then_enter_from_an_empty_box_sends_no_like() {
+    for os in SYSTEMS {
+        let mut s = screen(os, 1000.0);
+        s.open_chat();
+        tab_to(&mut s, |at| {
+            at.contains("Message Nhóm") || at.starts_with('@')
+        });
+        let _ = s.rig.commands.try_iter().count();
+        tap(&mut s, Key::Tab);
+        assert_eq!(name(&s), crate::i18n::t("composer.emoji"), "{os:?}");
+        tap(&mut s, Key::Enter);
+        let sent: Vec<_> = s.rig.commands.try_iter().collect();
+        assert!(
+            !sent.iter().any(|c| format!("{c:?}").starts_with("Send")),
+            "{os:?}: {sent:?}"
+        );
+        tap(&mut s, Key::Escape);
+        tab_to(&mut s, |at| at == crate::i18n::t("composer.like"));
+    }
+}
+
 fn click_at(s: &mut Screen, at: egui::Pos2) {
     let button = |pressed| Event::PointerButton {
         pos: at,
