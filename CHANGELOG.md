@@ -14,6 +14,8 @@
 - With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
   microphone. Ctrl+Tab, Ctrl+1 to 9 and the other global keys no longer act behind a dialog or a
   viewer, and the keys of the picture and video viewers no longer act under a dialog.
+- A picture pasted while a voice message is being recorded, or where only admins write, says why
+  it was not added. On the web a waiting picture no longer goes into a chat opened later.
 
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.

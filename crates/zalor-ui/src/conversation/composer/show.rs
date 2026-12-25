@@ -21,6 +21,12 @@ impl Composer {
                 let mut queued = Vec::new();
                 self.outbox.show(ui, state, conv, false, &mut queued);
                 out.extend(queued.into_iter().map(ComposerOutput::Outbox));
+                if picture_pasted(ui) {
+                    self.notice = Some(t("composer.paste_locked").to_owned());
+                }
+                if let Some(text) = &self.notice {
+                    ui.label(egui::RichText::new(text).small());
+                }
                 // Only the owner and admins send here: the official composer gives way to a
                 // notice (`STR_LOCK_SEND_MESSAGE_MESSAGE_FULL`).
                 send_locked(ui);
@@ -38,6 +44,9 @@ impl Composer {
                 crate::voice_rec::Outcome::Recording => {}
                 crate::voice_rec::Outcome::Send(r) => out.push(ComposerOutput::Voice(r)),
                 crate::voice_rec::Outcome::Dropped(why) => self.notice = why,
+            }
+            if picture_pasted(ui) {
+                self.notice = Some(t("composer.paste_recording").to_owned());
             }
             if let Some(text) = self.notice.clone() {
                 ui.label(egui::RichText::new(text).small());
@@ -704,4 +713,14 @@ impl Composer {
         self.emoji.store(&ctx);
         out
     }
+}
+
+/// A picture was pasted and it is this box that would have taken it.
+fn picture_pasted(ui: &Ui) -> bool {
+    crate::attach::input_reaches_chat(ui.ctx())
+        && ui.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PasteImage(_)))
+        })
 }
