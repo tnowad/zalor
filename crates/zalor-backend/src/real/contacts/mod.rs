@@ -29,10 +29,10 @@ use zalo_client::api::contact_tab::{
     DeleteGroupInvites, JoinFromInvites, ListGroupInvites, ReadContactTab, ReadRequests,
 };
 use zalo_client::api::contacts::{
-    AcceptFriend, BlockFeed, BlockOa, BlockUser, DismissRecommendation, FindByUsername, FindUser,
-    FoundUser, GetQrCodes, GetRequestStatus, ListBlocked, ListOnlineFriends, ListRecommendations,
-    ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend, SendFriendRequest, UnblockOa,
-    UnblockUser, UndoFriendRequest, normalize_phone,
+    AcceptFriend, BlockFeed, BlockOa, BlockUser, BlockedUser as ApiBlocked, DismissRecommendation,
+    FindByUsername, FindUser, FoundUser, GetQrCodes, GetRequestStatus, ListBlocked,
+    ListOnlineFriends, ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups,
+    RemoveFriend, SendFriendRequest, UnblockOa, UnblockUser, UndoFriendRequest, normalize_phone,
 };
 use zalo_client::api::profile_media::GetFullAvatar;
 use zalo_client::api::{GetFriends, GroupInfo, Profile as ApiProfile};
@@ -456,15 +456,11 @@ async fn set_feed_blocked<T: Transport + 'static>(live: &Live<T>, user: UserId, 
 }
 
 async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
-    match live
-        .api
-        .call_api(&ListBlocked::default(), &live.codec)
-        .await
-    {
-        Ok(list) => {
-            log::info!("blocked: {}", list.profiles.len());
+    match blocked_pages(live).await {
+        Ok(profiles) => {
+            log::info!("blocked: {}", profiles.len());
             live.contact(ContactsEvent::BlockedLoaded(
-                list.profiles
+                profiles
                     .into_iter()
                     .filter(|b| !b.user_id.as_str().is_empty())
                     .map(|b| BlockedUser {
@@ -485,6 +481,28 @@ async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
         }
     }
 }
+
+/// The whole block list, page by page: who is not on it may be written to.
+async fn blocked_pages<T: Transport + 'static>(
+    live: &Live<T>,
+) -> Result<Vec<ApiBlocked>, zalo_client::Error> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_BLOCKED_PAGES {
+        let call = ListBlocked {
+            page,
+            ..ListBlocked::default()
+        };
+        let list = live.api.call_api(&call, &live.codec).await?;
+        all.extend(list.profiles);
+        if list.has_more == 0 {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+/// More than anyone blocks: a server that always says there is more is not asked forever.
+const MAX_BLOCKED_PAGES: u32 = 40;
 
 async fn load_onlines<T: Transport + 'static>(live: &Arc<Live<T>>) {
     match live.api.call_api(&ListOnlineFriends, &live.codec).await {
@@ -687,6 +705,10 @@ pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEv
     };
     let act = c.act.clone();
     log::info!("friend event: {act}");
+    // Before anything else of this chat can be asked about.
+    if matches!(act.as_str(), "block" | "unblock") {
+        live.outbox.blocks_changed();
+    }
     tokio::spawn(async move {
         match act.as_str() {
             "req_v2" | "req" => {

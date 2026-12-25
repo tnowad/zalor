@@ -179,20 +179,27 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
             if live.outbox.cancel_waiting(live, local_id) {
                 return None;
             }
-            live.outbox.note_cancel(local_id.0);
+            live.outbox
+                .note_cancel(local_id.0, &live.events, &live.fence);
         }
         // What waits for a chat that is deleted or whose person is blocked stays, unsent; what
         // is already being sent does not stay unsaid.
         Command::List(ListCommand::Delete { ref conv, .. }) => {
             let (events, fence) = (&live.events, &live.fence);
-            live.outbox
-                .stop_and_say(conv, CHAT_DELETED, &live.attachments, events, fence);
+            live.outbox.stop_and_say(
+                conv,
+                CHAT_DELETED,
+                i64::MAX,
+                &live.attachments,
+                events,
+                fence,
+            );
         }
         Command::Contacts(ContactsCommand::Block { ref user }) => {
             let conv = map::conv_id(ThreadKind::User, user.as_str());
             let (events, fence) = (&live.events, &live.fence);
             live.outbox
-                .stop_and_say(&conv, BLOCKED, &live.attachments, events, fence);
+                .stop_and_say(&conv, BLOCKED, i64::MAX, &live.attachments, events, fence);
         }
         _ => {}
     }
@@ -473,12 +480,13 @@ fn await_time<T: Transport + 'static>(live: Arc<Live<T>>, key: u64, conv: ConvId
 }
 
 #[allow(clippy::too_many_lines)] // one pass over the queue
-fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
+fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Arc<Outbox>) -> Step {
     let now = Instant::now();
     let wall = map::now().millis();
     let mut inner = outbox.lock();
+    let again = outbox.try_write_again(&mut inner, &live.events, &live.fence);
     if !inner.online {
-        return Step::Wait(None);
+        return Step::Wait(again);
     }
     if let Some((group, id)) = due_check(&mut inner, now) {
         return Step::Check { group, id };
@@ -486,6 +494,13 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
     let mut wake = inner.check.values().min().copied();
     let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |w| w.min(at)));
 
+    if let Some(at) = again {
+        sooner(at);
+    }
+    // Another copy may leave a note at any time.
+    if !inner.items.is_empty() && outbox.owns_account() {
+        sooner(now + super::others::LOOK);
+    }
     let max_wait = i64::try_from(outbox.limits.max_wait.as_millis()).unwrap_or(i64::MAX);
     let mut blocked: Vec<String> = Vec::new();
     let mut changed = false;
@@ -497,6 +512,17 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
             continue;
         };
         let (conv, backlog) = (item.conv.clone(), item.backlog);
+        if inner.is_leaving(item) {
+            // Gone altogether it holds nothing up; a batch losing a file waits a moment.
+            if !inner.is_gone(item) {
+                blocked.push(conv);
+            }
+            continue;
+        }
+        if item.state == Saved::Waiting && outbox.is_reading_blocks(&ConvId::new(&*conv)) {
+            blocked.push(conv);
+            continue;
+        }
         match item.state {
             Saved::Held | Saved::Sending => {
                 blocked.push(conv);
@@ -732,22 +758,17 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
 /// Keeps the caption `text` between its write and the send, for a test to act there.
 #[cfg(test)]
 pub(in crate::real) static CAPTION_GATE: std::sync::Mutex<
-    Option<(&'static str, tokio::sync::oneshot::Receiver<()>)>,
-> = std::sync::Mutex::new(None);
+    Vec<(&'static str, tokio::sync::oneshot::Receiver<()>)>,
+> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
-async fn wait_at_gate(text: &str) {
+pub(in crate::real) async fn wait_at_gate(text: &str) {
     let held = {
-        let mut gate = CAPTION_GATE
+        let mut gates = CAPTION_GATE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match gate.take() {
-            Some((wanted, held)) if wanted == text => Some(held),
-            other => {
-                *gate = other;
-                None
-            }
-        }
+        let at = gates.iter().position(|(wanted, _)| *wanted == text);
+        at.map(|at| gates.swap_remove(at).1)
     };
     if let Some(held) = held {
         let _ = held.await;
@@ -788,6 +809,7 @@ pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>) -> Joi
             let Some(live) = weak.upgrade() else {
                 return;
             };
+            outbox.read_notes(&live.attachments, &live.events, &live.fence);
             match step(&live, &outbox) {
                 Step::Send {
                     item,
@@ -833,6 +855,7 @@ async fn deliver<T: Transport + 'static>(
         let _ = written.await;
     }
     let outbox = live.outbox.clone();
+    outbox.read_notes(&live.attachments, &live.events, &live.fence);
     if !outbox.is_written() || outbox.is_stopped(&item) {
         // A kill now would leave the disk saying it was never sent, and what the user stopped
         // since it was picked has not left yet: neither is sent.
@@ -962,6 +985,9 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
         }
     };
     // The chat may have changed while the message waited.
+    if let Err(why) = live.outbox.may_send(&conv) {
+        return fail(why);
+    }
     if let Some(why) = e2ee::trust::held(&live, &conv) {
         return fail(why);
     }

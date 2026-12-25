@@ -287,6 +287,8 @@ pub(in crate::real) async fn send_styled<T: Transport + 'static>(
     text: &str,
     styles: Option<&str>,
 ) -> Result<MsgId, String> {
+    let to = crate::real::map::conv_id(ThreadKind::User, peer);
+    live.outbox.may_send(&to).map_err(str::to_owned)?;
     let mut build =
         |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
          ext: &protocol::E2eeExt,

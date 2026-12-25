@@ -156,6 +156,9 @@ pub(in crate::real) fn plain_refusal<T: Transport + 'static>(
     live: &Live<T>,
     chat: &ConvId,
 ) -> Option<&'static str> {
+    if let Err(why) = live.outbox.may_send(chat) {
+        return Some(why);
+    }
     let parsed = map::parse_conv(chat);
     let encrypted = |store: &E2eeStore| {
         parsed.is_some_and(|(kind, id)| match kind {

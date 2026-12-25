@@ -41,6 +41,7 @@ pub(in crate::real) async fn send<T: Transport + 'static>(
     kind: E2eeKind,
     build: &mut Build<'_>,
 ) -> Result<MsgId, String> {
+    reachable(live, dest)?;
     if dest.group {
         let grid = dest.id.as_str();
         let mut entry = |enc: &mut Enc<'_>| build(enc, Tail::Group { grid, client_id });
@@ -78,6 +79,21 @@ pub(in crate::real) fn is_peer<T: Transport + 'static>(live: &Live<T>, peer: &st
 
 /// Said when encryption was turned on for a chat while a plain upload to it ran.
 pub(in crate::real) const TURNED_ON: &str = "e2ee.turned_on";
+
+/// Fails when nothing may go to the chat of `dest` now ([`crate::real::outbox`]'s reach). Asked
+/// right before each upload and each message.
+pub(in crate::real) fn reachable<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+) -> Result<(), String> {
+    let kind = if dest.group {
+        zalo_realtime::ThreadKind::Group
+    } else {
+        zalo_realtime::ThreadKind::User
+    };
+    let conv = crate::real::map::conv_id(kind, &dest.id);
+    live.outbox.may_send(&conv).map_err(str::to_owned)
+}
 
 /// Refuses a send without encryption when `chat` became encrypted, or was turned off and not
 /// yet confirmed, since the command was given (during a plain upload, say).
@@ -208,6 +224,7 @@ pub(in crate::real) async fn upload_preview<T: Transport + 'static>(
         data: data.into(),
         chunk_size: CHUNK_SIZE,
     };
+    reachable(live, dest)?;
     let uploaded = zalo_client::api::upload::upload(
         &live.api,
         &live.codec,

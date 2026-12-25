@@ -153,6 +153,7 @@ pub(in crate::real) fn listed<'a>(
 /// list time is not moved, so the timer retries after a minute.
 pub(in crate::real) async fn check_versions<T: Transport + 'static>(live: &Arc<Live<T>>) {
     let mut cache = live.list_cache().clone();
+    let asked = std::time::Instant::now();
     let changed =
         match group_sync::check_versions(&live.api, &live.codec, &mut cache, now_ms()).await {
             Ok(r) => r,
@@ -161,6 +162,8 @@ pub(in crate::real) async fn check_versions<T: Transport + 'static>(live: &Arc<L
                 return;
             }
         };
+    live.outbox
+        .member_of(cache.group_ids.keys().map(String::as_str), asked);
     log::info!(
         "group version check: {} read again, {} gone",
         changed.fetched.len(),
