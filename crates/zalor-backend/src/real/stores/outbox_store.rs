@@ -279,6 +279,16 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
     let Some(path) = path(root, uid) else {
         return true;
     };
+    // A test's slow disk and full disk.
+    #[cfg(test)]
+    {
+        if path.with_extension("slow").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        if path.with_extension("full").exists() {
+            return false;
+        }
+    }
     if items.is_empty() {
         if let Err(e) = fs::remove_file(&path)
             && e.kind() != io::ErrorKind::NotFound
@@ -312,6 +322,56 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
 #[cfg(test)]
 pub(in crate::real) fn save_ok(root: &Path, uid: &str, items: &[Item]) {
     assert!(save(root, uid, items));
+}
+
+// `<uid>.ok` stands beside a queue that says what was last asked of it. It is renamed to
+// `<uid>.dirty` before something is taken back (a rename needs no room on a full disk), and
+// back once the queue is written. A start that finds it dirty asks before anything goes.
+
+/// The queue on disk may not say what the user last did with it.
+pub(in crate::real) fn mark_dirty(root: &Path, uid: &str) {
+    let Some(path) = path(root, uid) else {
+        return;
+    };
+    let (ok, dirty) = (path.with_extension("ok"), path.with_extension("dirty"));
+    if dirty.exists() {
+        return;
+    }
+    if let Err(e) = fs::rename(&ok, &dirty).or_else(|_| File::create(&dirty).map(drop)) {
+        log::warn!("cannot mark the outbox: {}", e.kind());
+    }
+    sync_dir(&path);
+}
+
+/// The queue on disk is written as it should be.
+pub(in crate::real) fn mark_clean(root: &Path, uid: &str) {
+    let Some(path) = path(root, uid) else {
+        return;
+    };
+    let (ok, dirty) = (path.with_extension("ok"), path.with_extension("dirty"));
+    if dirty.exists() {
+        if let Err(e) = fs::rename(&dirty, &ok) {
+            log::warn!("cannot unmark the outbox: {}", e.kind());
+        }
+    } else if !ok.exists() {
+        // Made while there is room, for the rename above.
+        let _ = File::create(&ok);
+    }
+}
+
+pub(in crate::real) fn is_dirty(root: &Path, uid: &str) -> bool {
+    path(root, uid).is_some_and(|p| p.with_extension("dirty").exists())
+}
+
+fn sync_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Err(e) = File::open(dir).and_then(|d| d.sync_all())
+    {
+        log::warn!("cannot sync the outbox's folder: {}", e.kind());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Removes the copies of the message `local_id`.
