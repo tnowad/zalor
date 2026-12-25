@@ -7,6 +7,7 @@
 
 mod media;
 mod share;
+mod view;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -184,6 +185,11 @@ pub(super) struct GroupState {
     silent: bool,
     /// Nothing for so long that the user is asked about it.
     asked: bool,
+    /// The members on screen, the speaker first; `None` until the screen said so.
+    view: Option<Vec<(u32, u32)>>,
+    weak: zalo_call::group_media::WeakLink,
+    /// Sound frames played and lost per member at the last look.
+    counted: HashMap<u32, (u64, u64)>,
 }
 
 impl GroupState {
@@ -203,6 +209,9 @@ impl GroupState {
             sampled_at: None,
             silent: false,
             asked: false,
+            view: None,
+            weak: zalo_call::group_media::WeakLink::default(),
+            counted: HashMap::new(),
         }
     }
 
@@ -673,9 +682,10 @@ impl<A: AudioIo> CallDriver<A> {
         }
         // Once a second: the loss of every member's stream (usually our own link) sets how we
         // encode.
-        if g.sampled_at
-            .is_none_or(|t| now >= t + Duration::from_secs(1))
-        {
+        let judged = g
+            .sampled_at
+            .is_none_or(|t| now >= t + Duration::from_secs(1));
+        if judged {
             g.sampled_at = Some(now);
             let quiet = self.group.silent_for(now);
             // Everybody muted may well send nothing: that is not a broken connection.
@@ -711,6 +721,12 @@ impl<A: AudioIo> CallDriver<A> {
                 a.audio.follow.apply(loss, &mut a.audio.sender);
             }
         }
+        if judged {
+            self.group_judge(now);
+        }
+        let Some(a) = self.group_state.as_mut().and_then(|g| g.audio.as_mut()) else {
+            return;
+        };
         if noisy && !a.audio.boosted {
             self.offer_volume();
         }

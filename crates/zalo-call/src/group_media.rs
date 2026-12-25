@@ -29,6 +29,9 @@
 mod plan;
 pub use plan::*;
 mod receive;
+mod weak;
+
+pub use weak::WeakLink;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -46,6 +49,9 @@ use crate::zrtp::{self, GroupInitLayout, VidQualEntry, msg_type};
 pub const AUDIO_PT: u8 = 112;
 /// SFU byte 0 of our camera layer (the macOS client's lowest layer).
 pub const DEFAULT_SFU_BYTE0: u8 = 0x03;
+/// Streams kept track of at most: what comes from the network must not grow without end.
+pub const MAX_MEMBERS: usize = 256;
+
 /// `VidQual` id meaning "no layer table" (what `getVideoQualityIdReceiving` returns without one).
 pub const QUALITY_ANY: u8 = 0xff;
 
@@ -230,7 +236,10 @@ pub struct GroupSession {
     plan: Option<GroupVideoPlan>,
     members: HashMap<u32, MemberRx>,
     wanted: BTreeSet<u32>,
-    tile_width: HashMap<u32, u32>,
+    /// The members on screen and how wide, the speaker first; empty: unknown or none.
+    view: Vec<(u32, u32)>,
+    /// The link is hopeless: only the first of them is asked for, at the lowest.
+    weak: bool,
     twcc: TwccRecorder,
     twcc_ssrc: u32,
     next_ping: Option<Instant>,
@@ -307,7 +316,8 @@ impl GroupSession {
             plan: group_video_plan(&params.setting.zrtc_config),
             members: HashMap::new(),
             wanted: BTreeSet::new(),
-            tile_width: HashMap::new(),
+            view: Vec::new(),
+            weak: false,
             twcc: TwccRecorder::new(),
             twcc_ssrc: 0,
             next_ping: None,
@@ -537,11 +547,41 @@ impl GroupSession {
         self.camera_on = on;
     }
 
-    /// The UI drew `uid`'s tile `width` pixels wide: ask for a fitting layer.
-    pub fn set_tile_width(&mut self, uid: u32, width: u32, now: Instant) {
-        if self.tile_width.insert(uid, width) != Some(width) && self.wanted.contains(&uid) {
+    /// The members whose picture is on screen, the speaker first, and how many pixels wide
+    /// each is: only they are asked for, at a fitting layer. An empty view cannot be told to
+    /// the SFU (not known how), so then everyone is asked for at the lowest.
+    pub fn set_view(&mut self, view: &[(u32, u32)], now: Instant) {
+        let view = &view[..view.len().min(MAX_MEMBERS)];
+        if self.view != view {
+            let before = self.vid_qual_entries();
+            self.view = view.to_vec();
+            if self.vid_qual_entries() != before {
+                self.send_vid_qual(now);
+            }
+        }
+    }
+
+    /// On a hopeless link only the first of the view is asked for, at the lowest layer.
+    pub fn set_weak(&mut self, weak: bool, now: Instant) {
+        if self.weak != weak {
+            self.weak = weak;
             self.send_vid_qual(now);
         }
+    }
+
+    /// `uid` left: nothing is kept of them, and a new stream of theirs starts afresh.
+    pub fn forget(&mut self, uid: u32) {
+        self.members.remove(&uid);
+        self.wanted.remove(&uid);
+        self.view.retain(|v| v.0 != uid);
+    }
+
+    /// Streams and members kept track of (for tests of growth).
+    pub fn tracked(&self) -> usize {
+        self.members
+            .len()
+            .max(self.wanted.len())
+            .max(self.view.len())
     }
 
     fn sfu(&self) -> Option<(SocketAddr, u32)> {
@@ -571,23 +611,32 @@ impl GroupSession {
         let Some((to, token)) = self.sfu() else {
             return;
         };
-        if self.wanted.is_empty() {
+        let entries = self.vid_qual_entries();
+        if entries.is_empty() {
             return;
         }
-        let entries: Vec<VidQualEntry> = self
-            .wanted
-            .iter()
-            .map(|&uid| VidQualEntry {
-                uid,
-                quality_id: self.plan.as_ref().map_or(QUALITY_ANY, |p| {
-                    p.quality_for(self.tile_width.get(&uid).copied().unwrap_or(0))
-                }),
-            })
-            .collect();
         let seq = self.next_ctl_seq();
         if let Ok(p) = zrtp::build_group_vid_qual_req(self.params.local_uid, token, seq, &entries) {
             self.transmits.push_back(Transmit { to, data: p });
         }
+    }
+
+    fn vid_qual_entries(&self) -> Vec<VidQualEntry> {
+        let entry = |uid: u32, width: u32| VidQualEntry {
+            uid,
+            quality_id: self
+                .plan
+                .as_ref()
+                .map_or(QUALITY_ANY, |p| p.quality_for(width)),
+        };
+        if self.view.is_empty() {
+            let all = self.wanted.iter().map(|&uid| entry(uid, 0));
+            return all.take(if self.weak { 1 } else { MAX_MEMBERS }).collect();
+        }
+        if self.weak {
+            return self.view.iter().take(1).map(|v| entry(v.0, 0)).collect();
+        }
+        self.view.iter().map(|v| entry(v.0, v.1)).collect()
     }
 
     fn send_vid_qual_config(&mut self) {

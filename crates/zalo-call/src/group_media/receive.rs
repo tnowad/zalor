@@ -1,6 +1,6 @@
 //! Handling datagrams from the relay.
 
-use super::{GroupMediaEvent, GroupSession, rtp_audio_level};
+use super::{GroupMediaEvent, GroupSession, MAX_MEMBERS, rtp_audio_level};
 use crate::rtcp::read_tw_seq;
 use crate::srtp::{self};
 use crate::video::{DELTA_PT, FEC_PT, KEY_PT, VideoPacket};
@@ -56,6 +56,7 @@ impl GroupSession {
                                 _ => {}
                             }
                         } else if c.header.uid != 0 {
+                            self.forget(c.header.uid);
                             self.events
                                 .push_back(GroupMediaEvent::MemberLeft(c.header.uid));
                         }
@@ -101,7 +102,8 @@ impl GroupSession {
     pub(super) fn open(&mut self, rtp: &[u8], video: bool) -> Option<(u32, u16, u32, Vec<u8>)> {
         let view = srtp::parse_rtp(rtp)?;
         let (ssrc, seq) = (view.ssrc, view.seq);
-        if ssrc == self.params.local_uid || ssrc == 0 {
+        let full = self.members.len() >= MAX_MEMBERS && !self.members.contains_key(&ssrc);
+        if ssrc == self.params.local_uid || ssrc == 0 || full {
             return None;
         }
         let m = self.members.entry(ssrc).or_default();

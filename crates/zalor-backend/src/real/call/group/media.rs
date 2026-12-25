@@ -106,6 +106,9 @@ impl<A: AudioIo> CallDriver<A> {
         let Some(s) = &mut g.session else { return };
         s.start(now);
         s.set_camera(camera_on);
+        if let Some(view) = &g.view {
+            s.set_view(view, now);
+        }
         let plan = s.video_plan().cloned();
         g.connected = true;
         if g.audio.is_none() {
@@ -222,7 +225,9 @@ impl<A: AudioIo> CallDriver<A> {
                 self.group.note_media(now);
                 let feed = self.feed.clone();
                 let key_tx = self.group_key_tx.clone();
-                if let Some(g) = &mut self.group_state {
+                if let Some(g) = &mut self.group_state
+                    && g.decodes(p.ssrc)
+                {
                     let uid = p.ssrc;
                     let d = g.downlinks.entry(uid).or_insert_with(|| {
                         log::info!("call video: first video of member {uid}");
