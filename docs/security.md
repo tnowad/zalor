@@ -48,8 +48,8 @@ is caught where the input is read.
 - **The app lock is a screen lock, not encryption.** The count of wrong passcodes is kept on
   disk, so restarting zalor or changing the clock gives no new tries; the wait is at most 30
   minutes. Somebody who can delete zalor's files can clear both the count and the lock.
-- **Sign-out keeps** the end-to-end keys, trusted-device links, the device id, imported history
-  and files you saved.
+- **Sign-out keeps** the end-to-end keys, trusted-device links, the device id, files you saved,
+  and imported messages unless you tick "Also delete imported messages".
 - **Exports** without a password are plain. With a password, names of files in the zip can be
   read, and the zip format's key derivation is weak: the dialog shows the password's strength
   and points to zalor's own encrypted backup.
