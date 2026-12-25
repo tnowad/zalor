@@ -188,12 +188,17 @@ fn a_send_that_found_no_connection_is_tried_again_by_itself() {
 fn after_a_restart_each_message_is_where_it_was() {
     let mut old = item("u:u3", 4, "cũ", Saved::Waiting);
     old.waiting_since -= 2 * 60 * 60 * 1000;
-    let items = [
+    let mut items = [
         item("g:g1", 1, "đang chờ", Saved::Waiting),
         item("u:u3", 2, "đang gửi", Saved::Sending),
         item("u:u3", 3, "bị từ chối", Saved::Failed("x".into())),
         old,
     ];
+    // Written in the same millisecond, so that the chat shows them as they stand here.
+    let at = items[0].queued_at;
+    for i in &mut items {
+        i.queued_at = at;
+    }
     let mut h = offline(|root| store::save_ok(root, UID, &items), acks);
     h.run_until("the queue", |s, _| s.outbox().len() == 4);
     assert_eq!(

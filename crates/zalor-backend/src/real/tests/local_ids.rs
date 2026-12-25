@@ -2,6 +2,7 @@
 //! comes with a taken one gets another, so that none is dropped or left on its way.
 
 use zalor_model::LocalId;
+use zalor_model::outbox::OutboxCommand;
 
 use super::outbox::{acks, item, offline, online, sent};
 use super::*;
@@ -54,6 +55,15 @@ fn a_taken_id_is_changed_and_the_same_message_again_is_queued_once() {
     h.run_until("both queued", |s, _| s.outbox().len() == 2);
     // A second click: the same words under the same id.
     h.send(text(WRITTEN, "cũ"));
+    // Commands are taken in turn: it has been once this one is answered. Only then may the
+    // queue start to send, or the click could come after the first "cũ" had gone.
+    h.send(Command::Outbox(OutboxCommand::Delete {
+        local_id: LocalId(1),
+    }));
+    h.run_until("the click taken", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::OutboxRemoved { removed: false, .. }))
+    });
     let _conn = online(&mut h);
     h.run_until("both sent", |s, _| s.outbox().is_empty());
     assert_eq!(sent(&h), ["cũ", "mới"]);

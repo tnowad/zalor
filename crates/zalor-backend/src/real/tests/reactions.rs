@@ -253,8 +253,15 @@ fn group_pins_load_pin_unpin_and_follow_realtime() {
         &encrypted(&json!(json!({"hasMore": 0, "groupMsgs": []}).to_string())),
     );
     open(&mut h, &g1());
-    h.run_until("the pins", |s, _| {
+    // The history too: it takes its answer from the same queue as the pin below.
+    h.run_until("the pins", |s, seen| {
         s.pins(&g1()).is_some_and(zalor_model::PinBoard::is_loaded)
+            && seen.iter().any(|e| {
+                matches!(
+                    e,
+                    ClientEvent::HistoryLoaded { .. } | ClientEvent::HistoryUnavailable { .. }
+                )
+            })
     });
     // Notes are not pinned messages.
     assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
