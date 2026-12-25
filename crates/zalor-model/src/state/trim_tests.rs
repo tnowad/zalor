@@ -364,3 +364,28 @@ fn opening_a_trimmed_chat_reads_it_back() {
     assert!(commands.iter().any(|c| matches!(c,
         crate::Command::LoadTrimmedHistory { down_to, .. } if *down_to == Timestamp(1_000_000))));
 }
+
+#[test]
+fn a_reaction_to_a_trimmed_own_message_is_told_once_and_a_collected_one_stays() {
+    let mut s = signed_in(true);
+    let an = UserId::new("an");
+    for n in 0..300 {
+        receive(&mut s, 1, message(n, "me"));
+        receive(&mut s, 2, message(1000 + n, "me"));
+    }
+    assert!(s.organize(|o| o.collections.create("keep").is_some()));
+    let id = s.organizer().collections.all()[0].id;
+    let uid = s.messages(&conv(2)).unwrap().iter().next().unwrap().uid;
+    assert!(s.collect_message(id, &conv(2), uid, Timestamp(2_000_000)));
+    assert_eq!(s.trim_idle_chats(), 300 - KEPT);
+    let msg = MsgId::new("5");
+    assert!(s.trimmed_reaction_is_news(&conv(1), &msg, &an, "/-heart"));
+    s.apply(ClientEvent::ReactionChanged {
+        conv: conv(1),
+        msg: msg.clone(),
+        user: an.clone(),
+        emoji: Some("/-heart".into()),
+        action: None,
+    });
+    assert!(!s.trimmed_reaction_is_news(&conv(1), &msg, &an, "/-heart"));
+}

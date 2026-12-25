@@ -261,6 +261,9 @@ impl State {
         action: Option<&str>,
     ) {
         let icon_seen = icon.clone();
+        if let Some(icon) = &icon {
+            self.note_trimmed_reaction(conv, msg, user, icon);
+        }
         // Noted also for the echo of an own reaction, which only settles the pending one.
         if let Some(action) = action
             && let Some(window) = self.windows.get_mut(conv)

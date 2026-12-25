@@ -13,7 +13,10 @@
 - With more animations on screen than fit in memory, the ones furthest from the middle stand
   still and move again when you scroll to them; before, some stopped for good.
 - Chats that have not been opened for half an hour keep only their newest messages in memory;
-  the older ones are read again from this device when you scroll up to them.
+  the older ones are read again from this device when you open or scroll up in them. Only what
+  is known to be saved is let go, search and the call history still find it, and where no
+  history is saved nothing is let go.
+- The automatic backup is told when you sign in or out instead of asking every five seconds.
 
 ### Speed with large accounts
 - Messages arriving with thousands of chats are applied about 100 times faster: only the chat

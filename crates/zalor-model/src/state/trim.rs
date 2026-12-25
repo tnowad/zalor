@@ -9,12 +9,12 @@
 //! ([`MessageWindow::forgot`]): the same message arriving again is still not news.
 
 use super::State;
-use crate::Command;
 use crate::MentionKind;
 use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 use crate::domain::{DeliveryStatus, Message, MessageBody, SpecialChat};
 use crate::ids::ConvId;
 use crate::window::MessageWindow;
+use crate::{Command, MsgId, UserId};
 
 /// What a chat keeps: what the cache restores after a restart.
 const KEPT: usize = super::CACHED_MESSAGES;
@@ -115,8 +115,20 @@ impl State {
             self.arrangement.messages.iter().any(due)
                 || self.woken(conv).and_then(|w| w.msg.as_ref()) == Some(id)
         });
-        only_here || disappears || unreadable || mentions_me || reacting || snoozed
+        // Its collection copies it from the chat.
+        let collected = (m.server_id.as_ref()).is_some_and(|id| {
+            let all = self.organizer().collections.all();
+            all.iter().any(|c| c.contains(conv, id))
+        });
+        only_here || disappears || unreadable || mentions_me || reacting || snoozed || collected
     }
+}
+
+const MAX_TRIMMED_REACTIONS: usize = 500;
+
+fn reaction_key(conv: &ConvId, msg: &MsgId, user: &UserId, emoji: &str) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one((conv, msg, user, emoji))
 }
 
 /// A call line that was let go of with the rest: the call history still lists it.
@@ -148,6 +160,39 @@ impl State {
         self.trimmed_calls
             .sort_by_key(|c| std::cmp::Reverse(c.line.ts.millis()));
         self.trimmed_calls.truncate(super::CALL_LOG_LIMIT);
+    }
+
+    /// Whether a reaction `emoji` by `user` to `msg` is news although the message is not
+    /// loaded: it was let go of, is the account's own, and this was not said before.
+    pub fn trimmed_reaction_is_news(
+        &self,
+        conv: &ConvId,
+        msg: &MsgId,
+        user: &UserId,
+        emoji: &str,
+    ) -> bool {
+        self.windows.get(conv).and_then(|w| w.forgot(msg)) == Some(true)
+            && !self
+                .trimmed_reacted
+                .contains(&reaction_key(conv, msg, user, emoji))
+    }
+
+    /// Remembers such a reaction, so that another tap of it stays quiet.
+    pub(crate) fn note_trimmed_reaction(
+        &mut self,
+        conv: &ConvId,
+        msg: &MsgId,
+        user: &UserId,
+        emoji: &str,
+    ) {
+        if !self.trimmed_reaction_is_news(conv, msg, user, emoji) {
+            return;
+        }
+        if self.trimmed_reacted.len() >= MAX_TRIMMED_REACTIONS {
+            self.trimmed_reacted.pop_first();
+        }
+        let key = reaction_key(conv, msg, user, emoji);
+        self.trimmed_reacted.insert(key);
     }
 
     /// Drops the kept call lines that `gone` names: recalled, deleted or cleared.
