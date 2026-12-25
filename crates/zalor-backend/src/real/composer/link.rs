@@ -90,7 +90,7 @@ pub fn command<T: Transport + 'static>(
         }),
         // The model asks only where the chat is not encrypted; this does not rest on it.
         (Some(live), LinkCommand::Load { conv, url })
-            if crate::real::e2ee::is_e2ee_chat(&live, &conv) =>
+            if crate::real::e2ee::trust::plain_refusal(&live, &conv).is_some() =>
         {
             live.emit(ClientEvent::Link(LinkEvent::Loaded {
                 conv,

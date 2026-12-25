@@ -475,7 +475,7 @@ mod platform {
                 let _ = systemctl(&["daemon-reload"]);
             }
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                log::warn!("cannot remove {}: {e}", path.display());
+                log::warn!("cannot remove {}: {e}", zalo_redact::file_label(path));
             }
             Err(_) => {}
         }

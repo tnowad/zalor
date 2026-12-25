@@ -22,6 +22,8 @@ struct TestHost {
     no_rename: AtomicBool,
     /// Run when the job asks for the secret store.
     on_secrets: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Run when the job writes a file to the folder.
+    on_write: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl Host for Arc<TestHost> {
@@ -38,6 +40,9 @@ impl Host for Arc<TestHost> {
         Ok(bytes)
     }
     fn write(&self, folder: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if let Some(run) = self.on_write.lock().unwrap().as_mut() {
+            run();
+        }
         self.fs.write(folder, name, bytes)
     }
     fn remove(&self, folder: &str, name: &str) -> io::Result<()> {
@@ -295,20 +300,144 @@ fn a_due_backup_waits_for_its_conditions_and_reports_a_failure_once() {
     assert!(!rig.folder.exists());
 }
 
+/// What sign-out does to the files of account 42: marks it as going and removes its setup, under
+/// the lock that account files are written under.
+fn remove_files(data: &Path) {
+    let _files = crate::cache::signing_out(data, "42");
+    let _ = fs::remove_file(data.join("auto-backup/42.json"));
+}
+
 #[test]
 fn nothing_is_shown_or_written_after_a_sign_out() {
     let rig = Rig::new("signout");
     rig.set_up(3);
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
-    let setup = rig.root.join("data/auto-backup/42.json");
-    fs::remove_file(&setup).unwrap();
+    let data = rig.root.join("data");
+    let setup = data.join("auto-backup/42.json");
+    // In the app's order: the window shows signed out, then the files go.
     *rig.account.lock().unwrap() = None;
+    remove_files(&data);
     // Before the thread has seen it.
     rig.backups.request(Request::Schedule(Schedule::default()));
-    std::thread::sleep(Duration::from_millis(50));
+    rig.backups.change("42", 0, |s| s.history_cut = true);
     assert!(!setup.exists());
     rig.backups.follow_account();
     assert!(rig.backups.view().is_none());
+}
+
+/// Signs out from inside a hook of the job; `told` is whether the model has heard of it yet.
+fn sign_out_hook(rig: &Rig, told: bool) -> Box<dyn FnMut() + Send> {
+    let (account, data) = (Arc::clone(&rig.account), rig.root.join("data"));
+    let mut done = false;
+    Box::new(move || {
+        if !std::mem::replace(&mut done, true) {
+            if told {
+                *account.lock().unwrap() = None;
+            }
+            remove_files(&data);
+        }
+    })
+}
+
+/// A scheduled backup that a sign-out overtakes, before it collects and while it writes: it
+/// leaves no file, brings no setup back, removes no older backup and says nothing.
+#[test]
+fn a_backup_overtaken_by_a_sign_out_leaves_nothing() {
+    for told in [true, false] {
+        for while_writing in [false, true] {
+            let rig = Rig::new(&format!("overtaken-{told}-{while_writing}"));
+            rig.set_up(1);
+            assert_eq!(rig.run(Request::Now), Outcome::Saved);
+            let before = rig.files();
+            let hook = sign_out_hook(&rig, told);
+            if while_writing {
+                *rig.host.on_write.lock().unwrap() = Some(hook);
+            } else {
+                *rig.host.on_secrets.lock().unwrap() = Some(hook);
+            }
+            let due = chrono::Utc::now().timestamp_millis() + 2 * Every::Month.millis();
+            rig.backups.check(due);
+            rig.settle(|_| true);
+            let case = format!("told {told}, while writing {while_writing}");
+            assert_eq!(rig.files(), before, "{case}");
+            assert!(
+                !rig.root.join("data/auto-backup/42.json").exists(),
+                "{case}"
+            );
+            assert_eq!(rig.host.failures.load(Ordering::SeqCst), 0, "{case}");
+        }
+    }
+}
+
+/// Signed out and in again before the thread has looked: the new sign-in starts from nothing,
+/// and a job of the old one writes nothing into it.
+#[test]
+fn signing_in_again_at_once_starts_fresh() {
+    let rig = Rig::new("again");
+    rig.set_up(1);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let before = rig.files();
+    let data = rig.root.join("data");
+    let mut hook = sign_out_hook(&rig, false);
+    let again = data.clone();
+    *rig.host.on_write.lock().unwrap() = Some(Box::new(move || {
+        hook();
+        crate::cache::signed_in(&again, "42");
+    }));
+    let due = chrono::Utc::now().timestamp_millis() + 2 * Every::Month.millis();
+    rig.backups.check(due);
+    rig.settle(|_| true);
+    assert_eq!(rig.files(), before);
+    assert!(!data.join("auto-backup/42.json").exists());
+    assert_eq!(rig.host.failures.load(Ordering::SeqCst), 0);
+    // What is still shown of the old one cannot be saved.
+    rig.backups.change("42", 0, |s| s.history_cut = true);
+    assert!(!data.join("auto-backup/42.json").exists());
+    assert!(rig.backups.follow_account());
+    let view = rig.backups.view().unwrap();
+    assert!(view.folder.is_none() && !view.has_passphrase);
+    *rig.host.on_write.lock().unwrap() = None;
+    fs::write(data.join("drafts/42.json"), drafts_file()).unwrap();
+    rig.set_up(3);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+}
+
+/// The next account gets nothing of the one before: not its setup, not its job's results.
+#[test]
+fn the_next_account_gets_nothing_of_an_overtaken_backup() {
+    let rig = Rig::new("next");
+    rig.set_up(1);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let before = rig.files();
+    let mut hook = sign_out_hook(&rig, false);
+    let (account, backups) = (Arc::clone(&rig.account), rig.backups.clone());
+    *rig.host.on_write.lock().unwrap() = Some(Box::new(move || {
+        hook();
+        *account.lock().unwrap() = Some("43".into());
+        backups.follow_account();
+    }));
+    let due = chrono::Utc::now().timestamp_millis() + 2 * Every::Month.millis();
+    rig.backups.check(due);
+    rig.settle(|_| true);
+    assert_eq!(rig.files(), before);
+    assert_eq!(rig.host.failures.load(Ordering::SeqCst), 0);
+    let view = rig.backups.view().unwrap();
+    assert!(view.folder.is_none() && view.last.is_none() && view.history_bytes == 0);
+    assert!(!rig.root.join("data/auto-backup/43.json").exists());
+}
+
+/// The same while the passphrase is being set: nothing is left in the secret store.
+#[test]
+fn a_passphrase_set_as_the_account_signs_out_is_not_kept() {
+    let rig = Rig::new("signout-passphrase");
+    rig.set_up(3);
+    key::forget(&rig.host.secrets, "42").unwrap();
+    *rig.host.on_secrets.lock().unwrap() = Some(sign_out_hook(&rig, false));
+    rig.backups
+        .request(Request::Passphrase(Password(PASSPHRASE.into())));
+    rig.settle(|_| true);
+    assert!(rig.host.secrets.is_empty());
+    assert!(!rig.root.join("data/auto-backup/42.json").exists());
 }
 
 #[test]
