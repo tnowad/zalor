@@ -292,6 +292,8 @@ struct Runner<P: Platform> {
     outbox_task: Option<JoinHandle<()>>,
     /// Chat list actions still on their way to Zalo, given a moment when the app quits.
     list_calls: Vec<JoinHandle<()>>,
+    /// Waits for a key store that cannot be used yet (`e2ee::watch`).
+    store_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
     /// Feeds the password login task (held in `login_task`), while its form is open.
     password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,

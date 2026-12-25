@@ -12,6 +12,7 @@
 //! zalor counts from the download. A file saved to the user's own downloads folder never expires
 //! and is never deleted (the original does not touch a user-chosen folder either).
 
+use crate::lock_order::{self, Rank, Ranked};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -173,10 +174,10 @@ fn set_aside(path: &Path) {
         let copy = bad_copy(path);
         log::warn!(
             "the download index is unreadable; keeping it as {}",
-            copy.display()
+            zalo_redact::file_label(&copy)
         );
         if let Err(e) = std::fs::rename(path, &copy) {
-            log::warn!("cannot keep {}: {e}", copy.display());
+            log::warn!("cannot keep {}: {e}", zalo_redact::file_label(&copy));
         }
         // Whatever wrote the bad file, the copy is the owner's alone, like the index.
         #[cfg(unix)]
@@ -184,7 +185,7 @@ fn set_aside(path: &Path) {
             use std::os::unix::fs::PermissionsExt as _;
             let private = std::fs::Permissions::from_mode(0o600);
             if let Err(e) = std::fs::set_permissions(&copy, private) {
-                log::warn!("cannot restrict {}: {e}", copy.display());
+                log::warn!("cannot restrict {}: {e}", zalo_redact::file_label(&copy));
             }
         }
     }
@@ -200,7 +201,10 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
             zalo_client::session::write_private_with(&path, &b, false).map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the download index {}: {e}", path.display());
+        log::warn!(
+            "cannot write the download index {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 
@@ -208,8 +212,10 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
 /// meanwhile (and the two do not write the same temporary file).
 static CHANGING: Mutex<()> = Mutex::new(());
 
-pub(in crate::real) fn changing() -> MutexGuard<'static, ()> {
-    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+pub(in crate::real) fn changing() -> Ranked<MutexGuard<'static, ()>> {
+    lock_order::ranked(Rank::Downloads, || {
+        CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+    })
 }
 
 /// Loads the index, lets `change` edit it and saves it if it did, as one step: every change goes

@@ -394,7 +394,7 @@ fn a_chats_own_window_shows_no_offer() {
         std::fs::create_dir_all(&dir).expect("a folder");
         save_in(&dir, welcome::WELCOMED, "1");
         if name == "crash" {
-            save_in(&dir, welcome::SEEN_VERSION, welcome::release());
+            save_in(&dir, welcome::SEEN_VERSION, &welcome::mark());
             crash::record(&dir, true, &crash::describe("main", None, "boom", ""));
             crash::keep_previous(&dir);
         } else {

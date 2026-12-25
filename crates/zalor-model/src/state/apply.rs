@@ -94,6 +94,9 @@ impl State {
             }
             ClientEvent::Outbox(entries) => self.outbox_changed(entries),
             ClientEvent::OutboxTaken { local_id, taken } => self.outbox_taken(local_id, taken),
+            ClientEvent::OutboxRemoved { local_id, removed } => {
+                self.outbox_removed(local_id, removed);
+            }
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -444,6 +447,7 @@ impl State {
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::Outbox(_)
                 | ClientEvent::OutboxTaken { .. }
+                | ClientEvent::OutboxRemoved { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::WritingLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)

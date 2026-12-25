@@ -173,9 +173,24 @@ fn delete_and_edit_take_the_row_out_but_never_one_on_its_way() {
     assert!(s.info().is_some_and(|i| i.contains("outbox.edit_too_late")));
     assert_eq!(rows(&s, "u:1").len(), 1);
     assert!(s.delete_queued(LocalId(7)).is_some());
+    assert_eq!(rows(&s, "u:2").len(), 1, "until the client answers");
+    s.apply(ClientEvent::OutboxRemoved {
+        local_id: LocalId(7),
+        removed: true,
+    });
     assert_eq!(rows(&s, "u:1").len(), 1);
     assert!(rows(&s, "u:2").is_empty());
     assert!(s.conversation(&conv("u:2")).unwrap().last_message.is_none());
+    // Too late is said, never shown as gone.
+    s.apply(ClientEvent::OutboxRemoved {
+        local_id: LocalId(5),
+        removed: false,
+    });
+    assert_eq!(rows(&s, "u:1").len(), 1);
+    assert!(
+        s.info()
+            .is_some_and(|i| i.contains("outbox.already_sending"))
+    );
 }
 
 #[test]
