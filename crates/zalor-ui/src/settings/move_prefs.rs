@@ -172,6 +172,10 @@ impl Portable {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::field_reassign_with_default,
+    reason = "a long list of fields, one a line"
+)]
 mod tests {
     use super::*;
 

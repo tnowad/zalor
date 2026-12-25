@@ -50,6 +50,7 @@ fn state() -> State {
     state
 }
 
+#[expect(clippy::field_reassign_with_default, reason = "one field of many")]
 fn stages() -> Vec<(&'static str, bool, Stage)> {
     let code = "8ZQ4-7M2N-XK0P-5T9B-C3HD-V1WE".to_owned();
     let done = 1_200_000_000;
@@ -131,7 +132,7 @@ fn pages() -> Vec<(String, Page)> {
         let session = Box::new(Fixed(stage, Arc::default()));
         all.push((
             format!("{name}-{i}"),
-            Page::Moving(Moving::new(session, sending)),
+            Page::Moving(Box::new(Moving::new(session, sending))),
         ));
     }
     all

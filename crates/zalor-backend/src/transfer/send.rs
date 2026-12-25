@@ -217,13 +217,12 @@ impl Host {
         if !self.paired {
             self.confirmed(watch, &mut channel)?;
         }
-        let resume = match self.resume {
-            Some(resume) => resume,
-            None => {
-                let mut fresh = [0; 32];
-                OsRng.try_fill_bytes(&mut fresh).map_err(|_| Broken::Lost)?;
-                *self.resume.insert(key(&fresh))
-            }
+        let resume = if let Some(resume) = self.resume {
+            resume
+        } else {
+            let mut fresh = [0; 32];
+            OsRng.try_fill_bytes(&mut fresh).map_err(|_| Broken::Lost)?;
+            *self.resume.insert(key(&fresh))
         };
         wire::reply(
             &mut channel,

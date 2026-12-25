@@ -548,7 +548,7 @@ fn page_body(
 ) {
     // A move is open only while its page is.
     if page != Page::Sync {
-        extra.page.moving = Default::default();
+        extra.page.moving = crate::move_ui::Page::default();
     }
     match page {
         Page::General => {

@@ -11,9 +11,9 @@ use zalor_model::State;
 use crate::app_prefs::AppPrefs;
 use crate::attach::scan::{CameraFeed, still_camera};
 use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
 use crate::components::section::card;
 use crate::components::text_field::{FieldStyle, TextField};
-use crate::components::checkbox::Checkbox;
 use crate::components::{note, radio};
 use crate::i18n::{t, tf};
 use crate::move_api::{Failure, Mover, SendOptions, Session, Stage, What, mover};
@@ -67,14 +67,14 @@ pub(crate) struct Moving {
 }
 
 impl Moving {
-    fn new(session: Box<dyn Session>, sending: bool) -> Box<Self> {
-        Box::new(Self {
+    fn new(session: Box<dyn Session>, sending: bool) -> Self {
+        Self {
             session,
             sending,
             qr: None,
             settings: false,
             applied: false,
-        })
+        }
     }
 }
 
@@ -223,7 +223,7 @@ fn choose(
                 hidden_chats: opened,
                 prefs: Portable::of(prefs).to_bytes(),
             };
-            next = Some(Page::Moving(Moving::new(app.send(options), true)));
+            next = Some(Page::Moving(Box::new(Moving::new(app.send(options), true))));
         }
         if cancel(ui) {
             next = Some(Page::Closed);
@@ -233,7 +233,7 @@ fn choose(
 }
 
 fn connect(app: &dyn Mover, code: &str) -> Page {
-    Page::Moving(Moving::new(app.receive(code), false))
+    Page::Moving(Box::new(Moving::new(app.receive(code), false)))
 }
 
 fn enter_code(ui: &mut Ui, app: &dyn Mover, enter: &mut Enter) -> Option<Page> {
@@ -368,6 +368,26 @@ fn progress(ui: &mut Ui, done: u64, total: u64) {
     note::muted(ui, tf("move.of", &[("done", &done), ("total", &total)]));
 }
 
+/// The code to read or type on the other device.
+fn waiting(ui: &mut Ui, moving: &mut Moving, code: &str, qr: &zalor_model::QrImage) {
+    note::muted(ui, t("move.scan_this"));
+    if moving.qr.is_none()
+        && let Ok(image) = crate::qr::to_color_image(qr)
+    {
+        moving.qr = crate::texture::load(ui.ctx(), "zalor-move-qr", image, TextureOptions::NEAREST);
+    }
+    if let Some(picture) = &moving.qr {
+        let side = PICTURE.min(ui.available_width());
+        ui.add(egui::Image::new(picture).fit_to_exact_size(Vec2::splat(side)));
+    }
+    note::muted(ui, t("move.or_type"));
+    // Two lines of three groups: all of it in view on the narrowest window.
+    let groups: Vec<&str> = code.split('-').collect();
+    for half in groups.chunks(3) {
+        ui.label(RichText::new(half.join("-")).font(egui::FontId::monospace(text::HEADLINE)));
+    }
+}
+
 fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option<Page> {
     let stage = moving.session.stage();
     // The work runs on its own thread and the countdowns run by themselves.
@@ -384,25 +404,7 @@ fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option
             bytes,
             cut,
         } => {
-            note::muted(ui, t("move.scan_this"));
-            if moving.qr.is_none()
-                && let Ok(image) = crate::qr::to_color_image(&qr)
-            {
-                moving.qr =
-                    crate::texture::load(ui.ctx(), "zalor-move-qr", image, TextureOptions::NEAREST);
-            }
-            if let Some(picture) = &moving.qr {
-                let side = PICTURE.min(ui.available_width());
-                ui.add(egui::Image::new(picture).fit_to_exact_size(Vec2::splat(side)));
-            }
-            note::muted(ui, t("move.or_type"));
-            // Two lines of three groups: all of it in view on the narrowest window.
-            let groups: Vec<&str> = code.split('-').collect();
-            for half in groups.chunks(3) {
-                ui.label(
-                    RichText::new(half.join("-")).font(egui::FontId::monospace(text::HEADLINE)),
-                );
-            }
+            waiting(ui, moving, &code, &qr);
             size_line(bytes, cut, ui);
             note::muted(ui, tf("move.valid", &[("time", &clock(seconds_left))]));
         }

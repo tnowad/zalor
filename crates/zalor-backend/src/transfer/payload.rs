@@ -178,7 +178,9 @@ impl Hidden {
                     Value::Array(pair) => !pair.first().is_some_and(|v| self.names(v)),
                     other => !self.names(other),
                 });
-                list.iter_mut().for_each(|v| self.scrub(v));
+                for v in list.iter_mut() {
+                    self.scrub(v);
+                }
             }
             _ => {}
         }
@@ -228,6 +230,10 @@ fn history_lines(lines: &[u8], hidden: &Hidden, seen: &mut HashSet<String>) -> V
 }
 
 /// The chat list, names, stars, folders and notes of the running app.
+#[expect(
+    clippy::default_trait_access,
+    reason = "emptying fields whose types are not all exported"
+)]
 fn snapshot(model: &SharedModel, what: What) -> Result<(Snapshot, Vec<String>), Failure> {
     let core = model.lock();
     let state = core.state();
@@ -255,6 +261,41 @@ fn snapshot(model: &SharedModel, what: What) -> Result<(Snapshot, Vec<String>), 
         snapshot.vanish = Default::default();
     }
     Ok((snapshot, hidden))
+}
+
+/// Adds the downloaded files that are still as they were saved; with `only`, those it names.
+fn downloads(
+    data: &Path,
+    uid: &str,
+    only: Option<&HashSet<String>>,
+    alive: &dyn Fn() -> Result<(), Failure>,
+    items: &mut Vec<Item>,
+    sources: &mut Vec<Source>,
+) -> Result<(), Failure> {
+    for (url, entry) in download_index::load(data, uid).entries() {
+        if items.len() >= MAX_FILES {
+            break;
+        }
+        alive()?;
+        if url.len() > MAX_URL || only.is_some_and(|seen| !seen.contains(url)) {
+            continue;
+        }
+        let path = PathBuf::from(&entry.path);
+        let there = fs::metadata(&path)
+            .is_ok_and(|m| m.is_file() && m.len() == entry.size && entry.size <= MAX_FILE);
+        let name = path.file_name().and_then(|n| n.to_str());
+        if let Some(name) = name.filter(|_| there) {
+            items.push(Item {
+                kind: Kind::File,
+                size: entry.size,
+                url: url.to_owned(),
+                name: name.to_owned(),
+                saved: entry.saved,
+            });
+            sources.push(Source::File(path));
+        }
+    }
+    Ok(())
 }
 
 /// Collects what `options` asks for of account `uid`. Blocks on the disk.
@@ -348,29 +389,7 @@ pub(super) fn collect(
     if options.what == What::All {
         // With hidden chats left out, only the files of messages that do go.
         let only = (!hidden.is_empty()).then_some(&seen);
-        for (url, entry) in download_index::load(data, uid).entries() {
-            if items.len() >= MAX_FILES {
-                break;
-            }
-            alive()?;
-            if url.len() > MAX_URL || only.is_some_and(|seen| !seen.contains(url)) {
-                continue;
-            }
-            let path = PathBuf::from(&entry.path);
-            let there = fs::metadata(&path)
-                .is_ok_and(|m| m.is_file() && m.len() == entry.size && entry.size <= MAX_FILE);
-            let name = path.file_name().and_then(|n| n.to_str());
-            if let Some(name) = name.filter(|_| there) {
-                items.push(Item {
-                    kind: Kind::File,
-                    size: entry.size,
-                    url: url.to_owned(),
-                    name: name.to_owned(),
-                    saved: entry.saved,
-                });
-                sources.push(Source::File(path));
-            }
-        }
+        downloads(data, uid, only, alive, &mut items, &mut sources)?;
     }
     let list = Manifest {
         version: VERSION,
