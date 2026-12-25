@@ -336,6 +336,17 @@ impl State {
         }
     }
 
+    /// How many chats are end-to-end encrypted, and in how many of them this device cannot yet
+    /// read or send; hidden chats are not counted. `None` until Zalo has listed both the
+    /// one-to-one chats and the groups: a count before that would be short.
+    pub fn e2ee_summary(&self) -> Option<(usize, usize)> {
+        (self.e2ee_listed == (true, true)).then(|| {
+            let shown = || self.e2ee.iter().filter(|(conv, _)| !self.is_hidden(conv));
+            let waiting = shown().filter(|(_, status)| !status.is_ready()).count();
+            (shown().count(), waiting)
+        })
+    }
+
     /// Whether `conv` is end-to-end encrypted, and what this computer can do there.
     /// Encryption state belongs to one account.
     pub(crate) fn forget_e2ee(&mut self) {

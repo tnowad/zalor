@@ -1052,6 +1052,10 @@ fn setup_states_at(
         // The settings' categories take the whole of a small window first.
         let mut shell = shell::e2ee_setup(setup, online, view, size);
         let want = crate::i18n::t(shows);
+        // The end of the page's card may be below the fold of a small window.
+        if view == shell::SetupView::Card && shell.text_at(want).is_none() {
+            shell.scroll_down(120.0);
+        }
         if shell.text_at(want).is_none() {
             failed.push(format!("{name} {size:?} {lang:?}: no {want:?}"));
         }

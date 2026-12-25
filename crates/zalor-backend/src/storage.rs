@@ -28,7 +28,7 @@ use zalor_model::storage::{
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
 
-use crate::cache::history::History;
+use crate::cache::history::{History, Limits};
 use crate::real::download_index;
 
 /// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
@@ -185,6 +185,77 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// The copies of `account`'s messages beside the long history: synced from the phone, imported,
+/// and those that could not be applied.
+fn history_copies(data: &Path, account: &str) -> Vec<PathBuf> {
+    let Some(set_aside) = crate::cache::set_aside_dir(data, account) else {
+        return Vec::new();
+    };
+    vec![
+        HistoryStore::dir_in(data, account),
+        data.join("imported-history")
+            .join(format!("{account}.json")),
+        set_aside,
+    ]
+}
+
+/// The bytes [`clear_history`] is after.
+fn history_size(data: &Path, account: &str) -> u64 {
+    let long = crate::cache::history::path_for(data, account);
+    let copies = history_copies(data, account);
+    long.iter().chain(&copies).map(|p| size_of(p)).sum()
+}
+
+/// Deletes the message history of `account` on this device, and the search index made from it.
+/// What was recalled or deleted stays remembered, and nothing as old as what went is stored
+/// again. The newest messages of each chat stay in the chat cache. Returns the bytes freed.
+///
+/// The copies go first: stopped half-way, what is left is still shown in the sizes and none of
+/// it comes back into what is already deleted.
+pub fn clear_history(dirs: &Dirs, account: &str, now_ms: i64) -> io::Result<u64> {
+    if !plain(account) {
+        return Ok(0);
+    }
+    let before = history_size(&dirs.data, account);
+    {
+        // Not between a sync's read and write of the synced copy.
+        let _synced = crate::real::scrub::synced();
+        let mut files = crate::cache::files(&dirs.data);
+        files.removing();
+        for path in history_copies(&dirs.data, account) {
+            remove_counted(&path)?;
+        }
+        crate::real::scrub::forget_search_index(&dirs.data, account)?;
+    }
+    if let Some(history) = History::open(&dirs.data, account).filter(History::exists) {
+        // Everything older than a day from now: all of it, whatever the clocks say.
+        let all = Limits {
+            max_bytes: 0,
+            max_age_ms: 1,
+        };
+        let now = now_ms.saturating_add(24 * 60 * 60 * 1000);
+        let mut files = crate::cache::files(&dirs.data);
+        files.removing();
+        // Arriving messages and reads go on between two conversations of a long history.
+        let (done, _) = files.with_pauses(|pause| history.enforce_pausing(all, now, pause));
+        done?;
+        let _files = crate::cache::files(&dirs.data);
+        history.forget_damaged_copies();
+    }
+    Ok(before.saturating_sub(history_size(&dirs.data, account)))
+}
+
+/// Deletes every file downloaded or opened from chats for `account`; saved files stay, and so
+/// does one changed since it was downloaded.
+pub fn clear_downloads(dirs: &Dirs, account: &str) -> io::Result<u64> {
+    let urls: Vec<String> = download_index::load(&dirs.data, account)
+        .entries()
+        .filter(|(_, e)| !e.saved)
+        .map(|(url, _)| url.to_owned())
+        .collect();
+    delete_items(dirs, account, &urls)
+}
+
 /// What the cache is: pictures and avatars, the "not found" list, temporary videos, and the
 /// search index and sticker store of `account`. Other accounts' files count as theirs.
 fn cache_paths(dirs: &Dirs, account: &str) -> Vec<PathBuf> {
@@ -275,8 +346,11 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .filter(|p| p.starts_with(data))
         .map(|p| size_of(p))
         .sum();
-    let history = crate::cache::history::path_for(data, account);
-    report.history = history.map_or(0, |dir| size_of(&dir));
+    report.history = crate::cache::history::path_for(data, account).map_or(0, |p| size_of(&p));
+    report.history_synced = history_copies(data, account)
+        .iter()
+        .map(|p| size_of(p))
+        .sum();
     report.history_ask = history_ask(data, account);
     report.system = size_of(data)
         .saturating_sub(report.history)
@@ -349,6 +423,11 @@ pub fn clear_cache(dirs: &Dirs, account: &str) -> io::Result<u64> {
     let mut freed = 0;
     let mut failure = None;
     for path in cache_paths(dirs, account) {
+        // A folder put there as a link holds someone else's files.
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            log::warn!("a cache folder is a link: what it holds is left");
+            continue;
+        }
         // The directories stay (the picture cache writes into `media/` without creating it first
         // in some paths); only what is inside goes.
         let result = if path.is_dir() {
@@ -392,14 +471,22 @@ pub fn clear_conversations(
     delete_items(dirs, account, &urls)
 }
 
-/// Deletes these downloaded files of `account`; a file the user saved is left, as is one that is
-/// no longer what was downloaded ([`download_index::DownloadIndex::may_delete`]). Returns the
-/// bytes freed.
+/// Deletes these downloaded files of `account`; a file the user saved is left, as is one outside
+/// the account's download folder or no longer what was downloaded
+/// ([`download_index::DownloadIndex::may_delete`]). One that cannot be removed now (Windows,
+/// while another program has it open) stays in the index, to be tried again. Returns the bytes
+/// freed.
 pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u64> {
+    let Some(kept) = download_index::downloads_dir(&dirs.data, account) else {
+        return Ok(0);
+    };
+    let wanted: HashSet<&str> = urls.iter().map(String::as_str).collect();
     download_index::update(&dirs.data, account, |index| {
         let urls: Vec<String> = index
             .entries()
-            .filter(|(url, e)| !e.saved && urls.iter().any(|u| u == url))
+            .filter(|(url, e)| {
+                !e.saved && wanted.contains(url) && Path::new(&e.path).starts_with(&kept)
+            })
             .map(|(url, _)| url.to_owned())
             .collect();
         let mut freed = 0;
@@ -413,7 +500,10 @@ pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u
             }
             match remove_counted(Path::new(&entry.path)) {
                 Ok(n) => freed += n,
-                Err(e) => failure = Some(e),
+                Err(e) => {
+                    failure = Some(e);
+                    index.restore(url, entry);
+                }
             }
         }
         failure.map_or(Ok(freed), Err)
@@ -575,6 +665,14 @@ impl StorageRunner {
                 StorageJobKind::Conversations,
                 delete_items(dirs, account, urls),
             )),
+            StorageJob::ClearHistory => Some((
+                StorageJobKind::History,
+                clear_history(dirs, account, i64::try_from(now_ms()).unwrap_or(i64::MAX)),
+            )),
+            StorageJob::ClearDownloads => Some((
+                StorageJobKind::Conversations,
+                clear_downloads(dirs, account),
+            )),
             StorageJob::ClearOtherAccounts => Some((
                 StorageJobKind::OtherAccounts,
                 clear_other_accounts(dirs, account),
@@ -707,6 +805,131 @@ mod tests {
         put(&d.cache.join("media").join("pic"), 200);
         put(&d.cache.join("resp_cache").join("404.json"), 30);
         put(&d.temp.join("video").join("v.mp4"), 500);
+    }
+
+    #[test]
+    fn the_history_is_deleted_with_the_synced_copies_and_stays_deleted() {
+        use zalor_model::{HistoryOp, IncomingMessage};
+        let root = TempDir::new("privacy-history");
+        let d = dirs(&root);
+        setup(&d);
+        let conv = ConvId::new("g:1");
+        let message = |id: &str| HistoryOp::Put {
+            conv: conv.clone(),
+            message: Box::new(IncomingMessage {
+                server_id: zalor_model::MsgId::new(id),
+                local_id: None,
+                sender: zalor_model::UserId::new("x"),
+                ts: zalor_model::Timestamp(1_000),
+                body: MessageBody::Text("a secret line".into()),
+                reactions: zalor_model::Reactions::default(),
+            }),
+            ttl: 0,
+            plain: false,
+        };
+        let history = History::open(&d.data, "me").unwrap();
+        history.apply(&[message("1")]).unwrap();
+        let synced = HistoryStore::dir_in(&d.data, "me").join("chat.jsonl");
+        put(&synced, 900);
+        put(&d.data.join("history").join("old").join("chat.jsonl"), 11);
+        let said = || {
+            let page = history.page(&conv, None, 10, 2_000).unwrap();
+            page.messages.len()
+        };
+        assert_eq!(said(), 1);
+        assert!(scan(&d, "me", 1).history_synced >= 900);
+        let index = d.data.join("search-index").join("me.json");
+        let imported = d.data.join("imported-history").join("me.json");
+        let refused = d.data.join("chat-cache").join("me").join("set-aside");
+        put(&imported, 8);
+        put(&refused.join("1.json"), 8);
+        assert!(index.exists());
+
+        assert!(clear_history(&d, "me", 2_000).unwrap() > 900);
+        assert_eq!(said(), 0);
+        for gone in [&synced, &index, &imported, &refused] {
+            assert!(!gone.exists(), "{}", gone.display());
+        }
+        assert_eq!(scan(&d, "me", 1).history_synced, 0);
+        // A copy that comes by again is not taken back; another account keeps its own.
+        history.apply(&[message("1")]).unwrap();
+        assert_eq!(said(), 0);
+        assert!(
+            d.data
+                .join("history")
+                .join("old")
+                .join("chat.jsonl")
+                .exists()
+        );
+        assert!(d.data.join("chat-cache").join("me.json").exists());
+    }
+
+    #[test]
+    fn deleting_all_downloads_keeps_what_the_user_saved() {
+        let root = TempDir::new("privacy-downloads");
+        let d = dirs(&root);
+        setup(&d);
+        assert_eq!(clear_downloads(&d, "me").unwrap(), 6_300);
+        assert_eq!(scan(&d, "me", 1).chat_data, 0);
+        assert!(
+            d.data
+                .join("..")
+                .join("Downloads")
+                .join("mine.zip")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn only_zalors_own_downloads_are_deleted() {
+        let root = TempDir::new("privacy-outside");
+        let d = dirs(&root);
+        setup(&d);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        // An entry that does not say the file is the user's, though it is not in the folder.
+        let theirs = root.path().join("Documents").join("theirs.pdf");
+        put(&theirs, 9);
+        let mut index = download_index::load(&d.data, "me");
+        index.record("https://x/theirs", &theirs, 9, false, now_ms() + 60_000);
+        download_index::save(&d.data, "me", &index);
+        // And a download the user has written into since.
+        put(&kept.join("doc.pdf"), 1001);
+        assert_eq!(clear_downloads(&d, "me").unwrap(), 5_300);
+        assert!(theirs.exists());
+        assert!(kept.join("doc.pdf").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_download_that_cannot_be_removed_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new("privacy-stuck");
+        let d = dirs(&root);
+        setup(&d);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        let mode = |m| fs::set_permissions(&kept, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        // Root removes it all the same: nothing to see then.
+        if fs::write(kept.join("probe"), b"").is_err() {
+            assert!(clear_downloads(&d, "me").is_err());
+            mode(0o700);
+            assert_eq!(clear_downloads(&d, "me").unwrap(), 6_300);
+        }
+        mode(0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_folder_that_is_a_link_is_left() {
+        let root = TempDir::new("privacy-link");
+        let d = dirs(&root);
+        setup(&d);
+        let theirs = root.path().join("Pictures");
+        put(&theirs.join("holiday.jpg"), 9);
+        fs::remove_dir_all(d.cache.join("media")).unwrap();
+        std::os::unix::fs::symlink(&theirs, d.cache.join("media")).unwrap();
+        clear_cache(&d, "me").unwrap();
+        assert!(theirs.join("holiday.jpg").exists());
     }
 
     #[test]

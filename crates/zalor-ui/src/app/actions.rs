@@ -247,9 +247,9 @@ impl UiApp {
             }
             // Handled by the caller, which owns the desktop hooks.
             DialogAction::PrivacyLoad => core.state_mut().request_privacy(),
-            DialogAction::PrivacyLoadBlocked => {
-                Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
-            }
+            DialogAction::PrivacyLoadBlocked => core.state_mut().request_blocked(),
+            DialogAction::PrivacyRetry => core.state_mut().retry_privacy(),
+            DialogAction::PrivacyRetryBlocked => core.state_mut().retry_blocked(),
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::MediaBox(on) => {
                 core.state_mut().organize(|o| {

@@ -101,6 +101,18 @@ pub(crate) fn remove(name: &str) {
     }
 }
 
+/// The bytes of the log, the crash records and the report; `None` where nothing is kept.
+pub(crate) fn size() -> Option<u64> {
+    let dir = dir()?;
+    Some(
+        ACCOUNT_FILES
+            .iter()
+            .filter_map(|name| fs::metadata(dir.join(name)).ok())
+            .map(|m| m.len())
+            .sum(),
+    )
+}
+
 /// What sign-out removes ([`ACCOUNT_FILES`]): the log, the crash records and the check
 /// results. The welcome and "What's new" marks stay.
 pub fn clear() {

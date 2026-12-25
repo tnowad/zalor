@@ -109,8 +109,8 @@ use platform::{android, android_ime};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
-    maintenance_ui, muted_callers_ui, privacy_ui, settings_search, settings_ui, storage_job,
-    storage_ui,
+    maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search, settings_ui,
+    storage_job, storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]

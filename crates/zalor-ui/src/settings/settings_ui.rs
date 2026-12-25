@@ -781,6 +781,6 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
 }
 
 mod general;
-pub(crate) use general::general;
+pub(crate) use general::{general, login_status};
 #[cfg(test)]
 mod tests;

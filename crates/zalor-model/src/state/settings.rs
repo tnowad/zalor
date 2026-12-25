@@ -24,6 +24,12 @@ impl State {
         self.privacy.set(key, value).map(Command::Privacy)
     }
 
+    /// Reads the settings again after a failure.
+    pub fn retry_privacy(&mut self) -> Option<Command> {
+        self.privacy.retry();
+        self.request_privacy()
+    }
+
     pub fn dismiss_privacy_error(&mut self) {
         self.privacy.dismiss_error();
     }

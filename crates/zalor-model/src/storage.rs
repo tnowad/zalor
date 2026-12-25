@@ -405,6 +405,9 @@ pub struct StorageReport {
     /// The message history on this device (docs/history.md), bounded by its limits.
     pub history: u64,
     pub history_ask: Option<HistoryAsk>,
+    /// The copies of messages beside the long history: synced from the phone, imported, and
+    /// those that could not be applied. No limit removes them.
+    pub history_synced: u64,
     /// Data of other accounts that signed in on this computer.
     pub other_accounts: u64,
     /// How many other accounts.

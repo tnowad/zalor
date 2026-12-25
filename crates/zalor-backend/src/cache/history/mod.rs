@@ -615,18 +615,22 @@ impl Conv {
 
     /// Copies set aside as damaged may hold what has just been removed.
     fn forget_copies(&self) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if zalo_client::seal::ASIDE_SUFFIXES
-                .iter()
-                .any(|suffix| name.ends_with(suffix))
-            {
-                remove_path(&entry.path());
-            }
+        forget_copies(&self.dir);
+    }
+}
+
+fn forget_copies(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if zalo_client::seal::ASIDE_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        {
+            remove_path(&entry.path());
         }
     }
 }
@@ -1177,6 +1181,18 @@ impl History {
         open.meta.synced_at = at;
         open.changed = true;
         open.write()
+    }
+
+    /// Removes every copy set aside as damaged: it may hold what has just been deleted.
+    pub(crate) fn forget_damaged_copies(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                forget_copies(&entry.path());
+            }
+        }
     }
 
     /// Removes what has disappeared and what is over the limits, oldest first. What a limit

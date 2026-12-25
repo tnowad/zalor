@@ -64,13 +64,6 @@ pub enum DialogAction {
     )]
     Export,
     /// Turn to another page of Settings (a link on a page). Done by the dialog itself.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "its one link is to the export, which is not on the web"
-        )
-    )]
     ShowPage(Page),
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
@@ -78,6 +71,10 @@ pub enum DialogAction {
     PrivacyLoad,
     /// Ask for the block list.
     PrivacyLoadBlocked,
+    /// Read the privacy settings again after a failure.
+    PrivacyRetry,
+    /// Read the block list again after a failure.
+    PrivacyRetryBlocked,
     /// Change a privacy setting.
     PrivacySet(zalor_model::PrivacyKey, i64),
     /// Keep Official Accounts in the Media Box folder, or list them as ordinary chats.
@@ -524,14 +521,19 @@ fn settings(
                 return;
             }
             page_body(body, state, *page, extra, actions);
+            let mut turned = false;
             actions.retain(|action| match action {
                 DialogAction::ShowPage(to) => {
                     *page = *to;
+                    turned = true;
                     false
                 }
                 _ => true,
             });
-            crate::settings_search::arrived(body.ctx());
+            // A link may name a setting of the page it turns to.
+            if !turned {
+                crate::settings_search::arrived(body.ctx());
+            }
         });
     finger_scroll(&body, &scrolled);
 }
@@ -556,10 +558,7 @@ fn page_body(
                 crate::desktop_ui::sounds(body, extra.prefs);
             }
         }
-        Page::Privacy => {
-            crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
-            crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
-        }
+        Page::Privacy => privacy_page(body, state, extra, actions),
         Page::Shortcuts => {
             crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
         }
@@ -588,6 +587,28 @@ fn page_body(
         Page::Help => crate::diagnostics::page::show(body, state, &mut extra.page.help),
         Page::About => about_page(body, extra, actions),
     }
+}
+
+/// The overview, Zalo's own settings, what leaves the device and what is kept on it.
+fn privacy_page(
+    body: &mut Ui,
+    state: &State,
+    extra: &mut DialogContext<'_>,
+    actions: &mut Vec<DialogAction>,
+) {
+    // The block list is a page of its own.
+    if extra.page.privacy.blocked {
+        crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
+        return;
+    }
+    crate::privacy_hub::overview(body, state, extra.prefs, actions);
+    crate::privacy_hub::devices(body);
+    crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
+    crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
+    let updater = extra.desktop.update.is_some();
+    crate::privacy_hub::leaves(body, state, extra.prefs, updater, actions);
+    let data = &mut extra.page.privacy.data;
+    crate::privacy_hub::data(body, state, extra.storage, data, actions);
 }
 
 fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<DialogAction>) {
