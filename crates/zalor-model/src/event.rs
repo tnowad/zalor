@@ -278,6 +278,12 @@ pub enum ClientEvent {
         url: String,
         bytes: Vec<u8>,
     },
+    /// The Zalo address `url` sends a download on to `host`, which is not Zalo's: it was not
+    /// followed ([`Command::FollowRedirect`]). Comes before the failure it explains.
+    MediaMoved {
+        url: String,
+        host: String,
+    },
     /// [`Command::FetchMedia`] failed. The model does not ask for `url` again this session.
     MediaFailed {
         url: String,
@@ -634,6 +640,7 @@ zalo_redact::redacted_debug!(
         CallPeerCamera,
         MediaLoaded,
         MediaFailed,
+        MediaMoved,
         LocalHistoryLoaded,
         HistorySearched,
         HistoryEmptyBefore,

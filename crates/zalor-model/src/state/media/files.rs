@@ -34,9 +34,30 @@ impl State {
     /// Forgets that fetching `url` failed, so that the next [`Self::request_media`] tries
     /// again.
     pub fn retry_media(&mut self, url: &str) {
-        if matches!(self.media.get(url), Some(Media::Failed)) {
+        if !self.moved.contains_key(url) && matches!(self.media.get(url), Some(Media::Failed)) {
             self.media.remove(url);
         }
+    }
+
+    /// The Zalo addresses whose download was sent on to another host, with that host.
+    pub fn moved(&self) -> &std::collections::HashMap<String, String> {
+        &self.moved
+    }
+
+    /// The user's press on an address that moved: allows it, and starts again what failed. A
+    /// picture or voice message is then asked for as usual; the commands go first.
+    pub fn follow_redirect(&mut self, url: &str) -> Vec<Command> {
+        if self.moved.remove(url).is_none() {
+            return Vec::new();
+        }
+        self.retry_media(url);
+        let mut commands = vec![Command::FollowRedirect {
+            url: url.to_owned(),
+        }];
+        if matches!(self.videos.get(url), Some(VideoLoad::Failed(_))) {
+            commands.extend(self.request_video(url));
+        }
+        commands
     }
 
     /// Keeps what was downloaded and not yet taken within [`MAX_HELD_BYTES`]: pictures
@@ -144,6 +165,7 @@ impl State {
     pub fn request_video(&mut self, url: &str) -> Option<Command> {
         if url.is_empty()
             || self.account().is_none()
+            || self.moved.contains_key(url)
             || matches!(
                 self.videos.get(url),
                 Some(VideoLoad::Downloading { .. } | VideoLoad::Ready(_))
@@ -359,5 +381,53 @@ mod tests {
         s.apply(kept(Some("/tmp/a.pdf")));
         assert_eq!(s.kept("u"), Some(true));
         assert!(s.keep_file("u", "a.pdf").is_none());
+    }
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+    use crate::{Account, UserId};
+
+    /// A download sent on to another site is not asked for again until the user presses, and
+    /// then the allowance goes out before the fetch.
+    #[test]
+    fn a_moved_address_waits_for_a_press() {
+        let url = "https://f.zadn.vn/a.jpg";
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(s.request_media(url).is_some());
+        assert!(s.request_video(url).is_some());
+        for event in [
+            ClientEvent::MediaMoved {
+                url: url.into(),
+                host: "other.test".into(),
+            },
+            ClientEvent::MediaFailed {
+                url: url.into(),
+                reason: String::new(),
+            },
+            ClientEvent::VideoFailed {
+                url: url.into(),
+                reason: String::new(),
+            },
+        ] {
+            s.apply(event);
+        }
+        s.retry_media(url);
+        assert!(s.request_media(url).is_none());
+        assert!(s.request_video(url).is_none());
+        let commands = s.follow_redirect(url);
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::FollowRedirect { .. }, Command::FetchVideo { .. }]
+        ));
+        assert!(s.request_media(url).is_some());
+        assert!(s.follow_redirect(url).is_empty());
     }
 }

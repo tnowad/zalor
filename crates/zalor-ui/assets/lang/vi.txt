@@ -2925,6 +2925,8 @@ settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũ
 a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
 
 settings.accessibility = Trợ năng
+media.moved = Zalo chuyển nội dung này sang một trang khác.
+media.load_from = Tải từ {host}
 widget.load_from = Tải thẻ từ {host}
 widget.picture_from = Ảnh từ {host}, nhấn để tải
 widget.load_failed = Không tải được từ {host}. Thử lại

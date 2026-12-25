@@ -634,7 +634,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
 
             // The picture or what stands in for it.
             let centre = lay.area.center();
+            let moved = state.moved().get(&s.url);
             let message = match (&s.player, &s.error, state.video(&s.url)) {
+                (None, _, _) if moved.is_some() => Some(t("media.moved").to_owned()),
                 (None, Some(e), _) => Some(tf("video.failed", &[("reason", e)])),
                 (None, None, Some(VideoLoad::Failed(r))) => {
                     Some(tf("video.failed", &[("reason", r)]))
@@ -672,7 +674,15 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 let left = if screen.width() < 400.0 { 0.0 } else { -96.0 };
                 let height = input_mode::target(ctx, 32.0);
                 let retry = Rect::from_center_size(centre + vec2(left, 28.0), vec2(160.0, height));
-                if text_button(ui, retry, t("video.retry"), "retry")
+                if let Some(host) = moved {
+                    let host = crate::media::shown_host(Some(host), &s.url);
+                    let label = tf("media.load_from", &[("host", &host)]);
+                    let wide = Rect::from_center_size(retry.center(), vec2(280.0, height));
+                    if text_button(ui, wide, &label, "load") {
+                        crate::media::allow(&ctx, &s.url);
+                        s.error = None;
+                    }
+                } else if text_button(ui, retry, t("video.retry"), "retry")
                     && let Some(c) = state.request_video(&s.url)
                 {
                     s.error = None;

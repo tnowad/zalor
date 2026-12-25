@@ -2925,6 +2925,8 @@ settings.reduce_motion_hint = No sliding, fading or moving pictures. Also on whe
 a11y.new_message = New message from {name}, {count} unread
 
 settings.accessibility = Accessibility
+media.moved = Zalo sends this on to another site.
+media.load_from = Load from {host}
 widget.load_from = Load card from {host}
 widget.picture_from = Picture from {host}, press to load
 widget.load_failed = Could not load from {host}. Try again

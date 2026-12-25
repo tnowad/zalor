@@ -20,6 +20,9 @@ const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
 /// The URL fragment that keeps a download on Zalo's hosts, every redirect included (the same
 /// text as `zalor_model::links::ZALO_ONLY`).
 pub const ZALO_ONLY: &str = "zalor-zalo-only";
+/// What the error of a [`ZALO_ONLY`] download sent elsewhere starts with; the host follows.
+pub const NOT_ZALO: &str = "refused: not a Zalo host: ";
+
 /// Most redirects a download follows (reqwest's own default).
 const MAX_REDIRECTS: usize = 10;
 
@@ -107,7 +110,8 @@ impl ReqwestTransport {
         let zalo_only = url.fragment() == Some(ZALO_ONLY);
         for _ in 0..=MAX_REDIRECTS {
             if zalo_only && !stays_with_zalo(&url) {
-                return Err(TransportError::Other("refused: not a Zalo host".into()));
+                let host = url.host_str().unwrap_or_default();
+                return Err(TransportError::Other(format!("{NOT_ZALO}{host}")));
             }
             guard::check(&url, self.loopback, self.behind_proxy)
                 .await
