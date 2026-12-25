@@ -197,6 +197,11 @@ impl<'a> ListRow<'a> {
             });
         }
         if !ui.is_rect_visible(rect) {
+            // Reached by Tab while out of view: brought into it.
+            crate::components::focus_ring(ui, &response, rect, radius::CARD, p.primary);
+            // The trailing widgets' place among the automatic ids, so that what follows keeps
+            // its own (and the keyboard) as the row scrolls in and out.
+            ui.skip_ahead_auto_ids(1);
             return response;
         }
         // The line the text is on; the whole row unless the trailing widgets are under it.
