@@ -26,6 +26,20 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// The bytes of `from`, sealed into the queue's folder. `None` when there is no key.
+fn copy_sealed(
+    dir: &Path,
+    local_id: u64,
+    relative: &Path,
+    from: &Path,
+) -> Option<std::io::Result<Vec<u8>>> {
+    let bytes = match std::fs::read(from) {
+        Ok(bytes) => bytes,
+        Err(e) => return Some(Err(e)),
+    };
+    store::seal_copy(dir, local_id, relative, &bytes).map(|done| done.map(|()| bytes))
+}
+
 /// Copies the bytes of `from` into a new private file and syncs it, so that a kill cannot leave
 /// a queue that names a copy which is not all there. Unlike `std::fs::copy` the source's
 /// permissions do not come along (a read-only one could not be synced on Windows, nor removed),
@@ -55,10 +69,16 @@ pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean
         Path::new(&file.local_id.to_string()).join(zalor_model::storage::disk_name(&file.name));
     let to = dir.join(&relative);
     let folder = dir.join(file.local_id.to_string());
+    // The words as kept, for the picture's size: a sealed copy cannot be asked for it.
+    let mut words = None;
+    let local_id = file.local_id;
     let kept = (|| -> std::io::Result<bool> {
-        let write = |bytes: &[u8]| {
-            zalo_client::session::write_private_with(&to, bytes, true)
-                .map_err(|e| std::io::Error::other(e.to_string()))
+        let mut write = |bytes: &[u8]| {
+            words = Some(bytes.to_vec());
+            store::seal_copy(dir, local_id, &relative, bytes).unwrap_or_else(|| {
+                zalo_client::session::write_private_with(&to, bytes, true)
+                    .map_err(|e| std::io::Error::other(e.to_string()))
+            })
         };
         if let Some(data) = data {
             if !clean {
@@ -75,7 +95,10 @@ pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean
         file.modified = modified(&meta);
         if meta.is_dir()
             || meta.len() > store::MAX_COPY_BYTES
-            || dir_size(dir).saturating_add(meta.len()) > store::MAX_COPIES_BYTES
+            || dir_size(dir)
+                .saturating_add(dir_size(&dir.with_extension("files")))
+                .saturating_add(meta.len())
+                > store::MAX_COPIES_BYTES
         {
             return Ok(false);
         }
@@ -86,6 +109,10 @@ pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean
             };
             file.size = data.len() as u64;
             write(&data)?;
+            return Ok(true);
+        }
+        if let Some(done) = copy_sealed(dir, local_id, &relative, &file.path) {
+            words = Some(done?);
             return Ok(true);
         }
         let mut b = std::fs::DirBuilder::new();
@@ -104,7 +131,14 @@ pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean
         }
         Err(e) => log::warn!("cannot keep a queued file: {}", e.kind()),
     }
-    if let Ok((w, h)) = image::image_dimensions(dir.join(&file.path)) {
+    let dimensions = match words {
+        Some(bytes) => image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|r| r.into_dimensions().ok()),
+        None => image::image_dimensions(dir.join(&file.path)).ok(),
+    };
+    if let Some((w, h)) = dimensions {
         (file.width, file.height) = (w, h);
     }
 }
@@ -156,5 +190,33 @@ mod tests {
         let mut file = queued(original.clone());
         keep(&queue, &mut file, None, false);
         assert_eq!(file.path, original);
+    }
+
+    #[test]
+    fn with_a_key_the_copies_are_sealed_and_open_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let key = |k: Option<u8>| {
+            let k = k.map(|k| zalo_client::at_rest::DataKey::new([k; 32]));
+            zalo_client::at_rest::set_key(root, "7", k);
+        };
+        key(Some(1));
+        let original = root.join("a.txt");
+        std::fs::write(&original, b"secret words").unwrap();
+        let queue = store::files_dir(root, "7").unwrap();
+        let mut picked = queued(original);
+        keep(&queue, &mut picked, None, false);
+        assert!(picked.path.is_relative());
+        assert!(!queue.join(&picked.path).exists());
+        let sealed = store::sealed_files_dir(root, "7")
+            .unwrap()
+            .join(&picked.path);
+        let on_disk = std::fs::read(&sealed).unwrap();
+        assert!(!on_disk.windows(6).any(|w| w == b"secret"));
+        let opened = store::open_copy(&queue, picked.local_id, &picked.path);
+        assert_eq!(opened.unwrap().unwrap(), b"secret words");
+        key(None);
+        assert!(store::open_copy(&queue, picked.local_id, &picked.path).is_err());
+        assert!(sealed.exists());
     }
 }

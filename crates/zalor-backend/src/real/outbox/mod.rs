@@ -211,6 +211,7 @@ impl Outbox {
             {
                 store::save(root, uid, &items);
             }
+            store::seal_copies(root, uid, &items);
         }
         // A file that cannot even be set aside is left as it is.
         if !readable

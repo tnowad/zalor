@@ -350,27 +350,119 @@ pub(in crate::real) fn save_ok(root: &Path, uid: &str, items: &[Item]) {
 
 /// Removes the copies of the message `local_id`.
 pub(in crate::real) fn remove_copies(root: &Path, uid: &str, local_id: u64) {
-    if let Some(dir) = files_dir(root, uid)
-        && let Err(e) = fs::remove_dir_all(dir.join(local_id.to_string()))
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove a queued file: {}", e.kind());
+    let (Some(plain), Some(sealed)) = (files_dir(root, uid), sealed_files_dir(root, uid)) else {
+        return;
+    };
+    for folder in [
+        plain.join(local_id.to_string()),
+        sealed.join(local_id.to_string()),
+        opened_dir(&sealed, local_id),
+    ] {
+        if let Err(e) = fs::remove_dir_all(folder)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("cannot remove a queued file: {}", e.kind());
+        }
     }
 }
 
-/// Removes the copies of messages that are no longer queued (a kill can leave some).
+/// Removes the copies of messages that are no longer queued (a kill can leave some), and every
+/// copy opened for a send that did not finish.
 pub(in crate::real) fn sweep(root: &Path, uid: &str, items: &[Item]) {
-    let Some(entries) = files_dir(root, uid).and_then(|d| fs::read_dir(d).ok()) else {
+    let dirs = [files_dir(root, uid), sealed_files_dir(root, uid)];
+    for dir in dirs.into_iter().flatten() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let kept = entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|id| items.iter().any(|i| i.ids.contains(&id)));
+            if !kept && let Err(e) = fs::remove_dir_all(entry.path()) {
+                log::warn!("cannot remove a queued file: {}", e.kind());
+            }
+        }
+    }
+}
+
+/// `<root>/outbox/<uid>.files/`: the sealed copies, away from the folder an older zalor cleans
+/// of what its queue does not name.
+pub(in crate::real) fn sealed_files_dir(root: &Path, uid: &str) -> Option<PathBuf> {
+    files_dir(root, uid).map(|dir| dir.with_extension("files"))
+}
+
+/// Where a sealed copy is opened for its send.
+pub(in crate::real) fn opened_dir(sealed: &Path, local_id: u64) -> PathBuf {
+    sealed.join(format!("{local_id}.open"))
+}
+
+fn copy_context(local_id: u64) -> String {
+    format!("outbox-file/{local_id}")
+}
+
+/// Keeps `bytes` sealed as the copy `relative` of the queue whose plain folder is `dir`. `None`
+/// when the account has no key.
+pub(in crate::real) fn seal_copy(
+    dir: &Path,
+    local_id: u64,
+    relative: &Path,
+    bytes: &[u8],
+) -> Option<io::Result<()>> {
+    let uid = dir.file_name()?.to_str()?;
+    let root = dir.parent()?.parent()?;
+    zalo_client::at_rest::key(root, uid)?;
+    let written = zalo_client::at_rest::seal_blob(root, uid, &copy_context(local_id), bytes)
+        .and_then(|sealed| {
+            let to = dir.with_extension("files").join(relative);
+            zalo_client::session::write_private_with(&to, &sealed, true)
+                .map_err(|e| io::Error::other(e.to_string()))
+        });
+    Some(written)
+}
+
+/// The words of the sealed copy `relative`: `Ok(None)` when the copy is not sealed.
+pub(in crate::real) fn open_copy(
+    dir: &Path,
+    local_id: u64,
+    relative: &Path,
+) -> io::Result<Option<Vec<u8>>> {
+    let sealed = dir.with_extension("files").join(relative);
+    let bytes = match fs::read(sealed) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let (Some(uid), Some(root)) = (
+        dir.file_name().and_then(|n| n.to_str()),
+        dir.parent().and_then(Path::parent),
+    ) else {
+        return Ok(None);
+    };
+    match zalo_client::at_rest::open_blob(root, uid, &copy_context(local_id), bytes) {
+        zalo_client::at_rest::Blob::Bytes { bytes, .. } => Ok(Some(bytes)),
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    }
+}
+
+/// Copies made before there was a key are sealed, each removed once its sealed copy reads back.
+pub(in crate::real) fn seal_copies(root: &Path, uid: &str, items: &[Item]) {
+    let Some(dir) = files_dir(root, uid) else {
         return;
     };
-    for entry in entries.flatten() {
-        let kept = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|id| items.iter().any(|i| i.ids.contains(&id)));
-        if !kept && let Err(e) = fs::remove_dir_all(entry.path()) {
-            log::warn!("cannot remove a queued file: {}", e.kind());
+    for file in items.iter().flat_map(|i| i.payload.files()) {
+        let plain = dir.join(&file.path);
+        if !file.path.is_relative() || !plain.is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&plain) else {
+            continue;
+        };
+        if matches!(
+            seal_copy(&dir, file.local_id, &file.path, &bytes),
+            Some(Ok(()))
+        ) && open_copy(&dir, file.local_id, &file.path).is_ok_and(|b| b == Some(bytes))
+            && let Err(e) = fs::remove_file(&plain)
+        {
+            log::warn!("cannot remove a plain queued file: {}", e.kind());
         }
     }
 }

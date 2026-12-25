@@ -788,23 +788,44 @@ async fn sources(dir: Option<PathBuf>, files: Vec<QueuedFile>) -> Option<Vec<Out
             .into_iter()
             .map(|mut f| {
                 // An absolute path (an original too large to copy) stays as it is.
-                if let Some(dir) = &dir {
-                    f.path = dir.join(&f.path);
-                }
-                let source = if f.pasted {
-                    MediaSource::Bytes {
-                        data: std::fs::read(&f.path).ok()?.into(),
-                        name: f.name,
+                let sealed = match &dir {
+                    Some(dir) if f.path.is_relative() => {
+                        store::open_copy(dir, f.local_id, &f.path).ok()?
+                    }
+                    _ => None,
+                };
+                let source = if let Some(bytes) = sealed {
+                    if f.pasted {
+                        MediaSource::Bytes {
+                            data: bytes.into(),
+                            name: f.name,
+                        }
+                    } else {
+                        // Plain for as long as the send takes, under its own name.
+                        let folder =
+                            store::opened_dir(&dir.as_ref()?.with_extension("files"), f.local_id);
+                        let open = folder.join(f.path.file_name()?);
+                        zalo_client::session::write_private_with(&open, &bytes, false).ok()?;
+                        MediaSource::Path(open)
                     }
                 } else {
-                    let meta = std::fs::metadata(&f.path).ok()?;
-                    // An original that was not copied must still be what was picked.
-                    let same = f.path.is_relative()
-                        || dir.as_ref().is_some_and(|d| f.path.starts_with(d))
-                        || f.modified.is_none()
-                        || f.modified == copies::modified(&meta);
-                    ((meta.len() == f.size || f.size == 0) && same)
-                        .then_some(MediaSource::Path(f.path))?
+                    if let Some(dir) = &dir {
+                        f.path = dir.join(&f.path);
+                    }
+                    if f.pasted {
+                        MediaSource::Bytes {
+                            data: std::fs::read(&f.path).ok()?.into(),
+                            name: f.name,
+                        }
+                    } else {
+                        let meta = std::fs::metadata(&f.path).ok()?;
+                        // An original that was not copied must still be what was picked.
+                        let same = dir.as_ref().is_some_and(|d| f.path.starts_with(d))
+                            || f.modified.is_none()
+                            || f.modified == copies::modified(&meta);
+                        ((meta.len() == f.size || f.size == 0) && same)
+                            .then_some(MediaSource::Path(f.path))?
+                    }
                 };
                 Some(OutgoingItem {
                     local_id: LocalId(f.local_id),
@@ -852,10 +873,22 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
         return fail("err.no_such_conv");
     };
     let chosen = item.chosen;
+    let opened = item.ids.clone();
     let send = send_payload(live.clone(), item, id, kind, fail);
     match chosen {
         Some(ttl_ms) => crate::real::vanish::with_time(ttl_ms, send).await,
         None => send.await,
+    }
+    // What was opened for the send does not stay behind.
+    if let Some(root) = live.outbox.root.as_deref()
+        && let Some(dir) = store::sealed_files_dir(root, &live.outbox.uid)
+    {
+        let cleared = tokio::task::spawn_blocking(move || {
+            for id in opened {
+                drop(std::fs::remove_dir_all(store::opened_dir(&dir, id)));
+            }
+        });
+        drop(cleared.await);
     }
 }
 
