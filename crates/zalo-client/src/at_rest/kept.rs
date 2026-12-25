@@ -103,8 +103,15 @@ pub fn save(
     if changing {
         write(plain, bytes)?;
     }
-    write(&sealed_path(plain), &seal_blob(root, uid, context, bytes)?)?;
+    let sealed = sealed_path(plain);
+    write(&sealed, &seal_blob(root, uid, context, bytes)?)?;
     if changing {
+        // Read back before the old one goes.
+        let back = fs::read(&sealed)?;
+        if !matches!(open_blob(root, uid, context, back), Blob::Bytes { bytes: b, .. } if b == bytes)
+        {
+            return Err(io::Error::other("the sealed copy differs"));
+        }
         gone(plain)?;
     }
     Ok(())

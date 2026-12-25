@@ -77,6 +77,9 @@ pub fn forget(root: &Path, uid: &str, store: Option<&dyn SecretBackend>) -> bool
 
 /// Whether any file of `uid` is sealed.
 pub fn has_sealed(root: &Path, uid: &str) -> bool {
+    let synced = crate::session::is_account_id(uid)
+        && entries(&root.join(crate::sync2::HISTORY_DIR).join(uid))
+            .any(|f| f.extension().is_some_and(|x| x == "s"));
     let history = crate::session::is_account_id(uid) && {
         entries(&root.join("messages").join(uid)).any(|conv| {
             entries(&conv).any(|f| {
@@ -86,6 +89,7 @@ pub fn has_sealed(root: &Path, uid: &str) -> bool {
         })
     };
     history
+        || synced
         || [("outbox", "json.s"), ("drafts", "json.s")]
             .iter()
             .any(|(dir, x)| root.join(dir).join(format!("{uid}.{x}")).exists())
