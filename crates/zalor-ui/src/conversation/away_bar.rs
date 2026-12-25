@@ -214,7 +214,7 @@ mod screen_tests {
             files: vec![(1, long())],
             links: vec![(1, format!("https://example.com/{}", long()))],
             writers: vec![(zalor_model::UserId::new("2"), 1234)],
-            tally: Default::default(),
+            tally: zalor_model::Tally::default(),
             long: true,
         };
         fits_a_finger("zalor-away-summary", |ui| {
