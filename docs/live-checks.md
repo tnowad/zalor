@@ -203,13 +203,23 @@ On a real phone, with a build that already holds a signed-in account from before
   3. Limit the upload to about 100 kb/s (`tc` or a throttling router). Our video pauses with a
      note, the other side still hears us clearly; remove the limit and video returns once, without
      flapping.
-  4. Pull out a wired headset, and switch a Bluetooth one off (desktop and Android). Desktop: nothing
-     plays until "Play sound". Android: the call moves to the earpiece and says so. If a desktop
-     sound server moves the stream to the speakers by itself, note the system: zalor cannot see
-     that.
+  4. Pull out a wired headset, and switch a Bluetooth one off (desktop and Android). Desktop:
+     nothing plays until "Play sound", within about a second (note any sound heard on the
+     loudspeaker before). Phone: the call moves to the earpiece and says so. Tablet: nothing
+     plays until "Play sound". Then, without a headset, choose another loudspeaker in the system:
+     the sound follows. On Linux this needs `pactl` or `pw-dump`; with neither, "Sound and
+     notes" must say that zalor cannot tell. Note what `pactl list sinks` shows as the active
+     port for your jack if it is not noticed.
   5. Unplug the camera: the camera button shows off and the screen says it stopped.
   6. Group call with a third account: block the media (not the whole network) on one machine;
-     it says reconnecting, and after 90 s that the call ended.
+     it says reconnecting, and after 90 s asks whether to leave. It never ends by itself.
+  7. Group call with everybody muted for 3 minutes: note whether "Nothing has arrived" appears
+     (whether muted members' phones send packets is unknown).
+  8. Group call: switch one machine to another network. If it loses the call, the bar offers
+     "Rejoin call"; whether the server takes us back is unverified.
+  9. While our video is paused (step 3), the other side shows us as camera off, not a still
+     picture, and shows the picture again after. Video returns only if their app sends
+     transport-cc feedback for audio packets: note whether it returns.
 - [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
       Settings, General, and on again: the chats go back into the list and are folded again.
 

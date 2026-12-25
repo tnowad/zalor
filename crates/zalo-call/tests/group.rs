@@ -1293,18 +1293,53 @@ fn a_call_whose_media_does_not_follow_a_new_network_ends() {
 }
 
 #[test]
-fn a_group_call_that_goes_silent_ends_instead_of_looking_alive() {
+fn silence_alone_never_ends_a_group_call() {
     let t0 = Instant::now();
     let at = |s| t0 + Duration::from_secs(s);
     let mut e = ringing_two(t0);
-    e.on_control(answer_control(222, 0), false, t0);
-    e.note_media(at(1));
+    // A quiet spell with nobody in it, then somebody joins: they get the full time.
+    e.on_control(answer_control(222, 0), false, at(200));
     drain(&mut e);
-    assert_eq!(e.silent_for(at(31)), Some(Duration::from_secs(30)));
-    e.handle_timeout(at(90));
-    assert_eq!(ended(&drain(&mut e)), None, "may still come back");
-    e.handle_timeout(at(91));
-    assert_eq!(ended(&drain(&mut e)), Some(GroupEndReason::PingFailed));
+    assert_eq!(e.silent_for(at(230)), Some(Duration::from_secs(30)));
+    e.handle_timeout(at(900));
+    assert_eq!(ended(&drain(&mut e)), None);
+    e.note_media(at(901));
+    assert_eq!(e.silent_for(at(902)), Some(Duration::from_secs(1)));
+}
+
+#[test]
+fn a_lost_call_with_others_in_it_is_offered_to_be_joined_again() {
+    let t0 = Instant::now();
+    let at = |s| t0 + Duration::from_secs(s);
+    let offered = |out: &[GroupOutput]| {
+        out.iter()
+            .any(|o| matches!(o, GroupOutput::Event(GroupEvent::Ongoing(_))))
+    };
+    let lost = |muted: bool| {
+        let mut e = ringing_two(t0);
+        e.on_control(answer_control(222, 0), false, t0);
+        e.on_control(
+            GroupControl::Broadcast {
+                call_id: Some(1_500_000_000),
+                who: 222,
+                in_call: true,
+                muted,
+                camera_on: false,
+            },
+            false,
+            t0,
+        );
+        e.note_media(at(1));
+        e.network_moved(at(2));
+        drain(&mut e);
+        e.handle_timeout(at(12));
+        drain(&mut e)
+    };
+    let out = lost(false);
+    assert_eq!(ended(&out), Some(GroupEndReason::PingFailed));
+    assert!(offered(&out), "{out:?}");
+    // With everybody muted, hearing nothing proves nothing.
+    assert_eq!(ended(&lost(true)), None);
 }
 
 #[test]

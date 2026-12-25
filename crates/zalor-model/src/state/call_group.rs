@@ -116,6 +116,7 @@ impl State {
             .conversations
             .get(&o.conv)
             .map_or_else(|| o.title.clone(), |c| c.name.clone());
+        self.redial = None;
         self.desk = super::CallDesk::default();
         self.call = Some(group_call(
             Some(call_id),
@@ -490,6 +491,16 @@ impl State {
                 }
                 if let Some(desk) = self.desk_of(call_id) {
                     desk.camera_lost = true;
+                }
+            }
+            CallUpdate::Silent { call_id, on } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.silent = on;
+                }
+            }
+            CallUpdate::OutputUnwatched { call_id } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.output_unwatched = true;
                 }
             }
             CallUpdate::OutputLost { call_id } => {

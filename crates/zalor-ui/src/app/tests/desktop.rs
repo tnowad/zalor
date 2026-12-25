@@ -1012,7 +1012,12 @@ fn picture_in_picture_names_nobody_who_is_hidden_or_behind_the_lock() {
             out.textures_delta.clear();
             format!("{:?}", super::painted_texts(&out.shapes))
         };
+        model.lock().video().set_unseen(true);
         assert!(painted(&mut rig).contains("Quyên"));
+        assert!(
+            !model.lock().video().unseen(),
+            "the small window shows them"
+        );
         if locked {
             let mut store = LockStore::default();
             store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));

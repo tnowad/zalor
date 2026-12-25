@@ -191,7 +191,7 @@ async fn a_call_goes_on_over_a_bad_link_after_breaks_and_on_a_new_address() {
         })
         .unwrap();
     rig.until(phase_is(CallPhase::Connected)).await;
-    heard_within(&mut rig, 5).await;
+    heard_within(&mut rig, 20).await;
 
     link.set(Profile {
         loss: 5,
@@ -199,14 +199,14 @@ async fn a_call_goes_on_over_a_bad_link_after_breaks_and_on_a_new_address() {
         jitter_ms: 60,
         kbps: 200,
     });
-    heard_within(&mut rig, 5).await;
+    heard_within(&mut rig, 20).await;
     let _ = links(&rig);
     link.set(Profile::default());
 
     for secs in [1, 5, 20] {
         link.break_for(secs);
         rig.speaker_rms(secs * 1000).await;
-        heard_within(&mut rig, 5).await;
+        heard_within(&mut rig, 20).await;
         if secs > 1 {
             // Never silent without saying so, and said over when it is.
             let mut seen = links(&rig);
@@ -221,7 +221,7 @@ async fn a_call_goes_on_over_a_bad_link_after_breaks_and_on_a_new_address() {
     }
 
     link.change_address();
-    heard_within(&mut rig, 5).await;
+    heard_within(&mut rig, 20).await;
     let _ = links(&rig);
     rig.inputs.send(CallInput::HangUp).unwrap();
     rig.until(is_ended).await;

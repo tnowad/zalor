@@ -79,12 +79,7 @@ impl<A: AudioIo> CallDriver<A> {
                 self.engine.on_media_event(e, now);
             }
             RelayEvent::VideoHeld(on) => {
-                if let Some(v) = &mut self.video {
-                    v.held = on;
-                    if !on && let Some(u) = &v.uplink {
-                        u.request_key();
-                    }
-                }
+                self.hold_video(on);
                 if let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id) {
                     self.emit(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
                         call_id,
@@ -432,10 +427,9 @@ impl<A: AudioIo> CallDriver<A> {
         self.follow_network(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
-        let lost = a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
-        if lost {
-            self.lose_output();
-        }
+        let news = a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+        let moving = a.devices.moving;
+        self.device_news(news, moving);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
         let muted = self.muted && !self.desk.talking && !self.held;

@@ -2,6 +2,7 @@
 
 use zalo_call_media::adapt::AudioAdapter;
 
+use super::output_watch::{Output, OutputKind, OutputProbe, OutputWatch, left_private};
 use super::{
     ApmConfig, Audio, AudioProcessor, AudioReceiver, AudioSender, CallProblem, Duration,
     EncoderConfig, Instant, JitterConfig, NoiseWatch, PcmQueue, UnboundedSender,
@@ -66,6 +67,12 @@ pub trait AudioIo: Send + 'static {
         Vec::new()
     }
 
+    /// Tells which output the sound comes out of, where the system can be asked. `None`:
+    /// nothing to watch (test devices; Android routes and watches by itself).
+    fn output_probe(&self) -> Option<OutputProbe> {
+        None
+    }
+
     /// A missing microphone or speaker, checked before we place a call.
     fn missing(&self) -> Option<CallProblem> {
         None
@@ -104,6 +111,13 @@ impl AudioIo for CpalIo {
 
 #[cfg(feature = "call-audio")]
 impl AudioIo for CpalIo {
+    fn output_probe(&self) -> Option<OutputProbe> {
+        if crate::platform_media::audio().is_some() {
+            return None;
+        }
+        super::output_watch::system_probe()
+    }
+
     fn outputs(&self) -> Vec<String> {
         zalor_audio::devices::output_devices()
     }
@@ -207,6 +221,22 @@ pub(super) struct Devices {
     pub(super) pending: Option<Pending>,
     /// The speakers there were when last looked.
     outputs: Vec<String>,
+    watch: Option<OutputWatch>,
+    /// Where the sound went when last looked: at first, where the call started.
+    route: Option<Output>,
+    /// The system cannot say where the sound goes.
+    blind: bool,
+    /// The system said it moved the sound, and where to is not known yet.
+    pub(super) moving: bool,
+}
+
+/// What [`Audio::follow_devices`] found out.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct DeviceNews {
+    /// A private output went away: nothing may play until the user says so.
+    pub(super) lost: bool,
+    /// It turned out that such a thing cannot be seen on this system.
+    pub(super) blind: bool,
 }
 
 /// Devices opening beside the running ones, on queues of their own.
@@ -291,12 +321,53 @@ impl Devices {
         lost
     }
 
+    /// The system moved the sound to another output by itself (macOS says so): silence
+    /// until it is known to be a private one, unless it was a loudspeaker anyway.
+    pub(super) fn output_moved(&mut self) {
+        let Some(watch) = &self.watch else { return };
+        self.moving = self
+            .route
+            .as_ref()
+            .is_none_or(|r| r.kind != OutputKind::Speaker);
+        let _ = watch.nudge.send(());
+    }
+
+    /// Takes what the watch saw.
+    fn watch_output(&mut self) -> DeviceNews {
+        let mut news = DeviceNews::default();
+        let Some(watch) = &self.watch else {
+            return news;
+        };
+        while let Ok(seen) = watch.seen.try_recv() {
+            match seen {
+                Some(now) => {
+                    self.blind = false;
+                    self.moving = false;
+                    news.lost |= self
+                        .route
+                        .as_ref()
+                        .is_some_and(|was| left_private(was, &now));
+                    self.route = Some(now);
+                }
+                None if self.route.is_none() && !self.blind => {
+                    self.blind = true;
+                    news.blind = true;
+                }
+                None => {}
+            }
+        }
+        news
+    }
+
     /// Whether the devices have to be opened now: a broken stream is due, or the user picked
     /// other ones in Settings.
     pub(super) fn due(&mut self, now: Instant) -> Due {
         let want = picked();
         if want != self.opened {
             self.opened = want;
+            // The user's own choice: wherever it goes is where the sound belongs.
+            self.route = None;
+            self.moving = false;
             self.retry_at = None;
             self.tries = 0;
             return Due::Changed;
@@ -324,7 +395,8 @@ impl Audio {
         now: Instant,
         io: &mut impl AudioIo,
         errors: &UnboundedSender<String>,
-    ) -> bool {
+    ) -> DeviceNews {
+        let mut news = self.devices.watch_output();
         let ready = self.devices.pending.as_ref().is_some_and(|p| {
             !p.mic.is_empty() || now.saturating_duration_since(p.since) >= SWAP_WITHIN
         });
@@ -336,10 +408,13 @@ impl Audio {
         }
         let due = self.devices.due(now);
         if due == Due::No {
-            return false;
+            return news;
         }
         // Before anything plays again: did a speaker or headset go away?
-        let lost = due == Due::Repair && self.devices.lost_output(io.outputs());
+        // Where the sound server cannot be asked, a vanished device is all there is to go by.
+        news.lost |= due == Due::Repair
+            && self.devices.route.is_none()
+            && self.devices.lost_output(io.outputs());
         log::info!("call audio: opening the devices again");
         let ask = !self.devices.mic_refused;
         if due == Due::Changed {
@@ -357,7 +432,7 @@ impl Audio {
             self._device = Box::new(());
             self._device = io.start(self.mic.clone(), self.speaker.clone(), errors.clone(), ask);
         }
-        lost
+        news
     }
 }
 
@@ -365,7 +440,7 @@ impl Audio {
 /// others (stream errors during the call) a toast.
 pub(super) const AUDIO_OPEN_FAILED: &str = "cannot open the audio devices";
 
-pub(super) const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
+pub(super) use crate::video::CAMERA_OPEN_FAILED;
 
 /// The dialog for an audio error, if it gets one.
 pub(super) fn audio_problem(error: &str) -> Option<CallProblem> {
@@ -424,6 +499,7 @@ pub(super) fn start_audio(
         devices: {
             let mut devices = Devices::now_open();
             devices.outputs = io.outputs();
+            devices.watch = io.output_probe().map(OutputWatch::start);
             devices
         },
         noise: NoiseWatch::default(),
@@ -508,6 +584,42 @@ mod tests {
         assert!(!d.lost_output(Vec::new()), "no list says nothing");
         assert!(d.lost_output(list(&["speakers", "hdmi"])));
         assert!(!d.lost_output(list(&["speakers", "hdmi"])), "told once");
+    }
+
+    #[test]
+    fn a_pulled_headset_is_seen_without_any_stream_error() {
+        use super::super::output_watch::OutputKind::{Private, Speaker};
+        let (tx, seen) = std::sync::mpsc::channel();
+        let (nudge, nudged) = std::sync::mpsc::channel();
+        let mut d = Devices {
+            watch: Some(OutputWatch { seen, nudge }),
+            ..Devices::default()
+        };
+        let at = |id: &str, kind| {
+            Some(Output {
+                id: id.into(),
+                kind,
+            })
+        };
+        tx.send(at("jack", Private)).unwrap();
+        assert!(!d.watch_output().lost, "where the call started");
+        // macOS says it moved: silence until the new place is known.
+        d.output_moved();
+        assert!(d.moving && nudged.try_recv().is_ok());
+        tx.send(at("speakers", Speaker)).unwrap();
+        assert!(d.watch_output().lost);
+        assert!(!d.moving);
+        tx.send(at("hdmi", Speaker)).unwrap();
+        assert!(!d.watch_output().lost, "one loudspeaker to another");
+        d.output_moved();
+        assert!(!d.moving);
+        // A system that cannot be asked is said so, once.
+        d.route = None;
+        tx.send(None).unwrap();
+        tx.send(None).unwrap();
+        assert!(d.watch_output().blind);
+        tx.send(None).unwrap();
+        assert!(!d.watch_output().blind);
     }
 
     #[test]

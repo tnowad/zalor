@@ -145,8 +145,9 @@ impl GroupCallEngine {
                 let idle = self
                     .last_media_rx
                     .is_none_or(|t| now.saturating_duration_since(t) >= self.config.media_idle);
-                if idle {
-                    self.finish(GroupEndReason::PingFailed, true, now);
+                // With everybody muted, hearing nothing says nothing.
+                if idle && !self.all_muted() {
+                    self.lost(now);
                 }
             }
             GroupCommand::ShareScreen => self.on_share_answered(data),
@@ -370,6 +371,7 @@ impl GroupCallEngine {
                 return;
             }
         }
+        let muted = self.all_muted();
         let Some(c) = &mut self.current else { return };
         if let Some(moved) = c.moved_at
             && now >= moved + self.config.media_idle
@@ -377,17 +379,10 @@ impl GroupCallEngine {
             c.moved_at = None;
             let followed = self.last_media_rx.is_some_and(|t| t > moved);
             // With nobody else left there is nothing to hear.
-            if !followed && c.members.iter().any(|m| m.state == MemberState::InCall) {
-                self.finish(GroupEndReason::PingFailed, true, now);
+            if !followed && !muted && c.members.iter().any(|m| m.state == MemberState::InCall) {
+                self.lost(now);
                 return;
             }
-        }
-        if self
-            .silent_for(now)
-            .is_some_and(|d| d >= self.config.media_lost)
-        {
-            self.finish(GroupEndReason::PingFailed, true, now);
-            return;
         }
         let Some(c) = &mut self.current else { return };
         if c.next_ping.is_some_and(|t| now >= t) {

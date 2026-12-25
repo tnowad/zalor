@@ -27,6 +27,10 @@ pub struct CallDesk {
     pub share_paused: bool,
     /// Our video is not sent: the network only carries the sound.
     pub video_held: bool,
+    /// Nothing has come from anyone for long.
+    pub silent: bool,
+    /// A pulled headset would go unnoticed here.
+    pub output_unwatched: bool,
     /// Our camera stopped during the call.
     pub camera_lost: bool,
     /// The speaker or headset went away: nothing is played.

@@ -181,6 +181,8 @@ pub(super) struct GroupState {
     sampled_at: Option<Instant>,
     /// Nothing is coming in: said to the user until something does.
     silent: bool,
+    /// Nothing for so long that the user is asked about it.
+    asked: bool,
 }
 
 impl GroupState {
@@ -199,6 +201,7 @@ impl GroupState {
             share_socket: None,
             sampled_at: None,
             silent: false,
+            asked: false,
         }
     }
 
@@ -621,11 +624,12 @@ impl<A: AudioIo> CallDriver<A> {
         let Some(g) = &mut self.group_state else {
             return;
         };
-        if let Some(a) = g.audio.as_mut()
-            && a.audio
-                .follow_devices(now, &mut self.audio_io, &self.audio_errors_tx)
-        {
-            self.lose_output();
+        if let Some(a) = g.audio.as_mut() {
+            let news = a
+                .audio
+                .follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+            let moving = a.audio.devices.moving;
+            self.device_news(news, moving);
         }
         let Some(g) = self.group_state.as_mut() else {
             return;
@@ -672,10 +676,20 @@ impl<A: AudioIo> CallDriver<A> {
             .is_none_or(|t| now >= t + Duration::from_secs(1))
         {
             g.sampled_at = Some(now);
-            let silent = self
-                .group
-                .silent_for(now)
-                .is_some_and(|d| d >= Duration::from_secs(4));
+            let quiet = self.group.silent_for(now);
+            // Everybody muted may well send nothing: that is not a broken connection.
+            let silent =
+                !self.group.all_muted() && quiet.is_some_and(|d| d >= Duration::from_secs(4));
+            let ask = quiet.is_some_and(|d| d >= Duration::from_secs(90));
+            if ask != g.asked {
+                g.asked = ask;
+                let _ = self
+                    .events
+                    .send(ClientEvent::CallUpdate(CallUpdate::Silent {
+                        call_id: g.call_id,
+                        on: ask,
+                    }));
+            }
             if silent != g.silent {
                 g.silent = silent;
                 let link = if silent {

@@ -3362,3 +3362,7 @@ calltools.figure_lost = Sound lost on the way: {percent} %
 calltools.figure_delay = Sound delay added: {ms} ms
 calltools.figure_video = Your video: {size}, {fps} pictures a second, {kbps} kb/s
 calltools.camera_lost = Your camera stopped and is off. Turn it on again to retry.
+calltools.output_unwatched = On this system zalor cannot tell when headphones are unplugged: the call may then play on the loudspeaker.
+call.rejoin = Rejoin call
+call.call_everyone = Call everyone again
+calltools.silent = Nothing has arrived for a while. Everybody may be muted, or the connection is lost.

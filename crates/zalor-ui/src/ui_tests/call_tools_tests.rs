@@ -259,6 +259,21 @@ fn looks_at_the_call_tools() {
             }));
         }
         picture(bench.app.model().clone(), size, "call-weak", |_, _| {});
+
+        let (bench, _commands) = call(size);
+        {
+            let mut core = bench.app.model().lock();
+            core.apply(ClientEvent::CallUpdate(CallUpdate::Silent {
+                call_id: 5,
+                on: true,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::OutputUnwatched {
+                call_id: 5,
+            }));
+        }
+        picture(bench.app.model().clone(), size, "call-silent", |ctx, _| {
+            crate::calls::call_tools::request(ctx);
+        });
     }
 }
 
@@ -362,4 +377,58 @@ fn a_note_shows_in_the_call_history() {
     crate::calls::history::request(&bench.ctx);
     let t = texts(&frames(&mut bench, 4));
     assert!(t.iter().any(|x| x == "Send the photos on Friday"), "{t:?}");
+}
+
+#[test]
+fn a_lost_group_call_is_rejoined_while_it_runs() {
+    let (mut bench, commands) = call(vec2(360.0, 800.0));
+    let conv = ConvId::new("g:5");
+    {
+        let mut core = bench.app.model().lock();
+        core.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            conv.clone(),
+            ConversationKind::Group { member_count: 3 },
+            "Team",
+        )]));
+        core.apply(ClientEvent::CallEnded {
+            call_id: Some(5),
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            outgoing: true,
+            video: false,
+            outcome: zalor_model::CallOutcome::Completed,
+            duration_s: 1,
+            ts: time_fmt::now(),
+        });
+        core.apply(ClientEvent::CallUpdate(CallUpdate::WeakNetwork {
+            conv: conv.clone(),
+            video: false,
+        }));
+        let _ = core.state_mut().open_conversation(&conv);
+    }
+    let t = texts(&frames(&mut bench, 4));
+    assert!(t.iter().any(|x| x == "Call everyone again"), "{t:?}");
+    bench
+        .app
+        .model()
+        .lock()
+        .apply(ClientEvent::CallUpdate(CallUpdate::Ongoing(
+            zalor_model::OngoingGroupCall {
+                call_id: 9,
+                conv,
+                title: "Team".into(),
+                video: false,
+                in_call: 2,
+            },
+        )));
+    let t = texts(&frames(&mut bench, 4));
+    assert!(t.iter().any(|x| x == "Rejoin call"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Call everyone again"), "{t:?}");
+    picture(
+        bench.app.model().clone(),
+        vec2(360.0, 800.0),
+        "call-rejoin",
+        |_, _| {},
+    );
+    commands.try_iter().for_each(drop);
 }

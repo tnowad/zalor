@@ -47,9 +47,6 @@ pub struct GroupCallConfig {
     pub greet_repeat: Duration,
     /// An unanswered 12097 error ends the call only after this long without media.
     pub media_idle: Duration,
-    /// With others in the call, nothing from any of them for this long ends it: never a call
-    /// that looks alive and is not.
-    pub media_lost: Duration,
     /// How long a call we did not take stays joinable without news of it.
     pub ongoing_ttl: Duration,
 }
@@ -62,7 +59,6 @@ impl Default for GroupCallConfig {
             ping_interval: Duration::from_secs(10),
             greet_repeat: Duration::from_secs(2),
             media_idle: Duration::from_secs(10),
-            media_lost: Duration::from_secs(90),
             ongoing_ttl: Duration::from_mins(10),
         }
     }
@@ -423,6 +419,8 @@ pub struct GroupCallEngine {
     out: VecDeque<GroupOutput>,
     stats: (u64, u64),
     last_media_rx: Option<Instant>,
+    /// When somebody last came into the call.
+    last_join: Option<Instant>,
 }
 
 impl GroupCallEngine {
@@ -434,6 +432,7 @@ impl GroupCallEngine {
             out: VecDeque::new(),
             stats: (0, 0),
             last_media_rx: None,
+            last_join: None,
         }
     }
 
@@ -487,15 +486,28 @@ impl GroupCallEngine {
         self.last_media_rx = Some(now);
     }
 
-    /// How long nothing has come from anyone, while others are in the call and have been heard.
+    /// How long nothing has come from anyone, while others are in the call. Somebody who comes
+    /// in gets the full time. Silence alone never ends a call: whether packets come from a
+    /// member who is muted is not known.
     pub fn silent_for(&self, now: Instant) -> Option<Duration> {
-        let others = self
-            .current
-            .as_ref()
-            .is_some_and(|c| c.members.iter().any(|m| m.state == MemberState::InCall));
-        self.last_media_rx
-            .filter(|_| others)
-            .map(|t| now.saturating_duration_since(t))
+        let c = self.current.as_ref()?;
+        if !c.members.iter().any(|m| m.state == MemberState::InCall) {
+            return None;
+        }
+        let since = self.last_media_rx.max(self.last_join).max(c.media_since)?;
+        Some(now.saturating_duration_since(since))
+    }
+
+    /// Everybody else in the call is muted.
+    pub fn all_muted(&self) -> bool {
+        self.current.as_ref().is_some_and(|c| {
+            let mut others = c
+                .members
+                .iter()
+                .filter(|m| m.state == MemberState::InCall)
+                .peekable();
+            others.peek().is_some() && others.all(|m| m.muted)
+        })
     }
 
     pub fn poll_timeout(&self) -> Option<Instant> {

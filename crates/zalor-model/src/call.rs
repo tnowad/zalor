@@ -281,6 +281,10 @@ pub enum CallUpdate {
     VideoHeld { call_id: u32, on: bool },
     /// The numbers behind the connection, about once a second.
     Figures { call_id: u32, figures: CallFigures },
+    /// Nothing has come from anyone in a group call for long: the user decides.
+    Silent { call_id: u32, on: bool },
+    /// This system cannot tell when a headset is unplugged.
+    OutputUnwatched { call_id: u32 },
     /// Our camera stopped and is off now.
     CameraLost { call_id: u32 },
     /// The speaker or headset in use went away: nothing plays until the user says so.
@@ -342,6 +346,8 @@ zalo_redact::redacted_debug!(
         VideoHeld,
         Figures,
         OutputLost,
+        OutputUnwatched,
+        Silent,
         CameraLost,
         OngoingGone,
         PeerHold,

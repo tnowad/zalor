@@ -69,6 +69,11 @@ mod desk;
 mod group;
 pub(super) mod group_cards;
 mod input;
+#[cfg_attr(
+    not(all(feature = "call-audio", target_os = "linux")),
+    allow(dead_code)
+)]
+mod output_watch;
 mod relay;
 mod route;
 mod signal;
@@ -100,6 +105,9 @@ pub enum CallInput {
     BoostVolume,
     /// The settings' camera check.
     TestCamera(bool),
+    /// As the bandwidth estimate would.
+    #[cfg(test)]
+    HoldVideo(bool),
     Camera(bool),
     /// Group calls: dial or join.
     Group(GroupInput),
@@ -475,6 +483,15 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::AudioError(Some(e)) => {
                     log::warn!("call audio: {e}");
+                    if e == crate::platform_media::OUTPUT_LOST {
+                        // Android saw the headset go and there is no earpiece to move to.
+                        self.lose_output();
+                        continue;
+                    }
+                    if e.contains(crate::platform_media::OUTPUT_MOVED) {
+                        self.output_moved();
+                        continue;
+                    }
                     if self.repairs_audio(&e, now) {
                         continue;
                     }
@@ -534,6 +551,19 @@ impl<A: AudioIo> CallDriver<A> {
         }
         self.signals = None;
         let _ = tokio::time::timeout(Duration::from_secs(3), worker).await;
+    }
+
+    fn output_moved(&mut self) {
+        let one = self.media.as_mut().and_then(|m| m.audio.as_mut());
+        let group = self
+            .group_state
+            .as_mut()
+            .and_then(|g| g.audio.as_mut())
+            .map(|a| &mut a.audio);
+        if let Some(a) = one.or(group) {
+            a.devices.output_moved();
+            self.desk.output_moving = a.devices.moving;
+        }
     }
 
     fn emit(&self, event: ClientEvent) {

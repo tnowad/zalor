@@ -17,9 +17,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 import android.widget.Toast;
 
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -51,6 +53,8 @@ final class CallAudio {
     private boolean speaker;
     /** Whether a headset was there when the call was last routed. */
     private boolean hadHeadset;
+    /** Silence until then, while the app is told that the headset went. */
+    private volatile long holdUntil;
     private AudioFocusRequest focus;
     private Thread capture;
     private Thread playback;
@@ -175,7 +179,12 @@ final class CallAudio {
         if (hadHeadset && !external && speakerChoice == null && earpiece) {
             speakerChoice = false;
         }
-        if (hadHeadset && !external) {
+        // A tablet has nowhere private to go: nothing plays until the app is told to.
+        if (hadHeadset && !external && !earpiece && !Boolean.TRUE.equals(speakerChoice)) {
+            holdUntil = SystemClock.elapsedRealtime() + 1000;
+            // zalor_backend::platform_media::OUTPUT_LOST
+            nativeError(session, "the headset went away");
+        } else if (hadHeadset && !external) {
             // Said on screen: the sound is somewhere else now.
             int words = earpiece && !Boolean.TRUE.equals(speakerChoice)
                     ? R.string.call_headset_gone_earpiece
@@ -270,6 +279,9 @@ final class CallAudio {
         short[] frame = new short[FRAME];
         while (running) {
             nativePlayback(session, frame);
+            if (SystemClock.elapsedRealtime() < holdUntil) {
+                Arrays.fill(frame, (short) 0);
+            }
             int written = track.write(frame, 0, FRAME);
             if (written < 0) {
                 nativeError(session, "the loudspeaker stopped (" + written + ")");

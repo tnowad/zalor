@@ -66,23 +66,49 @@ impl CameraIo for SystemCamera {
             index: index_of(wanted.as_deref(), &list_cameras()),
             ..CameraChoice::default()
         };
+        let (frames, running) = note_frames(frames);
         match CameraCapture::start(&choice, frames, move |e| {
-            let _ = errs.send(format!("{CAMERA_STOPPED}: {e}"));
+            let _ = errs.send(camera_error(&running, &e.to_string()));
         }) {
             Ok(capture) => {
                 log::info!("call video: camera opened");
                 Box::new(capture)
             }
             Err(e) => {
-                let _ = errors.send(format!("cannot open the camera: {e}"));
+                let _ = errors.send(format!("{CAMERA_OPEN_FAILED}: {e}"));
                 Box::new(())
             }
         }
     }
 }
 
+/// How the errors of a camera that does not open begin.
+pub const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
+
 /// A camera that was running stopped giving pictures (unplugged, taken by another program).
 pub const CAMERA_STOPPED: &str = "the camera stopped";
+
+/// A sink that notes that pictures came.
+#[cfg(feature = "call-camera")]
+fn note_frames(frames: FrameSink) -> (FrameSink, Arc<AtomicBool>) {
+    let running = Arc::new(AtomicBool::new(false));
+    let seen = running.clone();
+    let sink: FrameSink = Box::new(move |f| {
+        seen.store(true, Ordering::Relaxed);
+        frames(f);
+    });
+    (sink, running)
+}
+
+/// A camera that failed before its first picture did not open; after it, it stopped.
+#[cfg_attr(not(feature = "call-camera"), allow(dead_code))]
+fn camera_error(running: &AtomicBool, e: &str) -> String {
+    if running.load(Ordering::Relaxed) {
+        format!("{CAMERA_STOPPED}: {e}")
+    } else {
+        format!("{}: {e}", CAMERA_OPEN_FAILED)
+    }
+}
 
 /// Camera names for the Settings > Calls picker (registered at start-up).
 #[cfg(feature = "call-camera")]
@@ -851,6 +877,15 @@ mod unseen_tests {
     use std::time::Duration;
 
     use super::{Downlink, VideoFeed, VideoPacket, VideoSource};
+
+    #[test]
+    fn a_camera_that_does_not_open_is_not_one_that_stopped() {
+        let running = std::sync::atomic::AtomicBool::new(false);
+        let failed = super::camera_error(&running, "busy");
+        assert!(failed.starts_with(super::CAMERA_OPEN_FAILED), "{failed}");
+        running.store(true, Ordering::SeqCst);
+        assert!(super::camera_error(&running, "gone").starts_with(super::CAMERA_STOPPED));
+    }
 
     #[test]
     fn nothing_is_decoded_that_nobody_can_see() {

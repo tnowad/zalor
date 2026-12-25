@@ -263,6 +263,9 @@ impl CallTools {
                     .color(p.text),
             );
         };
+        if desk.output_unwatched {
+            ui.label(RichText::new(t("calltools.output_unwatched")).color(p.text_secondary));
+        }
         if call.group.is_none() && call.phase == CallPhase::Connected {
             let (what, todo) = connection_words(call.link);
             heading(ui, what);
@@ -360,7 +363,7 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
     let held = desk.video_held && call.video && call.camera_on;
     // Said until the camera is on again.
     let camera_lost = desk.camera_lost && !call.camera_on;
-    if !paused && !muted && !held && !camera_lost && !desk.output_lost {
+    if !paused && !muted && !held && !camera_lost && !desk.output_lost && !desk.silent {
         return;
     }
     let width = (ctx.content_rect().width() - 2.0 * f32::from(pad::L)).min(420.0);
@@ -377,6 +380,9 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
                 )
             {
                 core.call_intent(State::resume_sound);
+            }
+            if desk.silent && line(ui, t("calltools.silent"), Some(t("group_call.leave"))) {
+                core.call_intent(State::hang_up);
             }
             if camera_lost {
                 line(ui, t("calltools.camera_lost"), None);

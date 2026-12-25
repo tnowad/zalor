@@ -463,6 +463,8 @@ impl UiApp {
 
     /// In picture in picture a running call is all there is to draw.
     pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        // The small window shows the pictures: they are decoded, whatever came before.
+        core.video().set_unseen(false);
         let Some(call) = core.state().call().cloned() else {
             // The call ended and the window is about to go: chats never float over other apps.
             egui::CentralPanel::default()
