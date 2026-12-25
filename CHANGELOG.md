@@ -103,6 +103,9 @@
 - A tip over the chat list and one over the messages, each shown once. An empty chat list now says
   when the chats are still loading or there is no connection.
 - The warning before the first sign-in is shorter and plainer.
+- The export's date fields take DD/MM/YYYY as well as YYYY-MM-DD and say what they understood.
+- The new search, gallery, agenda, writing and text-in-photos texts follow the same
+  words, and counts of one read right.
 - File sizes and month names follow the language ("3,19 MB" in Vietnamese, "December 2026").
 - The guide has pages for contacts, to-dos and extras, and for finding your way; a test checks
   every path to a setting that it gives.
