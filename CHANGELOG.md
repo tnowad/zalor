@@ -10,6 +10,8 @@
 - Reminders and polls seen in a group you are no longer in go when zalor next reads the group
   list.
 
+### Security
+
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
   that stays behind. A bus started earlier and still running is used as before. If your keyring
   sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
@@ -17,6 +19,9 @@
   that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
 - After a restart of the notification service, a new message no longer replaces the notification
   of a ringing call.
+
+### Move to another device
+
 - Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
   a phone or another computer of the same account straight over the local network, with a QR
   code and a number to compare. No cloud. On Android the document scanner can now use the camera.
