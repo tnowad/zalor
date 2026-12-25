@@ -332,6 +332,11 @@ impl State {
         self.profiles.values()
     }
 
+    /// Stays the same while [`Self::cached_profiles`] holds the same.
+    pub fn profiles_rev(&self) -> u64 {
+        super::revised::Revised::rev(&self.profiles)
+    }
+
     /// Whether `conv` has an unread message that mentions the account.
     pub fn cached_mention(&self, conv: &ConvId) -> bool {
         self.list.mentions.contains(conv)

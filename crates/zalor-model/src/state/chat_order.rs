@@ -102,15 +102,26 @@ impl State {
     /// Panics if a change to what a chat is placed by was not followed by
     /// [`State::reposition`] or [`State::resort`].
     pub(super) fn check_order(&self) {
-        let listed = self.conversations.values().filter(|c| self.listed(c)).count();
-        assert_eq!(self.order.len(), listed, "the listed chats are not the order");
+        let listed = self
+            .conversations
+            .values()
+            .filter(|c| self.listed(c))
+            .count();
+        assert_eq!(
+            self.order.len(),
+            listed,
+            "the listed chats are not the order"
+        );
         assert_eq!(self.sort_keys.len(), listed, "a key of a chat that is gone");
         let mut before: Option<(SortKey, &ConvId)> = None;
         for id in &self.order {
             let c = self.conversations.get(id).filter(|c| self.listed(c));
             let key = c.map(|c| self.sort_key(c));
             let stale = "a chat was changed without being repositioned";
-            assert!(key.is_some() && self.sort_keys.get(id) == key.as_ref(), "{stale}");
+            assert!(
+                key.is_some() && self.sort_keys.get(id) == key.as_ref(),
+                "{stale}"
+            );
             let here = key.map(|key| (key, id));
             assert!(before < here, "the chat list is out of order");
             before = here;

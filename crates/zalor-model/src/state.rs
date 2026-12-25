@@ -28,11 +28,12 @@ pub(crate) mod contacts;
 mod my_profile;
 mod organizer;
 pub(crate) mod presence;
+mod revised;
 mod snapshot;
 mod todo;
-mod trim;
 #[cfg(test)]
 mod todo_tests;
+mod trim;
 pub use guard::Rejected;
 pub use message::live_location::{LiveEnd, fold_live_updates};
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
@@ -159,7 +160,7 @@ pub struct State {
     /// What each chat of `order` was placed by ([`chat_order`]).
     sort_keys: HashMap<ConvId, chat_order::SortKey>,
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
-    profiles: HashMap<UserId, Profile>,
+    profiles: revised::Revised<HashMap<UserId, Profile>>,
     active: Option<ConvId>,
     /// Opened since the last [`State::trim_idle_chats`].
     opened_lately: HashSet<ConvId>,

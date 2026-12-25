@@ -71,6 +71,8 @@ struct Disk {
     /// What `rows` and `people` hold, once this run has written or compared them.
     rows_made: Option<HashMap<ConvId, Row>>,
     people_made: Option<HashMap<UserId, Profile>>,
+    /// [`State::profiles_rev`] when `people_made` was last found or made the same.
+    people_rev: Option<u64>,
     /// The hidden set of the stub; `None` while there is no stub.
     stub: Option<Stubbed>,
     /// Something may have been renamed or removed since the folders were last synced.
@@ -93,6 +95,8 @@ struct Look {
     other: Vec<ConvId>,
     rows: Option<Vec<Row>>,
     people: Option<Vec<Profile>>,
+    /// [`State::profiles_rev`] of the profiles looked at.
+    people_rev: u64,
     /// The conversations in which messages disappeared.
     expired: Vec<ConvId>,
 }
@@ -163,6 +167,7 @@ impl Disk {
             forgotten: HashSet::new(),
             rows_made: None,
             people_made: None,
+            people_rev: None,
             stub,
             unsynced: true,
             parents_unsynced: true,
@@ -233,12 +238,18 @@ impl Disk {
             rows
         });
         let profiles = state.cached_profiles();
-        let people_differ = self.people_made.as_ref().is_none_or(|made| {
-            made.len() != profiles.len()
-                || state
-                    .cached_profiles()
-                    .any(|p| made.get(&p.user_id) != Some(p))
-        });
+        // Comparing 100,000 of them takes longer than all the rest of the look.
+        let people_rev = state.profiles_rev();
+        let people_differ = self.people_rev != Some(people_rev)
+            && self.people_made.as_ref().is_none_or(|made| {
+                made.len() != profiles.len()
+                    || state
+                        .cached_profiles()
+                        .any(|p| made.get(&p.user_id) != Some(p))
+            });
+        if !people_differ {
+            self.people_rev = Some(people_rev);
+        }
         let people = people_differ.then(|| {
             let mut people: Vec<Profile> = profiles.cloned().collect();
             people.sort_by(|a, b| a.user_id.cmp(&b.user_id));
@@ -251,6 +262,7 @@ impl Disk {
             other,
             rows,
             people,
+            people_rev,
             expired: state.expired_in().cloned().collect(),
         }
     }
@@ -501,6 +513,7 @@ impl Disk {
             other,
             rows,
             people,
+            people_rev,
             expired,
         } = look;
         let hidden = Stubbed(head.hidden.clone());
@@ -530,6 +543,7 @@ impl Disk {
                 &bytes,
             )?;
             self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
+            self.people_rev = Some(people_rev);
         }
         pause()?;
         let mut batch = Vec::new();

@@ -9,8 +9,8 @@
 //! ([`MessageWindow::forgot`]): the same message arriving again is still not news.
 
 use super::State;
-use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 use crate::MentionKind;
+use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 use crate::domain::{DeliveryStatus, Message, MessageBody};
 use crate::ids::ConvId;
 use crate::window::MessageWindow;
@@ -60,7 +60,11 @@ impl State {
     fn cut(&self, conv: &ConvId, window: &MessageWindow) -> usize {
         let unread = self.conversations.get(conv).map_or(0, |c| c.unread);
         // The "new messages" divider goes above the first unread one.
-        let keep = KEPT.max(usize::try_from(unread).unwrap_or(usize::MAX).saturating_add(1));
+        let keep = KEPT.max(
+            usize::try_from(unread)
+                .unwrap_or(usize::MAX)
+                .saturating_add(1),
+        );
         let most = window.len().saturating_sub(keep);
         window
             .iter()

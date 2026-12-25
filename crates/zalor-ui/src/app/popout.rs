@@ -247,7 +247,12 @@ impl UiApp {
         self.popouts.windows = windows;
         self.popouts.focused = watched.is_some();
         core.set_watched(watched);
-        let apart = self.popouts.windows.iter().map(|w| w.conv.clone()).collect();
+        let apart = self
+            .popouts
+            .windows
+            .iter()
+            .map(|w| w.conv.clone())
+            .collect();
         core.state_mut().set_shown_apart(apart);
     }
 

@@ -211,5 +211,9 @@ fn many_unknown_senders_are_looked_up_together() {
         .filter_map(|r| params(r)["friend_ids"].as_array().map(Vec::len))
         .filter(|n| *n > 1)
         .sum();
-    assert!(asked.len() <= 8 && uids >= 250, "{} requests, {uids}", asked.len());
+    assert!(
+        asked.len() <= 8 && uids >= 250,
+        "{} requests, {uids}",
+        asked.len()
+    );
 }

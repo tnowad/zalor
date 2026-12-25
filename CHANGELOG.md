@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### A whole day open
+- Saving after a new message no longer compares every contact's profile: with a very large
+  account it holds up the window for a few milliseconds instead of about fifty.
 - Coming back after a long time offline, the names of senders who arrive without one are asked
   for together instead of one request each.
 - Much less wakes up while nothing happens: the start page's pictures turn only while zalor is

@@ -570,9 +570,7 @@ fn animate_again(ctx: &Context, cache: &mut Cache, state: &mut State) -> Vec<Com
                     continue;
                 };
                 let done = cache.done.clone();
-                let jobs = cache
-                    .jobs
-                    .get_or_insert_with(|| spawn_decoders(ctx, &done));
+                let jobs = cache.jobs.get_or_insert_with(|| spawn_decoders(ctx, &done));
                 let job = Job {
                     key: (url.clone(), Size::Inline),
                     bytes,

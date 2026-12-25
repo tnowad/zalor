@@ -90,8 +90,20 @@ fn an_idle_window_hardly_ever_draws() {
         ("a chat open", true, true, false, 2),
         // The pictures of the start page turn every six seconds while it is looked at.
         ("the start page", false, true, false, 101),
-        ("a chat open, another window in front", true, false, false, 2),
-        ("the start page, another window in front", false, false, false, 2),
+        (
+            "a chat open, another window in front",
+            true,
+            false,
+            false,
+            2,
+        ),
+        (
+            "the start page, another window in front",
+            false,
+            false,
+            false,
+            2,
+        ),
         ("a chat open, minimized", true, false, true, 2),
         ("the start page, minimized", false, false, true, 2),
     ];
