@@ -28,6 +28,22 @@ Press **Accept**, or **Decline**. For a video call, **Voice only** answers with 
 
 In a group call, **Ring again** calls someone who did not join.
 
+## Sound, connection and notes
+
+Press **Sound and notes** during a call.
+
+- **Mute everyone for me**: you hear nobody. The others are not told and can still hear you.
+- **Push to talk**: you stay muted until you hold Space or the **Hold to talk** button.
+- **Volume on this computer**: louder or quieter for each person, up to 200 %.
+- **Notes**: kept only on this device, and shown with the call in **Call history**.
+- The top of the window says how the connection is (1-1 calls) and what you can do.
+
+## Sharing your screen
+
+The shared picture turns black while a password field, hidden chats or the app lock are on
+screen. Other apps' windows and notifications are not hidden, and on Linux and Windows your
+mouse pointer is not shown to the others.
+
 ## Call history
 
 Choose **Tools** > **Call history** to see past calls and **Call back**. On a phone, look in **Settings** > **Calls**.
