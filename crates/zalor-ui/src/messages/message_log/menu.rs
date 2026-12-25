@@ -231,7 +231,6 @@ fn menu_list(
         actions.push(LogAction::Translate(m.uid));
         ui.close();
     }
-    collect_item(ui, state, m, actions);
     sticker_items(ui, m, actions);
     if !matches!(m.body, MessageBody::Notice(_)) && ui.button(t("msg.select")).clicked() {
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);

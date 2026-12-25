@@ -226,7 +226,10 @@ fn filter_menu(ui: &mut Ui, state: &State, filters: Filters, picked: &mut Option
         t("list.filter_waiting"),
         FilterPick::Waiting,
     );
-    ui.separator();
+    // Without labels there is nothing to set apart from "manage".
+    if !state.labels().is_empty() {
+        ui.separator();
+    }
     for l in state.labels() {
         if chat_list_menu::label_entry(ui, l, filters.label == Some(l.id), false).clicked() {
             *picked = Some(FilterPick::Label(l.id));

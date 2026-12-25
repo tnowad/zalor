@@ -136,7 +136,7 @@ pub enum MenuItem {
 
 /// What the menu offers for `conv`, in the official order (`docs/re/chat-list-actions.md` §1):
 /// pin | label, read mark, nickname | add to group, mute, the tab, hide, delete | unfriend or
-/// leave group, report. `muted` is whether `conv` is muted now.
+/// leave group, report. Archive, snooze and folders stand with the tab, apart from the rest. `muted` is whether `conv` is muted now.
 pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     let Some(c) = state.conversation(conv) else {
         return Vec::new();
@@ -176,6 +176,8 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
         items.push(MenuItem::Extra(Extra::AddToGroup));
     }
     items.push(MenuItem::Mute { muted });
+    // Where the chat is listed, apart from the two above and from what takes it away.
+    items.push(MenuItem::Separator);
     if state.privacy().separate_tabs() {
         items.push(match c.tab {
             ChatTab::Focused => action(
@@ -205,6 +207,7 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
             items.push(MenuItem::Folders);
         }
     }
+    items.push(MenuItem::Separator);
     if state.is_hidden(conv) {
         items.push(action(
             t("list.unhide"),
