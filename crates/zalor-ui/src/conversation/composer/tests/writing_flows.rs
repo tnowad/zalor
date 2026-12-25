@@ -141,7 +141,7 @@ fn sending_later_is_only_offered_for_text() {
         },
         Timestamp(0),
     );
-    assert!(matches!(commands[..], [Command::SaveWriting(_)]));
+    assert!(matches!(commands[..], [Command::SaveWriting { .. }]));
 }
 
 /// With `ZALOR_SNAPSHOT_DIR` set, pictures of the input with its marks and offers, the large

@@ -58,8 +58,10 @@ impl Schedule {
         conv: &ConvId,
         draft: &mut Draft,
         now: Timestamp,
+        marked: bool,
         out: &mut Vec<Done>,
     ) -> bool {
+        let marked = marked && self.replan.is_none();
         let at = self.time.resolve(now).filter(|at| at.0 > now.0);
         let (footer, closed) = modal::show_form(
             ctx,
@@ -71,6 +73,9 @@ impl Schedule {
             |ui, time| {
                 crate::components::dialog::body(ui, |ui| {
                     ui.add(egui::Label::new(t("writing.later_explains")).wrap());
+                    if marked {
+                        note::muted(ui, t("writing.mark_not_planned"));
+                    }
                     ui.add_space(space::M);
                     time.show(ui, "writing-later");
                 });
@@ -120,6 +125,12 @@ fn status(p: &Planned) -> String {
         PlanState::TimerChanged => "writing.timer_changed",
         PlanState::CannotSend => "writing.cannot_send",
         PlanState::QuoteRecalled => "writing.quote_recalled",
+        PlanState::Going => "writing.going",
+        PlanState::NotSaved => "writing.not_saved",
+        PlanState::Unsure => "writing.unsure",
+        PlanState::Unchecked => "writing.unchecked",
+        PlanState::QuoteUnknown => "writing.quote_unknown",
+        PlanState::EncryptionChanged => "writing.encryption_changed",
     };
     tf(key, &[("time", &when(p.at))])
 }
@@ -148,6 +159,9 @@ pub(crate) fn planned(ctx: &Context, state: &State, out: &mut Vec<Done>) -> (boo
         |ui, out| {
             crate::components::dialog::body(ui, |ui| {
                 ui.add(egui::Label::new(t("writing.later_explains")).wrap());
+                if state.writing_failed() {
+                    note::error(ui, t("writing.err_not_saved"));
+                }
                 if all.is_empty() {
                     note::muted(ui, t("writing.nothing_planned"));
                 }
@@ -157,15 +171,25 @@ pub(crate) fn planned(ctx: &Context, state: &State, out: &mut Vec<Done>) -> (boo
                     ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
                     let text: String = p.text.text.chars().take(200).collect();
                     ui.add(egui::Label::new(text).wrap());
-                    ui.add(egui::Label::new(egui::RichText::new(status(p)).small()).wrap());
+                    // "Stopped" only once it is on disk.
+                    let stopped = !matches!(p.state, PlanState::Waiting | PlanState::Going);
+                    let line = if stopped && !state.writing_on_disk() {
+                        t("writing.saving").to_owned()
+                    } else {
+                        status(p)
+                    };
+                    ui.add(egui::Label::new(egui::RichText::new(line).small()).wrap());
                     ui.horizontal_wrapped(|ui| {
                         if p.state != PlanState::CannotSend
+                            && p.state != PlanState::Going
                             && p.state != PlanState::NoLongerEncrypted
                             && Button::secondary(t("writing.send_now")).show(ui).clicked()
                         {
                             out.push(Done::Op(WritingOp::SendPlanNow(p.id)));
                         }
-                        if Button::secondary(t("writing.new_time")).show(ui).clicked() {
+                        if p.state != PlanState::Going
+                            && Button::secondary(t("writing.new_time")).show(ui).clicked()
+                        {
                             reschedule = Some(p.id);
                         }
                         if Button::danger(t("writing.cancel_plan")).show(ui).clicked() {

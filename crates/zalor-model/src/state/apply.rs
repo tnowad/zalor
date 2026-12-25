@@ -227,6 +227,7 @@ impl State {
                 self.planned_recalled(&conv, &msg);
                 self.expired_in.insert(conv);
             }
+            ClientEvent::WritingSaved { seq, ok, at } => self.writing_saved(seq, ok, at),
             ClientEvent::MessageUnreadable { conv, msg, raw } => {
                 self.reject(super::Rejected::Unparsed { conv, msg, raw });
             }
@@ -303,6 +304,8 @@ impl State {
                 }
             }
         }
+        // Stops made by this event are saved, and what waited for it goes on.
+        follow_ups.extend(self.writing_advance());
         follow_ups
     }
 
@@ -450,6 +453,7 @@ impl State {
                 | ClientEvent::OutboxRemoved { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::WritingLoaded(_)
+                | ClientEvent::WritingSaved { .. }
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }

@@ -339,20 +339,26 @@ impl<P: Platform> Runner<P> {
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
                 }
             }
-            Command::SaveWriting(data) => {
-                if let Some(live) = live
-                    && let Some(root) = live.sync_root.clone()
-                {
-                    let writer = live.writing_writer.clone();
-                    let (ticket, uid) = (writer.ticket(), live.uid.clone());
-                    // Awaited: a planned message is off the list on disk before it is sent.
-                    let written = tokio::task::spawn_blocking(move || {
-                        writer.run(ticket, || writing_store::save(&root, &uid, &data));
-                    })
-                    .await;
-                    if let Err(e) = written {
-                        log::warn!("cannot keep what was written: {e}");
-                    }
+            Command::SaveWriting { data, seq } => {
+                if let Some(live) = live {
+                    let ok = if let Some(root) = live.sync_root.clone() {
+                        let writer = live.writing_writer.clone();
+                        let (ticket, uid) = (writer.ticket(), live.uid.clone());
+                        // Awaited: what follows may count on it being on disk.
+                        tokio::task::spawn_blocking(move || {
+                            let mut written = false;
+                            writer.run(ticket, || {
+                                written = writing_store::save(&root, &uid, &data);
+                            });
+                            written
+                        })
+                        .await
+                        .unwrap_or(false)
+                    } else {
+                        true
+                    };
+                    let at = map::now();
+                    live.emit(ClientEvent::WritingSaved { seq, ok, at });
                 }
             }
             Command::SaveRecentSearches(list) => {

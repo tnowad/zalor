@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zalor_model::writing::WritingData;
+use zalor_model::writing::{PlanState, WritingData};
 
 /// The directory of the files, in the data directory.
 pub(crate) const DIR: &str = "writing";
@@ -21,7 +21,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> WritingData {
     let Some(path) = path(root, uid) else {
         return WritingData::default();
     };
-    match fs::read(&path) {
+    let mut data: WritingData = match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
             log::warn!(
                 "the file {} is not valid: {}",
@@ -39,27 +39,74 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> WritingData {
             }
             WritingData::default()
         }
+    };
+    // Something may have gone, or been cancelled, that the file does not know of.
+    if path.with_extension("dirty").exists() {
+        for p in &mut data.planned {
+            if p.state == PlanState::Waiting {
+                p.state = PlanState::Unsure;
+            }
+        }
     }
+    data
 }
 
-pub(in crate::real) fn save(root: &Path, uid: &str, data: &WritingData) {
+/// Writes the file, synced: it is what stops a second send after a power cut. Returns whether
+/// the disk now says so.
+///
+/// As for the send queue: `<uid>.ok` is renamed to `<uid>.dirty` before (a rename needs no
+/// room on a full disk) and back once written. A start that finds it dirty asks before any
+/// planned message goes.
+pub(in crate::real) fn save(root: &Path, uid: &str, data: &WritingData) -> bool {
     let Some(path) = path(root, uid) else {
-        return;
+        return false;
     };
+    let (ok, dirty) = (path.with_extension("ok"), path.with_extension("dirty"));
+    if !dirty.exists() && path.parent().is_some_and(Path::exists) {
+        if let Err(e) = fs::rename(&ok, &dirty).or_else(|_| fs::File::create(&dirty).map(drop)) {
+            log::warn!("cannot mark {}: {e}", path.display());
+        }
+        sync_dir(&path);
+    }
     let result = serde_json::to_vec(data)
         .map_err(|e| e.to_string())
         .and_then(|bytes| {
-            zalo_client::session::write_private_with(&path, &bytes, false)
-                .map_err(|e| e.to_string())
+            zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
         });
     if let Err(e) = result {
         log::warn!("cannot write {}: {e}", path.display());
+        return false;
     }
+    // The rename itself has to outlive a power cut.
+    sync_dir(&path);
+    let cleaned = if dirty.exists() {
+        fs::rename(&dirty, &ok)
+    } else {
+        // Made while there is room, for the rename above.
+        fs::File::create(&ok).map(drop)
+    };
+    if let Err(e) = cleaned {
+        log::warn!("cannot unmark {}: {e}", path.display());
+    }
+    true
+}
+
+fn sync_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Err(e) = fs::File::open(dir).and_then(|d| d.sync_all())
+    {
+        log::warn!("cannot sync {}: {e}", dir.display());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zalor_model::writing::Planned;
+    use zalor_model::{ConvId, RichText};
 
     #[test]
     fn what_is_saved_is_read_back_and_a_broken_file_is_set_aside() {
@@ -76,5 +123,35 @@ mod tests {
         assert_eq!(load(dir.path(), "1"), WritingData::default());
         assert!(file.with_extension("broken").exists());
         assert!(path(dir.path(), "../x").is_none());
+    }
+
+    #[test]
+    fn a_save_that_fails_is_said_and_asks_at_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("zalor-writing-dirty-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let data = WritingData {
+            planned: vec![Planned {
+                id: 1,
+                conv: ConvId::new("u:2"),
+                account: "1".into(),
+                at: 1,
+                text: RichText::plain("x"),
+                quote: None,
+                encrypted: false,
+                ttl: 0,
+                state: PlanState::Waiting,
+            }],
+            ..WritingData::default()
+        };
+        assert!(save(&dir, "1", &data));
+        assert_eq!(load(&dir, "1"), data);
+        // The file cannot be written: what it holds may be what was cancelled or sent since.
+        fs::create_dir_all(path(&dir, "1").unwrap().with_extension("json.tmp")).unwrap();
+        assert!(!save(&dir, "1", &WritingData::default()));
+        assert_eq!(load(&dir, "1").planned[0].state, PlanState::Unsure);
+        fs::remove_dir(path(&dir, "1").unwrap().with_extension("json.tmp")).unwrap();
+        assert!(save(&dir, "1", &data));
+        assert_eq!(load(&dir, "1"), data);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -168,6 +168,14 @@ impl ModelCore {
     }
 
     pub fn dispatch(&mut self, command: Command) {
+        // What was stopped is on disk before anything else is asked.
+        if let Some(save) = self.state.writing_flush() {
+            self.send_command(save);
+        }
+        self.send_command(command);
+    }
+
+    fn send_command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
         if !self.commands.send(command) {
             self.client_gone = true;

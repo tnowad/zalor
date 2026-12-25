@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tokens::pad;
+use zalor_model::writing::WritingOp;
 
 impl UiApp {
     #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
@@ -131,6 +132,12 @@ impl UiApp {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned());
                 if let (Some(desktop), Some(account)) = (&mut self.desktop, account) {
+                    if job == crate::StorageJob::ClearHistory {
+                        // Saved (and dropped from the model) before the files are deleted.
+                        let now = crate::time_fmt::now();
+                        let forget = core.state_mut().writing_op(WritingOp::ForgetHistory, now);
+                        core.dispatch_all(forget);
+                    }
                     if job == crate::StorageJob::ClearOtherAccounts {
                         // Out of the settings before the files go, so no save brings them back.
                         self.app_prefs.forget_other_accounts();

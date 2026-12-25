@@ -128,8 +128,13 @@ pub enum Command {
         conv: ConvId,
         draft: Option<crate::drafts::StoredDraft>,
     },
-    /// Persist what is kept for writing ([`crate::writing`]); no answer.
-    SaveWriting(Box<crate::writing::WritingData>),
+    /// Persist what is kept for writing ([`crate::writing`]); answered by
+    /// [`crate::ClientEvent::WritingSaved`].
+    SaveWriting {
+        data: Box<crate::writing::WritingData>,
+        /// Told back by [`crate::ClientEvent::WritingSaved`].
+        seq: u64,
+    },
     MarkRead {
         conv: ConvId,
         up_to: MsgId,

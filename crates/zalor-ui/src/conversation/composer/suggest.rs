@@ -16,6 +16,7 @@ use zalor_model::text::fold_vietnamese;
 use zalor_model::{ConvId, Mention, MentionKind, State};
 
 use super::draft::MentionSpan;
+use crate::writing::placeholders::{self, Filled};
 
 /// What the caret is in the middle of typing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,21 +183,12 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
 }
 
 /// A quick message's text for `conv`: `{name}` is the person written to, left as it is in a
-/// group, and `{me}` the account's own name.
-pub fn fill_placeholders(state: &State, conv: &ConvId, text: &str) -> String {
-    if !text.contains('{') {
-        return text.to_owned();
-    }
-    let mut out = text.to_owned();
+/// group, `{me}` the account's own name, and the rest of [`crate::writing::placeholders`].
+pub(crate) fn fill_placeholders(state: &State, conv: &ConvId, text: &str, now_ms: i64) -> Filled {
     let person = state.conversation(conv).filter(|c| !c.is_group());
     let me = state.account().map(|a| a.display_name.as_str());
-    if let Some(name) = person {
-        out = out.replace("{name}", &name.name);
-    }
-    if let Some(me) = me {
-        out = out.replace("{me}", me);
-    }
-    out
+    let name = person.map(|c| c.name.as_str());
+    placeholders::fill(text, name, me, now_ms)
 }
 
 /// The id of an emoji row: `name` is the emoji, `detail` its words.
@@ -534,9 +526,9 @@ mod tests {
             ),
         ]));
         let conv = ConvId::new("u:2");
-        let filled = fill_placeholders(&state, &conv, "Chào {name}! {me} {x}");
+        let filled = fill_placeholders(&state, &conv, "Chào {name}! {me} {x}", 0).text;
         assert_eq!(filled, "Chào Bình! {me} {x}");
-        let none = fill_placeholders(&state, &ConvId::new("g:1"), "{name}");
+        let none = fill_placeholders(&state, &ConvId::new("g:1"), "{name}", 0).text;
         assert_eq!(none, "{name}");
     }
 }

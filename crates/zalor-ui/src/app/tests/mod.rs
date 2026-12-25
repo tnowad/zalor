@@ -1075,3 +1075,31 @@ fn the_history_limits_warning_is_not_cut_off() {
         });
     }
 }
+
+#[test]
+fn what_was_stopped_is_asked_to_be_saved_before_anything_else() {
+    let rig = Rig::new();
+    rig.signed_in();
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("2", 0)]));
+    rig.events.send(ClientEvent::WritingLoaded(Box::default()));
+    rig.pump();
+    let conv = ConvId::new("2");
+    let plan = zalor_model::writing::WritingOp::Plan {
+        conv,
+        text: zalor_model::RichText::plain("chào"),
+        quote: None,
+        at: i64::MAX,
+    };
+    let mut core = rig.app.model().lock();
+    let commands = core.state_mut().writing_op(plan, Timestamp(0));
+    core.dispatch_all(commands);
+    while rig.commands.try_recv().is_ok() {}
+    let block = core.state_mut().block_user(&UserId::new("2")).unwrap();
+    core.dispatch(block);
+    assert!(matches!(
+        rig.commands.try_recv(),
+        Ok(Command::SaveWriting { .. })
+    ));
+    assert!(matches!(rig.commands.try_recv(), Ok(Command::Contacts(_))));
+}

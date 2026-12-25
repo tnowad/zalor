@@ -228,6 +228,11 @@ impl Backend for FakeBackend {
         while let Some(command) = commands.recv().await {
             log::debug!("fake backend: {command:?}");
             match command {
+                Command::SaveWriting { seq, .. } => shared.emit(ClientEvent::WritingSaved {
+                    seq,
+                    ok: true,
+                    at: Timestamp(0),
+                }),
                 Command::StartQrLogin | Command::LogInAgain => {
                     abort(&mut login);
                     login = Some(rt::spawn(login_flow(shared.clone())));
@@ -310,7 +315,6 @@ impl Backend for FakeBackend {
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
                 Command::SaveDraft { .. }
-                | Command::SaveWriting(_)
                 | Command::SaveRecentSearches(_)
                 | Command::SaveSearchWords(_) => {}
                 Command::MarkRead { conv, up_to } => {

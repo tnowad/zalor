@@ -15,7 +15,7 @@ use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
 use crate::i18n::{t, tf};
 use crate::writing::panel::{self, Done, Library, Schedule};
-use crate::writing::{checks, emoji_hint, placeholders, spell, typing};
+use crate::writing::{checks, emoji_hint, spell, typing};
 
 /// A writing tool picked from a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,16 +53,15 @@ pub(super) fn insert_quick(
     range: std::ops::Range<usize>,
     text: &str,
 ) -> usize {
-    let text = suggest::fill_placeholders(state, conv, text);
-    let text = placeholders::fill_time(&text, crate::time_fmt::now().0);
+    let filled = suggest::fill_placeholders(state, conv, text, crate::time_fmt::now().0);
     let start = range.start;
-    match placeholders::clipboard_at(&text) {
-        Some((text, at)) => {
-            draft.replace(range, &text);
+    let end = draft.replace(range, &filled.text);
+    match filled.clipboard {
+        Some(at) => {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             start + at
         }
-        None => draft.replace(range, &text),
+        None => end,
     }
 }
 
@@ -200,7 +199,7 @@ impl Tools {
         let (mut here, mut stuck) = (0, 0);
         for p in panel::listed(state) {
             here += usize::from(p.conv == *conv);
-            stuck += usize::from(p.state != PlanState::Waiting);
+            stuck += usize::from(!matches!(p.state, PlanState::Waiting | PlanState::Going));
         }
         let label = if stuck > 0 {
             tf("writing.planned_stuck", &[("n", &stuck.to_string())])
@@ -273,10 +272,16 @@ impl Tools {
                 }
             }
         }
-        if let Some((_, schedule)) = &mut self.schedule
-            && !schedule.show(ctx, conv, draft, now, &mut done)
-        {
-            self.schedule = None;
+        if let Some((_, schedule)) = &mut self.schedule {
+            let marked = state.armed_urgency(conv).is_some();
+            let before = done.len();
+            if !schedule.show(ctx, conv, draft, now, marked, &mut done) {
+                // The mark does not stay on for the next message typed.
+                if marked && schedule.replan.is_none() && done.len() > before {
+                    out.push(ComposerOutput::Urgency(None));
+                }
+                self.schedule = None;
+            }
         }
         if self.planned {
             let (open, reschedule) = panel::planned(ctx, state, &mut done);
