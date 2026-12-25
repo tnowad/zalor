@@ -1,3 +1,1 @@
-# Branches add to these side by side: keep both. A language key added twice fails the i18n
-# tests.
-crates/zalor-ui/assets/lang/*.txt merge=union
+# No union merges: a conflict in a language file is settled by hand.
