@@ -641,7 +641,12 @@ impl UiApp {
     /// Draws the command palette and goes where it was told to.
     pub(super) fn command_palette(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         use crate::palette::Pick;
-        let Some(pick) = self.palette.show(ctx, core.state()) else {
+        let feature = crate::diagnostics::features::take(ctx);
+        if feature.is_some() {
+            // It was pressed in the settings, which would cover what it opens.
+            self.dialog = None;
+        }
+        let Some(pick) = feature.or_else(|| self.palette.show(ctx, core.state())) else {
             return;
         };
         ctx.request_repaint();

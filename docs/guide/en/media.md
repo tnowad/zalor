@@ -53,7 +53,7 @@ Open **Settings** > **Data & storage**.
 
 - **Review and clean up** deletes downloaded photos, videos and files of chats you pick.
   Messages are not deleted.
-- **Delete in Privacy** beside the cache opens the page where you delete **Pictures and temporary
+- **Delete in Privacy** beside the temporary files opens the page where you delete **Pictures and temporary
   copies**, and the message history, files from chats and logs.
 - **Download files and voice messages when they arrive** can be turned off.
 - **Save file in folder** chooses where saved files go.

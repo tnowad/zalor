@@ -1,6 +1,6 @@
 # Ảnh, file và giọng nói
 
-Những gì chưa được thử với Zalo thật: việc gửi ảnh, tệp, thư mục, tin nhắn thoại, danh thiếp và
+Những gì chưa được thử với Zalo thật: việc gửi ảnh, file, thư mục, tin nhắn thoại, danh thiếp và
 ảnh chụp màn hình, cùng việc tải, phát và lưu những gì bạn nhận, mới chỉ chạy với dữ liệu giả.
 Chúng có thể lỗi hoặc hoạt động khác.
 
@@ -26,7 +26,7 @@ zalor không gửi được vị trí của bạn.
 
 ## Gửi tin nhắn thoại
 
-1. Bấm micro (**Tin nhắn thoại**) và nói.
+1. Bấm mic (**Tin nhắn thoại**) và nói.
 2. Muốn nghe lại trước, bấm **Dừng và nghe lại trước khi gửi**.
 3. Bấm **Gửi tin nhắn thoại**, hoặc **Hủy bản ghi**.
 
@@ -54,7 +54,7 @@ Mở **Cài đặt** > **Dữ liệu và lưu trữ**.
 
 - **Xem và dọn dẹp** xóa ảnh, video, file đã tải của những cuộc trò chuyện bạn chọn.
   Tin nhắn không bị xóa.
-- **Xóa ở Quyền riêng tư** cạnh bộ nhớ đệm mở trang để xóa **Ảnh và bản sao tạm**, cùng lịch sử
+- **Xóa ở Quyền riêng tư** cạnh mục file tạm mở trang để xóa **Ảnh và bản sao tạm**, cùng lịch sử
   tin nhắn, file từ trò chuyện và nhật ký.
 - Có thể tắt **Tự động tải trước file và tin nhắn thoại khi nhận**.
 - **File được lưu tại thư mục** để chọn nơi lưu file.

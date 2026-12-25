@@ -57,6 +57,8 @@ pub(crate) struct Notices {
     /// Where the marks are.
     dir: Option<PathBuf>,
     loaded: bool,
+    /// The hints were readied for this run.
+    hinted: bool,
     welcome: bool,
     whats_new: bool,
     /// The notes are noted as announced.
@@ -119,6 +121,10 @@ impl Notices {
         busy: bool,
     ) -> Option<super::page::View> {
         self.load(true);
+        if let Some(dir) = self.dir.as_deref().filter(|_| !self.hinted) {
+            super::hints::arm(ctx, dir);
+            self.hinted = true;
+        }
         // Signed in from under the sign-in screen's diagnostics: it is not there next time.
         self.help = None;
         let mut open = None;

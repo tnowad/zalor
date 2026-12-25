@@ -79,7 +79,7 @@ With **Undo delete conversation** on (**Settings** > **General**), you have 5 se
 All of this stays on this device: Zalo and your phone do not see it.
 
 - **Labels** above the list also filters it: **Unread**, **Mentions me**, **Groups**, **People**,
-  **Their message is last**, **Waiting to be sent**.
+  **They wrote last**, **Waiting to be sent**.
 - Folders: open **Folders…** under **More** (the three dots above the list). A folder is a tab of
   its own, filled by its rules or with **Add to folder** in a chat's menu.
 - **Archive** takes a chat out of the list and its counts. It is under **Archived**, and comes back

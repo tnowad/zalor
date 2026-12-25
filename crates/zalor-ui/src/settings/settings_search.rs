@@ -15,7 +15,7 @@ use crate::theme;
 const MAX: usize = 4;
 
 /// What can be found: the label on a settings page, and the page.
-const ENTRIES: &[(&str, Page)] = &[
+pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.page_general", Page::General),
     ("settings.language", Page::General),
     ("settings.language_label", Page::General),
@@ -165,6 +165,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("autobackup.charging_only", Page::Sync),
     ("settings.page_help", Page::Help),
     ("help.diagnostics", Page::Help),
+    ("words.features", Page::Help),
     ("help.whats_new", Page::Help),
     ("diag.report", Page::Help),
     ("diag.detailed", Page::Help),

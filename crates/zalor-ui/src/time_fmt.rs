@@ -145,9 +145,26 @@ pub fn list_time_relative(ts: Timestamp, now: Timestamp) -> String {
     }
 }
 
+/// A file size in the language shown: Vietnamese writes a decimal comma ("3,19 MB").
+pub fn human_size(bytes: u64) -> String {
+    let size = zalor_model::human_size(bytes);
+    if crate::i18n::language() == crate::i18n::Lang::Vi {
+        size.replace('.', ",")
+    } else {
+        size
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_follow_the_language() {
+        use crate::i18n::{Lang, with_lang};
+        assert_eq!(with_lang(Lang::En, || human_size(3_190_000)), "3.19 MB");
+        assert_eq!(with_lang(Lang::Vi, || human_size(3_190_000)), "3,19 MB");
+    }
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
