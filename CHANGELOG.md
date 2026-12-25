@@ -35,11 +35,6 @@
 - Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
   pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
 
-### Screen readers
-
-- What lies behind a dialog or a picture or video viewer can no longer be read or pressed with a
-  screen reader, on the desktop, the web and Android alike.
-
 ### Calls (tested on a made-up network, never on a live call)
 
 - Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
@@ -201,6 +196,11 @@
 
 ### Fixed
 
+- With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
+  microphone. Ctrl+Tab, Ctrl+1 to 9 and the other global keys no longer act behind a dialog or a
+  viewer, and the keys of the picture and video viewers no longer act under a dialog.
+- Flatpak: two permissions nothing needed are gone. It may now write to your Downloads folder, so
+  that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
 - A message taken back (deleted, cancelled, its chat deleted or blocked, "Stop") is shown as
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
   are told and the message stays, unsent. Quitting waits for it, and after an end that left it in

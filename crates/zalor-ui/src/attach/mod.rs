@@ -398,6 +398,7 @@ impl AttachUi {
             || self.editing_video()
             || matches!(self.shot.1, Shot::Cropping(_));
         let reaches = !modal_open && input_reaches_chat(ctx);
+        let in_front = !modal_open && crate::front::pane_has_input(ctx);
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
         let mut copied: Vec<PathBuf> = Vec::new();
         let dropped: Vec<PathBuf> = ctx.input_mut(|i| {
@@ -433,7 +434,7 @@ impl AttachUi {
         } else {
             (dropped, true)
         };
-        if reaches && !files.is_empty() {
+        if (reaches || was_dropped && in_front) && !files.is_empty() {
             self.asked = Some(Asked {
                 account: core.state().account().map(|a| a.user_id.clone()),
                 conv: conv.clone(),
@@ -441,14 +442,15 @@ impl AttachUi {
                 dropped: was_dropped,
             });
         }
-        if shot {
+        if crate::front::window_covered(ctx) {
+        } else if shot {
             let hide = self.prefs.hide_window_on_capture;
             self.start_capture(ctx, conv, hide);
         } else if shot_hidden {
             self.start_capture(ctx, conv, true);
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if reaches && hovering {
+        if in_front && hovering {
             drop_overlay(ctx);
         }
     }
