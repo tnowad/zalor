@@ -976,6 +976,7 @@ fn mini_rect(screen: Rect, width: f32, picture: Option<egui::Vec2>) -> Rect {
 }
 
 /// Where the minimized call is on screen now, if it is: the video's corner window keeps off it.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn mini_on_screen(ctx: &egui::Context) -> Option<Rect> {
     let now = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<(u64, Rect)>(mini_id()))

@@ -164,7 +164,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         NAME_MIN_WIDTH
     };
     let room = rect.max.x - text_left - space::M - lock_room - name_min;
-    let tools = HeaderTools::fit(ui.ctx(), direct, calls, !chrome.alone, room, chrome.compact);
+    let tools = HeaderTools::fit(ui.ctx(), direct, calls, chrome, room);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
     let mut name =
         crate::emoji_art::single_line(&c.name, crate::theme::semibold(text::TITLE), p.text);
@@ -324,20 +324,13 @@ struct HeaderTools {
 impl HeaderTools {
     /// The actions of a chat in `room` points: all of them when they fit, else those used most
     /// and a "more" button.
-    fn fit(
-        ctx: &egui::Context,
-        direct: bool,
-        calls: bool,
-        info: bool,
-        room: f32,
-        compact: bool,
-    ) -> Self {
+    fn fit(ctx: &egui::Context, direct: bool, calls: bool, chrome: Chrome, room: f32) -> Self {
         use HeaderTool::{AddMember, Call, Info, Search, Video};
         let pitch = input_mode::target(ctx, size::CONTROL) + TOOL_GAP;
         let has = |tool: &HeaderTool| match tool {
             Call | Video => calls,
             AddMember => !direct,
-            Info => info,
+            Info => !chrome.alone,
             Search => true,
         };
         let mut shown: Vec<_> = [Info, Search, AddMember, Call, Video]
@@ -351,7 +344,7 @@ impl HeaderTools {
             let mut left = room - pitch;
             let mut keep = Vec::new();
             // A narrow header keeps the way to the details before the second way to ring.
-            let order = if compact {
+            let order = if chrome.compact {
                 [Call, Info, Video, Search, AddMember]
             } else {
                 [Call, Video, Info, Search, AddMember]
