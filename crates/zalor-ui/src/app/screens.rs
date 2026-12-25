@@ -94,6 +94,18 @@ impl UiApp {
         {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
+            if matches!(
+                self.storage_status.outcome,
+                Some(
+                    crate::StorageOutcome::HistoryInUse
+                        | crate::StorageOutcome::Failed {
+                            job: crate::StorageJobKind::History,
+                            ..
+                        }
+                )
+            ) {
+                core.state_mut().find_again();
+            }
             self.desktop_info = desktop.hooks.desktop_info();
         }
         if let Some(desktop) = &mut self.desktop {

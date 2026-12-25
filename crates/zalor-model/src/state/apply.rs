@@ -124,7 +124,10 @@ impl State {
             } => self.members_added(&conv, &added, &refused),
             ClientEvent::Invite(event) => self.apply_invite(event),
             ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
-            ClientEvent::SyncProgress(status) => self.sync = Some(status),
+            ClientEvent::SyncProgress(status) => {
+                self.find_again();
+                self.sync = Some(status);
+            }
             ClientEvent::HistoryLoaded {
                 conv,
                 messages,

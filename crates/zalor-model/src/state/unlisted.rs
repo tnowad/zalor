@@ -87,6 +87,12 @@ impl State {
         self.drop_stored_hits();
     }
 
+    /// What [`State::forget_found`] hid can be found again: the deletion did not happen, or
+    /// the history is being brought in anew.
+    pub fn find_again(&mut self) {
+        self.list.unlisted.everything = 0;
+    }
+
     fn drop_stored_hits(&mut self) {
         let Some((query, mut hits, scope)) = self.list.stored.take() else {
             return;

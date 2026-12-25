@@ -133,7 +133,8 @@ impl VanishUi {
     }
 
     fn tick(&mut self, ctx: &Context, core: &mut crate::model::ModelCore) {
-        if !core.state().vanish().any_message() {
+        // A search's copies expire too, also with no message on a timer anywhere else.
+        if !core.state().vanish().any_message() && core.state().next_vanish_ms().is_none() {
             return;
         }
         let now = crate::time_fmt::now().millis();

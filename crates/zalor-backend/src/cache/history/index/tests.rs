@@ -375,6 +375,41 @@ fn measure_a_million() {
             .collect();
         history.apply(&ops).unwrap();
     }
+    println!("written in {:.1?}", start.elapsed());
+    // ZALOR_SEARCH_BENCH_SEALED=1: the same, encrypted.
+    let sealed = std::env::var_os("ZALOR_SEARCH_BENCH_SEALED").is_some();
+    let (history, seg, idx) = if sealed {
+        let key = zalo_client::at_rest::DataKey::new([7; 32]);
+        zalo_client::at_rest::set_key(dir.path(), "me", Some(key));
+        let history = open(dir.path());
+        let start = Instant::now();
+        history.encrypt_all(&mut || Ok(())).unwrap();
+        println!("changed over in {:.1?}", start.elapsed());
+        (history, "sseg", "sidx")
+    } else {
+        (history, "seg", "idx")
+    };
+    let start = Instant::now();
+    for chat in 0..CHATS {
+        history.page(&conv(chat), None, 50, 0).unwrap();
+    }
+    println!("newest page of {CHATS} chats in {:.2?}", start.elapsed());
+    let start = Instant::now();
+    let mut before = None;
+    for _ in 0..100 {
+        let page = history.page(&conv(1), before.as_ref(), 50, 0).unwrap();
+        before = page.messages.first().map(|m| m.server_id.clone());
+    }
+    println!("100 pages back in {:.2?}", start.elapsed());
+    let start = Instant::now();
+    for i in 0..200 {
+        let chat = i % 20;
+        let id = total + u64::from(CHATS) + u64::from(i);
+        history
+            .apply(&[put(&conv(chat), id, "a burst", 0)])
+            .unwrap();
+    }
+    println!("200 messages one by one in {:.2?}", start.elapsed());
     let size = |ext| -> u64 {
         files(dir.path(), ext)
             .iter()
@@ -382,18 +417,17 @@ fn measure_a_million() {
             .sum()
     };
     println!(
-        "{total} messages written in {:.1?}: {} segments, {} MB",
-        start.elapsed(),
-        files(dir.path(), "seg").len(),
-        size("seg") >> 20
+        "{total} messages: {} segments, {} MB",
+        files(dir.path(), seg).len(),
+        size(seg) >> 20
     );
     let start = Instant::now();
     let made = history.build_index(&mut || Ok(())).unwrap();
     println!(
         "index of {made} segments built in {:.2?}, {} KiB ({:.1}% of the history)",
         start.elapsed(),
-        size("idx") >> 10,
-        size("idx") as f64 * 100.0 / size("seg") as f64
+        size(idx) >> 10,
+        size(idx) as f64 * 100.0 / size(seg) as f64
     );
     let start = Instant::now();
     let mut count = 0_u64;

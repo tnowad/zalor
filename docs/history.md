@@ -163,6 +163,11 @@ messages written without the key or by an older zalor): the plain lines are appl
 history segment by segment, checked, and only then removed. A full disk leaves the plain files
 where they are and readable. A search reads a conversation that is still plain as it is.
 
+Measured (release, a million messages in 200 chats, 170 MB, loaded machine, plain then sealed):
+newest page of every chat 404 / 404 ms, 100 pages back 193 / 207 ms, 200 messages stored one by
+one 99 / 106 ms, index build 3.9 / 4.1 s, searches the same within the noise; changing over 1 s.
+`ZALOR_SEARCH_BENCH_SEALED=1` with `measure_a_million` measures the sealed side.
+
 Limits: a recall written without the key of a message that is already sealed removes the message
 instead of leaving "recalled" in its place, and a reaction written then is lost. A conversation
 with very many segments keeps the history's lock for the whole of its change.
