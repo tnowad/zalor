@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod a11y_tests;
 #[cfg(test)]
+pub(crate) mod component_gallery;
+#[cfg(test)]
 pub(crate) mod dialog_size_tests;
 #[cfg(test)]
 mod guide_tests;
