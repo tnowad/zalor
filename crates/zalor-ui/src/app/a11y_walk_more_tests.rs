@@ -129,7 +129,7 @@ fn dialogs() {
         ("reminder", |s| tool(s, ToolKind::Reminder)),
         ("note", |s| tool(s, ToolKind::Note)),
         ("task", |s| {
-            s.rig.app.todo.open_editor(Some(ConvId::new(CONV)))
+            s.rig.app.todo.open_editor(Some(ConvId::new(CONV)));
         }),
         ("profile", |s| {
             s.rig.app.contacts.open_profile(UserId::new("lan"));
@@ -144,7 +144,7 @@ fn dialogs() {
         ("group link", |s| admin(s, Request::Link(ConvId::new(CONV)))),
         ("join by link", |s| admin(s, Request::JoinLink(None))),
         ("leave group", |s| {
-            admin(s, Request::Leave(ConvId::new(CONV)))
+            admin(s, Request::Leave(ConvId::new(CONV)));
         }),
         ("add members", |s| {
             s.rig.app.conversation.open_add_members(&ConvId::new(CONV));
