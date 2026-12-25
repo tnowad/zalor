@@ -191,6 +191,7 @@ impl State {
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };
+        self.opened_lately.insert(conv.clone());
         let left = self
             .active
             .replace(conv.clone())
@@ -250,6 +251,7 @@ impl State {
     /// What arrives there counts as read, as in the open conversation of the main window.
     pub fn set_watched(&mut self, conv: Option<ConvId>) -> Vec<Command> {
         self.watched.clone_from(&conv);
+        self.opened_lately.extend(conv.clone());
         conv.map_or_else(Vec::new, |conv| self.mark_conversation_read(&conv))
     }
 

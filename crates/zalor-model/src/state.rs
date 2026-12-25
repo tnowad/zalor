@@ -30,6 +30,7 @@ mod organizer;
 pub(crate) mod presence;
 mod snapshot;
 mod todo;
+mod trim;
 #[cfg(test)]
 mod todo_tests;
 pub use guard::Rejected;
@@ -160,6 +161,10 @@ pub struct State {
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
     profiles: HashMap<UserId, Profile>,
     active: Option<ConvId>,
+    /// Opened since the last [`State::trim_idle_chats`].
+    opened_lately: HashSet<ConvId>,
+    /// The chats in windows of their own ([`State::set_shown_apart`]).
+    shown_apart: Vec<ConvId>,
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,

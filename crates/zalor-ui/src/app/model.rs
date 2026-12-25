@@ -111,6 +111,8 @@ impl CallTone {
 #[expect(clippy::struct_excessive_bools, reason = "independent window flags")]
 pub struct ModelCore {
     /// The day whose birthdays were announced.
+    /// When chats nobody opened were last let go of their old messages, in ms.
+    trimmed_at: Option<i64>,
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
     /// Tells the reminder thread when to look next; `None` where there is none.
@@ -729,6 +731,7 @@ impl SharedModel {
             state: State::new(),
             commands,
             max_events_per_batch: options.max_events_per_batch,
+            trimmed_at: None,
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             reminders: None,
@@ -821,6 +824,27 @@ fn remind(
     }
 }
 
+/// How often [`State::trim_idle_chats`] runs, in ms: a chat stays whole for at least this
+/// long after it was open.
+const TRIM_EVERY_MS: i64 = 30 * 60 * 1000;
+
+impl ModelCore {
+    /// Trims the chats nobody looks at, when it is time. Asked with each batch of events, so
+    /// it wakes nothing up: without events nothing grows.
+    fn trim_if_due(&mut self, now: i64) {
+        // A clock set back does not stop it.
+        let at = *self.trimmed_at.get_or_insert(now);
+        if (now - at).abs() < TRIM_EVERY_MS {
+            return;
+        }
+        self.trimmed_at = Some(now);
+        let gone = self.state.trim_idle_chats();
+        if gone > 0 {
+            log::debug!("let go of {gone} old message(s) of idle chats");
+        }
+    }
+}
+
 /// The thread that applies client events to a [`SharedModel`].
 pub struct ModelThread {
     handle: JoinHandle<()>,
@@ -880,6 +904,7 @@ impl ModelThread {
                     let (pump, calls, status, now_tone, gone, unsent) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(first, &events, &mut batch);
+                        core.trim_if_due(crate::time_fmt::now().millis());
                         if notices.is_some() {
                             let now = crate::time_fmt::now().millis();
                             let purge = core.state_mut().sweep_vanished(now);

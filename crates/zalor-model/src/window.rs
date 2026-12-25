@@ -39,6 +39,8 @@ pub struct MessageWindow {
     /// See [`Self::stamp`].
     stamp: u64,
     pub(crate) notice: Option<String>,
+    /// The server ids [`Self::forget_oldest`] let go, hashed, and whether each was ours.
+    forgotten: std::collections::VecDeque<(u64, bool)>,
 }
 
 zalo_redact::redacted_debug!(struct MessageWindow { has_older, loading_older, requested, restored_tip, rev });
@@ -211,6 +213,36 @@ impl MessageWindow {
         dropped
     }
 
+    /// [`Self::trim_oldest`] by `n` messages, remembering their ids. Returns how many went.
+    pub(crate) fn forget_oldest(&mut self, n: usize) -> usize {
+        let ids: Vec<(u64, bool)> = self
+            .items
+            .values()
+            .take(n)
+            .filter_map(|m| Some((hashed(m.server_id.as_ref()?), m.outgoing)))
+            .collect();
+        self.forgotten.extend(ids);
+        // As far back as a full window reaches.
+        let over = self
+            .forgotten
+            .len()
+            .saturating_sub(crate::MAX_WINDOW_MESSAGES);
+        self.forgotten.drain(..over);
+        self.trim_oldest(self.items.len().saturating_sub(n))
+    }
+
+    /// Whether `id` was held until [`Self::forget_oldest`], and if so whether it was ours.
+    pub(crate) fn forgot(&self, id: &MsgId) -> Option<bool> {
+        if self.forgotten.is_empty() {
+            return None;
+        }
+        let hash = hashed(id);
+        self.forgotten
+            .iter()
+            .find(|(h, _)| *h == hash)
+            .map(|(_, ours)| *ours)
+    }
+
     /// Changes one message in place. The closure may change `ts` and `server_id`; the indexes
     /// follow. Bumps the message's and the window's `rev`.
     pub(crate) fn update(&mut self, uid: u64, f: impl FnOnce(&mut Message)) -> Option<&Message> {
@@ -220,6 +252,11 @@ impl MessageWindow {
         self.insert(message);
         self.by_uid(uid)
     }
+}
+
+fn hashed(id: &MsgId) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(id)
 }
 
 /// The server id of `m` as a paging or read cursor; `None` for system notices.

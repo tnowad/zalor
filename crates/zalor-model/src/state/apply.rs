@@ -403,6 +403,7 @@ impl State {
         self.my_profile.clear();
         self.active = None;
         self.watched = None;
+        self.opened_lately.clear();
         self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();

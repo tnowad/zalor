@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A whole day open
+- Chats that have not been opened for half an hour keep only their newest messages in memory;
+  the older ones are read again from this device when you scroll up to them.
+
 ### Speed with large accounts
 - Messages arriving with thousands of chats are applied about 100 times faster: only the chat
   that moved is moved in the list.

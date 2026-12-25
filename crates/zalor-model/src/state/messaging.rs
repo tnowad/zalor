@@ -141,11 +141,9 @@ impl State {
     /// queue is pulled again after a restart).
     pub fn is_old_news(&self, conv: &ConvId, msg: &MsgId, ts: Timestamp) -> bool {
         self.was_recalled(conv, msg)
-            || self
-                .windows
-                .get(conv)
-                .and_then(|w| w.saved_floor)
-                .is_some_and(|floor| ts < floor)
+            || self.windows.get(conv).is_some_and(|w| {
+                w.saved_floor.is_some_and(|floor| ts < floor) || w.forgot(msg).is_some()
+            })
     }
 
     /// Asks for the page before the oldest loaded message, unless one is in flight, there is none,
@@ -580,7 +578,10 @@ impl State {
             incoming.reactions = Reactions::default();
         }
         let window = self.windows.entry(conv.clone()).or_default();
-        if window.uid_for_server(&incoming.server_id).is_some() {
+        // One let go to save memory is here all the same; read back from history it returns.
+        if window.uid_for_server(&incoming.server_id).is_some()
+            || (live && window.forgot(&incoming.server_id).is_some())
+        {
             return Ingest::Duplicate;
         }
         if let Some(local_id) = incoming.local_id
@@ -661,6 +662,9 @@ impl State {
         server_id: MsgId,
         ts: Timestamp,
     ) {
+        // Kept for a retry, and an accepted message is not retried.
+        self.pending_quotes.remove(&local_id);
+        self.pending_stickers.remove(&local_id);
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };
