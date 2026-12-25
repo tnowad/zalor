@@ -34,6 +34,9 @@ is caught where the input is read.
 
 - zalor's own archives: Argon2id and AES-256-GCM, salt and nonce from the system's generator.
 - Stored end-to-end keys: AES-GCM under a random key kept in the system keyring.
+- Data kept on the device: AES-256-GCM, a random key per account in the secret store, a random
+  nonce per record, each record bound to its file. A whole file put back from an older copy, or
+  one cut at a record's boundary, is not noticed.
 - App lock passcode: PBKDF2-HMAC-SHA256 with a random salt; only the hash is kept, and it goes
   into no backup and no move.
 - Zalo's own formats (transport encryption, PC backups with CBC and no authentication,
@@ -44,9 +47,13 @@ is caught where the input is read.
 - **Programs running as you.** They can read zalor's files, ask the keyring, use the session
   bus and drive the single-instance socket. Desktop search gives them chat names while zalor is
   unlocked (never hidden chats), and last messages only if previews are switched on.
-- **A disk read without the computer running.** Message cache, history, search index, drafts and
-  downloaded or decrypted media are plain files. Without a keyring the session and the keys are
-  plain files too (mode 0600). Use full-disk encryption.
+- **A disk read without the computer running**, in part. With a secret store (the system
+  keyring; the Android Keystore) the message history, synced history, chat cache, drafts, send
+  queue with its attachment copies and search indexes are encrypted under a key per account
+  ([history.md](history.md), "Encrypted at rest"). Still plain: imported history, downloaded
+  and decrypted media, contact and group lists, tasks, recent searches. Without a keyring
+  everything is plain, and the session and the keys are plain files too (mode 0600). The web
+  version stores nothing sealed. Use full-disk encryption.
 - **The app lock is a screen lock, not encryption.** The count of wrong passcodes is kept on
   disk, so restarting zalor or changing the clock gives no new tries; the wait is at most 30
   minutes. Somebody who can delete zalor's files can clear both the count and the lock.

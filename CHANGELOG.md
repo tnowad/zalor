@@ -4,6 +4,10 @@
 
 ### Security
 
+- Messages kept on this device are now encrypted: history, synced history, chat cache, drafts,
+  unsent messages and their attachments, under a key in the system keyring (Android Keystore on
+  a phone). Settings > Privacy says whether they are. Imported history and downloaded files are
+  not encrypted. An older zalor cannot read the encrypted data.
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
   that stays behind. A bus started earlier and still running is used as before. If your keyring
   sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
