@@ -143,6 +143,15 @@ fn download(
     Ok(())
 }
 
+/// Where `--download` keeps media, which can be of private chats: the system's temporary
+/// folder is everybody's, so this one is closed to others.
+fn downloads_folder() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    builder.tempdir()
+}
+
 /// Ctrl-C sets the flag instead of ending the process, so that a half export is removed. A
 /// second one ends it at once: what is left then has partial names only.
 fn cancel_on_ctrl_c() -> Arc<AtomicBool> {
@@ -234,7 +243,7 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
         );
     }
     let cancel = cancel_on_ctrl_c();
-    let downloads = tempfile::tempdir().context("making a folder for downloads")?;
+    let downloads = downloads_folder().context("making a folder for downloads")?;
     if args.download {
         download(&mut local, &chats, &options, downloads.path(), &cancel)?;
         if cancel.load(Ordering::Relaxed) {
@@ -297,5 +306,17 @@ mod tests {
         ] {
             assert!(!fetchable(no), "{no}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod permission_tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn the_folder_for_downloads_is_closed_to_others() {
+        let dir = super::downloads_folder().expect("a folder");
+        let mode = std::fs::metadata(dir.path()).expect("it exists").permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
     }
 }
