@@ -11,7 +11,7 @@ mod gallery;
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
-use desktop::{discard_copies, send_snapshot};
+use desktop::{discard_copies, keep_snapshot};
 mod actions;
 mod announce;
 pub(crate) mod frame_stats;
@@ -1393,5 +1393,7 @@ mod keys_tests;
 mod paste_tests;
 #[cfg(test)]
 mod search_app_tests;
+#[cfg(test)]
+mod sends_tests;
 #[cfg(test)]
 mod tests;

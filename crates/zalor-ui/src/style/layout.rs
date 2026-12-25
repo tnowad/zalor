@@ -281,6 +281,7 @@ pub fn zoom_keys(ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::responsive_tests::{SYSTEMS, command};
 
     /// A phone keeps these in a file of its own.
     #[test]
@@ -366,31 +367,34 @@ mod tests {
     /// Ctrl +, Ctrl - and Ctrl 0 change the context's zoom.
     #[test]
     fn zoom_shortcuts() {
-        let ctx = Context::default();
-        let press = |key| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::COMMAND,
-        };
-        // A new zoom factor takes effect at the start of the next pass.
-        let frame = |events: Vec<egui::Event>| {
-            for events in [events, Vec::new()] {
-                let input = egui::RawInput {
-                    events,
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| zoom_keys(ui.ctx()))
-                    .textures_delta
-                    .clear();
-            }
-            ctx.zoom_factor()
-        };
-        assert!((frame(vec![press(Key::Plus)]) - 1.1).abs() < 1e-6);
-        assert!((frame(vec![press(Key::Equals)]) - 1.2).abs() < 1e-6);
-        assert!((frame(vec![press(Key::Minus)]) - 1.1).abs() < 1e-6);
-        assert!((frame(vec![press(Key::Num0)]) - 1.0).abs() < 1e-6);
+        for os in SYSTEMS {
+            let ctx = Context::default();
+            ctx.set_os(os);
+            let press = |key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: command(os),
+            };
+            // A new zoom factor takes effect at the start of the next pass.
+            let frame = |events: Vec<egui::Event>| {
+                for events in [events, Vec::new()] {
+                    let input = egui::RawInput {
+                        events,
+                        ..Default::default()
+                    };
+                    ctx.run_ui(input, |ui| zoom_keys(ui.ctx()))
+                        .textures_delta
+                        .clear();
+                }
+                ctx.zoom_factor()
+            };
+            assert!((frame(vec![press(Key::Plus)]) - 1.1).abs() < 1e-6);
+            assert!((frame(vec![press(Key::Equals)]) - 1.2).abs() < 1e-6);
+            assert!((frame(vec![press(Key::Minus)]) - 1.1).abs() < 1e-6);
+            assert!((frame(vec![press(Key::Num0)]) - 1.0).abs() < 1e-6);
+        }
     }
 
     #[test]

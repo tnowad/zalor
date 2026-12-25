@@ -165,7 +165,17 @@ impl Plugin for Keyboard {
                                 && modifiers.matches_exact(b.shortcut.modifiers)
                         });
                 }
-                Event::PointerButton { pressed: true, .. } | Event::Touch { .. } => {
+                Event::PointerButton { pressed: true, .. }
+                | Event::Touch {
+                    phase: egui::TouchPhase::Start,
+                    ..
+                } => {
+                    let gliding = crate::components::scroll::gliding(ctx);
+                    ctx.data_mut(|d| d.insert_temp(crate::front::stopped_glide(), gliding));
+                    window.keys = false;
+                    window.tab_from = None;
+                }
+                Event::Touch { .. } => {
                     window.keys = false;
                     window.tab_from = None;
                 }

@@ -432,11 +432,8 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
             ui.scope_id().with(("option", row.id)),
             if open { Sense::click() } else { Sense::hover() },
         );
-        if open
-            && response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-        {
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if open && crate::front::one_press(&response) {
             action = Some(PollAction::Vote(row.id));
         }
     }

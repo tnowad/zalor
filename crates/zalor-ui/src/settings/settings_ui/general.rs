@@ -355,20 +355,6 @@ fn messages_card(
             Some(t("writing.set_ask_mention_all_hint")),
             true,
         );
-        switch::setting(
-            ui,
-            &mut prefs.chat.ask_many_files,
-            t("writing.set_ask_many_files"),
-            Some(t("writing.set_ask_many_files_hint")),
-            true,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.chat.ask_rare_file,
-            t("writing.set_ask_rare_file"),
-            Some(t("writing.set_ask_rare_file_hint")),
-            true,
-        );
         ui.label(t("settings.text_size"));
         let sizes: Vec<_> = (0u8..)
             .zip(crate::chat_prefs::TEXT_SIZES)

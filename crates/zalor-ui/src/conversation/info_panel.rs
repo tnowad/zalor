@@ -155,7 +155,8 @@ impl InfoPanel {
                 );
                 close = button.show(&mut child).clicked();
             });
-        (close || response.should_close(), intents)
+        let under = crate::front::viewer_over(ctx, response.response.layer_id);
+        (close || !under && response.should_close(), intents)
     }
 
     /// The Mute button's choices since the last call: the same mutes as the chat list's menu.

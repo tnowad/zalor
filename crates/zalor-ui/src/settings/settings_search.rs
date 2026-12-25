@@ -62,8 +62,6 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("writing.set_spellcheck", Page::General),
     ("writing.set_emoji_suggest", Page::General),
     ("writing.set_ask_mention_all", Page::General),
-    ("writing.set_ask_many_files", Page::General),
-    ("writing.set_ask_rare_file", Page::General),
     ("settings.text_size", Page::General),
     ("settings.avatar_background", Page::General),
     ("settings.foreign_pictures", Page::General),

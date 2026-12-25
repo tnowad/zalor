@@ -82,8 +82,7 @@
   not sent until you say so.
 - A large editor with formatting, preview, undo and earlier versions. Typed lists continue on a
   new line; pasted text is tidied.
-- A question before mentioning everybody in a large group or sending many files at once
-  (optionally also files to a rarely written chat).
+- A question before mentioning everybody in a large group.
 
 ### Agenda
 
@@ -186,6 +185,15 @@
 
 - A reaction without an emoji of its own is drawn as a picture also before Zalo's pictures are
   loaded, not as its letters.
+
+### Sending
+
+- Files, photos and folders chosen in the system's file dialog are asked about before they are
+  sent, and a picture taken of the other side of a call waits in the message box.
+- A sticker, GIF, like or reaction no longer goes twice for a double click, or from a tap that
+  only stopped a gliding list.
+- Escape over a dialog closes the picture or video viewer, not the dialog under it; a file dropped
+  on a window of its own is taken while the main window shows a viewer.
 
 ## 0.1.1-nightly.20261225.2
 
