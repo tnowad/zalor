@@ -112,8 +112,7 @@ fn first_row(bench: &mut Bench) -> Pos2 {
     crate::test_support::painted(&output)
         .into_iter()
         .find(|(words, _)| LONG.starts_with(words.trim_end_matches('…')) && words.len() > 8)
-        .map(|(_, at)| at)
-        .unwrap_or_else(|| panic!("no chat row: {:?}", texts(&output)))
+        .map_or_else(|| panic!("no chat row: {:?}", texts(&output)), |(_, at)| at)
 }
 
 fn open_chat(bench: &Bench) -> bool {
@@ -192,31 +191,26 @@ fn two_fingers_do_not_send_and_one_does() {
     tap(&mut bench, field);
     bench.run(vec![Event::Text("xin chào".into())]);
     let update = idle(&mut bench, 3).platform_output.accesskit_update;
-    let send = crate::responsive_tests::pressables(&update.expect("a tree"))
+    let tree = update.expect("a tree");
+    let send = crate::responsive_tests::pressables(&tree)
         .find(|(_, node, _)| node.label() == Some(t("composer.send_tip")))
         .map(|(_, _, r)| middle(r))
-        .unwrap_or_else(|| {
-            let update = idle(&mut bench, 1).platform_output.accesskit_update;
-            let labels: Vec<_> = crate::responsive_tests::pressables(&update.expect("a tree"))
-                .filter_map(|(_, node, _)| node.label().map(str::to_owned))
-                .collect();
-            panic!("no send button: {labels:?}")
-        });
-    let sent = || {
+        .expect("a send button");
+    let asked = || {
         std::iter::from_fn(|| commands.try_recv().ok())
             .any(|c| matches!(c, Command::SendText { .. } | Command::SendRich { .. }))
     };
     two_fingers(&mut bench, send);
-    assert!(!sent(), "two fingers sent");
+    assert!(!asked(), "two fingers sent");
     hold(&mut bench, send);
-    assert!(!sent(), "a long press sent");
+    assert!(!asked(), "a long press sent");
     // Whatever the long press opened goes first, as with a tap outside.
     egui::Popup::close_all(&bench.ctx);
     idle(&mut bench, 3);
     drag(&mut bench, send, vec2(0.0, -100.0));
-    assert!(!sent(), "a drag from the button sent");
+    assert!(!asked(), "a drag from the button sent");
     tap(&mut bench, send);
-    assert!(sent(), "a tap did not send");
+    assert!(asked(), "a tap did not send");
 }
 
 #[test]

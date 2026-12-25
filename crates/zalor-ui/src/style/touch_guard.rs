@@ -36,9 +36,9 @@ impl egui::Plugin for OneFinger {
                         if let [(_, first), _] = self.down[..] {
                             // The pointer goes away and back, so nothing that follows it
                             // moves, but egui remembers that it strayed.
-                            let spoil = [first + vec2(SPOIL, 0.0), first];
-                            let spoil = spoil.map(Event::PointerMoved);
-                            input.events.splice(at + 1..at + 1, spoil);
+                            for to in [first, first + vec2(SPOIL, 0.0)] {
+                                input.events.insert(at + 1, Event::PointerMoved(to));
+                            }
                             at += 2;
                         }
                     }
