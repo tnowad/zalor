@@ -63,21 +63,20 @@ impl SendToDialog {
             search: String::new(),
             picked: Vec::new(),
         };
+        // The chat the share sheet named, ticked before the user has seen the dialog.
+        dialog
+            .picked
+            .extend(share.target.as_ref().map(|t| t.as_str().to_owned()));
         dialog.add_share(share);
         (!dialog.files.is_empty() || dialog.text.is_some()).then_some(dialog)
     }
 
-    /// Adds another share to the open dialog; its text takes the place of an earlier one.
+    /// Adds another share to the open dialog; its text takes the place of an earlier one. The
+    /// chat it names is not ticked: any app can name one, and the user is choosing by now.
     pub fn add_share(&mut self, share: Share) {
         self.add_files(share.files);
         if let Some(text) = share.text {
             self.text = Some(text);
-        }
-        if let Some(target) = share.target {
-            let target = target.as_str().to_owned();
-            if !self.picked.contains(&target) {
-                self.picked.push(target);
-            }
         }
     }
 
@@ -236,5 +235,18 @@ mod tests {
             d.summary().ends_with("\nhello"),
             "the text is shown with the files"
         );
+    }
+
+    #[test]
+    fn a_share_that_arrives_while_the_dialog_is_open_picks_no_chat() {
+        let share = |to: &str| Share {
+            text: Some("hello".to_owned()),
+            target: Some(ConvId::new(to)),
+            ..Share::default()
+        };
+        let mut d = SendToDialog::shared(share("u1")).unwrap();
+        assert_eq!(d.picked, ["u1"]);
+        d.add_share(share("u2"));
+        assert_eq!(d.picked, ["u1"]);
     }
 }
