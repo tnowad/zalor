@@ -108,8 +108,10 @@ pub fn has_sealed(root: &Path, uid: &str) -> bool {
             .any(|f| f.extension().is_some_and(|x| x == "s"));
     // The chat cache seals its files under their own names (`zalor-backend`, `cache/sealed.rs`).
     let cache = crate::session::is_account_id(uid)
-        && ["", ".sealed", ".unreadable", ".unreadable.last"]
-            .iter()
+        && ["", ".unreadable", ".unreadable.last", ".sealed"]
+            .map(str::to_owned)
+            .into_iter()
+            .chain((1..10).map(|n| format!(".sealed.{n}")))
             .any(|suffix| {
                 let index = root
                     .join("chat-cache")

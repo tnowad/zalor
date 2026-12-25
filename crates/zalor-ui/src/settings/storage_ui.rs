@@ -578,6 +578,9 @@ pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
                     .color(p.primary),
             );
         }
+        Some(StorageOutcome::StartedOver) => {
+            crate::components::note::muted(ui, t("hub.started_over"));
+        }
         Some(StorageOutcome::HistoryInUse) => {
             crate::components::note::error(ui, t("storage.history_in_use"));
         }

@@ -17,6 +17,7 @@ use zalor_model::{
 use zalor_ui::SharedModel;
 
 use super::history::{Agreed, History, Limits};
+use super::join;
 use super::marks::Unacknowledged;
 use super::store::{
     self, ARRANGEMENT, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single,
@@ -632,6 +633,8 @@ impl Disk {
 /// Removes `path` if it holds one of `ids`, or if that cannot be told.
 fn remove_naming(path: &Path, ids: &[Vec<u8>]) {
     match store::read_file(path) {
+        // Sealed and the key is not at hand: what cannot be read is not deleted.
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
         Ok(bytes)
             if !ids
                 .iter()
@@ -775,6 +778,15 @@ pub(super) struct Writer {
     history: Unstored,
     /// Taken from the model and not yet put away.
     rejected: Vec<Rejected>,
+    /// The account this run started with.
+    pub(super) at_start: Option<String>,
+    /// The sealed cache of [`Self::at_start`] was not in the model at the start: it is looked
+    /// for until it is, or somebody signs in.
+    pub(super) late: bool,
+    /// Sealed folders that are in the model and not yet known to be on the disk.
+    joining: Vec<join::Joining>,
+    /// The account they are of.
+    joining_uid: String,
 }
 
 impl Writer {
@@ -787,7 +799,107 @@ impl Writer {
             marks: Unacknowledged::default(),
             history: Unstored::default(),
             rejected: Vec::new(),
+            at_start: None,
+            late: false,
+            joining: Vec::new(),
+            joining_uid: String::new(),
         }
+    }
+
+    /// The account whose sealed folders could be taken in: the one signed in, else the one the
+    /// run started with while nobody has been.
+    fn joinable(&self, model: &SharedModel) -> Option<String> {
+        let core = model.lock();
+        let state = core.state();
+        match state.account() {
+            // Only once its plain cache is in the model (`read_back`).
+            Some(a) => self
+                .account
+                .as_ref()
+                .filter(|o| o.0 == a.user_id.as_str() && o.1 == state.data_epoch())
+                .map(|o| o.0.clone()),
+            None => self
+                .at_start
+                .clone()
+                .filter(|_| state.signed_out_by_user().is_none()),
+        }
+    }
+
+    /// Whether a sealed folder waits for its key or for a write.
+    pub(super) fn awaits(&self, model: &SharedModel, data_dir: &Path) -> bool {
+        !self.joining.is_empty()
+            || self
+                .joinable(model)
+                .is_some_and(|uid| super::waiting(data_dir, &uid))
+    }
+
+    /// Reads the cache in place once the key that was still awaited at the start is there, so
+    /// that the chats show before anybody has signed in.
+    fn read_late(&mut self, model: &SharedModel, data_dir: &Path) {
+        if !self.late {
+            return;
+        }
+        {
+            let core = model.lock();
+            let state = core.state();
+            // A sign-in reads it itself (`read_back`).
+            if state.account().is_some() || state.signed_out_by_user().is_some() {
+                self.late = false;
+                return;
+            }
+        }
+        let Some(uid) = self.at_start.clone() else {
+            self.late = false;
+            return;
+        };
+        if zalo_client::at_rest::key(data_dir, &uid).is_none() {
+            return;
+        }
+        self.late = false;
+        let files = super::files(data_dir);
+        let signed_out = super::signed_out_note(data_dir, &uid).exists();
+        drop(files);
+        if signed_out {
+            return;
+        }
+        let Ok(Some(snapshot)) = super::open_account(data_dir, &uid) else {
+            return;
+        };
+        let mut core = model.lock();
+        let state = core.state_mut();
+        if state.account().is_none() {
+            state.apply(ClientEvent::Restored(Box::new(snapshot)));
+            self.account = Some((uid, state.data_epoch()));
+            // Nothing new to write: what is in the model is what was read.
+        }
+    }
+
+    fn join(&mut self, model: &SharedModel, data_dir: &Path) {
+        if !self.joining.is_empty() {
+            return;
+        }
+        let Some(uid) = self.joinable(model) else {
+            return;
+        };
+        if !super::waiting(data_dir, &uid) {
+            return;
+        }
+        // Held so that no removal comes between the read and the model.
+        let files = super::files(data_dir);
+        self.joining = join::take_in(model, data_dir, &uid);
+        drop(files);
+        if self.joining.is_empty() {
+            return;
+        }
+        // What the model holds now is to be written, whoever signed in.
+        let core = model.lock();
+        let state = core.state();
+        if let Some(a) = state.account() {
+            self.account = Some((a.user_id.as_str().to_owned(), state.data_epoch()));
+        }
+        drop(core);
+        self.joining_uid = uid;
+        self.written = None;
     }
 
     /// Puts the cache of an account that has just signed in into the model, before anything is
@@ -853,6 +965,8 @@ impl Writer {
             self.written = None;
             self.durable = None;
         }
+        self.read_late(model, data_dir);
+        self.join(model, data_dir);
         if let Some(done) = self.unchanged(model) {
             return done;
         }
@@ -993,6 +1107,19 @@ impl Writer {
         }
         match written {
             Ok(()) => {
+                if !self.joining.is_empty()
+                    && self.joining_uid == account.0
+                    && let Some(folder) = path_for(data_dir, &account.0)
+                {
+                    let files = super::files(data_dir);
+                    join::settle(
+                        data_dir,
+                        &account.0,
+                        &folder,
+                        std::mem::take(&mut self.joining),
+                    );
+                    drop(files);
+                }
                 self.written = Some(changes);
                 self.durable = self.written;
                 self.marks.report(model, false);
@@ -1010,6 +1137,7 @@ impl Writer {
     /// What the model holds is not to be written: its marks are never called, and nothing is
     /// left to do until it changes.
     fn skip(&mut self, model: &SharedModel, changes: u64) -> bool {
+        self.joining.clear();
         {
             let mut core = model.lock();
             drop(core.state_mut().take_save_marks());

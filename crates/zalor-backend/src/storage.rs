@@ -168,6 +168,7 @@ fn history_copies(data: &Path, account: &str) -> Vec<PathBuf> {
         // What an interrupted write of it left.
         imported.join(format!("{account}.json.tmp")),
         set_aside,
+        data.join(crate::aside::DIR).join(account),
     ]
 }
 
@@ -968,6 +969,26 @@ impl StorageRunner {
                 };
                 let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
                 Some((StorageJobKind::History, clear_history(dirs, account, now)))
+            }
+            StorageJob::StartOver => {
+                let done = crate::cache::system_store()
+                    .ok_or_else(|| io::Error::other("no secret store"))
+                    .and_then(|store| crate::aside::start_over(&dirs.data, account, &*store));
+                let report = scan(dirs, account, now_ms());
+                return self.update(|s| {
+                    s.busy = false;
+                    s.report = Some(report);
+                    s.outcome = Some(match done {
+                        Ok(_) => StorageOutcome::StartedOver,
+                        Err(e) => {
+                            log::warn!("cannot start over: {e}");
+                            StorageOutcome::Failed {
+                                job: StorageJobKind::History,
+                                detail: e.to_string(),
+                            }
+                        }
+                    });
+                });
             }
             StorageJob::ClearDownloads => Some((
                 StorageJobKind::Conversations,

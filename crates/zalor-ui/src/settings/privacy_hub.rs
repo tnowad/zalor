@@ -56,6 +56,8 @@ pub(crate) struct DataState {
     /// page was opened again, and they are measured anew.
     drawn: Option<u64>,
     confirm: Option<Kind>,
+    /// The question about starting over without a lost key is open.
+    start_over: bool,
 }
 
 fn words(ui: &mut Ui, line: &str) {
@@ -267,6 +269,16 @@ pub(crate) fn data(
                 zalor_model::AtRest::Locked => "hub.at_rest_locked",
             };
             crate::components::note::muted(ui, t(words));
+            // Only for a key that is gone: the question says so.
+            if at_rest == zalor_model::AtRest::Locked
+                && account
+                && Button::secondary(t("hub.start_over"))
+                    .enabled(!status.busy)
+                    .show(ui)
+                    .clicked()
+            {
+                page.start_over = true;
+            }
         }
         let report = status.report.as_ref();
         for (kind, bytes) in [
@@ -310,6 +322,29 @@ pub(crate) fn data(
         words(ui, t("hub.sign_out_keeps"));
     });
     confirm(ui.ctx(), page, actions);
+    confirm_start_over(ui.ctx(), page, actions);
+}
+
+fn confirm_start_over(ctx: &egui::Context, page: &mut DataState, actions: &mut Vec<DialogAction>) {
+    if !page.start_over {
+        return;
+    }
+    let (choice, ()) = ConfirmDialog::new(
+        "zalor-privacy-start-over",
+        t("hub.start_over_title"),
+        t("hub.start_over_yes"),
+    )
+    .width(420.0)
+    .danger()
+    .show(ctx, |ui| words(ui, t("hub.start_over_body")));
+    match choice {
+        Some(Choice::Confirm) => {
+            actions.push(DialogAction::Storage(StorageJob::StartOver));
+            page.start_over = false;
+        }
+        Some(Choice::Cancel) => page.start_over = false,
+        None => {}
+    }
 }
 
 fn confirm(ctx: &egui::Context, page: &mut DataState, actions: &mut Vec<DialogAction>) {
@@ -342,6 +377,17 @@ mod tests;
 mod screen_tests {
     use super::*;
     use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_start_over_question_fits() {
+        let mut page = DataState {
+            start_over: true,
+            ..DataState::default()
+        };
+        fits_a_finger("zalor-privacy-start-over", |ui| {
+            confirm_start_over(ui.ctx(), &mut page, &mut Vec::new());
+        });
+    }
 
     #[test]
     fn the_deletion_question_fits() {

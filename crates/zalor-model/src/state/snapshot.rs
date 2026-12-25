@@ -263,6 +263,11 @@ impl State {
             // unless the server's chat list turns out to end at the cached newest message
             // (`restored_tip`, see `State::verify_restored_windows`).
             let window = self.windows.entry(cached.conv).or_default();
+            // A window the server has answered for keeps what it was told (a cache taken in
+            // late, once its key arrived).
+            if window.requested {
+                continue;
+            }
             window.has_older = true;
             window.saved_floor = floor;
             window.restored_tip = window.newest_server_ts();

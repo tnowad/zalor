@@ -127,6 +127,10 @@ are removed from the disk at the next limit check, or at once when a running app
 
 ## Encrypted at rest
 
+**Off by default** (`zalo_client::at_rest::account::open`): an account with nothing sealed gets no
+key, nothing is changed over and the secret store is not asked. What follows holds for data that
+is sealed already, and for tests, which turn sealing on for their own folders.
+
 Encrypted under the account's key, on a device with a secret store:
 
 | What | Where |
@@ -198,11 +202,27 @@ otherwise, also when the key arrives while the app runs. The two queues are join
 waited sealed is held for the user to send.
 
 **The chat cache** is sealed file by file in place (`cache/sealed.rs`): a file is bound to its
-name, and plain and sealed ones are told apart by their first bytes. A folder that cannot be
-opened at a start is moved to `<uid>.sealed` and a plain cache is made; a later start with the
-key joins the two (stars, 1-1 messages, organizer and arrangement are taken over) and removes
-the folder only after that is written. When the cache is sealed, one question to the secret
-store comes before the window opens, waited for at most 5 s.
+name, and plain and sealed ones are told apart by their first bytes. While the key is being
+asked for (20 s at most) a sealed folder stays where it is and nothing is written for the
+account; it is read in place once the key is there. A folder that cannot be
+opened after that, or after a refusal, is moved to `<uid>.sealed` (`.sealed.1` and so on) and a plain cache is made. The window
+does not wait for the secret store: the key is asked for on a thread of its own, and once it is
+registered, in this run or a later one, the writer joins the folders into the running model
+(`cache/join.rs`), field by field. An old folder is removed only after the joined cache was
+written, read back and found to hold what only this device had; otherwise it is kept aside.
+
+**A key that comes late** (past the 20 s of the sign-in) takes in the queue, the chosen
+disappearing times and the drafts that were not read. Until a file has been taken in, what this
+run writes of it goes beside the sealed one, plain, and nothing sealed is replaced or removed
+(`outbox_store`, `BLIND`). A store that refuses instead of answering late is not asked again in
+that run.
+
+**A key that is lost for good.** Settings > Privacy > "Data on this device" then offers to start
+again. After the question, the files that cannot be opened are moved, never deleted, to
+`kept/<uid>/<day>-<ms>/` under the paths they had, a new key is made, and a restart finishes.
+Backups work again. "Delete history" and sign-out remove what is kept there. Nothing is moved
+when the key turns out to be there or the store does not answer. zalor has no way to read the
+kept files again by itself.
 
 Measured (release, a million messages in 200 chats, 170 MB, loaded machine, plain then sealed):
 newest page of every chat 404 / 404 ms, 100 pages back 193 / 207 ms, 200 messages stored one by
@@ -211,7 +231,7 @@ one 99 / 106 ms, index build 3.9 / 4.1 s, searches the same within the noise; ch
 
 Start-up and the chat cache (release, 5 000 chats, 100 000 cached messages, 100 000 profiles,
 plain then sealed): read and apply at start 290 / 174 ms (within the machine's noise; the
-question to the keyring is not in it), saving everything 337 / 336 ms, saving one new message
+question to the keyring does not hold up the window), saving everything 337 / 336 ms, saving one new message
 54 / 45 ms, a look with nothing changed 6 / 3 ms. `ZALOR_SCALE_SEALED=1` with `scale_cache`.
 
 **What cannot be read now** (no key, a late one, another one) is a third answer beside "content"
@@ -225,7 +245,7 @@ hold drafts and their pictures opened, so the backup's password alone reads them
 Not noticed: a whole file put back from an older copy, or one cut at a record's boundary. A
 damaged length in the middle of a file reads as an interrupted append, and the rest of that
 segment goes at the next one. A key the secret store has lost for good leaves the history
-unreadable and new messages plain; there is no way yet to start a new sealed history.
+unreadable and new messages plain; see "A key that is lost for good".
 
 A recall or reaction that arrives while its message cannot be read waits in the
 conversation's `late.json` and is applied once it can.

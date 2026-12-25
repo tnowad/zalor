@@ -323,6 +323,7 @@ fn looks_at_the_privacy_page() {
     }
     let (state, status) = (state(), status());
     let mut page = DataState {
+        start_over: false,
         drawn: None,
         confirm: Some(Kind::History),
     };

@@ -16,10 +16,8 @@
   camera).
 - "Lock zalor with the screen" now works in the Flatpak, and says so where zalor cannot see the
   screen lock. The Flatpak also says when it has no camera, no tray or may not start at login.
-- Messages kept on this device are now encrypted: history, synced history, chat cache, drafts,
-  unsent messages and their attachments, under a key in the system keyring (Android Keystore on
-  a phone). Settings > Privacy says whether they are. Imported history and downloaded files are
-  not encrypted. An older zalor cannot read the encrypted data.
+- Settings > Privacy says that the messages kept on this device are not encrypted. Encrypting
+  them is built but not turned on yet.
 
 ### Screen readers
 

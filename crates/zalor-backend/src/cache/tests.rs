@@ -40,7 +40,7 @@ pub(super) fn apply(model: &SharedModel, event: ClientEvent) {
     model.lock().state_mut().apply(event);
 }
 
-fn account(uid: &str) -> Account {
+pub(super) fn account(uid: &str) -> Account {
     Account {
         user_id: UserId::new(uid),
         display_name: "Me".into(),
@@ -181,7 +181,7 @@ fn comparable(mut snapshot: Snapshot) -> Snapshot {
     snapshot
 }
 
-fn snapshot_of(model: &SharedModel) -> Snapshot {
+pub(super) fn snapshot_of(model: &SharedModel) -> Snapshot {
     let snapshot = model.lock().state().snapshot(MESSAGES_PER_CONVERSATION);
     comparable(snapshot.unwrap())
 }

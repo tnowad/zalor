@@ -47,7 +47,8 @@ is caught where the input is read.
 - **Programs running as you.** They can read zalor's files, ask the keyring, use the session
   bus and drive the single-instance socket. Desktop search gives them chat names while zalor is
   unlocked (never hidden chats), and last messages only if previews are switched on.
-- **A disk read without the computer running**, in part. With a secret store (the system
+- **A disk read without the computer running**: not covered for now, as encryption at rest is
+  built but off by default. Where it is on, with a secret store (the system
   keyring; the Android Keystore) the message history, synced history, chat cache, drafts, send
   queue with its attachment copies and search indexes are encrypted under a key per account
   ([history.md](history.md), "Encrypted at rest"). Still plain: imported history, downloaded

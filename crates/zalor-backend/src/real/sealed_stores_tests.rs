@@ -102,6 +102,50 @@ fn the_queue_changes_over_and_is_left_alone_without_the_key() {
     lock_with(d.path(), None);
 }
 
+/// The key arrives while the app runs, after the queue was read without it: what is written
+/// from then on has not seen the sealed queue, and must not replace or remove it.
+#[test]
+fn a_late_key_does_not_write_the_queue_over_what_was_not_read() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let path = outbox_store::path(root, "7").unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    lock_with(root, Some(1));
+    fs::write(&path, QUEUE).unwrap();
+    let items = outbox_store::read(root, "7").unwrap();
+    outbox_store::save_ok(root, "7", &items);
+    let chosen = std::collections::HashMap::from([(zalor_model::ConvId::new("u:1"), (60_000, 1))]);
+    outbox_store::save_choices(root, "7", &chosen);
+    let times = outbox_store::choices_path(root, "7").unwrap();
+    let sealed = [sealed_path(&path), sealed_path(&times)].map(|p| fs::read(p).unwrap());
+
+    lock_with(root, None);
+    assert!(outbox_store::read(root, "7").unwrap().is_empty());
+    assert!(outbox_store::read_choices(root, "7").is_empty());
+    assert!(outbox_store::behind(root, "7").is_none());
+
+    lock_with(root, Some(1));
+    let mut newer = items.clone();
+    newer[0].ids = vec![99];
+    outbox_store::save_ok(root, "7", &newer);
+    outbox_store::save_ok(root, "7", &[]);
+    outbox_store::save_choices(root, "7", &outbox_store::Choices::new());
+    assert_eq!(
+        [sealed_path(&path), sealed_path(&times)].map(|p| fs::read(p).unwrap()),
+        sealed
+    );
+
+    // Taken in, then written whole.
+    let late = outbox_store::behind(root, "7").unwrap();
+    assert_eq!(late[0].ids, [1]);
+    assert_eq!(outbox_store::choices_behind(root, "7").unwrap(), chosen);
+    outbox_store::seen(root, "7");
+    outbox_store::save_ok(root, "7", &late);
+    assert_eq!(outbox_store::read(root, "7").unwrap()[0].ids, [1]);
+    assert!(!path.exists());
+    lock_with(root, None);
+}
+
 fn typed(text: &str) -> zalor_model::StoredDraft {
     let json = draft("x", text);
     serde_json::from_str::<std::collections::BTreeMap<String, _>>(&json)
