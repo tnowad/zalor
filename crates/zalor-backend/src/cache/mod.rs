@@ -171,6 +171,13 @@ impl Files {
         self.held.signed_out.contains(folder)
     }
 
+    fn sign_out(&mut self, data_dir: &Path, uid: &str) {
+        if let Some(folder) = path_for(data_dir, uid) {
+            *self.held.sign_outs.entry(folder.clone()).or_default() += 1;
+            self.held.signed_out.insert(folder);
+        }
+    }
+
     /// How often this run has signed the account of `folder` out. Work that began under one
     /// count writes nothing under another.
     pub(crate) fn sign_outs(&self, folder: &Path) -> u64 {
@@ -233,10 +240,7 @@ pub(crate) fn files(data_dir: &Path) -> Files {
 pub(crate) fn signing_out(data_dir: &Path, uid: &str) -> Files {
     let mut files = files(data_dir);
     files.removing();
-    if let Some(folder) = path_for(data_dir, uid) {
-        *files.held.sign_outs.entry(folder.clone()).or_default() += 1;
-        files.held.signed_out.insert(folder);
-    }
+    files.sign_out(data_dir, uid);
     files
 }
 
@@ -260,11 +264,11 @@ pub fn unless_signed_out<R>(
     (files.sign_outs(&folder) == session).then(write)
 }
 
-/// Marks `uid` as signing out, as the removal of its files does. For tests of what must then
-/// write nothing.
+/// Marks `uid` as signing out, as the removal of its files does, and removes nothing. For
+/// tests of what must then write nothing.
 #[doc(hidden)]
 pub fn mark_signed_out(data_dir: &Path, uid: &str) {
-    drop(signing_out(data_dir, uid));
+    files(data_dir).sign_out(data_dir, uid);
 }
 
 /// `uid` has signed in again: its cache is wanted.
