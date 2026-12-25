@@ -134,8 +134,9 @@ async fn prefetch<T: Transport + 'static>(
     if files::known_file(live, url).await.is_some() {
         return Ok(());
     }
-    let bytes = files::fetch(live, url).await?;
-    if bytes.len() as u64 > file_prefs::current().auto_download_max_bytes() {
+    let max = file_prefs::current().auto_download_max_bytes();
+    let bytes = files::fetch_unasked(live, url, max).await?;
+    if bytes.len() as u64 > max {
         return Err(format!("{} bytes is over the limit", bytes.len()));
     }
     let (live, url, name) = (live.clone(), url.to_owned(), files::safe_name(name));

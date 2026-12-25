@@ -806,7 +806,11 @@ fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
         ),
         _ => return shell,
     };
-    let message = shell.text_at("The tickets are booked").expect("a message");
+    // The bubble, not the chat list's preview, which shows the same words or not by the time
+    // of day the test runs.
+    let message = shell
+        .rightmost_text("The tickets are booked")
+        .expect("a message");
     shell.right_click_at(message);
     assert!(
         shell.text_at(&item).is_some(),

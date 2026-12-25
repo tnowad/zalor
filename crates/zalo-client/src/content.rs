@@ -747,9 +747,10 @@ fn poll_line(
         Value::String(s) => s == "1" || s == "true",
         _ => false,
     });
+    // Once each: a template that repeats a placeholder would multiply a long question.
     let line = template
-        .replace("%2$s", question)
-        .replace("%1$s", &actor)
+        .replacen("%2$s", question, 1)
+        .replacen("%1$s", &actor, 1)
         .trim()
         .to_owned();
     if anonymous && !has_actor {

@@ -73,7 +73,7 @@ pub(super) struct Info {
 
 impl Info {
     fn add(&mut self, line: &Line) {
-        self.lines += 1;
+        self.lines = self.lines.saturating_add(1);
         let Some(id) = line.id() else {
             return;
         };
@@ -98,7 +98,7 @@ impl Info {
                 if self.messages == 0 {
                     (self.min_ts, self.max_ts) = (ts, ts);
                 }
-                self.messages += 1;
+                self.messages = self.messages.saturating_add(1);
                 self.min_ts = self.min_ts.min(ts);
                 self.max_ts = self.max_ts.max(ts);
                 if *ttl > 0 {
@@ -244,7 +244,7 @@ impl Seg {
     }
 
     pub(super) fn full(&self) -> bool {
-        self.info.lines >= MAX_LINES || self.info.len + self.added >= MAX_BYTES
+        self.info.lines >= MAX_LINES || self.info.len.saturating_add(self.added) >= MAX_BYTES
     }
 
     pub(super) fn push(&mut self, line: Line) {
@@ -319,7 +319,7 @@ impl Seg {
                     drop(file.set_len(self.info.len));
                     return Err(e);
                 }
-                self.info.len += bytes.len() as u64;
+                self.info.len = self.info.len.saturating_add(bytes.len() as u64);
                 false
             }
             Pending::Replace => {

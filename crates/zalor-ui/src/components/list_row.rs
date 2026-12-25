@@ -314,6 +314,7 @@ fn line(ui: &Ui, value: &str, font: FontId, color: Color32, at: Pos2, width: f32
         valign: egui::Align::Center,
         ..Default::default()
     };
+    let value = crate::emoji_art::line_of(value);
     crate::emoji_art::append_text(&mut job, value, 0.0, &format);
     job.wrap = TextWrapping {
         max_width: width,

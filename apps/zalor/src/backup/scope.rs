@@ -240,6 +240,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         preview_groups,
         desktop_search,
         lock_with_screen,
+        pictures_from_anywhere,
         // This account's own only.
         app_lock,
         sync_handled,
@@ -308,6 +309,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         preview_groups: kept.preview_groups && preview_groups,
         desktop_search: kept.desktop_search && desktop_search,
         lock_with_screen: kept.lock_with_screen || lock_with_screen,
+        pictures_from_anywhere: kept.pictures_from_anywhere && pictures_from_anywhere,
         ..kept.clone()
     };
     // A picture is a path of the device that made the archive: the one chosen here stays.

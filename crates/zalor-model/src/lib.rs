@@ -138,7 +138,9 @@ pub use domain::{
     Message, MessageBody, Preview, Profile, QrImage, SpecialChat, Sticker, SyncPhase, SyncStatus,
     TopMember,
 };
-pub use domain::{CALL_MARKER, RECALLED_TEXT, VANISHED_TEXT, format_duration, unsupported_text};
+pub use domain::{
+    CALL_MARKER, PREVIEW_CHARS, RECALLED_TEXT, VANISHED_TEXT, format_duration, unsupported_text,
+};
 pub use drafts::{DraftImage, StoredDraft};
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;

@@ -699,6 +699,7 @@ pub(crate) fn paint_card(
         let banner = Rect::from_min_size(rect.min, vec2(rect.width(), *h));
         match media::texture(ui, state, url) {
             Some(texture) => paint_cover(ui, &texture, banner, 6.0),
+            None if media::held_tile(ui, url, banner, 6) => {}
             None => placeholder(ui, banner, icons::LINK, 6),
         }
         y = banner.max.y + 8.0;

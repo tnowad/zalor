@@ -215,6 +215,10 @@ fn is_modifier(c: char) -> bool {
     matches!(u32::from(c), 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F)
 }
 
+/// The most characters of one emoji. The longest real sequences have about ten; a text can join
+/// thousands, which would be one "emoji" as long as the message.
+const MAX_CLUSTER_CHARS: usize = 16;
+
 /// The byte ranges of the emoji clusters in `text`, in order.
 pub fn clusters(text: &str) -> Vec<Range<usize>> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -236,7 +240,7 @@ pub fn clusters(text: &str) -> Vec<Range<usize>> {
         if is_regional(c) && chars.get(i).is_some_and(|x| is_regional(x.1)) {
             i += 1;
         }
-        loop {
+        while i - start < MAX_CLUSTER_CHARS {
             match chars.get(i).map(|x| x.1) {
                 Some(m) if is_modifier(m) => i += 1,
                 Some('\u{200D}')
@@ -420,6 +424,10 @@ pub fn paint(painter: &Painter, galley: &egui::Galley, pos: Pos2, fallback_color
     let sheet = installed(painter.ctx());
     for spot in spots {
         let rect = spot.rect.translate(pos.to_vec2());
+        // A message can hold thousands; only what shows is drawn.
+        if !painter.clip_rect().intersects(rect) {
+            continue;
+        }
         let what = What {
             key: &spot.key,
             fallback: &spot.fallback,
@@ -442,6 +450,17 @@ pub fn paint_galley(
     paint(painter, galley, pos, fallback_color);
 }
 
+/// The most characters of one line that are laid out: more than any window shows.
+const LINE_CHARS: usize = 512;
+
+/// The part of `text` that one line can show. Names and previews come from outside and may be
+/// of any length, and everything given to a layout is shaped, shown or not.
+pub fn line_of(text: &str) -> &str {
+    text.char_indices()
+        .nth(LINE_CHARS)
+        .map_or(text, |(at, _)| &text[..at])
+}
+
 /// A one-line job of `text` (cut where it does not fit once the caller sets the wrap width), the
 /// replacement of `LayoutJob::simple_singleline` for user text: its emoji and emoticons are drawn
 /// by [`paint_galley`].
@@ -449,7 +468,7 @@ pub fn single_line(text: &str, font: FontId, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     append_text(
         &mut job,
-        text,
+        line_of(text),
         0.0,
         &TextFormat {
             font_id: font,

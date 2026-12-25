@@ -1,6 +1,8 @@
 //! A widget template's CSS and HTML, read into a tree.
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
+use std::collections::HashSet;
+
 use super::*;
 
 // The document comes from whoever sent the message, so everything in it is bounded: the layout
@@ -11,6 +13,8 @@ const MAX_DEPTH: usize = 32;
 /// Elements and runs of text together, and characters of text: the card is measured and drawn
 /// again on frames, so what is in it decides how long a frame takes.
 const MAX_NODES: usize = 500;
+/// Distinct picture addresses one card loads: each is a download and a picture in memory.
+const MAX_PICTURES: usize = 16;
 const MAX_TEXT: usize = 4000;
 /// Declarations kept for all rules together, and bytes of declarations applied to all elements.
 const MAX_RULE_DECLS: usize = 20_000;
@@ -567,7 +571,8 @@ pub fn parse(html: &str) -> Option<Doc> {
         let done = stack.pop()?;
         stack.last_mut()?.children.push(Child::Node(done));
     }
-    let root = stack.pop()?;
+    let mut root = stack.pop()?;
+    limit_pictures(&mut root, &mut HashSet::new(), &mut budget.cut);
     has_content(&root).then_some(Doc {
         root,
         shortened: budget.cut || budget.work == 0,
@@ -600,6 +605,27 @@ fn push_text(stack: &mut [Node], text: &str, budget: &mut Budget) {
     budget.nodes -= 1;
     if let Some(top) = stack.last_mut() {
         top.children.push(Child::Text(t));
+    }
+}
+
+/// Takes away the pictures past [`MAX_PICTURES`] addresses.
+fn limit_pictures(node: &mut Node, seen: &mut HashSet<String>, cut: &mut bool) {
+    for style in [&mut node.light, &mut node.dark] {
+        if let Some(url) = &style.image
+            && !seen.contains(url)
+        {
+            if seen.len() < MAX_PICTURES {
+                seen.insert(url.clone());
+            } else {
+                style.image = None;
+                *cut = true;
+            }
+        }
+    }
+    for child in &mut node.children {
+        if let Child::Node(child) = child {
+            limit_pictures(child, seen, cut);
+        }
     }
 }
 

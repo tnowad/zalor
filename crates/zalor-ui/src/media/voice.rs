@@ -457,6 +457,8 @@ pub fn after_frame(
         if let Some(ended) = deck.take_ended()
             && crate::chat_prefs::get(ctx).play_voices_in_sequence
             && let Some(next) = next_voice(state, deck.origin.as_ref(), &ended)
+            // One kept on another site waits for its own press, and ends the sequence.
+            && !crate::media::held(ctx, &next)
         {
             deck.click(&next);
             ctx.request_repaint();
