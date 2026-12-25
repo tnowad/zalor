@@ -354,6 +354,11 @@ impl TodoUi {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn show_agenda(&mut self) {
+        self.view = View::Agenda;
+    }
+
     /// The board, in the chat list's place. Returns the chat to open, if a row asked for it.
     pub fn pane(&mut self, ui: &mut Ui, core: &mut ModelCore) -> Option<OpenChat> {
         if let Some(command) = core.state_mut().request_todos(false) {

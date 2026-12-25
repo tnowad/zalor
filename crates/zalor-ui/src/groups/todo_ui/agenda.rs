@@ -390,7 +390,7 @@ impl AgendaUi {
                             (t("agenda.postpone.day"), 24 * HOUR),
                             (t("agenda.postpone.week"), 7 * 24 * HOUR),
                         ] {
-                            if ui.button(label).clicked() {
+                            if Button::text(label).show(ui).clicked() {
                                 // From now when it is already late.
                                 let from = if ms == HOUR {
                                     item.at.max(now.millis())

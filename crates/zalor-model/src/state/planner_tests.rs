@@ -253,3 +253,22 @@ fn a_calendar_file_is_not_taken_in_twice() {
     assert_eq!(s.import_reminders(events.clone()), 1);
     assert_eq!(s.import_reminders(events), 0);
 }
+
+#[test]
+fn a_disappearing_messages_words_are_not_copied() {
+    let mut s = state();
+    s.apply(ClientEvent::Vanish(vanish::VanishEvent::MessageTtls(vec![(
+        MsgId::new("7"),
+        DAY,
+    )])));
+    let conv = ConvId::new("a");
+    let uid = s.messages(&conv).unwrap().iter().next().unwrap().uid;
+    let t = Timestamp(now());
+    assert!(
+        s.add_message_reminder(&conv, uid, now() + HOUR, 0, t)
+            .is_none()
+    );
+    // Snoozed, it is listed without its words.
+    s.snooze_message(&conv, &MsgId::new("7"), Timestamp(now() + HOUR));
+    assert_eq!(titles(&s, now(), now() + DAY), [""]);
+}
