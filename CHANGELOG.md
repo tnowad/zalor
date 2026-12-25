@@ -15,6 +15,8 @@
   call-problem button that were too small for a finger.
 - Every menu and section of the main window is checked too. On the narrowest phones the account
   button no longer lies over Messages, and screen readers name the poll's due date.
+- A reaction without an emoji of its own is drawn as a picture also before Zalo's pictures are
+  loaded, not as its letters.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;

@@ -802,7 +802,7 @@ mod screen_tests {
         let mut core = model.lock();
         let conv = zalor_model::ConvId::new("g:1");
         let mut reactions = zalor_model::Reactions::default();
-        reactions.add("/-strong", &zalor_model::UserId::new("2"), 1);
+        reactions.add("👍", &zalor_model::UserId::new("2"), 1);
         core.apply(zalor_model::ClientEvent::MessageReceived {
             conv: conv.clone(),
             message: zalor_model::IncomingMessage {
