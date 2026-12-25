@@ -11,8 +11,8 @@
 #   scripts/check.sh --plan       say which CI jobs the change can affect, as name=true|false
 #
 # What needs no cargo build (fmt, cargo-deny, linters, tool tests) runs beside the cargo steps,
-# and test binaries run several at a time, the slowest of the last run first. CHECK_JOBS sets how
-# many (default: half the CPUs, at most 8). The Rust version of CI is used when it is installed.
+# and test binaries run several at a time, the slowest of the last run first. CHECK_JOBS (default
+# 4) sets how many. The Rust version of CI is used when it is installed.
 command -v python3 >/dev/null || { echo "check.sh needs python3" >&2; exit 2; }
 exec python3 -I - "$(cd "$(dirname "$0")/.." && pwd)" "$@" <<'PY'
 import json, os, re, shutil, subprocess, sys, threading, time
@@ -219,7 +219,7 @@ def tests(selection):
         return label, log, code
 
     t, bad = time.time(), 0
-    jobs = int(os.environ.get("CHECK_JOBS", "0")) or min(8, max(2, (os.cpu_count() or 4) // 2))
+    jobs = int(os.environ.get("CHECK_JOBS", "4"))
     order = sorted(bins, key=lambda b: (times.get(b[1], float("inf")), b[0]), reverse=True)
     with ThreadPoolExecutor(max(1, jobs)) as pool:
         for done in as_completed([pool.submit(run, b) for b in order]):
