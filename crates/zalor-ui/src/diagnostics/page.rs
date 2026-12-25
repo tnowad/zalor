@@ -296,8 +296,8 @@ fn save_report(ctx: &egui::Context, whole: &str, page: &mut HelpState) {
                 .set_file_name(report::SAVED)
                 .save_file()
                 // The report holds the signed-out account's log.
-                .filter(|_| crate::leaving::stands(asked))
-                .map(|path| std::fs::write(path, whole).is_ok());
+                .and_then(|path| crate::leaving::save(asked, &path, whole))
+                .map(|written| written.is_ok());
             let _ = tx.send(done);
             ctx.request_repaint();
         });

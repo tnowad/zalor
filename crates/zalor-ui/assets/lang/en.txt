@@ -2387,6 +2387,7 @@ err.login_declined = The login was declined on the phone.
 err.session_key = Your sign-in is no longer valid. Sign in again. ({e})
 err.session_not_saved = Signed in, but the session could not be saved ({e}); the next start will ask for a QR scan again.
 err.session_remove = Could not remove the stored session: {e}
+err.signed_out_note = zalor cannot write to its data folder: the note of an earlier sign-out stays.
 err.could_not = Could not {what}: {e}
 err.what.pin_the_poll = pin the poll
 err.what.create_the_poll = create the poll

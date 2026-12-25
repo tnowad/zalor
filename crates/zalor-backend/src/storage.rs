@@ -928,4 +928,23 @@ mod tests {
         assert_eq!(delete_items(&d, "me", &["new".to_owned()]).unwrap(), 4);
         assert!(!path.exists());
     }
+
+    /// A job whose account signed out meanwhile publishes nothing of it.
+    #[test]
+    fn a_report_is_not_published_for_a_sign_in_that_ended() {
+        let root = TempDir::new("zalor-storage-signout");
+        let dirs = dirs(&root);
+        setup(&dirs);
+        let runner = StorageRunner::new(dirs.clone(), Waker::default());
+        let request = StorageRequest {
+            account: "me".into(),
+            job: StorageJob::Scan,
+        };
+        let session = crate::cache::sign_outs(&dirs.data, "me");
+        runner.run(&request, session);
+        assert!(runner.status().report.is_some());
+        crate::cache::mark_signed_out(&dirs.data, "me");
+        runner.run(&request, session);
+        assert!(runner.status().report.is_none());
+    }
 }

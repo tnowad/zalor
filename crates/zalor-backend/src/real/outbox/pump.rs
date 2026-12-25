@@ -25,6 +25,7 @@ use crate::real::attach;
 use crate::real::composer::{self, gif, link};
 use crate::real::e2ee;
 use crate::real::e2ee::trust::STATE_UNKNOWN;
+use crate::real::files::Copying;
 use crate::real::stores::outbox_store::{self as store, Payload, QueuedFile};
 use crate::real::vanish::Time;
 
@@ -267,7 +268,9 @@ fn queue<T: Transport + 'static>(
     announce(&inner, &live.events, &live.fence);
     drop(inner);
     if copy {
-        tokio::spawn(prepare(live.clone(), key, payload, bytes));
+        // Noted before the task starts, so that a sign-out from here on waits for it.
+        let copying = live.fence.copying();
+        tokio::spawn(prepare(live.clone(), key, payload, bytes, copying));
     } else {
         outbox.wake.notify_one();
     }
@@ -278,7 +281,10 @@ async fn prepare<T: Transport + 'static>(
     key: u64,
     mut payload: Payload,
     bytes: Bytes,
+    copying: Copying,
 ) {
+    #[cfg(test)]
+    let held = outbox_root_held(&live);
     let outbox = live.outbox.clone();
     let dir = outbox
         .root
@@ -286,26 +292,30 @@ async fn prepare<T: Transport + 'static>(
         .and_then(|r| store::files_dir(r, &outbox.uid));
     let fence = live.fence.clone();
     let copied = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        wait_while(held);
         if let Some(dir) = dir {
             // A picture or video that was not attached as a file goes without its location and
             // device details, and no other form of it lies in the queue.
             let clean = matches!(payload, Payload::Photos { .. } | Payload::Videos { .. });
-            // Sign-out waits for the copy under way, which stops for it; a closing app does
-            // not stop it: a pasted picture is nowhere else.
-            fence.write_unless_signed_out(|| {
-                for (i, file) in payload.files_mut().iter_mut().enumerate() {
-                    if fence.is_signed_out() {
-                        break;
-                    }
-                    let data = bytes.get(i).and_then(Option::as_deref);
-                    copies::keep(&dir, file, data, clean, &|| fence.is_signed_out());
+            // Stops for a sign-out, which waits for it. Not for a closing app or another
+            // account signing in: a pasted picture is nowhere else.
+            for (i, file) in payload.files_mut().iter_mut().enumerate() {
+                if fence.is_signed_out() {
+                    break;
                 }
-            });
+                let data = bytes.get(i).and_then(Option::as_deref);
+                copies::keep(&dir, file, data, clean, &|| fence.is_signed_out());
+            }
         }
         payload
     })
     .await;
-    let dropped = settle_copies(&live, key, copied.ok());
+    let (dropped, saved) = settle_copies(&live, key, copied.ok());
+    // On disk before the copy counts as done: the account's next sign-in reads the queue.
+    if let Some(saved) = saved {
+        let _ = saved.await;
+    }
     // Here and not in the background: sign-out has removed the folder, and it stays removed.
     if let Some(root) = outbox.root.clone() {
         let uid = outbox.uid.clone();
@@ -317,6 +327,23 @@ async fn prepare<T: Transport + 'static>(
         .await;
     }
     outbox.wake.notify_one();
+    // This task lets go of the queue before the copy counts as done.
+    drop((outbox, live));
+    drop(copying);
+}
+
+/// The file that holds a test's copies back while it is there.
+#[cfg(test)]
+fn outbox_root_held<T: Transport + 'static>(live: &Live<T>) -> Option<PathBuf> {
+    live.outbox.root.as_ref().map(|r| r.join("hold-copy"))
+}
+
+#[cfg(test)]
+fn wait_while(file: Option<PathBuf>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while file.as_ref().is_some_and(|f| f.exists()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// Gives the queued item its copied files. Returns the ids whose copies have no message any
@@ -325,12 +352,12 @@ fn settle_copies<T: Transport + 'static>(
     live: &Live<T>,
     key: u64,
     copied: Option<Payload>,
-) -> Vec<u64> {
+) -> (Vec<u64>, Option<JoinHandle<()>>) {
     let outbox = &live.outbox;
     let mut inner = outbox.lock();
     inner.preparing.remove(&key);
     let Some(mut payload) = copied else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let ids: Vec<u64> = payload.files().iter().map(|f| f.local_id).collect();
     let closed = outbox.writer.is_closed();
@@ -346,12 +373,13 @@ fn settle_copies<T: Transport + 'static>(
         .items
         .iter_mut()
         .find(|i| ids.iter().any(|id| i.ids.contains(id)));
+    let mut saved = None;
     if let Some(item) = item {
         item.payload = payload;
-        drop(outbox.save(&inner));
+        saved = outbox.save(&inner);
         announce(&inner, &live.events, &live.fence);
     }
-    dropped
+    (dropped, saved)
 }
 
 /// What the pump does next.

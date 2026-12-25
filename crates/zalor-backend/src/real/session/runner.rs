@@ -127,7 +127,8 @@ impl<P: Platform> Runner<P> {
                 live.drafts.writer(),
                 live.outbox.writer(),
             ];
-            self.ended.push((live.fence.clone(), writers));
+            self.ended
+                .push((live.fence.clone(), writers, live.uid.clone()));
         }
     }
 
@@ -228,8 +229,18 @@ impl<P: Platform> Runner<P> {
             .take()
             .or_else(|| self.live.as_ref().map(|l| l.uid.clone()));
         let live = self.live.as_ref().map(|l| &l.fence);
-        for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
+        // Another account's earlier sign-in is not signed out: it says nothing more, but its
+        // copies and its queue go on.
+        let gone = |owner: &str| uid.as_deref().is_none_or(|uid| uid == owner);
+        if let Some(fence) = live {
             fence.mute();
+        }
+        for (fence, _, owner) in &self.ended {
+            if gone(owner) {
+                fence.mute();
+            } else {
+                fence.silence();
+            }
         }
         // Session items still being handled may write the key store after the files are
         // removed: without the plaintexts.
@@ -242,17 +253,28 @@ impl<P: Platform> Runner<P> {
         }
         // A login that finished just now must not sign in after this.
         while self.logged_in_rx.try_recv().is_ok() {}
-        let ended = std::mem::take(&mut self.ended);
+        let (ended, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ended)
+            .into_iter()
+            .partition(|(.., owner)| uid.as_deref().is_none_or(|uid| uid == owner));
+        let theirs: Vec<_> = others.iter().map(|e| e.0.clone()).collect();
+        self.ended = others;
+        // The copies stop now that the fences are muted; their folders are removed below.
+        for (fence, ..) in &ended {
+            fence.copied().await;
+        }
         let p = self.platform.clone();
         let account = uid.clone();
         let forgotten = blocking(move || {
             // What is being written finishes first, then goes with the rest; a background save
             // still to run must not bring a file back.
-            for (fence, writers) in &ended {
+            for (fence, writers, _) in &ended {
                 fence.wait();
                 for writer in writers {
                     writer.close();
                 }
+            }
+            for fence in &theirs {
+                fence.wait();
             }
             // Noted first: should the app end while the files are being removed, the next
             // start finishes.
