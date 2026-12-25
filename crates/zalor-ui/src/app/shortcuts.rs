@@ -182,7 +182,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(Action::CommandPalette, CMD, Key::K, Scope::Global),
     bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
     bind(Action::NewGroup, CMD, Key::N, Scope::Global),
-    bind(Action::FilterUnread, CMD_SHIFT, Key::U, Scope::Global),
+    // Not Ctrl+Shift+U: IBus takes that for typing a character by its number.
+    bind(Action::FilterUnread, CMD_SHIFT, Key::M, Scope::Global),
     bind(Action::OpenFilters, CMD_SHIFT, Key::L, Scope::Global),
     bind(Action::OpenWindow, CMD_SHIFT, Key::O, Scope::Global),
     bind(Action::NextConversation, CMD, Key::Tab, Scope::Global),
@@ -574,7 +575,7 @@ mod tests {
                 "{os:?}"
             );
             assert_eq!(
-                polled(os, &[(Key::U, shift)]),
+                polled(os, &[(Key::M, shift)]),
                 [Action::FilterUnread],
                 "{os:?}"
             );

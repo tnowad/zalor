@@ -289,7 +289,7 @@ impl ChatList {
         self.select.active()
     }
 
-    /// Ctrl+Shift+U: only the unread chats, or all again.
+    /// Ctrl+Shift+M: only the unread chats, or all again.
     pub(crate) fn toggle_unread_filter(&mut self) {
         self.filters.unread = !self.filters.unread;
     }

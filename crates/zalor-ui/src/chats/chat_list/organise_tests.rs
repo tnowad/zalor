@@ -223,6 +223,57 @@ fn a_snooze_that_is_over_notifies_past_a_mute_and_never_for_a_hidden_chat() {
     assert_eq!(core.state().total_unread(), 2);
 }
 
+/// The notice of a snoozed message says its words, but not behind the app lock and not for a
+/// chat hidden since.
+#[test]
+fn a_snooze_notice_says_nothing_of_a_locked_or_hidden_chat() {
+    let rig = Rig::new();
+    let an = ConvId::new("u:an");
+    let msg = zalor_model::MsgId::new("secret");
+    let mut core = rig.model.lock();
+    core.apply(ClientEvent::MessageReceived {
+        conv: an.clone(),
+        message: zalor_model::IncomingMessage {
+            server_id: msg.clone(),
+            local_id: None,
+            sender: zalor_model::UserId::new("an"),
+            ts: Timestamp(50),
+            body: zalor_model::MessageBody::Text("mật khẩu 1234".into()),
+            reactions: zalor_model::Reactions::default(),
+        },
+    });
+    core.state_mut().close_conversation();
+    let snooze = |core: &mut crate::model::ModelCore, at: i64| {
+        assert!(core.state_mut().snooze_message(&an, &msg, Timestamp(at)));
+    };
+    let says = |notice: &crate::MessageNotice| {
+        let (title, body) = crate::notify_rules::Toast::Conversation {
+            latest: notice.clone(),
+            count: 1,
+        }
+        .content(true);
+        format!("{title}\n{body}")
+    };
+    snooze(&mut core, 100);
+    let first = core.due_notices(Timestamp(100)).remove(0);
+    assert!(says(&first).contains("1234"), "{}", says(&first));
+    let mut lock = crate::app_lock_ui::AppLock::new(&Default::default());
+    let mut store = zalor_model::app_lock::LockStore::default();
+    let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20);
+    store.set("me", entry);
+    assert!(lock.lock_now("me", &store));
+    let locked = says(&first);
+    assert!(!locked.contains("1234"), "{locked}");
+    assert!(!locked.contains(&first.conv_name), "{locked}");
+    drop(lock);
+    // Hidden between the snooze and its time.
+    snooze(&mut core, 200);
+    let _ = core.state_mut().hide_conversation(&an, true);
+    for notice in core.due_notices(Timestamp(200)) {
+        assert!(notice.private && notice.preview.is_empty() && notice.conv_name.is_empty());
+    }
+}
+
 /// One rule for every number: the rail, the tray and title, the widget and the Android badge.
 #[test]
 fn archived_snoozed_and_hidden_chats_are_in_no_count() {

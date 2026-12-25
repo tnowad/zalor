@@ -39,7 +39,17 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 /// The app is locked: notifications say only "You have a new message", the tray lists no
 /// conversations and the desktop search finds nothing.
 pub fn is_locked() -> bool {
+    #[cfg(test)]
+    if TEST_LOCKED.get() {
+        return true;
+    }
     LOCKED.load(Ordering::Relaxed)
+}
+
+// Tests share one process: each sees only its own window's lock.
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Counts a stored passcode as locked before there is a window to say so: for a platform whose
@@ -54,7 +64,7 @@ fn publish(locked: bool) {
     #[cfg(not(test))]
     LOCKED.store(locked, Ordering::Relaxed);
     #[cfg(test)]
-    let _ = locked;
+    TEST_LOCKED.set(locked);
 }
 
 /// What the lock screen asks the app for.
