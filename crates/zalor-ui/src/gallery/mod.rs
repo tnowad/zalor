@@ -461,19 +461,49 @@ impl Gallery {
                 }
                 return;
             }
-            egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(pad::L, pad::M))
-                .show(ui, |ui| self.toolbar(ui, state, prefs, cx, &mut out));
-            if self.selecting {
-                self.selection_keys(ui);
+            // With large text the tools over the pictures can fill a small window: they then
+            // scroll away with the page, and the pictures have a window of their own height.
+            if crate::theme::text_scale() > 1.3 {
+                let tall = ui.available_height();
+                let scrolled = egui::ScrollArea::vertical()
+                    .id_salt("gallery-page")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        self.tools(ui, state, prefs, cx, &mut out);
+                        let size = egui::vec2(ui.available_width(), tall);
+                        ui.allocate_ui(size, |ui| {
+                            ui.set_min_size(size);
+                            grid::show(self, ui, state, prefs, cx, &mut out);
+                        });
+                    });
+                crate::components::scroll::finger_scroll(ui, &scrolled);
+            } else {
+                self.tools(ui, state, prefs, cx, &mut out);
+                grid::show(self, ui, state, prefs, cx, &mut out);
             }
-            self.notice_bar(ui, state);
-            self.undo_bar(ui);
-            grid::show(self, ui, state, prefs, cx, &mut out);
         });
         self.dialogs(ui.ctx(), state, prefs, &mut out);
         self.toast.show(ui.ctx(), "gallery");
         out
+    }
+
+    /// What stands over the pictures.
+    fn tools(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        prefs: &mut GalleryPrefs,
+        cx: Cx,
+        out: &mut Vec<Action>,
+    ) {
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad::L, pad::M))
+            .show(ui, |ui| self.toolbar(ui, state, prefs, cx, out));
+        if self.selecting {
+            self.selection_keys(ui);
+        }
+        self.notice_bar(ui, state);
+        self.undo_bar(ui);
     }
 
     fn selection_keys(&mut self, ui: &mut Ui) {

@@ -207,7 +207,10 @@ fn body<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// What a dialog decided this frame.
 #[derive(Default)]
-#[expect(clippy::large_enum_variant, reason = "returned once a frame and never kept")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "returned once a frame and never kept"
+)]
 pub enum Outcome {
     #[default]
     Open,

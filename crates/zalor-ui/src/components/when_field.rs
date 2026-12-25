@@ -509,7 +509,16 @@ impl<'a> WhenField<'a> {
             });
         }
         if let Some(mut shown) = month {
-            let picked = crate::todo_ui::calendar::show(ui, &mut shown, |_| None);
+            // With large text a month is taller than a small phone: it scrolls in half of it.
+            let tallest = ui.ctx().content_rect().height() / 2.0;
+            let scrolled = egui::ScrollArea::vertical()
+                .id_salt("when-calendar")
+                .max_height(tallest)
+                .show(ui, |ui| {
+                    crate::todo_ui::calendar::show(ui, &mut shown, |_| None)
+                });
+            crate::components::scroll::finger_scroll(ui, &scrolled);
+            let picked = scrolled.inner;
             month = Some(shown);
             if picked {
                 let time = found.and_then(|p| p.time).or(self.usual);

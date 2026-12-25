@@ -60,11 +60,6 @@ const MENUS: &[(&str, usize, &str)] = &[
     ("conversation/pin_banner.rs", 1, "the_menus_of_the_pins_fit"),
     ("gallery/grid.rs", 1, "the_menus_of_the_gallery_fit"),
     (
-        "gallery/grid.rs",
-        1,
-        "every_section_of_the_main_window_fits",
-    ),
-    (
         "groups/group_admin/members.rs",
         1,
         "the_menus_of_the_members_fit",

@@ -12,6 +12,8 @@ const OWN_FORMATS: [&str; 5] = [".format(\"", "format_bytes(", "human_size(", ":
 /// values handed to the export and the diagnostic log, PDF drawing commands, developer
 /// overlays. The file and how many lines of it.
 const DELIBERATE: &[(&str, usize)] = &[
+    // The date in a backup file's name.
+    ("settings/move_ui.rs", 1),
     ("attach/scan/pdf.rs", 2),
     ("app/frame_stats.rs", 1),
     ("diagnostics/mod.rs", 1),

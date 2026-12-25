@@ -97,11 +97,17 @@ pub(crate) fn show(
                 .checked_sub_months(Months::new(1))
                 .unwrap_or(*selected);
         }
-        ui.label(
-            egui::RichText::new(crate::group_admin::storage::month_label(*selected))
+        // The month's name takes what the two arrows leave: large text wraps it rather than
+        // pushing the second one out of a narrow window.
+        let arrow = input_mode::target(ui.ctx(), size::CONTROL);
+        let room = (ui.available_width() - arrow - ui.spacing().item_spacing.x).max(0.0);
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            let name = egui::RichText::new(crate::group_admin::storage::month_label(*selected))
                 .font(theme::semibold(text::BODY))
-                .color(p.text),
-        );
+                .color(p.text);
+            ui.add(egui::Label::new(name).wrap());
+        });
         if IconButton::new(icons::CARET_RIGHT, t("todo.month.next"))
             .show(ui)
             .clicked()
