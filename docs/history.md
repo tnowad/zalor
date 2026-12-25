@@ -125,6 +125,48 @@ opened without the PIN. The files are protected as the chat cache's are: by thei
 not by encryption. Disappearing messages carry their time: they are not read once it is over and
 are removed from the disk at the next limit check, or at once when a running app sees them go.
 
+## Encrypted at rest
+
+So far the history, the OCR index (on its branch) and the functions for whole files
+(`at_rest::seal_blob`, `open_blob`). Not yet: the synced history, the send queue and its copies of
+attachments, drafts and their pictures, the chat cache.
+
+**Key.** One per account, 32 random bytes, in the system's secret store as `data:<uid>`
+(`zalo_client::at_rest`; on a phone the files sealed by the Android Keystore stand in). Fetched at
+sign-in, at most 20 s; deleted at sign-out, so that files that could not be removed cannot be read.
+
+| Secret store | Nothing sealed yet | Sealed files there |
+| --- | --- | --- |
+| none, or refuses to keep a key | plain files, `0600`, as before | left alone, a message says so |
+| locked, silent, or the entry gone | a key is never invented over what it cannot open | the same |
+
+While there is no key, new messages go to plain files beside the sealed ones; they are taken in
+at the next sign-in that has it.
+
+**Files.** A sealed file is `zalor-rest-1\n`, the key's id (8 bytes of its SHA-256) and records
+`length (u32 LE), nonce (12), AES-256-GCM ciphertext and tag`. Nonces are random, one per record,
+so no counter can go back after a crash or a restored copy. A record is bound to
+`messages/<conversation folder>/<file>` and to its offset. One append is one record; a cut one at
+the end is an interrupted append; a record that does not open costs what it held and nothing
+else. `meta.s`, `NNNNNNNNNN.sseg` and `.sidx` take the place of `meta`, `.seg` and `.idx`, in the
+same folders: a zalor that does not know them neither reads nor rewrites them, and its "Delete
+history" and sign-out still remove them. `salt`, `cleared` (folder names and times), `limits`,
+`seeded` and `lock` stay plain. Folder names are salted hashes as before; file sizes and times
+show how much was written when.
+
+**Changing over** (`History::encrypt_all`, in the background some seconds after sign-in, and for
+a conversation that is read or written before that) takes one conversation at a time under the
+history's lock. A conversation with nothing sealed yet: each segment is sealed as it is and read
+back, `meta.s` is written last, then the plain files are removed. Until `meta.s` is there the
+plain files are whole and are what is read. A conversation with both (an interrupted removal,
+messages written without the key or by an older zalor): the plain lines are applied to the sealed
+history segment by segment, checked, and only then removed. A full disk leaves the plain files
+where they are and readable. A search reads a conversation that is still plain as it is.
+
+Limits: a recall written without the key of a message that is already sealed removes the message
+instead of leaving "recalled" in its place, and a reaction written then is lost. A conversation
+with very many segments keeps the history's lock for the whole of its change.
+
 ## Other copies
 
 What is recalled or deleted also leaves the phone sync's copy (`history/<uid>/`) and its search

@@ -41,6 +41,7 @@ mod call;
 mod chat;
 mod composer;
 mod contacts;
+mod data_key;
 mod e2ee;
 mod export_data;
 mod files;

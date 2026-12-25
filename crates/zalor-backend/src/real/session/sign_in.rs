@@ -1,5 +1,6 @@
 //! Signing in, and what starts with it.
 
+use crate::real::data_key;
 use crate::real::files::sign_out;
 use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
@@ -9,6 +10,10 @@ use crate::real::{
     password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
     versions_live, voice_text, watch,
 };
+use zalo_client::at_rest::NoKey;
+
+/// How long a sign-in waits for the secret store.
+const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn startup(&mut self) {
@@ -186,6 +191,10 @@ impl<P: Platform> Runner<P> {
                 None
             }
         };
+        // Before anything stored of the account is read.
+        if let Some(root) = sync_root.clone() {
+            self.open_data_key(root, &session.uid).await;
+        }
         let keyring = self.platform.e2ee_keyring();
         let uid = session.uid.clone();
         let root = sync_root.clone();
@@ -336,6 +345,28 @@ impl<P: Platform> Runner<P> {
             maintenance::start(live, device.server_hints);
         }
         self.connect_realtime(&session, &device);
+    }
+
+    /// The key of what is kept encrypted on this device. A secret store that does not answer
+    /// does not hold up the sign-in: a key that comes late is used by what opens files later.
+    async fn open_data_key(&self, root: std::path::PathBuf, uid: &str) {
+        let keyring = self.platform.e2ee_keyring();
+        let uid = uid.to_owned();
+        let fetch =
+            tokio::task::spawn_blocking(move || data_key::open(&root, &uid, keyring.as_deref()));
+        let locked = match tokio::time::timeout(KEY_WAIT, fetch).await {
+            Ok(Ok(Ok(()))) => false,
+            Ok(Ok(Err(NoKey::NoStore))) => {
+                log::info!("no secret store: the message history is not encrypted");
+                false
+            }
+            Ok(Ok(Err(NoKey::Locked)) | Err(_)) | Err(_) => true,
+        };
+        if locked {
+            self.emit(ClientEvent::Error {
+                message: t("err.history_locked").into(),
+            });
+        }
     }
 
     pub(in crate::real) fn connect_realtime(&mut self, session: &Session, device: &DeviceId) {

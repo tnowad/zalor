@@ -616,6 +616,7 @@ fn build_index(root: &Path, uid: &str) {
         return;
     }
     let (made, _) = files.with_pauses(|pause| {
+        history.encrypt_all(pause)?;
         let made = history.build_index(pause)?;
         Ok::<_, std::io::Error>(made + synced_search::build(root, uid, pause)?)
     });
