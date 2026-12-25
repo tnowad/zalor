@@ -19,16 +19,13 @@ windows = { version = "0.62", features = ["Foundation_Collections", "Globalizati
 [target.'cfg(target_os = "macos")'.dependencies]
 # Apple Vision (Zlib OR Apache-2.0 OR MIT).
 objc2 = "0.6"
-objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSData", "NSDictionary", "NSError", "NSString"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
-# A CGImage of the grey pixels. Already in the tree through winit.
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGImage"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 # Vision is handed an encoded picture; without this feature nothing can encode it.
 image = { workspace = true, features = ["png"] }
 
 [dev-dependencies]
-image = { workspace = true }
 # Test pictures are drawn from zalor's own bundled font.
 skrifa = "0.44"
 tiny-skia = "0.12"

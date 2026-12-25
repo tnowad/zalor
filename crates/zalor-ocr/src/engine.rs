@@ -68,24 +68,31 @@ pub(crate) fn run_apart(
     work: impl FnOnce() -> Result<Page, Error> + Send + 'static,
 ) -> Result<Page, Error> {
     static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    // Counted down also when `work` panics, or when no thread takes it.
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     if RUNNING.fetch_add(1, Ordering::SeqCst) > MOST_STUCK {
         RUNNING.fetch_sub(1, Ordering::SeqCst);
         return Err(Error::Engine(
             "the system's recognition does not answer".into(),
         ));
     }
+    let running = Running;
     let (send, done) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("zalor-ocr".into())
         .spawn(move || {
-            let result = work();
-            RUNNING.fetch_sub(1, Ordering::SeqCst);
+            let result = {
+                let _running = running;
+                work()
+            };
             drop(send.send(result));
         })
-        .map_err(|_| {
-            RUNNING.fetch_sub(1, Ordering::SeqCst);
-            Error::Engine("no thread to read on".into())
-        })?;
+        .map_err(|_| Error::Engine("no thread to read on".into()))?;
     loop {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
@@ -270,6 +277,11 @@ mod tests {
         assert_eq!(got, Err(Error::TimedOut));
         drop(release);
         let later = Instant::now() + Duration::from_secs(20);
+        // One that panics is not counted as stuck.
+        for _ in 0..=MOST_STUCK + 1 {
+            let got = run_apart(&go, later, || panic!("made up"));
+            assert_eq!(got, Err(Error::Engine("the recognition stopped".into())));
+        }
         assert_eq!(
             run_apart(&go, later, || Ok(Page::default())),
             Ok(Page::default())

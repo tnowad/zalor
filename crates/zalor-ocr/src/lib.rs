@@ -13,12 +13,6 @@ pub mod tesseract;
 #[cfg(target_os = "macos")]
 mod apple;
 
-/// The system test's diagnostic: each way of handing `grey` to Apple Vision, and what came of it.
-#[cfg(target_os = "macos")]
-#[doc(hidden)]
-pub fn apple_probe(grey: &image::GrayImage) -> Vec<(&'static str, Result<String, String>)> {
-    apple::probe(grey)
-}
 #[cfg(windows)]
 mod windows_ocr;
 
