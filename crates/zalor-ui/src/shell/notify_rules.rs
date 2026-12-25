@@ -248,7 +248,10 @@ impl Toast {
                 // Reactions and birthdays carry no message text.
                 // A snooze or reminder does: it follows the previews setting.
                 let show_preview = show_preview
-                    || matches!(latest.kind, NoticeKind::Reaction | NoticeKind::Birthday);
+                    || matches!(
+                        latest.kind,
+                        NoticeKind::Reaction | NoticeKind::Birthday | NoticeKind::CatchUp
+                    );
                 let text = if show_preview {
                     latest.preview.clone()
                 } else if latest.reminder || latest.kind == NoticeKind::Snooze {

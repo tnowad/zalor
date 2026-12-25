@@ -15,6 +15,21 @@
 - Import and export as .ics files; nothing is sent anywhere.
 - Fixed: a snooze notification showed the message with notification previews off.
 
+### Privacy
+- With notification previews off, a snoozed message's notification no longer shows its words.
+
+### Calls (tested on a made-up network, never on a live call)
+- Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
+  encoder follows the loss, and a call now survives 90 seconds without audio.
+- **Sound and notes** during a call: volume per person, mute everyone for me, push to talk, what
+  the connection is doing and what to do, and notes kept on this device and shown in the call
+  history.
+- A warning when you talk while muted; who is speaking is shown.
+- Changing the microphone or speaker no longer leaves a gap; a pulled-out headset is picked up
+  faster.
+- Your own picture is mirrored; group video asks for sizes that fit the tiles; a slow computer
+  sends smaller, fewer pictures.
+- A shared screen turns black while a password field, hidden chats or the app lock are on screen.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of

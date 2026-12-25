@@ -407,6 +407,47 @@ mod tests {
     }
 
     #[test]
+    fn with_previews_off_no_notice_with_a_messages_words_shows_them() {
+        let secret = notice("d1", "⏰ mật khẩu là 1234");
+        let snooze = MessageNotice {
+            kind: NoticeKind::Snooze,
+            reminder: true,
+            ..secret.clone()
+        };
+        let reminder = MessageNotice {
+            reminder: true,
+            ..secret.clone()
+        };
+        let request = MessageNotice {
+            request: true,
+            ..secret.clone()
+        };
+        for latest in [secret, snooze, reminder, request] {
+            for count in [1, 3] {
+                let toast = Toast::Conversation {
+                    latest: latest.clone(),
+                    count,
+                };
+                let (title, body) = toast.content(false);
+                assert!(!title.contains("1234") && !body.contains("1234"), "{body}");
+            }
+        }
+        // Made of names, an emoji or counts, never of a message's words.
+        for kind in [
+            NoticeKind::Reaction,
+            NoticeKind::Birthday,
+            NoticeKind::CatchUp,
+        ] {
+            let latest = MessageNotice {
+                kind,
+                ..notice("d1", "made here")
+            };
+            let toast = Toast::Conversation { latest, count: 1 };
+            assert_eq!(toast.content(false).1, "made here");
+        }
+    }
+
+    #[test]
     fn content_respects_preview_setting() {
         let group = Toast::Conversation {
             latest: notice("g1", "Ăn cơm chưa?"),
