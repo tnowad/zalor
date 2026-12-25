@@ -6,6 +6,10 @@
 - Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
   pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
 
+### Screen readers
+- What lies behind a dialog or a picture or video viewer can no longer be read or pressed with a
+  screen reader, on the desktop, the web and Android alike.
+
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
 

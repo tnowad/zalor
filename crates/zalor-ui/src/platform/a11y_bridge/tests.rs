@@ -178,6 +178,7 @@ fn a_live_region_is_said_once_for_each_change_and_not_explored() {
 fn nothing_behind_a_modal_can_be_reached() {
     let ctx = Context::default();
     ctx.enable_accesskit();
+    crate::focus_keys::install(&ctx);
     let mut bridge = Bridge::default();
     let mut tree = None;
     for _ in 0..3 {
