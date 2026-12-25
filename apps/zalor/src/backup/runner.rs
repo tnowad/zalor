@@ -341,6 +341,12 @@ impl BackupRunner {
             ));
         };
         let mut scoped = super::scope::scope(files, &uid);
+        let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
+        for (name, data) in &mut scoped.files {
+            if name.starts_with("chat-cache/") {
+                zalor_backend::backup::without_old_snoozes(data, now);
+            }
+        }
         {
             // Not while a history without an owner is being moved.
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);

@@ -27,3 +27,45 @@ pub const MESSAGES_DIR: &str = "message-history";
 /// The newest message history a backup holds at most, in bytes: the archive is built in memory
 /// and restoring one unpacks no more than 512 MB.
 pub const HISTORY_BUDGET: usize = 128 * 1024 * 1024;
+
+/// A backed-up chat cache without the snoozes that were over before `now`, which are not to
+/// ring when it is restored. What cannot be read is left as it is.
+pub fn without_old_snoozes(cache: &mut Vec<u8>, now: zalor_model::Timestamp) {
+    let Ok(mut whole) = serde_json::from_slice::<serde_json::Value>(cache) else {
+        return;
+    };
+    let Some(kept) = whole.get_mut("arrangement") else {
+        return;
+    };
+    let read: Result<zalor_model::organizer::arrange::Arrangement, _> =
+        serde_json::from_value(kept.take());
+    let Ok(mut arrangement) = read else {
+        return;
+    };
+    arrangement.drop_overdue(now);
+    if let Ok(value) = serde_json::to_value(&arrangement) {
+        *kept = value;
+        if let Ok(bytes) = serde_json::to_vec(&whole) {
+            *cache = bytes;
+        }
+    }
+}
+
+#[cfg(test)]
+mod snooze_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_overdue_snoozes_leave_a_restored_cache() {
+        let mut cache =
+            br#"{"kept": 1, "arrangement": {"snoozed": {"u:a": 5, "u:b": 50}}}"#.to_vec();
+        without_old_snoozes(&mut cache, zalor_model::Timestamp(10));
+        let read: serde_json::Value = serde_json::from_slice(&cache).unwrap();
+        assert_eq!(read["kept"], 1);
+        assert!(read["arrangement"]["snoozed"].get("u:a").is_none());
+        assert_eq!(read["arrangement"]["snoozed"]["u:b"], 50);
+        let mut other = b"not a cache".to_vec();
+        without_old_snoozes(&mut other, zalor_model::Timestamp(10));
+        assert_eq!(other, b"not a cache");
+    }
+}

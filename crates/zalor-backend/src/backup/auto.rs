@@ -20,7 +20,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft};
+use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft, Timestamp};
 use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
@@ -672,7 +672,11 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
     let snapshot = match find(&cache) {
         Some((_, data)) => match serde_json::from_slice::<Snapshot>(data) {
             // The name says whose; the cache says it too, and both must.
-            Ok(snapshot) if snapshot.account.user_id.as_str() == uid => Some(snapshot),
+            Ok(mut snapshot) if snapshot.account.user_id.as_str() == uid => {
+                let now = Timestamp(chrono::Utc::now().timestamp_millis());
+                snapshot.arrangement.drop_overdue(now);
+                Some(snapshot)
+            }
             _ => return Err(Outcome::Verify),
         },
         None => None,

@@ -4,9 +4,49 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::de::{DeserializeOwned, Deserializer, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ConvId, MsgId, Timestamp};
+
+/// An entry as this version knows it, or one it does not (a newer version's).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entry<T> {
+    Known(T),
+    Unknown(IgnoredAny),
+}
+
+impl<T> Entry<T> {
+    fn known(self) -> Option<T> {
+        match self {
+            Self::Known(entry) => Some(entry),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+/// Reads a list and leaves out what cannot be understood, so that the rest is not lost with it.
+fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    let all = Vec::<Entry<T>>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(Entry::known).collect())
+}
+
+/// [`known`] for what is kept by chat.
+fn known_by_chat<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<BTreeMap<ConvId, T>, D::Error> {
+    let all = BTreeMap::<ConvId, Entry<T>>::deserialize(d)?;
+    Ok(all
+        .into_iter()
+        .filter_map(|(conv, entry)| Some((conv, entry.known()?)))
+        .collect())
+}
+
+/// A kind a newer version added reads as any.
+fn known_kind<'de, D: Deserializer<'de>>(d: D) -> Result<ChatKind, D::Error> {
+    Ok(Entry::deserialize(d)?.known().unwrap_or_default())
+}
 
 /// The longest folder name kept, in characters.
 pub const MAX_FOLDER_NAME: usize = 40;
@@ -28,6 +68,7 @@ pub enum ChatKind {
 #[serde(default)]
 pub struct FolderRules {
     pub labels: BTreeSet<i64>,
+    #[serde(deserialize_with = "known_kind")]
     pub kind: ChatKind,
     pub chats: BTreeSet<ConvId>,
 }
@@ -94,17 +135,23 @@ zalo_redact::redacted_debug!(struct Woken { at, seen });
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Arrangement {
+    #[serde(deserialize_with = "known")]
     pub folders: Vec<Folder>,
     /// The user's order of the tabs; what is missing follows in the default order.
+    #[serde(deserialize_with = "known")]
     pub order: Vec<Slot>,
     /// The Media Box is a tab instead of a line of the list.
     pub media_box_tab: bool,
     /// Archived chats stay archived when a message arrives.
     pub archive_stays: bool,
+    #[serde(deserialize_with = "known_by_chat")]
     pub archived: BTreeMap<ConvId, Archived>,
     /// Snoozed chats and when they come back.
+    #[serde(deserialize_with = "known_by_chat")]
     pub snoozed: BTreeMap<ConvId, Timestamp>,
+    #[serde(deserialize_with = "known")]
     pub messages: Vec<MessageSnooze>,
+    #[serde(deserialize_with = "known_by_chat")]
     pub woken: BTreeMap<ConvId, Woken>,
 }
 
@@ -120,6 +167,13 @@ pub fn clean_folder_name(name: &str) -> Option<String> {
 }
 
 impl Arrangement {
+    /// Forgets the snoozes that are over at `now`: those of an old backup are not to ring
+    /// when it is restored.
+    pub fn drop_overdue(&mut self, now: Timestamp) {
+        self.snoozed.retain(|_, until| *until > now);
+        self.messages.retain(|m| m.until > now);
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -317,5 +371,44 @@ fn revert_map<T: Clone + PartialEq>(
                 None => now.remove(conv),
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    #[test]
+    fn what_a_newer_version_added_does_not_take_the_rest_with_it() {
+        let text = r#"{
+            "folders": [{"id": 1, "name": "Work", "rules": {"kind": "Channels"}}, 7],
+            "order": ["Focused", "Stories", {"Folder": 1}],
+            "archived": {"u:a": {"at": 5, "returns": true}, "u:b": "later"},
+            "snoozed": {"u:c": 9, "u:d": {"every": "day"}},
+            "messages": [{"conv": "u:a"}],
+            "new_thing": 1
+        }"#;
+        let read: Arrangement = serde_json::from_str(text).unwrap();
+        assert_eq!(read.folders.len(), 1);
+        assert_eq!(read.folders[0].rules.kind, ChatKind::Any);
+        assert_eq!(read.order, [Slot::Focused, Slot::Folder(1)]);
+        assert_eq!(read.archived.len(), 1);
+        assert_eq!(read.snoozed.len(), 1);
+        assert!(read.messages.is_empty());
+    }
+
+    #[test]
+    fn overdue_snoozes_are_forgotten() {
+        let mut a = Arrangement::default();
+        a.snoozed.insert(ConvId::new("old"), Timestamp(10));
+        a.snoozed.insert(ConvId::new("new"), Timestamp(30));
+        a.messages.push(MessageSnooze {
+            conv: ConvId::new("old"),
+            msg: MsgId::new("1"),
+            until: Timestamp(20),
+        });
+        a.drop_overdue(Timestamp(20));
+        assert_eq!(a.snoozed.keys().collect::<Vec<_>>(), [&ConvId::new("new")]);
+        assert!(a.messages.is_empty());
     }
 }
