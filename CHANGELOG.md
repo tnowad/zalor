@@ -445,6 +445,10 @@
   A bulk "mark as read" is sent only once "Undo" is gone.
 
 ### Fixed
+- Messages held while another zalor process has the key store go as soon as it lets go of it,
+  not up to half a minute later.
+- A message that arrived is no longer shown as failed when the server's answer to sending it
+  is lost, also in an encrypted chat.
 
 - With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
   microphone. Ctrl+Tab, Ctrl+1 to 9 and the other global keys no longer act behind a dialog or a
