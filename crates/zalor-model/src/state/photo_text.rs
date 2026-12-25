@@ -115,9 +115,15 @@ impl State {
     /// The stored list, read at sign-in.
     pub fn load_photo_texts(&mut self, stored: Vec<PhotoText>) {
         let p = &mut self.photo_texts;
+        // Nothing stored is no news to anyone.
+        if stored.is_empty() {
+            p.loaded = true;
+            p.gone.clear();
+            return;
+        }
         // Turned off since it was written: erased, not read.
         if p.on == Some(false) {
-            p.dirty |= !stored.is_empty();
+            p.dirty = true;
             p.gone.clear();
             p.loaded = true;
             self.mark_changed();
