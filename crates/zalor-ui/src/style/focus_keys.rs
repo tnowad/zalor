@@ -6,8 +6,9 @@
 //! press of the mouse or a finger. A dialog's opener gets the keyboard back in
 //! [`crate::modal::restore_focus`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use egui::accesskit::NodeId;
 use egui::{
     Context, CornerRadius, Event, FullOutput, Id, Key, LayerId, Modifiers, Order, Plugin,
     PointerButton, Popup, RawInput, Stroke, StrokeKind, Ui, ViewportId,
@@ -34,11 +35,17 @@ struct Window {
     focus: Option<Id>,
     /// Tab was pressed with this text field focused, so many passes ago.
     tab_from: Option<(Id, u8)>,
+    /// The viewer over the window in the last pass.
+    viewer: Option<LayerId>,
 }
 
 #[derive(Default)]
 struct Keyboard {
     windows: HashMap<ViewportId, Window>,
+    /// The window of the pass that has just ended.
+    drawn: ViewportId,
+    /// What a screen reader was last given of each window, and so may act on.
+    reachable: HashMap<ViewportId, HashSet<NodeId>>,
 }
 
 pub(crate) fn install(ctx: &Context) {
@@ -99,13 +106,23 @@ impl Plugin for Keyboard {
         "zalor-keyboard"
     }
 
-    fn output_hook(&mut self, _ctx: &Context, output: &mut FullOutput) {
+    fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
         if let Some(update) = &mut output.platform_output.accesskit_update {
+            let viewer = self.windows.get(&self.drawn).and_then(|w| w.viewer);
+            let left = crate::covered::cut_tree(ctx, self.drawn, viewer, update);
+            self.reachable.insert(self.drawn, left);
             crate::describe::clean_tree(update);
         }
     }
 
     fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        // Egui acts on a screen reader's request whatever lies over its target.
+        if let Some(reachable) = self.reachable.get(&input.viewport_id) {
+            input.events.retain(|event| match event {
+                Event::AccessKitActionRequest(request) => reachable.contains(&request.target_node),
+                _ => true,
+            });
+        }
         let window = self.windows.entry(input.viewport_id).or_default();
         let focus = ctx.memory(egui::Memory::focused);
         // Asked for at the first key only: most passes have none.
@@ -167,6 +184,8 @@ impl Plugin for Keyboard {
             .data(|d| d.get_temp::<(u64, LayerId)>(cover_id(ctx)))
             .filter(|(pass, _)| *pass == ctx.cumulative_pass_nr())
             .map(|(_, layer)| layer);
+        window.viewer = cover;
+        self.drawn = viewport;
         keep_in_front(ctx, window.keys, cover);
         follow_the_cover(ctx, window, cover.is_some());
         follow_the_menu(ctx, window);
@@ -211,10 +230,8 @@ fn keep_in_front(ctx: &Context, keys: bool, cover: Option<LayerId>) {
     };
     let focus = ctx.memory(egui::Memory::focused);
     let behind = |id: Id| {
-        ctx.read_response(id).is_some_and(|r| {
-            !ctx.memory(|m| m.allows_interaction(r.layer_id))
-                || modal.is_none() && matches!(r.layer_id.order, Order::Background | Order::Middle)
-        })
+        ctx.read_response(id)
+            .is_some_and(|r| ctx.memory(|m| crate::covered::is_covered(m, r.layer_id, cover)))
     };
     if let Some(focus) = focus {
         if !behind(focus) {
