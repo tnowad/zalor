@@ -389,26 +389,36 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
     merge_older(&older.snapshot, newer);
 }
 
-/// The folder that waited for its key is taken into the one written meanwhile, now that it can
-/// be read, and removed only once the two are one on the disk.
+/// A sealed folder that waited for its key, or that an older zalor set aside as unreadable
+/// (it cannot open sealed files), is taken into the one written meanwhile, now that it can be
+/// read. It is removed only once the two are one on the disk.
 fn join_waiting(folder: &Path) {
-    let waiting = beside(folder, sealed::WAITING);
-    let Ok(older) = store::read_folder(&waiting) else {
-        return;
-    };
-    let older = older.snapshot;
-    let snapshot = match store::read_folder(folder) {
-        Ok(read) if read.damaged.is_empty() => {
-            let mut newer = read.snapshot;
-            merge_older(&older, &mut newer);
-            newer
+    let [first, last] = ASIDE_SUFFIXES;
+    for suffix in [sealed::WAITING, first, last] {
+        let waiting = beside(folder, suffix);
+        // A folder that was damaged while plain is kept for whoever wants to look.
+        let sealed = store::read_raw(&waiting.join(store::INDEX))
+            .is_ok_and(|b| zalo_client::at_rest::is_sealed(&b));
+        if !sealed {
+            continue;
         }
-        Err(store::Unusable::Empty) => older,
-        _ => return,
-    };
-    match save(folder, &snapshot) {
-        Ok(()) => store::remove_path(&waiting),
-        Err(e) => log::warn!("cannot join the sealed chat cache: {}", e.kind()),
+        let Ok(older) = store::read_folder(&waiting) else {
+            continue;
+        };
+        let older = older.snapshot;
+        let snapshot = match store::read_folder(folder) {
+            Ok(read) if read.damaged.is_empty() => {
+                let mut newer = read.snapshot;
+                merge_older(&older, &mut newer);
+                newer
+            }
+            Err(store::Unusable::Empty) => older,
+            _ => return,
+        };
+        match save(folder, &snapshot) {
+            Ok(()) => store::remove_path(&waiting),
+            Err(e) => log::warn!("cannot join the sealed chat cache: {}", e.kind()),
+        }
     }
 }
 

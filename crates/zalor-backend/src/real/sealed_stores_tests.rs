@@ -220,3 +220,46 @@ fn a_backup_holds_the_drafts_and_their_pictures_or_fails() {
     lock_with(d.path(), None);
     assert!(crate::backup::archive::collect_files(&dirs, "7").is_err());
 }
+
+/// A kill at each step of the change of a draft or queue file: plain written, then sealed
+/// written and read back, then plain removed, with a half-written temporary file beside.
+#[test]
+fn a_kill_at_any_step_of_the_change_keeps_drafts_and_queue() {
+    let d = tempfile::tempdir().unwrap();
+    let drafts = draft_store::path(d.path(), "7").unwrap();
+    let queue = outbox_store::path(d.path(), "7").unwrap();
+    fs::create_dir_all(drafts.parent().unwrap()).unwrap();
+    fs::create_dir_all(queue.parent().unwrap()).unwrap();
+    let plain = [
+        (drafts.clone(), draft("u:1", "secret one")),
+        (queue.clone(), QUEUE.to_owned()),
+    ];
+    let check = || {
+        assert_eq!(draft_store::load(d.path(), "7").map.len(), 1);
+        let items = outbox_store::read(d.path(), "7").unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].state == outbox_store::Saved::Waiting);
+    };
+    lock_with(d.path(), Some(1));
+    // Before the sealed file, and in the middle of writing it.
+    for (path, words) in &plain {
+        fs::write(path, words).unwrap();
+        let mut half = sealed_path(path).into_os_string();
+        half.push(".tmp");
+        fs::write(half, b"zalor-rest-1\nhalf").unwrap();
+    }
+    check();
+    // Both forms there, the plain one not yet removed.
+    let _ = draft_store::load_and_seal(d.path(), "7");
+    outbox_store::save_ok(d.path(), "7", &outbox_store::read(d.path(), "7").unwrap());
+    for (path, _) in &plain {
+        assert!(sealed_path(path).exists() && !path.exists());
+    }
+    check();
+    let kept = draft_store::load(d.path(), "7").map;
+    fs::write(&drafts, serde_json::to_vec(&kept).unwrap()).unwrap();
+    let items = outbox_store::read(d.path(), "7").unwrap();
+    fs::write(&queue, serde_json::to_vec(&items).unwrap()).unwrap();
+    check();
+    lock_with(d.path(), None);
+}

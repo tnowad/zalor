@@ -88,13 +88,15 @@ pub fn has_sealed(root: &Path, uid: &str) -> bool {
             .any(|f| f.extension().is_some_and(|x| x == "s"));
     // The chat cache seals its files under their own names (`zalor-backend`, `cache/sealed.rs`).
     let cache = crate::session::is_account_id(uid)
-        && ["", ".sealed"].iter().any(|suffix| {
-            let index = root
-                .join("chat-cache")
-                .join(format!("{uid}{suffix}"))
-                .join("index");
-            std::fs::read(index).is_ok_and(|b| super::is_sealed(&b))
-        });
+        && ["", ".sealed", ".unreadable", ".unreadable.last"]
+            .iter()
+            .any(|suffix| {
+                let index = root
+                    .join("chat-cache")
+                    .join(format!("{uid}{suffix}"))
+                    .join("index");
+                std::fs::read(index).is_ok_and(|b| super::is_sealed(&b))
+            });
     let history = crate::session::is_account_id(uid) && {
         entries(&root.join("messages").join(uid)).any(|conv| {
             entries(&conv).any(|f| {
@@ -179,5 +181,60 @@ mod tests {
         assert_eq!(open(d.path(), "7", Some(&store)), Err(NoKey::Locked));
         assert!(store.get(&key_account("7")).unwrap().is_none());
         assert!(crate::at_rest::key(d.path(), "7").is_none());
+    }
+
+    /// A store both processes see.
+    struct InFiles(std::path::PathBuf);
+
+    impl SecretBackend for InFiles {
+        fn get(&self, account: &str) -> crate::Result<Option<String>> {
+            // Slow, so that the two would both find nothing without the lock.
+            let found = std::fs::read_to_string(self.0.join(account.replace(':', "-"))).ok();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            Ok(found)
+        }
+
+        fn set(&self, account: &str, secret: &str) -> crate::Result<()> {
+            std::fs::write(self.0.join(account.replace(':', "-")), secret)?;
+            Ok(())
+        }
+
+        fn delete(&self, account: &str) -> crate::Result<()> {
+            drop(std::fs::remove_file(self.0.join(account.replace(':', "-"))));
+            Ok(())
+        }
+    }
+
+    const CHILD: &str = "ZALOR_TEST_AT_REST_CHILD";
+
+    /// Two real processes ask for the first key at once: they end with one.
+    #[test]
+    fn two_processes_make_one_key() {
+        let run = |root: &Path| {
+            assert_eq!(open(root, "7", Some(&InFiles(root.to_owned()))), Ok(()));
+            let sealed = crate::at_rest::seal_blob(root, "7", "t", b"words").unwrap();
+            sealed
+        };
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = std::path::PathBuf::from(root);
+            std::fs::write(root.join("child"), run(&root)).unwrap();
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let test = "at_rest::account::tests::two_processes_make_one_key";
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env(CHILD, d.path())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        run(d.path());
+        assert!(child.wait().unwrap().success());
+        let theirs = std::fs::read(d.path().join("child")).unwrap();
+        let opened = crate::at_rest::open_blob(d.path(), "7", "t", theirs);
+        assert!(matches!(
+            opened,
+            crate::at_rest::Blob::Bytes { sealed: true, .. }
+        ));
     }
 }

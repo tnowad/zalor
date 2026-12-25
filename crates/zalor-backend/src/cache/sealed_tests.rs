@@ -65,10 +65,13 @@ fn the_cache_changes_over_and_a_locked_one_waits_for_its_key() {
     let _ = restore_with(&model, root, None);
     assert!(waiting(root, "me"));
 
+    // What an older zalor set aside as unreadable is taken back too.
+    fs::rename(beside(&folder, ".sealed"), beside(&folder, ".unreadable")).unwrap();
+
     lock_with(root, Some(1));
     let (model, _) = quiet_model();
     assert_eq!(restore_with(&model, root, None).as_deref(), Some("me"));
-    assert!(!waiting(root, "me"));
+    assert!(!beside(&folder, ".unreadable").exists());
     assert!(!on_disk(&folder, "secretname"));
     let joined = store::read_folder(&folder).ok().unwrap().snapshot;
     assert!(joined.profiles.iter().any(|p| p.user_id.as_str() == "who"));
