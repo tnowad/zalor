@@ -143,14 +143,24 @@ impl<'a> ListRow<'a> {
         self
     }
 
-    /// 72 with an avatar or a second line, else 48; both are already finger-sized.
-    fn height(&self) -> f32 {
-        match self.leading {
+    /// 72 with an avatar or a second line, else 48; both are already finger-sized. Taller
+    /// where enlarged text needs it.
+    fn height(&self, ui: &Ui) -> f32 {
+        let (title, second) = line_heights(ui, self.subtitle.is_some());
+        let words = match second {
+            Some(second) => {
+                let (up, down) = apart(title, second);
+                up + title / 2.0 + down + second / 2.0 + space::M
+            }
+            None => title + space::L,
+        };
+        let usual = match self.leading {
             Leading::Avatar(side, _) if side < size::AVATAR => (side + space::XL).max(size::ROW),
             Leading::Avatar(..) => size::ROW_TWO_LINE,
             _ if self.subtitle.is_some() => size::ROW_TWO_LINE,
             _ => size::ROW,
-        }
+        };
+        usual.max(words)
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
@@ -162,7 +172,7 @@ impl<'a> ListRow<'a> {
     #[expect(clippy::too_many_lines, reason = "one row, laid out top to bottom")]
     pub fn show_with(self, ui: &mut Ui, trailing: impl FnOnce(&mut Ui)) -> Response {
         let p = theme::palette(ui);
-        let base = self.height();
+        let base = self.height(ui);
         let key = self.id.with("stacked");
         let stacked = self.stack && ui.data(|d| d.get_temp(key)).unwrap_or(false);
         let strip = if stacked {
@@ -290,8 +300,10 @@ impl<'a> ListRow<'a> {
         }
 
         let width = (right - left).max(20.0);
+        let (title, second) = line_heights(ui, self.subtitle.is_some());
+        let (up, down) = second.map_or((0.0, 0.0), |second| apart(title, second));
         let (title_y, font) = if self.subtitle.is_some() {
-            (mid - 11.0, theme::regular(text::TITLE))
+            (mid - up, theme::regular(text::TITLE))
         } else {
             (mid, theme::regular(text::BODY))
         };
@@ -302,12 +314,31 @@ impl<'a> ListRow<'a> {
                 subtitle,
                 theme::regular(text::SMALL),
                 p.text_secondary,
-                Pos2::new(left, mid + 11.0),
+                Pos2::new(left, mid + down),
                 width,
             );
         }
         response
     }
+}
+
+/// The height of a row's title and, with a subtitle, of that line.
+fn line_heights(ui: &Ui, two: bool) -> (f32, Option<f32>) {
+    let height = |size: f32| {
+        let font = theme::regular(size);
+        ui.fonts_mut(|f| f.row_height(&font))
+    };
+    if two {
+        (height(text::TITLE), Some(height(text::SMALL)))
+    } else {
+        (height(text::BODY), None)
+    }
+}
+
+/// How far above and below the row's middle the centres of two lines sit: 11 points each at
+/// the usual text size.
+fn apart(title: f32, second: f32) -> (f32, f32) {
+    ((second / 2.0 + 1.0).max(11.0), (title / 2.0 + 1.0).max(11.0))
 }
 
 /// One line of text cut with an ellipsis to `width`, its left edge and vertical centre at `at`.

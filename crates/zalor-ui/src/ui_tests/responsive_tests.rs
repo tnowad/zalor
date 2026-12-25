@@ -734,6 +734,10 @@ fn fits_a_finger_at(
             .collect();
         let mut wrong = crate::painted_checks::cut_off(&shapes, window, &fields);
         wrong.extend(crate::painted_checks::faint(&shapes));
+        wrong.extend(crate::painted_checks::crowded(&shapes, window));
+        wrong.extend(crate::painted_checks::past_its_row(&shapes, &controls, |at| {
+            ctx.layer_id_at(at)
+        }));
         wrong.extend(crate::painted_checks::overlapping(&controls));
         assert!(
             wrong.is_empty(),
@@ -1118,4 +1122,44 @@ fn a_damaged_app_lock_explains_itself_at_every_size() {
             }
         });
     }
+}
+
+#[test]
+fn starred_messages_and_search_results_take_their_height_from_the_text() {
+    let mut state = signed_in_state();
+    let conv = zalor_model::ConvId::new("u:starred");
+    state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+        zalor_model::Conversation::new(
+            conv.clone(),
+            zalor_model::ConversationKind::Direct {
+                peer: zalor_model::UserId::new("2"),
+            },
+            "Nguyễn Thị Phương Thảo",
+        ),
+    ]));
+    state.apply(zalor_model::ClientEvent::HistoryLoaded {
+        conv: conv.clone(),
+        messages: vec![zalor_model::IncomingMessage {
+            server_id: zalor_model::MsgId::new("1"),
+            local_id: None,
+            sender: zalor_model::UserId::new("2"),
+            ts: Timestamp(1),
+            body: zalor_model::MessageBody::Text(
+                "Hẹn gặp bạn ở quán cũ lúc bảy giờ nhé, nhớ mang theo quyển sách đỏ".into(),
+            ),
+            reactions: zalor_model::Reactions::default(),
+        }],
+        has_older: false,
+    });
+    let uid = state.messages(&conv).and_then(|log| log.iter().next()).map(|m| m.uid);
+    assert!(state.set_starred(&conv, uid.expect("loaded"), true, Timestamp(2)));
+    let mut starred = crate::starred_list::StarredList::default();
+    fits_a_finger("starred", |ui| {
+        starred.show(ui, &state);
+    });
+    let results = zalor_model::search::search(&state, "quán");
+    let mut search = crate::search_panel::SearchPanel::default();
+    fits_a_finger("search results", |ui| {
+        search.show(ui, &state, &results);
+    });
 }
