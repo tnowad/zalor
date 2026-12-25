@@ -90,13 +90,13 @@ struct WriterInner {
 }
 
 impl Writer {
-    /// A ticket for a snapshot taken now; take it while holding the cache lock.
     fn lock(&self) -> Ranked<MutexGuard<'_, WriterInner>> {
         lock_order::ranked(Rank::Writer, || {
             self.0.inner.lock().unwrap_or_else(PoisonError::into_inner)
         })
     }
 
+    /// A ticket for a snapshot taken now; take it while holding the cache lock.
     pub(in crate::real) fn ticket(&self) -> u64 {
         self.0.next.fetch_add(1, Ordering::SeqCst) + 1
     }

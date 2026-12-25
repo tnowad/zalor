@@ -55,16 +55,6 @@
   yet known whether a chat is encrypted.
 - "Voice to text" is offered only in chats known not to be encrypted: the recording would go to
   Zalo, and failed there anyway.
-### Fixed
-- Taking a message back while it is on its way: deleting it, cancelling an upload, deleting its
-  chat, holding the queue or signing out no longer shows it as gone or lets it go out later by
-  itself. A message stays in view until it is really removed; one already being sent is said
-  so. Cancelling a file that had not started in a batch now stops it.
-- Disappearing messages: a message no longer goes without its chat's time when it is typed right
-  after start or a reconnect, right after changing the time, or sent as the note of a forward,
-  as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
-  be read, the last known one is used, you are asked (the answer is kept: "without a limit" for a day at most), or the chat says it could
-  not be checked. While it waits it can still be cancelled.
 
 ### Writing and sending
 - Messages, replies, stickers, photos and files written while offline, or while the connection
@@ -86,6 +76,10 @@
 - Quick messages take `{name}` and `{me}`. Files pasted with the keyboard or dropped on the window
   are listed before they are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
   Ctrl+Shift+X strikes through.
+- Taking a message back while it is on its way: deleting it, cancelling an upload, deleting its
+  chat, holding the queue or signing out no longer shows it as gone or lets it go out later by
+  itself. A message stays in view until it is really removed; one already being sent is said
+  so. Cancelling a file that had not started in a batch now stops it.
 
 ### Message history on this device
 - Messages stay on the computer after they leave the chat cache: scroll up in a 1-1 chat,
