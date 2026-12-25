@@ -173,6 +173,10 @@ pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
 pub use sharing::SharingEvent;
 pub use state::DueSnooze;
+pub use state::catchup::{
+    AwayDigest, CatchUpItem, CatchUpWhy, Summary, Tally, Waiting, WaitingList, chat_key,
+    rules as catch_up_rules, waiting_key,
+};
 pub use state::ReactionLine;
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{
