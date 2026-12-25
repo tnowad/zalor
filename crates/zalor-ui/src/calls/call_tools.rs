@@ -138,8 +138,10 @@ impl CallTools {
             }
             return;
         }
-        let held_key =
-            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::Space));
+        // Behind a dialog or a viewer Space is not ours: it would open the microphone unseen.
+        let held_key = crate::front::pane_has_input(ctx)
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_down(egui::Key::Space));
         let mut held_button = false;
         egui::Area::new(Id::unique("zalor-call-talk"))
             .order(egui::Order::Foreground)
