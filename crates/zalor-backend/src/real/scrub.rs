@@ -13,7 +13,7 @@ use zalo_realtime::ThreadKind;
 use zalor_model::ConvId;
 
 use super::map;
-use super::stores::search_index;
+use super::stores::synced_search;
 use crate::cache::history::{History, Limits};
 
 /// The histories cleaned up since this process started.
@@ -45,13 +45,10 @@ pub(crate) fn history_deleting(root: &Path, uid: &str) {
     *all.entry(key).or_default() += 1;
 }
 
-/// Removes the search index of `uid`, on disk and in memory: it holds the messages' text.
+/// Removes what searching the synced copy made: the signatures beside its files, and the old
+/// index that held the messages' text.
 pub(crate) fn forget_search_index(root: &Path, uid: &str) -> std::io::Result<()> {
-    search_index::forget(uid);
-    match search_index::path(root, uid).map(std::fs::remove_file) {
-        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    synced_search::forget(root, uid)
 }
 
 /// Once per start, and before anything stored is shown or searched: what disappeared while
@@ -59,6 +56,8 @@ pub(crate) fn forget_search_index(root: &Path, uid: &str) -> std::io::Result<()>
 /// from the history only. Whoever calls this meanwhile waits for it. Not under the files' lock.
 pub(crate) fn at_start(root: &Path, uid: &str) {
     crate::storage::finish_history_deletion(root, uid);
+    // Of every account, not only this one: nothing reads it any more.
+    synced_search::forget_legacy(root);
     let (Some(history), Some(folder)) = (
         History::open(root, uid),
         crate::cache::history::path_for(root, uid),
@@ -102,33 +101,11 @@ fn expire_synced(root: &Path, uid: &str, now: u64) -> bool {
             return true;
         }
         match store.prune_vanished(c.group, &c.thread_id, &[], now) {
-            Ok(0) => {}
-            Ok(_) => forget_indexed(root, uid, c.group, &c.thread_id, |_, ts| {
-                c.messages
-                    .iter()
-                    .any(|m| m.ts == ts && m.vanished(&[], now))
-            }),
+            Ok(_) => {}
             Err(_) => done = false,
         }
     }
     done
-}
-
-fn forget_indexed(
-    root: &Path,
-    uid: &str,
-    group: bool,
-    thread: &str,
-    gone: impl Fn(&str, u64) -> bool,
-) {
-    if !search_index::path(root, uid).is_some_and(|p| p.exists()) {
-        return;
-    }
-    search_index::with(root, uid, |index| {
-        if index.remove(group, thread, &gone) {
-            search_index::save(root, uid, index);
-        }
-    });
 }
 
 /// Takes out of the other copies of `convs` what the history removed. `false` when something
@@ -164,9 +141,6 @@ pub(crate) fn removed(root: &Path, uid: &str, convs: &[ConvId]) -> bool {
             log::warn!("cannot remove messages from the synced history");
             done = false;
         }
-        forget_indexed(root, uid, group, thread, |key, ts| {
-            ts <= up_to || keys.iter().any(|k| k == key)
-        });
     }
     done
 }

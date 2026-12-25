@@ -196,8 +196,9 @@ impl State {
 
     /// When [`Self::sweep_vanished`] next has something to delete, in milliseconds.
     pub fn next_vanish_ms(&self) -> Option<i64> {
+        let found = self.next_found_expiry();
         if !self.vanish.any_message() {
-            return None;
+            return found;
         }
         self.vanish
             .due()
@@ -205,6 +206,7 @@ impl State {
         self.windows
             .values()
             .filter_map(|w| self.window_due(w))
+            .chain(found)
             .min()
     }
 
@@ -232,6 +234,7 @@ impl State {
     /// the original runs on every read; here it runs on a timer too, so an open chat shrinks
     /// as it counts down). Pending and failed sends are kept.
     pub fn sweep_vanished(&mut self, now_ms: i64) -> Vec<Command> {
+        self.unlist_expired(now_ms);
         if !self.vanish.any_message() {
             return Vec::new();
         }

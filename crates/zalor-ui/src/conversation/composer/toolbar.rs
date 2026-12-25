@@ -292,7 +292,7 @@ impl Toolbar<'_> {
                 match state.composer().quick_messages() {
                     None => loading::show(ui, None),
                     Some([]) => {
-                        ui.weak(t("composer.no_quick"));
+                        crate::components::note::muted(ui, t("composer.no_quick"));
                     }
                     Some(list) => {
                         let scrolled = egui::ScrollArea::vertical()

@@ -233,7 +233,8 @@ fn old_items(range: std::ops::Range<usize>) -> Vec<Value> {
     range
         .map(|n| {
             let id = format!("{}", 1000 + n);
-            live_shaped_item(&id, "u2", &json!("cũ"), "webchat")
+            let words = if n == 3 { "bí mật" } else { "cũ" };
+            live_shaped_item(&id, "u2", &json!(words), "webchat")
         })
         .collect()
 }
@@ -330,4 +331,46 @@ fn nothing_is_trimmed_that_a_failing_disk_did_not_take() {
     h.state.mark_conversation_read(&direct);
     h.state.mark_conversation_read(&g1());
     assert_eq!(trim(&mut h), 2 * (200 - zalor_model::CACHED_MESSAGES));
+}
+
+/// The global search finds what trimming let go of, in a group and a 1-1 chat, straight after
+/// it, when the history's index does not cover those messages yet.
+#[test]
+fn the_global_search_finds_what_was_trimmed() {
+    let (mut h, conn) = a_long_group_left();
+    let msgs: Vec<_> = (0..200)
+        .map(|i| {
+            let words = if i == 3 { "hạt dẻ" } else { "riêng" };
+            json!({"msgId": (5000 + i).to_string(), "cliMsgId": i.to_string(),
+                "uidFrom": "u9", "idTo": "0", "dName": "Chín", "msgType": "webchat",
+                "content": words, "ts": (1_796_000_005_000_i64 + i).to_string()})
+        })
+        .collect();
+    conn.push(
+        501,
+        0,
+        &json!({"lastActionId": "12", "more": 0, "groupMsgs": [], "msgs": msgs}),
+    );
+    let direct = ConvId::new("u:u9");
+    h.run_until("the 1-1 messages", |s, _| {
+        s.messages(&direct).is_some_and(|w| w.len() == 200)
+    });
+    save_history(&mut h).unwrap();
+    h.state.mark_conversation_read(&direct);
+    h.state.mark_conversation_read(&g1());
+    let found = |s: &State, word: &str| -> Vec<ConvId> {
+        let hits = zalor_model::search::search(s, word).messages;
+        hits.iter().map(|m| m.conv.clone()).collect()
+    };
+    assert_eq!(found(&h.state, "hạt dẻ"), std::slice::from_ref(&direct));
+    assert_eq!(trim(&mut h), 2 * (200 - zalor_model::CACHED_MESSAGES));
+    assert!(found(&h.state, "hạt dẻ").is_empty(), "not in memory");
+    for (word, conv) in [("hạt dẻ", &direct), ("bí mật", &g1())] {
+        let search = h.state.search_stored(word, &zalor_model::search_filter::Filter::default());
+        h.send(search.expect("a search command"));
+        h.run_until("the stored hits", |s, _| {
+            s.search_scope().is_some_and(|(q, _)| q == word)
+        });
+        assert!(found(&h.state, word).contains(conv), "{word}");
+    }
 }

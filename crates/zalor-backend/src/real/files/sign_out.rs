@@ -39,7 +39,6 @@ use zalo_client::sync2::{IDENTITY_FILE, SyncIdentity};
 use super::download_index;
 use crate::real::e2ee;
 use crate::real::platform::Platform;
-use crate::real::stores::search_index;
 
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
@@ -210,7 +209,6 @@ fn forget_backup_key<P: Platform>(platform: &P, setup: Option<&Path>, uid: &str)
 /// Removes the files of account `uid`. Returns whether all are gone. A sync key that does not
 /// say whose it is goes only when `unnamed_key` (the account is the one signing out).
 fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
-    search_index::forget(uid);
     crate::real::composer::my_stickers::forget(root, uid);
     // The cache writer may be writing this account from what the model held a moment ago.
     let _files = crate::cache::signing_out(root, uid);

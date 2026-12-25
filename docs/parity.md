@@ -106,6 +106,10 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
+Also beyond the PC client, worked out on the device by plain rules (`zalor-model/src/state/catchup/`,
+`zalor-ui/src/chats/catch_up/`): the "Catch up" page, open questions in both directions, the
+"since you were away" bar, a daily summary notification and chats suggested by own use.
+
 Beyond the PC client, and kept on this device only (nothing is sent to Zalo): filters (unread,
 mentions, groups, people, "their message is last", waiting to be sent) combined with labels, own
 folders, an archive apart from the "Other" tab, snooze for chats and messages, and "Undo" for
@@ -288,7 +292,7 @@ is given while zalor runs, else at its next start; on Android not while it is in
 
 - [x] Global search (contacts, groups, messages) with highlights and "show all" — ✅ — local, like the PC (its search is a local worker; no server message search) — — Ctrl+F; search-worker
 - [x] Search inside a conversation with next/previous and match count — ✅ — covers everything kept on this computer (docs/history.md) — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
-- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search/search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
+- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search/search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; also kind, unread, and typed `from:` / `in:` / `before:` words; status and label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
 - [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
 - [x] Recent searches list — ✅ — conversations opened from the results, listed under the empty search box, removable; kept on this computer (the PC can also sync them with `/api/recentsearch/*`, response shape not captured) — — PC@13650869
 - [x] Desktop search integration (KRunner, GNOME) — ✅ — plus for zalor — — `launcher_search.rs`

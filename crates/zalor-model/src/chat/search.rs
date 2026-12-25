@@ -16,6 +16,7 @@ use std::ops::Range;
 use crate::domain::{AttachmentKind, ConversationKind, MessageBody};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::search_filter::Filter;
+use crate::search_text::{self, Letter};
 use crate::state::State;
 use crate::text::{fold_char, fold_vietnamese};
 
@@ -26,26 +27,91 @@ const SNIPPET_LEAD: usize = 24;
 /// Characters of a message snippet.
 const SNIPPET_LEN: usize = 90;
 
-/// A folded query: lowercase, no diacritics, split on spaces.
+/// A folded query: lowercase, no diacritics, split on spaces. What was typed with marks is kept
+/// too: a text that has them exactly ranks first. A word that is not in a text is also looked for
+/// as what Telex or VNI keys stand for, without an English ending, and (longer words) across
+/// spaces ("hanoi" finds "Hà Nội").
 #[derive(Clone, PartialEq, Eq)]
 pub struct Query {
     folded: String,
     tokens: Vec<String>,
+    /// Per token, what else it may stand for.
+    alts: Vec<Vec<String>>,
+    /// The tokens that were typed with marks.
+    marked: Vec<Vec<Letter>>,
 }
 
 zalo_redact::redacted_debug!(
     struct Query {}
 );
 
+/// A score above every one without the marks of the query.
+const EXACT_MARKS: u32 = 200;
+/// A word found only by another reading of it.
+const LOOSE: u32 = 10;
+/// The shortest word looked for across spaces.
+const SQUASHED_MIN: usize = 4;
+
+/// Whether `token` is in the letters and digits of `folded`, whatever stands between them.
+/// Allocates nothing: a search asks this of every name and message without the word.
+fn contains_across(folded: &str, token: &str) -> bool {
+    let Some(first) = token.chars().next() else {
+        return false;
+    };
+    folded.match_indices(first).any(|(at, _)| {
+        let mut letters = folded[at..].chars().filter(|c| c.is_alphanumeric());
+        token.chars().all(|t| letters.next() == Some(t))
+    })
+}
+
 impl Query {
     /// `None` for a query with nothing to look for.
     pub fn new(raw: &str) -> Option<Self> {
         let folded = fold_vietnamese(raw.trim());
         let tokens: Vec<String> = folded.split_whitespace().map(str::to_owned).collect();
-        (!tokens.is_empty()).then_some(Self {
+        if tokens.is_empty() {
+            return None;
+        }
+        let marked: Vec<Vec<Letter>> = raw
+            .split_whitespace()
+            .map(search_text::letters)
+            .filter(|w| search_text::has_marks(w))
+            .collect();
+        let alts = tokens
+            .iter()
+            .map(|t| {
+                // Words with marks were typed with the input method on.
+                if marked.is_empty() {
+                    [search_text::from_keys(t), search_text::stem(t)]
+                        .into_iter()
+                        .flatten()
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        Some(Self {
             folded: tokens.join(" "),
             tokens,
+            alts,
+            marked,
         })
+    }
+
+    /// The query of a search by filters alone: every text matches.
+    pub fn everything() -> Self {
+        Self {
+            folded: String::new(),
+            tokens: Vec::new(),
+            alts: Vec::new(),
+            marked: Vec::new(),
+        }
+    }
+
+    /// Whether there are no words to look for.
+    pub fn is_everything(&self) -> bool {
+        self.tokens.is_empty()
     }
 
     /// The folded words of the query.
@@ -53,11 +119,38 @@ impl Query {
         &self.tokens
     }
 
+    /// Each word with what else it may stand for: a matching text holds one of each.
+    pub fn needles(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
+        self.tokens.iter().zip(&self.alts).map(|(token, alts)| {
+            std::iter::once(token.as_str()).chain(alts.iter().map(String::as_str))
+        })
+    }
+
+    /// The words typed with marks, letter by letter.
+    pub fn marked(&self) -> &[Vec<Letter>] {
+        &self.marked
+    }
+
     /// How well `text` matches (higher is better), or `None` when some word of the query is
-    /// missing. Order: the whole text equals the query, starts with it, a word starts with it,
-    /// it occurs inside, every word occurs.
+    /// missing. Order: the marks typed are there exactly; then, the whole text equals the query,
+    /// starts with it, a word starts with it, it occurs inside, every word occurs, every word
+    /// occurs in some other reading.
     pub fn score(&self, text: &str) -> Option<u32> {
+        if self.tokens.is_empty() {
+            return Some(LOOSE);
+        }
         let folded = fold_vietnamese(text);
+        let score = self.score_folded(&folded)?;
+        let exact = !self.marked.is_empty() && {
+            let letters = search_text::letters(text);
+            self.marked
+                .iter()
+                .all(|w| search_text::contains_exact(&letters, w))
+        };
+        Some(if exact { score + EXACT_MARKS } else { score })
+    }
+
+    fn score_folded(&self, folded: &str) -> Option<u32> {
         let words = || folded.split(|c: char| !c.is_alphanumeric());
         // The same as joining the words with one space, without building that string.
         if folded
@@ -66,10 +159,23 @@ impl Query {
         {
             return Some(100);
         }
-        if !self.tokens.iter().all(|t| folded.contains(t.as_str())) {
-            return None;
+        let mut loose = false;
+        for (token, alts) in self.tokens.iter().zip(&self.alts) {
+            if folded.contains(token.as_str()) {
+                continue;
+            }
+            let other = alts
+                .iter()
+                .any(|a| words().any(|w| w.starts_with(a.as_str())))
+                || (token.len() >= SQUASHED_MIN && contains_across(folded, token));
+            if !other {
+                return None;
+            }
+            loose = true;
         }
-        if folded.starts_with(&self.folded) {
+        if loose {
+            Some(LOOSE)
+        } else if folded.starts_with(&self.folded) {
             Some(80)
         } else if words().any(|w| w.starts_with(self.tokens[0].as_str()))
             && folded.contains(&self.folded)
@@ -93,20 +199,50 @@ impl Query {
     pub fn ranges(&self, text: &str) -> Vec<Range<usize>> {
         let (folded, map) = fold_with_map(text);
         let mut found: Vec<Range<usize>> = Vec::new();
-        // The whole phrase when it is there, else each word.
-        let phrase = [self.folded.clone()];
-        let needles: &[String] = if folded.contains(&self.folded) {
-            &phrase
+        if self.tokens.is_empty() {
+            return found;
+        }
+        // The whole phrase when it is there, else each word, in the reading it is found in.
+        let mut needles: Vec<&str> = Vec::new();
+        let mut across = Vec::new();
+        if folded.contains(&self.folded) {
+            needles.push(&self.folded);
         } else {
-            &self.tokens
-        };
-        for token in needles {
-            for (at, _) in folded.match_indices(token.as_str()) {
-                let end = at + token.len();
+            for (token, alts) in self.tokens.iter().zip(&self.alts) {
+                if folded.contains(token.as_str()) {
+                    needles.push(token);
+                } else if let Some(alt) = alts.iter().find(|a| folded.contains(a.as_str())) {
+                    needles.push(alt);
+                } else if token.len() >= SQUASHED_MIN {
+                    across.push(token.as_str());
+                }
+            }
+        }
+        for needle in needles {
+            for (at, _) in folded.match_indices(needle) {
+                let end = at + needle.len();
                 let (Some(&(start, _)), Some(&(_, stop))) = (map.get(at), map.get(end - 1)) else {
                     continue;
                 };
                 found.push(start..stop);
+            }
+        }
+        if !across.is_empty() {
+            let mut squashed = String::new();
+            let mut at_byte = Vec::new();
+            for (at, c) in folded.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
+                for i in 0..c.len_utf8() {
+                    at_byte.push(at + i);
+                }
+                squashed.push(c);
+            }
+            for needle in across {
+                for (at, _) in squashed.match_indices(needle) {
+                    let (first, last) = (at_byte[at], at_byte[at + needle.len() - 1]);
+                    if let (Some(&(start, _)), Some(&(_, stop))) = (map.get(first), map.get(last)) {
+                        found.push(start..stop);
+                    }
+                }
             }
         }
         found.sort_by_key(|r| (r.start, r.end));
@@ -141,6 +277,28 @@ pub fn fold_with_map(s: &str) -> (String, Vec<(usize, usize)>) {
 /// accents (the in-chat search). An empty (or all-blank) query matches nothing. A match covers
 /// whole letters with their combining marks.
 pub fn find_matches(text: &str, query: &str) -> Vec<Range<usize>> {
+    let found = phrase_matches(text, query);
+    if !found.is_empty() || query.trim().is_empty() {
+        return found;
+    }
+    // The words as Telex or VNI keys stand for them, or without an English ending.
+    let mut other = false;
+    let words: Vec<String> = fold_vietnamese(query.trim())
+        .split_whitespace()
+        .map(|w| {
+            let alt = search_text::from_keys(w).or_else(|| search_text::stem(w));
+            other |= alt.is_some();
+            alt.unwrap_or_else(|| w.to_owned())
+        })
+        .collect();
+    if other {
+        phrase_matches(text, &words.join(" "))
+    } else {
+        found
+    }
+}
+
+fn phrase_matches(text: &str, query: &str) -> Vec<Range<usize>> {
     let needle: Vec<char> = query.trim().chars().filter_map(fold_char).collect();
     if needle.is_empty() {
         return Vec::new();
@@ -313,7 +471,8 @@ impl SearchJob {
         let mut left: Vec<ConvId> = state.conversations().map(|c| c.id.clone()).collect();
         left.reverse();
         Self {
-            q: Query::new(raw),
+            // Filters alone list what passes them.
+            q: Query::new(raw).or_else(|| filter.is_active().then(Query::everything)),
             filter,
             epoch: state.data_epoch(),
             out: None,
@@ -377,6 +536,9 @@ impl SearchJob {
 /// The people and groups whose names match.
 fn name_hits(state: &State, q: &Query) -> SearchResults {
     let mut out = SearchResults::default();
+    if q.is_everything() {
+        return out;
+    }
 
     // Each person's 1-1 chat, the first in chat-list order as `State::direct_conversation`
     // finds it: asked once per person, that walks the whole list every time.
@@ -513,9 +675,8 @@ fn push_hit(
     // Stored hits come from the synced store, hidden chats and all.
     if state.is_hidden(conv)
         || body.is_notice()
-        || !filter.allows(sender, ts)
-        || !filter.allows_mentions(body)
-        || filter.conv.as_ref().is_some_and(|c| c != conv)
+        || *body == MessageBody::Recalled
+        || !filter.allows_message(conv, sender, ts, body)
     {
         return;
     }
@@ -527,7 +688,9 @@ fn push_hit(
     if filter.file_type.is_some() && !file_name.as_deref().is_some_and(|n| filter.allows_file(n)) {
         return;
     }
-    let Some(text) = searchable(body) else {
+    // A voice message has no words: the filters alone find it.
+    let text = searchable(body).or_else(|| q.is_everything().then_some(Cow::Borrowed("")));
+    let Some(text) = text else {
         return;
     };
     let Some(score) = q.score(&text) else {
@@ -556,10 +719,13 @@ fn push_hit(
 /// The hits of the synced history on disk that no loaded window holds.
 fn stored_hits(state: &State, q: &Query, filter: &Filter, found: &mut Found) {
     if let Some((stored_query, stored)) = state.stored_hits()
-        && Query::new(stored_query).as_ref() == Some(q)
+        && Query::new(stored_query).unwrap_or_else(Query::everything) == *q
     {
         for h in stored {
             let m = &h.message;
+            if state.is_unlisted(&h.conv, &m.server_id, m.ts) {
+                continue;
+            }
             let known = state
                 .messages(&h.conv)
                 .is_some_and(|w| w.by_server_id(&m.server_id).is_some());
@@ -648,3 +814,6 @@ mod tests {
         assert_eq!(&text[hits[0].clone()], "e\u{301}");
     }
 }
+
+#[cfg(test)]
+mod vietnamese_tests;

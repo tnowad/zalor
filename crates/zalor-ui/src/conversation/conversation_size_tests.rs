@@ -12,7 +12,8 @@ use crate::input_mode::{self, InputMode};
 use crate::snapshot_tests::{Canvas, Textures};
 use crate::{icons, layout};
 
-const SIZES: [(f32, f32); 5] = [
+const SIZES: [(f32, f32); 6] = [
+    (2560.0, 1440.0),
     (320.0, 568.0),
     (360.0, 800.0),
     (800.0, 360.0),
@@ -239,6 +240,10 @@ fn nothing_is_clipped_at_any_size() {
                     screen.on_screen(icon);
                 }
                 screen.on_screen("\u{1F44D}");
+                let window = Rect::from_min_size(Pos2::ZERO, screen.size);
+                let mut wrong = crate::painted_checks::cut_off(&screen.last, window, &[]);
+                wrong.extend(crate::painted_checks::faint(&screen.last));
+                assert!(wrong.is_empty(), "{size:?} {touch} {group}: {wrong:#?}");
                 for (text, rect) in screen.texts() {
                     assert!(
                         rect.center().x >= 0.0 && rect.center().x <= size.0,

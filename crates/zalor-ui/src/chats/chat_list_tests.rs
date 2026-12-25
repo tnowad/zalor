@@ -303,7 +303,7 @@ fn search_groups_results_and_a_click_jumps_to_the_message() {
     assert!(asked.is_empty(), "commands go out with `drive`: {asked:?}");
     assert!(matches!(
         rig.list.out.commands.as_slice(),
-        [Command::List(ListCommand::SearchStored { query })] if query == "NOI"
+        [Command::List(ListCommand::SearchStored { query, .. })] if query == "NOI"
     ));
 
     // Click the first result row: scan down the panel for the message row.
@@ -332,7 +332,7 @@ fn search_groups_results_and_a_click_jumps_to_the_message() {
         Some((conv("g"), MsgId::new("m7"))),
         "the click remembers the message"
     );
-    assert!(rig.list.search.is_empty(), "the search closes");
+    assert_eq!(rig.list.search, "NOI", "the results stay, to go back to");
 }
 
 #[test]

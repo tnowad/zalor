@@ -21,6 +21,39 @@
 - With disappearing messages on, only chats that changed are looked through for the next one due.
 - Filtering the chat list by label, the birthday reminder and the Android home widget do less
   work with many chats and friends. Android keeps less picture memory.
+### Search
+- Search finds Vietnamese the way it is typed: without marks finds with marks, exact marks come
+  first, both Unicode forms, words left as Telex or VNI keys ("vieetj", "vie65t"), "hanoi" for
+  "Hà Nội", and English word endings.
+- Filters as chips or typed words, in English or Vietnamese: `from:`, `in:`, `type:`,
+  `has:link`, `before:`, `after:`, `on:`, `is:unread`, `mentions:me`, with suggestions; searches
+  can be saved.
+- Results are grouped by chat, the arrows and Enter choose one, F3 and Shift+F3 go to the next
+  and previous, and the results stay for the way back. With nothing found, the screen says what
+  was looked for and how far back.
+- Searching the history on this device is far faster: a small index beside it, built in the
+  background, replaces the old one that held a second copy of synced messages' text.
+### Catch up
+- A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
+  palette) lists what is new in order of
+  importance, each line saying why: mentions and replies to you, questions, missed calls, tasks
+  and reminders due, polls not voted in, then pinned and frequent chats and busy groups with
+  counts. Mark one or all as read, with Undo. Senders are not told unless you turn that on.
+- "Waiting for my answer" and "Waiting for them", with dismiss (which can be undone) and snooze.
+- A chat opened after many or old unread messages has a "Since you were away" bar with jumps to
+  the first unread, mentions, replies, polls and files, and a summary of who wrote what links.
+- An optional daily summary notification, off by default, with counts only.
+- Forward and new group offer the chats you write to most first; counted on this device only,
+  and can be cleared or switched off.
+- It is all worked out on the device by plain rules (a question is told by how it ends), from
+  the messages loaded here; nothing new is sent anywhere.
+### Consistency
+- Dialogs: Enter presses the main button from the fields that finish a form (never one that
+  deletes), and a dialog opened to fill a field starts in it. The nickname and hidden-chat PIN
+  dialogs have the usual button row.
+- The chat list's row menu has icons; unfriend and report are in the error colour like delete.
+- Error messages say what failed and what to do; errors and remarks look alike everywhere.
+- Button labels are centred. The to-do month view fits a phone with large text.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;

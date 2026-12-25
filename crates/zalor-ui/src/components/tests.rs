@@ -890,3 +890,48 @@ fn a_long_menu_is_shown_whole_in_a_tall_window() {
         "{last} {clip}"
     );
 }
+
+/// What a dialog with one field says when Enter ends the typing in it.
+fn enter_in_a_dialog(submits: bool, danger: bool) -> Option<Choice> {
+    let mut bench = Bench::new(600.0);
+    let mut value = String::new();
+    let mut said = None;
+    let mut frame = |bench: &mut Bench, events: Vec<Event>| {
+        bench.run(events, |ui| {
+            let mut dialog = ConfirmDialog::new("d", "Title", "Save");
+            if danger {
+                dialog = dialog.danger();
+            }
+            let (choice, ()) = dialog.show(ui.ctx(), |ui| {
+                let mut field = TextField::new("f", &mut value).autofocus();
+                if submits {
+                    field = field.submits();
+                }
+                field.show(ui);
+            });
+            said = said.or(choice);
+        });
+    };
+    for _ in 0..3 {
+        frame(&mut bench, Vec::new());
+    }
+    // The field has the keyboard without a click.
+    frame(&mut bench, vec![Event::Text("x".to_owned())]);
+    let enter = Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&mut bench, vec![enter]);
+    assert_eq!(value, "x");
+    said
+}
+
+#[test]
+fn enter_presses_the_main_button_but_never_one_that_removes() {
+    assert_eq!(enter_in_a_dialog(true, false), Some(Choice::Confirm));
+    assert_eq!(enter_in_a_dialog(false, false), None);
+    assert_eq!(enter_in_a_dialog(true, true), None);
+}

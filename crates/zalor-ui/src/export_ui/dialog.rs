@@ -246,6 +246,10 @@ fn choose(ctx: &Context, zip: bool, name: String) -> Option<Receiver<Option<Path
 ///
 /// [`Platform::export`]: crate::platform::Platform::export
 #[cfg(target_os = "android")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "as the other platforms' one, which moves it"
+)]
 fn choose(_ctx: &Context, _zip: bool, name: String) -> Option<Receiver<Option<PathBuf>>> {
     clear_temp();
     let dir = temp_dir()?;
@@ -703,6 +707,7 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     let has_pin = matches!(state.hidden_pin(), zalor_model::HiddenPin::Set(_));
     if form.needs_pin(state) || (form.single.is_none() && has_pin) {
         TextField::new("zalor-export-pin", &mut form.pin)
+            .submits()
             .hint(t("export.pin"))
             .password()
             .char_limit(4)
@@ -760,6 +765,7 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     }
     if form.zip {
         TextField::new("zalor-export-password", &mut form.password)
+            .submits()
             .hint(t("export.password"))
             .password()
             .show(ui);

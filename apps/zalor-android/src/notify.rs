@@ -37,7 +37,6 @@ struct Java {
 }
 
 #[derive(Default)]
-#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 struct Hub {
     java: Option<Java>,
     model: Option<(SharedModel, ShellSender, Waker)>,

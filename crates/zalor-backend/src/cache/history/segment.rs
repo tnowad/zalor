@@ -327,6 +327,8 @@ impl Seg {
                     encode(&mut bytes, line)?;
                 }
                 super::step()?;
+                // First: nothing made from what is being removed may outlive it.
+                super::index::drop_signature(path);
                 write_file(path, &bytes)?;
                 self.info.len = bytes.len() as u64;
                 true
@@ -336,4 +338,9 @@ impl Seg {
         self.added = 0;
         Ok(renamed)
     }
+}
+
+/// The lines of a segment file as they are, for a reader that changes nothing.
+pub(super) fn read_lines(path: &Path) -> io::Result<Vec<Line>> {
+    Ok(parse(&read_file(path)?).0)
 }
