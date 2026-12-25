@@ -592,7 +592,7 @@ impl LabelManager {
             |ui| {
                 dialog::body(ui, |ui| {
                     if state.labels().is_empty() {
-                        ui.weak(t("list.no_labels"));
+                        crate::components::note::muted(ui, t("list.no_labels"));
                     }
                     for l in state.labels() {
                         self.label_row(ui, l, &mut intents);

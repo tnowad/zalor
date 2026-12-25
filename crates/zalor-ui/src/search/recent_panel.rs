@@ -57,7 +57,7 @@ pub fn show(ui: &mut Ui, state: &State) -> Option<Pick> {
     if history.paused {
         ui.horizontal(|ui| {
             ui.add_space(space::XL);
-            ui.weak(t("search.history_paused"));
+            crate::components::note::muted(ui, t("search.history_paused"));
         });
     }
     if !history.words.is_empty() {

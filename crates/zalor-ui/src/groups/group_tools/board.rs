@@ -75,7 +75,7 @@ fn pinned(ui: &mut Ui, state: &State, conv: &ConvId) {
         .board(conv)
         .map_or(&[][..], |b| b.notes.as_slice());
     if messages.is_empty() && !notes.iter().any(|n| n.pinned) {
-        ui.weak(t("tools.board_no_pins"));
+        crate::components::note::muted(ui, t("tools.board_no_pins"));
     }
     for m in messages {
         let name = if m.sender_name.is_empty() {
@@ -130,7 +130,7 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
         .show(ui, |ui| {
             ui.spacing_mut().button_padding.x = 0.0;
             for key in super::forms::WEEKDAY_KEYS {
-                ui.weak(t(key));
+                crate::components::note::muted(ui, t(key));
             }
             ui.end_row();
             for week in month_grid(year, month) {
@@ -163,7 +163,7 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
     );
     let list = on_day(reminders, day, offset);
     if list.is_empty() {
-        ui.weak(t("tools.no_reminders"));
+        crate::components::note::muted(ui, t("tools.no_reminders"));
     }
     for (r, at) in list {
         let emoji = if r.emoji.is_empty() { "⏰" } else { &r.emoji };

@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// What a screen should not call: the component for each is in `docs/ui-components.md`.
-const STOCK: [&str; 16] = [
+const STOCK: [&str; 20] = [
     "egui::Button::",
     "ui.button(",
     "small_button(",
@@ -26,6 +26,11 @@ const STOCK: [&str; 16] = [
     "TextEdit::multiline",
     "text_edit_singleline(",
     "text_edit_multiline(",
+    // Grey and red lines are `components::note`, so that every screen words them alike.
+    "ui.weak(",
+    "colored_label(p.error",
+    "colored_label(theme::palette(ui).error",
+    "colored_label(ui.visuals().error_fg_color",
 ];
 
 /// The same controls brought in by name, which would hide them from [`STOCK`].

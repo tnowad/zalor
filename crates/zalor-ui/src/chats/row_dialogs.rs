@@ -400,7 +400,7 @@ fn report_body(ui: &mut Ui, state: &State, reason: &mut ReportReason, text: &mut
                 .show(ui);
         }
         if let Some(ReportState::Failed(why)) = status {
-            ui.label(RichText::new(why).color(p.error));
+            crate::components::note::error(ui, why);
         }
     });
 }
@@ -443,7 +443,7 @@ fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
             .submits()
             .show(ui);
         if let Some(error) = d.error {
-            ui.label(RichText::new(t(error)).color(p.error));
+            crate::components::note::error(ui, t(error));
         }
         ui.add_space(space::S);
         let footer = Footer::new(t("common.save")).without_cancel().flush();

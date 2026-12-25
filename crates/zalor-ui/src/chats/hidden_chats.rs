@@ -137,7 +137,7 @@ impl PinGate {
                 .submits()
                 .show(ui);
             if self.wrong {
-                ui.label(RichText::new(t("hidden.open_wrong")).color(p.error));
+                crate::components::note::error(ui, t("hidden.open_wrong"));
             }
             ui.add_space(space::M);
             let footer = Footer::new(t("common.open")).without_cancel().flush();

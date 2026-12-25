@@ -262,7 +262,7 @@ fn product_form(
                 ui.label(egui::RichText::new(t("catalog.photo_kept")).color(p.text_secondary));
             }
             if photo.refused {
-                ui.colored_label(p.error, t("catalog.photo_large"));
+                crate::components::note::error(ui, t("catalog.photo_large"));
             }
         });
     let choice = choice?;

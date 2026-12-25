@@ -708,10 +708,10 @@ impl ConversationView {
             egui::Panel::top("zalor-sync-notice").show(ui, |ui| {
                 ui.add_space(space::XS);
                 ui.horizontal_wrapped(|ui| {
-                    ui.weak(t("conv.earlier_on_phone"));
+                    crate::components::note::muted(ui, t("conv.earlier_on_phone"));
                     if running {
                         ui.spinner();
-                        ui.weak(t("conv.syncing"));
+                        crate::components::note::muted(ui, t("conv.syncing"));
                     } else if Button::text(t("conv.sync_phone"))
                         .show(ui)
                         .on_hover_text(t("chat.sync_phone_tip"))

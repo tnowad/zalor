@@ -7,7 +7,6 @@ use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::text_field::TextField;
 use crate::i18n::t;
 use crate::search_filter_ui::{day_start, parse_date};
-use crate::theme;
 
 /// What the dialog asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +43,7 @@ impl DateJump {
                         self.error = None;
                     }
                     if let Some(error) = self.error {
-                        ui.colored_label(theme::palette(ui).error, t(error));
+                        crate::components::note::error(ui, t(error));
                     }
                 });
         match choice {

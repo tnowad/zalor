@@ -47,7 +47,6 @@ impl AddPicker {
             true,
             self,
             |ui, this| {
-                let p = theme::palette(ui);
                 ui.add_space(space::M);
                 TextField::search("call-add-search", &mut this.search)
                     .hint(t("group_call.add_search"))
@@ -77,8 +76,8 @@ impl AddPicker {
                 });
                 finger_scroll(ui, &scrolled);
                 if this.picked.len() >= free {
-                    ui.colored_label(
-                        p.text_secondary,
+                    crate::components::note::muted(
+                        ui,
                         tf(
                             "group_call.add_full",
                             &[("n", &MAX_GROUP_CALL_USERS.to_string())],
