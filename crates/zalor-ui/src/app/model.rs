@@ -556,6 +556,7 @@ impl ModelCore {
             .next_task_reminder(now)
             .into_iter()
             .chain(self.state.next_snooze())
+            .chain(self.state.next_planned().map(zalor_model::Timestamp))
             .chain(birthday)
             .min()
     }
@@ -593,6 +594,8 @@ impl ModelCore {
             .into_iter()
             .map(|task| self.task_notice(&task))
             .collect();
+        let planned = self.state.run_planned(now);
+        self.dispatch_all(planned);
         for due in self.state.take_due_snoozes(now) {
             notices.push(self.snooze_notice(&due));
         }

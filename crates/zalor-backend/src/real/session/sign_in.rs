@@ -4,10 +4,10 @@ use crate::real::files::sign_out;
 use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
-    blocking, call, composer, config_from_session, connection, draft_store, writing_store, e2ee, emoji, files,
+    blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
     group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile, outbox,
     password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
-    versions_live, voice_text, watch,
+    versions_live, voice_text, watch, writing_store,
 };
 
 impl<P: Platform> Runner<P> {

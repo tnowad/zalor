@@ -3,8 +3,18 @@
 
 /// Each vowel with its five tones: none, huyền, hỏi, ngã, sắc, nặng.
 const VOWELS: [&str; 12] = [
-    "aàảãáạ", "ăằẳẵắặ", "âầẩẫấậ", "eèẻẽéẹ", "êềểễếệ", "iìỉĩíị", "oòỏõóọ", "ôồổỗốộ", "ơờởỡớợ",
-    "uùủũúụ", "ưừửữứự", "yỳỷỹýỵ",
+    "aàảãáạ",
+    "ăằẳẵắặ",
+    "âầẩẫấậ",
+    "eèẻẽéẹ",
+    "êềểễếệ",
+    "iìỉĩíị",
+    "oòỏõóọ",
+    "ôồổỗốộ",
+    "ơờởỡớợ",
+    "uùủũúụ",
+    "ưừửữứự",
+    "yỳỷỹýỵ",
 ];
 
 const ONSETS: [&str; 28] = [
@@ -158,13 +168,23 @@ mod tests {
     fn real_syllables_pass_and_impossible_ones_do_not() {
         for ok in [
             "tôi", "không", "được", "nghiêng", "quốc", "gì", "giết", "giữ", "khuỷu", "Việt",
-            "Nguyễn", "ngoằn", "quý", "thuở", "kẻ", "ghế", "xoong", "yêu", "khong", "duoc",
-            "uỷ", "hoà", "hòa",
+            "Nguyễn", "ngoằn", "quý", "thuở", "kẻ", "ghế", "xoong", "yêu", "khong", "duoc", "uỷ",
+            "hoà", "hòa",
         ] {
             // Without its mark a stop syllable has no tone: typing without marks is fine.
             assert!(is_syllable(ok) || ok == "duoc", "{ok}");
         }
-        for bad in ["tièt", "ke\u{302}́ng̃", "ngia", "cê", "kon̂", "đươcj", "fa", "wow", "hóà"] {
+        for bad in [
+            "tièt",
+            "ke\u{302}́ng̃",
+            "ngia",
+            "cê",
+            "kon̂",
+            "đươcj",
+            "fa",
+            "wow",
+            "hóà",
+        ] {
             assert!(!is_syllable(bad), "{bad}");
         }
     }
@@ -178,6 +198,9 @@ mod tests {
     #[test]
     fn a_wrong_tone_on_a_stop_suggests_the_right_ones() {
         let s = suggestions("viềt");
-        assert!(s.contains(&"viết".to_owned()) || s.contains(&"việt".to_owned()), "{s:?}");
+        assert!(
+            s.contains(&"viết".to_owned()) || s.contains(&"việt".to_owned()),
+            "{s:?}"
+        );
     }
 }

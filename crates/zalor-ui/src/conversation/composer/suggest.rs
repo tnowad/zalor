@@ -224,20 +224,22 @@ pub fn emoji_candidates(query: &str, recent: &[String], vietnamese: bool) -> Vec
 /// Quick messages whose keyword matches `query` (prefix matches first).
 pub fn quick_candidates(state: &State, query: &str) -> Vec<Candidate> {
     let q = fold_vietnamese(query);
-    let Some(list) = state.composer().quick_messages() else {
-        return Vec::new();
-    };
-    let mut found: Vec<(bool, Candidate)> = list
-        .iter()
-        .filter_map(|m| {
-            let k = fold_vietnamese(&m.keyword);
-            (k.contains(&q) || fold_vietnamese(&m.text).contains(&q)).then(|| {
+    // The account's on the server, then those on this device.
+    let list = state.composer().quick_messages().unwrap_or_default();
+    let server = list.iter().map(|m| (m.id.to_string(), &m.keyword, &m.text));
+    let own = state.writing().quick.iter();
+    let own = own.map(|m| (format!("own_{}", m.id), &m.keyword, &m.text));
+    let mut found: Vec<(bool, Candidate)> = server
+        .chain(own)
+        .filter_map(|(id, keyword, text)| {
+            let k = fold_vietnamese(keyword);
+            (k.contains(&q) || fold_vietnamese(text).contains(&q)).then(|| {
                 (
                     k.starts_with(&q),
                     Candidate {
-                        id: m.id.to_string(),
-                        name: m.keyword.clone(),
-                        detail: m.text.clone(),
+                        id,
+                        name: keyword.clone(),
+                        detail: text.clone(),
                         kind: MentionKind::User,
                         avatar: None,
                     },

@@ -18,6 +18,7 @@ const MAX_MARKS: usize = 200;
 
 /// Where Linux and macOS keep Hunspell dictionaries. Windows and Android have none to read.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "windows")))]
+#[cfg_attr(test, allow(dead_code, reason = "tests read no system files"))]
 fn read_system() -> Option<Dictionary> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("DICPATH")
@@ -58,7 +59,12 @@ fn read_system() -> Option<Dictionary> {
 /// The English dictionary, once it has been read on its own thread.
 fn english() -> Option<&'static Dictionary> {
     static ENGLISH: OnceLock<Option<Dictionary>> = OnceLock::new();
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "windows", test)))]
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "android",
+        target_os = "windows",
+        test
+    )))]
     {
         static STARTED: std::sync::Once = std::sync::Once::new();
         STARTED.call_once(|| {
@@ -104,9 +110,14 @@ fn words(text: &str, skip: &[Range<usize>]) -> Vec<(Range<usize>, String)> {
                 .any(|(i, c)| *c == m && i + 1 < run.len() && (i > 0 || m == '@'))
         };
         let code = run.iter().any(|c| c.is_ascii_digit())
-            || inner('.') && !run.windows(2).all(|w| w[0] != '.' || !w[1].is_alphanumeric())
+            || inner('.')
+                && !run
+                    .windows(2)
+                    .all(|w| w[0] != '.' || !w[1].is_alphanumeric())
             || ['@', '_', '\\', '='].iter().any(|&m| inner(m))
-            || run.first().is_some_and(|c| matches!(c, '/' | ':' | ';' | '#'));
+            || run
+                .first()
+                .is_some_and(|c| matches!(c, '/' | ':' | ';' | '#'));
         let mut i = at;
         while i < end {
             if !is_letter(chars[i]) {
@@ -373,8 +384,14 @@ mod tests {
             marked("hello Mình đi www.zfoo.vn a@bqz.com abc123 NASA :qqd /wq"),
             Vec::<String>::new()
         );
-        assert_eq!(marked("xin chao, khong duoc dau. hello parties"), Vec::<String>::new());
-        assert_eq!(marked("hellp there. Qwzt tiềt"), ["hellp", "there", "Qwzt", "tiềt"]);
+        assert_eq!(
+            marked("xin chao, khong duoc dau. hello parties"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            marked("hellp there. Qwzt tiềt"),
+            ["hellp", "there", "Qwzt", "tiềt"]
+        );
     }
 
     #[test]

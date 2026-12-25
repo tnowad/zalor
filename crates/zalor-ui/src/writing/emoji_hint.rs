@@ -40,9 +40,9 @@ pub(crate) fn offers(phrases: &[String], recent: &[String]) -> Option<(String, V
         let mut found: Vec<&'static str> = KEYWORDS
             .iter()
             .filter(|(_, words)| {
-                words.split(", ").any(|w| {
-                    w == phrase || plain && fold_vietnamese(w) == folded
-                })
+                words
+                    .split(", ")
+                    .any(|w| w == phrase || plain && fold_vietnamese(w) == folded)
             })
             .map(|(emoji, _)| *emoji)
             .collect();

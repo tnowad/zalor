@@ -71,7 +71,10 @@ pub(crate) fn continue_list(old: &str, new: &str, caret: usize) -> Option<(Range
     if !new.chars().eq(expected.iter().copied()) {
         return None;
     }
-    let start = expected[..at].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
+    let start = expected[..at]
+        .iter()
+        .rposition(|c| *c == '\n')
+        .map_or(0, |i| i + 1);
     let line: String = expected[start..at].iter().collect();
     let (here, next) = marker(&line)?;
     if line == here {
@@ -91,7 +94,11 @@ mod tests {
             clean_paste("a\u{a0}b \r\n\r\n\r\n\r\nc\u{ad}d\u{200b}"),
             "a b\n\ncd"
         );
-        assert_eq!(clean_paste("👨\u{200d}👩"), "👨\u{200d}👩", "joined emoji stay");
+        assert_eq!(
+            clean_paste("👨\u{200d}👩"),
+            "👨\u{200d}👩",
+            "joined emoji stay"
+        );
     }
 
     #[test]

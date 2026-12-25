@@ -32,11 +32,11 @@ mod shell;
 mod stickers;
 mod style;
 mod time_fmt;
-mod writing;
 #[cfg(test)]
 mod ui_guard_tests;
 #[cfg(test)]
 mod ui_tests;
+mod writing;
 
 // Public modules keep their paths.
 pub use account::account_prefs;

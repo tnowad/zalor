@@ -25,6 +25,14 @@ pub struct ChatPrefs {
     pub autoplay_videos: bool,
     /// A deleted conversation can be taken back for a few seconds (`crate::undo_delete`).
     pub undo_delete: bool,
+    /// Underline misspelled words while writing (on this device only).
+    pub spellcheck: bool,
+    /// Offer emoji for the typed word.
+    pub emoji_suggest: bool,
+    /// Ask before `@All` in a large group, many files at once, files to a rarely written chat.
+    pub ask_mention_all: bool,
+    pub ask_many_files: bool,
+    pub ask_rare_file: bool,
     /// The size of message text: an index into `TEXT_SIZES`.
     pub text_size: u8,
 }
@@ -56,6 +64,11 @@ impl Default for ChatPrefs {
             detect_qr: true,
             autoplay_videos: false,
             undo_delete: false,
+            spellcheck: true,
+            emoji_suggest: true,
+            ask_mention_all: true,
+            ask_many_files: true,
+            ask_rare_file: false,
             text_size: 1,
         }
     }

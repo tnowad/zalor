@@ -1080,6 +1080,16 @@ impl ChatList {
 /// Keeps the list up with the snoozes: a repaint when the next one is due, and where there is
 /// no reminder thread (no notifications) it brings the chats back itself.
 fn wake(ctx: &egui::Context, core: &mut ModelCore) {
+    // Planned messages, where no reminder thread does it (the web).
+    if let Some(at) = core.state().next_planned() {
+        if !core.reminds() {
+            let now = time_fmt::now();
+            let commands = core.state_mut().run_planned(now);
+            core.dispatch_all(commands);
+        }
+        let wait = u64::try_from(at - time_fmt::now().millis()).unwrap_or(0) + 500;
+        ctx.request_repaint_after(std::time::Duration::from_millis(wait.min(60_000)));
+    }
     let Some(at) = core.state().next_snooze() else {
         return;
     };

@@ -88,8 +88,10 @@ fn condition(text: &str) -> Vec<(bool, Vec<char>)> {
 }
 
 /// The text of a dictionary file: UTF-8, else read as Latin-1.
+#[cfg_attr(test, allow(dead_code, reason = "tests read no system files"))]
 pub(crate) fn decode(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect())
+    String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect())
 }
 
 impl Dictionary {
@@ -163,8 +165,7 @@ impl Dictionary {
         self.stems.get(stem).is_some_and(|f| {
             needed.iter().all(|n| f.iter().any(|x| x == n))
                 && !self.forbidden.as_ref().is_some_and(|x| f.contains(x))
-                && !(needed.is_empty()
-                    && self.needs_affix.as_ref().is_some_and(|x| f.contains(x)))
+                && !(needed.is_empty() && self.needs_affix.as_ref().is_some_and(|x| f.contains(x)))
         })
     }
 
@@ -191,7 +192,8 @@ impl Dictionary {
                     let stem = format!("{}{rest}", p.strip);
                     !stem.is_empty()
                         && p.fits(&stem, false)
-                        && (self.has(&stem, &[&p.flag]) || p.cross && self.with_suffix(&stem, Some(p)))
+                        && (self.has(&stem, &[&p.flag])
+                            || p.cross && self.with_suffix(&stem, Some(p)))
                 })
             })
     }
@@ -267,13 +269,18 @@ SFX D Y 1\nSFX D 0 ed [^y]\nREP 1\nREP f ph\n";
     #[test]
     fn stems_and_affixes() {
         let d = Dictionary::parse(AFF, DIC);
-        for ok in ["hello", "Hello", "HELLO", "parties", "locks", "unlocked", "unlock", "Paris"] {
+        for ok in [
+            "hello", "Hello", "HELLO", "parties", "locks", "unlocked", "unlock", "Paris",
+        ] {
             assert!(d.check(ok), "{ok}");
         }
         for bad in ["helo", "partys", "unhello", "paris", "lockd"] {
             assert!(!d.check(bad), "{bad}");
         }
-        assert_eq!(d.suggestions("fone").first().map(String::as_str), Some("phone"));
+        assert_eq!(
+            d.suggestions("fone").first().map(String::as_str),
+            Some("phone")
+        );
         assert!(d.suggestions("helo").contains(&"hello".to_owned()));
     }
 }

@@ -140,6 +140,8 @@ struct Asked {
     files: Vec<PathBuf>,
     /// Dropped on the window, not pasted.
     dropped: bool,
+    /// Picked as files: a picture goes as a file, not as a photo.
+    as_files: bool,
 }
 
 impl Default for AttachUi {
@@ -429,6 +431,7 @@ impl AttachUi {
                 conv: conv.clone(),
                 files,
                 dropped: was_dropped,
+                as_files: false,
             });
         }
         // A paste into the composer becomes its image chip, sent with the draft
@@ -483,6 +486,18 @@ impl AttachUi {
         }
     }
 
+    fn send_as_files(&mut self, core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
+        let now = time_fmt::now();
+        let (videos, paths): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|p| needs_a_video_look(p));
+        self.send_videos_at(core, conv, videos, videos::Picked::Files);
+        for batch in paths.chunks(MAX_PER_SEND) {
+            let items = batch.iter().cloned().map(pick::file_from_path).collect();
+            let cmd = core.state_mut().send_files(conv, items, now);
+            core.dispatch_all(cmd);
+        }
+    }
+
     /// Answers from the file dialogs and the screen capture.
     fn poll(&mut self, ctx: &Context, core: &mut ModelCore) {
         // "Edit and send" of the picture viewer.
@@ -507,6 +522,23 @@ impl AttachUi {
             let Some((conv, kind, paths)) = answer else {
                 continue;
             };
+            // Many at once, or to a chat rarely written to: the files are listed first.
+            let sends = matches!(kind, PickKind::Photos | PickKind::Media | PickKind::Files);
+            let now = time_fmt::now();
+            if sends
+                && self.asked.is_none()
+                && crate::writing::checks::files(ctx, core.state(), &conv, paths.len(), now)
+            {
+                self.sent.add(&conv, &paths);
+                self.asked = Some(Asked {
+                    account: core.state().account().map(|a| a.user_id.clone()),
+                    conv,
+                    files: paths,
+                    dropped: false,
+                    as_files: kind == PickKind::Files,
+                });
+                continue;
+            }
             match kind {
                 PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
                 PickKind::Photos | PickKind::Media | PickKind::Folder => {
@@ -515,15 +547,7 @@ impl AttachUi {
                 }
                 PickKind::Files => {
                     self.sent.add(&conv, &paths);
-                    let now = time_fmt::now();
-                    let (videos, paths): (Vec<_>, Vec<_>) =
-                        paths.into_iter().partition(|p| needs_a_video_look(p));
-                    self.send_videos_at(core, &conv, videos, videos::Picked::Files);
-                    for batch in paths.chunks(MAX_PER_SEND) {
-                        let items = batch.iter().cloned().map(pick::file_from_path).collect();
-                        let cmd = core.state_mut().send_files(&conv, items, now);
-                        core.dispatch_all(cmd);
-                    }
+                    self.send_as_files(core, &conv, paths);
                 }
             }
         }
@@ -641,7 +665,9 @@ impl AttachUi {
             .conversation(&asked.conv)
             .map(|c| c.name.clone())
             .unwrap_or_default();
-        let title = if asked.dropped {
+        let title = if asked.as_files {
+            t("writing.files_title")
+        } else if asked.dropped {
             t("attach.drop_title")
         } else {
             t("attach.paste_title")
@@ -673,7 +699,11 @@ impl AttachUi {
         match choice {
             Some(crate::components::dialog::Choice::Confirm) => {
                 if let Some(asked) = self.asked.take() {
-                    self.send_paths(core, &asked.conv, asked.files);
+                    if asked.as_files {
+                        self.send_as_files(core, &asked.conv, asked.files);
+                    } else {
+                        self.send_paths(core, &asked.conv, asked.files);
+                    }
                 }
             }
             Some(crate::components::dialog::Choice::Cancel) => self.asked = None,

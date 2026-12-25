@@ -93,19 +93,14 @@ fn an_encrypted_message_never_goes_plain() {
     assert!(s.run_planned(Timestamp(1_000)).is_empty());
     let commands = s.writing_op(WritingOp::SendPlanNow(id), Timestamp(1_000));
     assert!(matches!(commands[..], [Command::SaveWriting(_)]));
-    assert_eq!(
-        s.writing().planned[0].state,
-        PlanState::NoLongerEncrypted
-    );
+    assert_eq!(s.writing().planned[0].state, PlanState::NoLongerEncrypted);
 }
 
 #[test]
 fn nothing_is_kept_or_sent_signed_out() {
     let mut s = state();
     plan(&mut s, 1_000);
-    s.apply(ClientEvent::LoggedOut {
-        reason: None,
-    });
+    s.apply(ClientEvent::LoggedOut { reason: None });
     assert!(s.writing().planned.is_empty());
     assert!(s.run_planned(Timestamp(1_000)).is_empty());
 }
@@ -125,7 +120,10 @@ fn quick_messages_and_versions_are_bounded() {
     }
     let quick = &s.writing().quick;
     assert_eq!(quick.len(), 1);
-    assert_eq!((quick[0].keyword.as_str(), quick[0].text.as_str()), ("chao", "2"));
+    assert_eq!(
+        (quick[0].keyword.as_str(), quick[0].text.as_str()),
+        ("chao", "2")
+    );
     for n in 0..30 {
         s.writing_op(
             WritingOp::KeepVersion {

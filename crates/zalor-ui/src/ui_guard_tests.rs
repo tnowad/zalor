@@ -57,9 +57,11 @@ const DELIBERATE: &[(&str, usize)] = &[
     // The composer's menus and toolbar toggles, and its multiline fields, which no component
     // covers (the draft has its own layout and styling).
     ("conversation/composer/mod.rs", 1),
-    ("conversation/composer/show.rs", 1),
+    ("conversation/composer/show.rs", 2),
+    // The draft in the large editor, laid out as the composer lays it out.
+    ("conversation/composer/editor.rs", 2),
     ("conversation/composer/quick_manager.rs", 1),
-    ("conversation/composer/toolbar.rs", 6),
+    ("conversation/composer/toolbar.rs", 7),
     // The row menu's entries, some in the error colour.
     ("contacts/mod.rs", 1),
     // Removable chips of the picked people, and a card's quick replies.
