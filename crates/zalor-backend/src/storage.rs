@@ -15,11 +15,12 @@
 //!
 //! Everything here is plain file work on a [`Dirs`], so the tests run on a temporary directory.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zalo_client::accounts::{AccountDir, Holds, PER_ACCOUNT, account_entries};
 use zalo_client::sync2::HistoryStore;
@@ -178,7 +179,7 @@ fn history_size(data: &Path, account: &str) -> u64 {
 /// The copies go first: stopped half-way, what is left is still shown in the sizes and none of
 /// it comes back into what is already deleted.
 pub fn clear_history(dirs: &Dirs, account: &str, now_ms: i64) -> io::Result<u64> {
-    delete_history(&dirs.data, account, now_ms)
+    delete_history(&dirs.data, account, Deletion::Asked(now_ms))
 }
 
 /// Where a deletion that was asked for and has not finished is noted, with its time.
@@ -189,24 +190,76 @@ pub(crate) fn pending_history_deletion(data: &Path, account: &str) -> Option<Pat
 /// Folder of the notes of [`pending_history_deletion`].
 const HISTORY_DELETION: &str = "history-deletion";
 
-/// Finishes a deletion that a killed process or an error left half done.
+/// The notes this process has acted on: a deletion is taken up again once per start, however
+/// often the history is read, and held so that whoever reads meanwhile waits.
+static TRIED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Finishes a deletion that a killed process or an error left half done. Only what was there
+/// when it was asked for goes: what came later (a phone sync, an import, new messages) was
+/// never meant. Not while a copy of the history is being made.
 pub(crate) fn finish_history_deletion(data: &Path, account: &str) {
     let Some(note) = pending_history_deletion(data, account) else {
         return;
     };
+    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+    if tried.contains(&note) {
+        return;
+    }
     let Ok(asked) = fs::read_to_string(&note) else {
         return;
     };
-    let asked = asked.parse().unwrap_or(0);
-    if let Err(e) = delete_history(data, account, asked) {
+    // A note that does not say when says nothing about what may go.
+    let Ok(asked) = asked.parse() else {
+        return;
+    };
+    // Held by the deletion itself while it runs, and by an export or a backup.
+    let Some(_alone) = zalor_model::storage::delete_history_use(account) else {
+        return;
+    };
+    tried.insert(note);
+    if let Err(e) = delete_history(data, account, Deletion::Finish(asked)) {
         log::warn!("cannot finish deleting the message history: {}", e.kind());
     }
 }
 
-fn delete_history(data: &Path, account: &str, now_ms: i64) -> io::Result<u64> {
+/// Removes the files under `path` last written no later than `until`, and the folders that
+/// leaves empty.
+fn remove_older(path: &Path, until: SystemTime) -> io::Result<()> {
+    let found = match fs::symlink_metadata(path) {
+        Ok(found) => found,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if found.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_older(&entry?.path(), until)?;
+        }
+        // Stays while something newer is in it.
+        let _ = fs::remove_dir(path);
+    } else if found.modified()? <= until {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Deletion {
+    /// Asked for now: all there is.
+    Asked(i64),
+    /// Taken up again: what was there at the time it was asked for.
+    Finish(i64),
+}
+
+fn delete_history(data: &Path, account: &str, deletion: Deletion) -> io::Result<u64> {
     let Some(note) = pending_history_deletion(data, account) else {
         return Ok(0);
     };
+    let (Deletion::Asked(now_ms) | Deletion::Finish(now_ms)) = deletion;
+    if matches!(deletion, Deletion::Asked(_)) {
+        // Should it fail now, the next start takes it up, not the next read.
+        let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+        tried.insert(note.clone());
+    }
     zalo_client::session::write_private_with(&note, now_ms.to_string().as_bytes(), true)
         .map_err(io::Error::other)?;
     // A sync or a search that started before this must not write what it read.
@@ -218,19 +271,31 @@ fn delete_history(data: &Path, account: &str, now_ms: i64) -> io::Result<u64> {
         let mut files = crate::cache::files(data);
         files.removing();
         for path in history_copies(data, account) {
-            remove_counted(&path)?;
+            match deletion {
+                Deletion::Asked(_) => {
+                    remove_counted(&path)?;
+                }
+                Deletion::Finish(asked) => {
+                    let asked = Duration::from_millis(u64::try_from(asked).unwrap_or(0));
+                    remove_older(&path, UNIX_EPOCH + asked)?;
+                }
+            }
         }
         // Again: a search may have listed the copies while they were being removed.
         crate::real::scrub::history_deleting(data, account);
         crate::real::scrub::forget_search_index(data, account)?;
     }
     if let Some(history) = History::open(data, account).filter(History::exists) {
-        // Everything older than a day from now: all of it, whatever the clocks say.
+        // Asked now: everything older than a day from now, all of it whatever the clocks say.
+        // Taken up again: what is as old as the request, and nothing that came since.
         let all = Limits {
             max_bytes: 0,
             max_age_ms: 1,
         };
-        let now = now_ms.saturating_add(24 * 60 * 60 * 1000);
+        let now = now_ms.saturating_add(match deletion {
+            Deletion::Asked(_) => 24 * 60 * 60 * 1000,
+            Deletion::Finish(_) => 1,
+        });
         let mut files = crate::cache::files(data);
         files.removing();
         // Arriving messages and reads go on between two conversations of a long history.
@@ -975,6 +1040,55 @@ mod tests {
         drop(copying);
         runner.run(&request);
         assert_eq!(scan(&d, "busy", 1).history_messages, 0);
+    }
+
+    fn written_at(path: &Path, at_ms: u64) {
+        let at = UNIX_EPOCH + Duration::from_millis(at_ms);
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(at).unwrap();
+    }
+
+    /// What was synced or imported after a deletion that failed is not part of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_deletion_taken_up_again_leaves_what_came_later() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new("privacy-retry");
+        let d = dirs(&root);
+        let history = one_message(&d.data, "retry");
+        let synced = HistoryStore::dir_in(&d.data, "retry");
+        let imported = d.data.join("imported-history").join("retry.json");
+        let asked = now_ms() - 60_000;
+        put(&synced.join("old.jsonl"), 9);
+        written_at(&synced.join("old.jsonl"), asked - 60_000);
+        let mode = |m| fs::set_permissions(&synced, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        // Root removes it all the same: nothing to see then.
+        if fs::write(synced.join("probe"), b"").is_ok() {
+            return;
+        }
+        // Noted as asked a minute ago, and it fails.
+        let request = Deletion::Asked(i64::try_from(asked).unwrap());
+        assert!(delete_history(&d.data, "retry", request).is_err());
+        mode(0o700);
+        put(&synced.join("new.jsonl"), 9);
+        put(&imported, 9);
+        let note = pending_history_deletion(&d.data, "retry").unwrap();
+        // In the same run it is left alone.
+        crate::real::scrub::at_start(&d.data, "retry");
+        assert!(note.exists() && synced.join("old.jsonl").exists());
+        // The next start, but not while a backup reads the history.
+        TRIED.lock().unwrap().remove(&note);
+        let copying = zalor_model::storage::use_history("retry");
+        crate::real::scrub::at_start(&d.data, "retry");
+        assert!(note.exists() && synced.join("old.jsonl").exists());
+        drop(copying);
+        crate::real::scrub::at_start(&d.data, "retry");
+        assert!(!note.exists() && !synced.join("old.jsonl").exists());
+        assert!(synced.join("new.jsonl").exists() && imported.exists());
+        // Its message is from long before the request.
+        let page = history.page(&ConvId::new("g:1"), None, 10, 2_000).unwrap();
+        assert!(page.messages.is_empty());
     }
 
     #[test]
