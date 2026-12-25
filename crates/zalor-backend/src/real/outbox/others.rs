@@ -98,7 +98,7 @@ impl Outbox {
             let Ok(bytes) = fs::read(&path) else {
                 continue;
             };
-            let note = serde_json::from_slice(&bytes).unwrap_or_else(|_| Note {
+            let note = serde_json::from_slice(&bytes).unwrap_or(Note {
                 at: i64::MAX,
                 stop: Stop::Hold,
             });
