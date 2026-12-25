@@ -49,6 +49,8 @@ pub(super) struct PhotoTexts {
     loaded: bool,
     gone: Vec<Gone>,
     dirty: bool,
+    /// The setting is off and the files of every account are still to be removed.
+    pub(super) erase: bool,
 }
 
 impl PhotoTexts {
@@ -100,12 +102,44 @@ impl State {
     /// The setting. Off erases what was read, also from the disk.
     pub fn set_photo_search(&mut self, on: bool) {
         let p = &mut self.photo_texts;
-        p.on = Some(on);
-        if !on && !p.entries.is_empty() {
+        let before = p.on.replace(on);
+        // Turned off, or off at this start: nothing of any account may stay.
+        if !on && before != Some(false) {
+            p.dirty |= !p.entries.is_empty();
             p.entries.clear();
-            p.dirty = true;
+            p.erase = true;
             self.mark_changed();
+        } else if on {
+            p.erase = false;
         }
+    }
+
+    /// Whether every account's stored list is to be removed now; asked once.
+    pub fn take_photo_erase(&mut self) -> bool {
+        std::mem::take(&mut self.photo_texts.erase)
+    }
+
+    /// Removing did not work: asked again with the next change.
+    pub fn photo_erase_failed(&mut self) {
+        self.photo_texts.erase = !self.photo_search_on();
+    }
+
+    /// The keys of the photos search may show, to be looked at a few at a time.
+    pub(crate) fn photo_text_keys(&self) -> Vec<(ConvId, MsgId)> {
+        self.photo_texts
+            .entries
+            .iter()
+            .filter(|(_, e)| !e.text.is_empty())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// The photo of `key`, when search may show it now.
+    pub(crate) fn photo_text(&self, key: &(ConvId, MsgId)) -> Option<&PhotoText> {
+        self.photo_texts
+            .entries
+            .get(key)
+            .filter(|e| !self.is_hidden(&e.conv) && !self.sharing_blocked(&e.conv))
     }
 
     pub fn photo_texts_loaded(&self) -> bool {
@@ -367,6 +401,22 @@ mod tests {
         ));
         assert!(words(&s).is_empty() && !s.wants_photo_text(&conv, &msg));
         assert_eq!(s.take_photo_texts(None), Some(Vec::new()));
+    }
+
+    #[test]
+    fn off_asks_once_for_every_stored_list_to_go() {
+        let mut s = State::new();
+        assert!(!s.take_photo_erase(), "not before the setting is known");
+        s.set_photo_search(false);
+        assert!(s.take_photo_erase(), "off at start");
+        s.set_photo_search(false);
+        assert!(!s.take_photo_erase(), "told every frame, asked once");
+        s.set_photo_search(true);
+        s.set_photo_search(false);
+        assert!(s.take_photo_erase());
+        s.photo_erase_failed();
+        s.set_photo_search(true);
+        assert!(!s.take_photo_erase(), "on again: nothing is removed");
     }
 
     #[test]

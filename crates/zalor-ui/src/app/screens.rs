@@ -132,6 +132,8 @@ impl UiApp {
                     crate::StorageJob::ClearHistory | crate::StorageJob::ClearConversations { .. }
                 ) {
                     core.state_mut().forget_photo_texts();
+                    // Nothing waiting or being read may bring words back.
+                    crate::ocr::index::clear(ui.ctx());
                 }
                 let account = core
                     .state()

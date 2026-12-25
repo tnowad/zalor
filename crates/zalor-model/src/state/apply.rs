@@ -350,9 +350,10 @@ impl State {
         self.clear_history_log();
         self.history_queries = super::history_query::HistoryQueries::default();
         // The device's setting stays; what was read is the account's.
-        let on = self.photo_texts.on;
+        let (on, erase) = (self.photo_texts.on, self.photo_texts.erase);
         self.photo_texts = super::photo_text::PhotoTexts::default();
         self.photo_texts.on = on;
+        self.photo_texts.erase = erase;
         self.recalled_early.clear();
         self.live_ends.clear();
         self.rejected.clear();

@@ -2019,7 +2019,20 @@ fn photo_words_are_written_and_go_with_their_message() {
     save_model(&again, d.path());
     assert_eq!(again.lock().state().photo_texts().count(), 1);
 
+    // Another account's list, and what an interrupted write left.
+    let other = d.path().join("ocr-index").join("other.json");
+    let left = d.path().join("ocr-index").join("other.json.tmp");
+    fs::write(&other, "[]").unwrap();
+    fs::write(&left, "[").unwrap();
     model.lock().state_mut().set_photo_search(false);
     writer.tick(&model, d.path());
     assert!(!file.exists(), "turned off: erased");
+    assert!(!other.exists() && !left.exists(), "every account's");
+
+    // Off at start, with nobody signed in.
+    fs::write(&other, "[]").unwrap();
+    let (nobody, _) = quiet_model();
+    nobody.lock().state_mut().set_photo_search(false);
+    Writer::new(None).tick(&nobody, d.path());
+    assert!(!other.exists());
 }

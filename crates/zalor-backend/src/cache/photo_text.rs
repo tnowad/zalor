@@ -53,6 +53,27 @@ fn read(path: &Path) -> Vec<PhotoText> {
     }
 }
 
+/// Removes every account's file, and what an interrupted write left. Says whether nothing
+/// stays.
+pub(super) fn erase(root: &Path) -> bool {
+    let dir = root.join(DIR);
+    let _files = super::files(root);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() == io::ErrorKind::NotFound,
+    };
+    let mut gone = true;
+    for entry in entries.flatten() {
+        if let Err(e) = fs::remove_file(entry.path())
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("cannot remove a photo text index: {}", e.kind());
+            gone = false;
+        }
+    }
+    gone
+}
+
 /// Writes the list; an empty one removes the file. Says whether it worked.
 pub(super) fn write(root: &Path, uid: &str, list: &[PhotoText]) -> bool {
     let Some(path) = path(root, uid) else {

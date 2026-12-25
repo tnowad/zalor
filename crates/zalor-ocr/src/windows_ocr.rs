@@ -8,7 +8,7 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
-use crate::engine::{Cancel, Engine, Error, Info, Picture};
+use crate::engine::{Cancel, Engine, Error, Info, Picture, run_apart};
 use crate::page::{Line, Page, Rect, Word};
 
 const MAX_LINES: usize = 5_000;
@@ -82,16 +82,14 @@ impl Engine for Windows {
         }
     }
 
-    // A running recognition is not interrupted: cancel and the deadline are looked at around it.
+    // A running recognition is not interrupted: it is left behind at the deadline.
     fn read(&self, picture: &Picture, cancel: &Cancel, deadline: Instant) -> Result<Page, Error> {
-        let page = Self::run(picture)
-            .map_err(|e| Error::Engine(format!("Windows OCR: {:#x}", e.code().0)))?;
-        if cancel.is_cancelled() {
-            Err(Error::Cancelled)
-        } else if Instant::now() > deadline {
-            Err(Error::TimedOut)
-        } else {
-            Ok(page)
-        }
+        let picture = Picture {
+            grey: picture.grey.clone(),
+        };
+        run_apart(cancel, deadline, move || {
+            Self::run(&picture)
+                .map_err(|e| Error::Engine(format!("Windows OCR: {:#x}", e.code().0)))
+        })
     }
 }
