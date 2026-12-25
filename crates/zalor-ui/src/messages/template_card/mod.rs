@@ -196,7 +196,7 @@ impl Builder<'_> {
             self.painter,
             words,
             &host,
-            theme::semibold(text::SMALL),
+            &theme::semibold(text::SMALL),
             self.p.primary,
             self.w - 16.0,
             2,

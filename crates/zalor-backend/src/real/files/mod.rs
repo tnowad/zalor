@@ -381,20 +381,6 @@ fn without_host(reason: &str) -> &str {
     moved_host(reason).map_or(reason, |_| "sent on to a site that is not Zalo's")
 }
 
-#[cfg(test)]
-mod moved_tests {
-    use super::{moved_host, without_host};
-
-    #[test]
-    fn the_refusal_names_the_host_and_the_log_does_not() {
-        let reason = format!("network: {}other.test", zalo_client::http::NOT_ZALO);
-        assert_eq!(moved_host(&reason), Some("other.test"));
-        assert!(!without_host(&reason).contains("other.test"));
-        assert_eq!(moved_host("HTTP 404"), None);
-        assert_eq!(without_host("HTTP 404"), "HTTP 404");
-    }
-}
-
 /// [`Command::FetchVideo`](zalor_model::Command::FetchVideo): downloads the video to a temporary
 /// file with progress events, for the in-app player.
 pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
@@ -480,4 +466,18 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
             ClientEvent::VideoFailed { url, reason }
         }
     });
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::{moved_host, without_host};
+
+    #[test]
+    fn the_refusal_names_the_host_and_the_log_does_not() {
+        let reason = format!("network: {}other.test", zalo_client::http::NOT_ZALO);
+        assert_eq!(moved_host(&reason), Some("other.test"));
+        assert!(!without_host(&reason).contains("other.test"));
+        assert_eq!(moved_host("HTTP 404"), None);
+        assert_eq!(without_host("HTTP 404"), "HTTP 404");
+    }
 }

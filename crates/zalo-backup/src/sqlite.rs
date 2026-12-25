@@ -196,7 +196,7 @@ impl<'a> Database<'a> {
         Ok(tables)
     }
 
-    /// Every row of `table`, in rowid order, up to [`MAX_ROWS`].
+    /// Every row of `table`, in rowid order, up to 5,000,000.
     pub fn rows(&self, table: &Table) -> Result<Vec<Vec<Value>>, SqliteError> {
         Ok(self.rows_up_to(table, MAX_ROWS)?.0)
     }
