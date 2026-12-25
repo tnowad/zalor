@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- On Linux without a session bus, zalor goes without the keyring instead of starting a bus
+  that stays behind. A bus started earlier and still running is used as before. If your keyring
+  sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
+- Flatpak: two permissions nothing needed are gone. It may now write to your Downloads folder, so
+  that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
+- After a restart of the notification service, a new message no longer replaces the notification
+  of a ringing call.
+
 ## 0.1.1-nightly.20261225.2
 ## Unreleased
 
@@ -342,6 +354,8 @@
 - The export dialog shows how strong a zip password is and what a zip does not hide.
 - The share dialog names the chat it ticked and, when the system says, the sharing app.
 - A notification's buttons and clicks count only when they come from the notification server.
+- Desktop notification clicks, buttons and replies arrive (GNOME, dunst, KDE), and a silent
+  notification service no longer stops the app's notifications and ringing.
 - `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
   readable by you only.
 - A hostile backup database or an oversized archive is refused instead of filling the memory.

@@ -594,6 +594,7 @@ impl KeyringBackend {
     }
 
     fn entry(&self, account: &str) -> Result<keyring::Entry> {
+        crate::session_bus::required()?;
         keyring::Entry::new(&self.service, account).map_err(|e| Error::Storage(e.to_string()))
     }
 }
