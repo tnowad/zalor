@@ -22,6 +22,7 @@ use egui::Ui;
 use egui::Vec2;
 use egui::vec2;
 use zalor_model::AttachmentKind;
+use zalor_model::ConvId;
 use zalor_model::Message;
 use zalor_model::MessageBody;
 use zalor_model::State;
@@ -78,6 +79,7 @@ pub(super) fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, 
 pub(super) fn paint_file_card(
     ui: &Ui,
     state: &State,
+    conv: &ConvId,
     m: &Message,
     rect: Rect,
     response: &egui::Response,
@@ -254,7 +256,7 @@ pub(super) fn paint_file_card(
     };
     if voice
         && input_mode::is_touch(ui.ctx())
-        && crate::voice_text_ui::offers_button(state, &m.body)
+        && crate::voice_text_ui::offers_button(state, conv, &m.body)
     {
         return actions;
     }

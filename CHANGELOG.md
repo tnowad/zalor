@@ -33,6 +33,8 @@
   looked up for a typed link, stickers are suggested only from what is already here, and the
   sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
   yet known whether a chat is encrypted.
+- "Voice to text" is offered only in chats known not to be encrypted: the recording would go to
+  Zalo, and failed there anyway.
 
 ### Writing and sending
 - Messages, replies, stickers, photos and files written while offline, or while the connection
