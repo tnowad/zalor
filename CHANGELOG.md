@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- On Linux without a session bus, zalor goes without the keyring instead of starting a bus
+  that stays behind. A bus started earlier and still running is used as before. If your keyring
+  sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy
@@ -136,8 +144,6 @@
 - The export dialog shows how strong a zip password is and what a zip does not hide.
 - The share dialog names the chat it ticked and, when the system says, the sharing app.
 - A notification's buttons and clicks count only when they come from the notification server.
-- On Linux without a session bus, zalor goes without the keyring instead of starting a bus
-  that stays behind.
 - Desktop notification clicks, buttons and replies arrive (GNOME, dunst, KDE), and a silent
   notification service no longer stops the app's notifications and ringing.
 - `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are

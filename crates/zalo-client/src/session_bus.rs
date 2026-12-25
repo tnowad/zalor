@@ -1,6 +1,7 @@
 //! The keyring is reached through libdbus, which starts a session bus of its own when it finds
 //! none and an X display is there (`dbus-launch`). That daemon stays behind after zalor has
 //! gone, one for every run, and the keyring on it is empty. So without a bus there is no keyring.
+//! A bus it started earlier and that is still running is found again, so its keyring is used.
 
 use crate::error::Result;
 
@@ -10,7 +11,8 @@ pub(crate) fn required() -> Result<()> {
     if !found(
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
         std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-    ) {
+    ) && !autolaunched_here()
+    {
         return Err(crate::error::Error::Storage(
             "no session bus, so no keyring".into(),
         ));
@@ -32,12 +34,78 @@ fn found(address: Option<&std::ffi::OsStr>, runtime_dir: Option<&std::ffi::OsStr
     }
 }
 
+/// Whether libdbus would find a bus it started before, for this machine, display and user.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn autolaunched_here() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    let (Some(home), Ok(display), Ok(me)) = (
+        std::env::var_os("HOME"),
+        std::env::var("DISPLAY"),
+        std::fs::metadata("/proc/self"),
+    ) else {
+        return false;
+    };
+    ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+        .iter()
+        .find_map(|f| std::fs::read_to_string(f).ok())
+        .is_some_and(|machine| {
+            recorded(
+                Path::new(&home),
+                machine.trim(),
+                &display,
+                Path::new("/proc"),
+                me.uid(),
+            )
+        })
+}
+
+/// `~/.dbus/session-bus/<machine>-<display number>` names a bus daemon that is running and
+/// belongs to user `me`. A record left by one that is gone does not count.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn recorded(
+    home: &std::path::Path,
+    machine: &str,
+    display: &str,
+    proc: &std::path::Path,
+    me: u32,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    // ":0.0" and "host:10" are displays 0 and 10.
+    let Some(number) = display
+        .rsplit_once(':')
+        .and_then(|(_, n)| n.split('.').next())
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let file = home
+        .join(".dbus/session-bus")
+        .join(format!("{machine}-{number}"));
+    let Ok(record) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    record
+        .lines()
+        .find_map(|l| l.strip_prefix("DBUS_SESSION_BUS_PID="))
+        .and_then(|pid| pid.trim().parse::<u32>().ok())
+        .is_some_and(|pid| {
+            let dir = proc.join(pid.to_string());
+            std::fs::metadata(&dir).is_ok_and(|m| m.uid() == me)
+                // The number may have gone to another program since.
+                && std::fs::read_to_string(dir.join("comm"))
+                    .is_ok_and(|name| name.starts_with("dbus-"))
+        })
+}
+
 #[cfg(all(test, unix, not(target_os = "macos")))]
 mod tests {
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
 
-    use super::found;
+    use super::{found, recorded};
     use crate::session::{KeyringBackend, SecretBackend};
 
     #[test]
@@ -51,6 +119,31 @@ mod tests {
         assert!(found(Some(OsStr::new("unix:path=/x")), None));
         let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("bus")).unwrap();
         assert!(found(None, runtime));
+    }
+
+    #[test]
+    fn a_bus_started_earlier_counts_while_it_runs_and_is_ours() {
+        use std::os::unix::fs::MetadataExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let proc = tempfile::tempdir().unwrap();
+        let me = std::fs::metadata(home.path()).unwrap().uid();
+        let records = home.path().join(".dbus/session-bus");
+        std::fs::create_dir_all(&records).unwrap();
+        let record = "# comment\nDBUS_SESSION_BUS_ADDRESS='unix:abstract=/tmp/x'\n\
+                      DBUS_SESSION_BUS_PID=42\nDBUS_SESSION_BUS_WINDOWID=7\n";
+        std::fs::write(records.join("abc-10"), record).unwrap();
+        let found = |display: &str, me| recorded(home.path(), "abc", display, proc.path(), me);
+        assert!(!found(":10", me), "the daemon is gone");
+        std::fs::create_dir(proc.path().join("42")).unwrap();
+        std::fs::write(proc.path().join("42/comm"), "firefox\n").unwrap();
+        assert!(!found(":10", me), "another program has the number now");
+        std::fs::write(proc.path().join("42/comm"), "dbus-daemon\n").unwrap();
+        assert!(found(":10", me));
+        assert!(found("somewhere:10.0", me));
+        assert!(!found(":10", me + 1), "somebody else's");
+        assert!(!found(":1", me), "another display");
+        assert!(!found("", me));
     }
 
     /// Runs itself again with no bus to be found, and no display, so that nothing can be
@@ -70,6 +163,7 @@ mod tests {
                 "--exact",
             ])
             .env(INSIDE, "1")
+            .env("HOME", "/nonexistent")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .env_remove("XDG_RUNTIME_DIR")
             .env_remove("DISPLAY")
