@@ -418,6 +418,12 @@ impl Toolbar<'_> {
                 self.actions.push(action);
             }
         }
+        self.writing_entries(ui);
+        urgency::menu(ui, state, conv, self.out);
+    }
+
+    /// The writing tools ([`super::writing`]).
+    fn writing_entries(&mut self, ui: &mut Ui) {
         for (icon, label, tool) in [
             (
                 icons::NOTE_PENCIL,
@@ -449,7 +455,6 @@ impl Toolbar<'_> {
                 *self.writing = Some(tool);
             }
         }
-        urgency::menu(ui, state, conv, self.out);
     }
 }
 
