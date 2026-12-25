@@ -122,6 +122,7 @@ pub(super) async fn send_one<T: Transport + 'static>(
     if super::super::e2ee::attach::encrypted(live, &dest) {
         return send_encrypted(live, conv, item, &dest, plain, prepared, cancel).await;
     }
+    super::super::e2ee::attach::still_plain(live, conv)?;
     let data = match plain {
         super::Plain::Bytes(data) => data.into(),
         super::Plain::Clean(stream) => stream.upload_data().map_err(|e| e.to_string())?,

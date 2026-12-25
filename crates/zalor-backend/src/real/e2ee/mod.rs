@@ -23,7 +23,8 @@
 //!
 //! The store is `<data dir>/e2ee/<uid>.json`, mode 0600, sealed with AES-256-GCM under a key
 //! kept in the OS keyring (`e2ee:<uid>` of the `zalor` service); without a keyring it stays a
-//! plain 0600 file (with a warning in the log).
+//! plain 0600 file (with a warning in the log). Other processes can have the same store open:
+//! each use of it is one locked read-change-write ([`shared`]).
 
 pub(super) mod attach;
 pub(super) mod contact;
@@ -34,6 +35,7 @@ mod send;
 mod sent;
 mod sessions;
 pub(super) mod setup;
+pub(in crate::real) mod shared;
 pub(super) mod trust;
 mod vault;
 
@@ -42,7 +44,7 @@ pub(in crate::real) use sessions::*;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 pub(in crate::real) use vault::*;
 
@@ -100,7 +102,8 @@ pub(super) struct E2ee {
     pending: pending::Pending,
     path: Option<PathBuf>,
     vault: Vault,
-    store: Mutex<E2eeStore>,
+    /// Used only through [`Self::store`] and [`Self::save`].
+    store: Mutex<shared::Kept>,
     realtime: Mutex<Option<RealtimeHandle>>,
     register: bool,
     /// Where setting this computer up stands ([`setup`]).
@@ -116,6 +119,12 @@ pub(super) struct E2ee {
     /// The store holds something the file does not ([`Self::flush`]). Changed only with the
     /// store locked.
     unwritten: AtomicBool,
+    /// A change could not be written, so another process's write would drop it.
+    unsaved: AtomicBool,
+    /// Such a change was dropped: nothing received is acknowledged any more.
+    lost: AtomicBool,
+    /// Another process kept the store while it was opened.
+    busy: bool,
     /// One session setup or send at a time.
     work: tokio::sync::Mutex<()>,
     /// Global user ids already mapped to this account's ids (`/api/gid/decrypt`).
@@ -138,28 +147,31 @@ const JOB_LIMIT: Duration = Duration::from_secs(120);
 /// `false` when the file could not be written.
 pub(super) fn purge_journal(root: &Path, uid: &str, keyring: Option<&dyn SecretBackend>) -> bool {
     let path = store_path(root, uid);
-    // What a killed process left while writing the store holds them too.
-    let tmp = path.with_extension("tmp");
-    if let Err(e) = std::fs::remove_file(&tmp)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("e2ee: cannot remove a partial key store: {}", e.kind());
-    }
-    if !path.exists() {
+    if !path.parent().is_some_and(Path::is_dir) {
         return true;
     }
+    if !path.exists() {
+        // What a killed process left while writing the store holds them too.
+        let mut gate = shared::Gate::default();
+        if gate.lock(&path, shared::WAIT_OPEN) {
+            shared::remove_partial(&path);
+            gate.unlock();
+            return true;
+        }
+        return false;
+    }
     let e2ee = E2ee::open(Some(root), uid, keyring);
+    if e2ee.busy {
+        // Tried again at the next start.
+        return false;
+    }
     if e2ee.blocked() == Some(STORE_LOCKED) {
         // Sealed, and nobody can open it now.
         return true;
     }
-    {
-        let mut store = e2ee.store();
-        if store.clear_plaintexts() {
-            e2ee.save(&store);
-        }
-    }
-    e2ee.flush()
+    let mut store = e2ee.store();
+    // A copy that may be behind the file cannot say there is nothing to remove.
+    store.is_current() && (!store.clear_plaintexts() || e2ee.save(&store))
 }
 
 /// Marks a job that panicked as handled: run again after a restart it would panic again, and
@@ -184,16 +196,31 @@ impl E2ee {
         keyring: Option<&dyn SecretBackend>,
     ) -> Self {
         let path = root.map(|r| store_path(r, uid));
-        if let (Some(path), Some(keyring)) = (path.as_deref(), keyring) {
+        // Opening can make a key, seal the file or set it aside: one process at a time.
+        let mut gate = shared::Gate::default();
+        let mine = path
+            .as_deref()
+            .is_none_or(|p| gate.lock(p, shared::WAIT_OPEN));
+        if let Some(path) = path.as_deref()
+            && mine
+        {
+            shared::remove_partial(path);
+        }
+        if let (Some(path), Some(keyring), true) = (path.as_deref(), keyring, mine) {
             set_aside_orphan(path, keyring, &vault_account(uid));
         }
         let sealed = path.as_deref().is_some_and(E2eeStore::is_sealed);
-        let vault = match keyring.map(|k| wrap_key(k, &vault_account(uid), sealed)) {
+        let vault = match keyring
+            .filter(|_| mine)
+            .map(|k| wrap_key(k, &vault_account(uid), sealed))
+        {
             Some(Ok(Some(k))) => Vault::Sealed(k),
             Some(Err(e)) => {
                 log::warn!("e2ee: cannot open the key store: {e}");
                 Vault::Locked
             }
+            // Another process kept the store: nothing is read or written past it.
+            _ if !mine => Vault::Locked,
             None if sealed => Vault::Locked,
             Some(Ok(None)) | None => Vault::Plain,
         };
@@ -214,6 +241,8 @@ impl E2ee {
         if let (false, Vault::Sealed(k), Some(p)) = (sealed, &vault, path.as_deref()) {
             seal_in_place(&store, p, &k.0);
         }
+        let seen = gate.stamp().unwrap_or_default();
+        gate.unlock();
         let locked = matches!(vault, Vault::Locked);
         let register = std::env::var(REGISTER_ENV).is_ok_and(|v| v == "register");
         let registered = store.local.as_ref().is_some_and(|l| l.registered);
@@ -227,7 +256,11 @@ impl E2ee {
             pending: pending::Pending::default(),
             path,
             vault,
-            store: Mutex::new(store),
+            store: Mutex::new(shared::Kept {
+                store,
+                gate,
+                seen: std::cell::Cell::new(seen),
+            }),
             realtime: Mutex::new(None),
             register: register && !locked,
             step: Mutex::new(step),
@@ -236,6 +269,9 @@ impl E2ee {
             decrypted: Mutex::default(),
             jobs: Mutex::default(),
             unwritten: AtomicBool::new(false),
+            unsaved: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
+            busy: !mine,
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
@@ -261,24 +297,26 @@ impl E2ee {
             .insert(msg_id.as_str().to_owned(), client_id);
     }
 
-    fn store(&self) -> MutexGuard<'_, E2eeStore> {
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// `decrypt`, once per envelope: an envelope that comes again before its message was saved
     /// (the queue is pulled again after a restart) gives the plaintext kept the first time, not
     /// a "duplicate message" error. Save the store afterwards: the plaintext and the ratchet
     /// state then reach the disk in one write.
     fn once(
         &self,
-        store: &mut E2eeStore,
+        store: &mut shared::StoreGuard<'_>,
         envelope: &str,
         decrypt: impl FnOnce(&mut E2eeStore) -> zalo_e2ee::Result<Vec<u8>>,
     ) -> zalo_e2ee::Result<Vec<u8>> {
         let plain = if let Some(plain) = store.kept_plaintext(envelope) {
             plain
         } else {
-            let plain = decrypt(store)?;
+            let plain = decrypt(store).inspect_err(|_| {
+                // Another process holds the store, and this copy may lack the key: the
+                // message is to come again.
+                if !store.is_current() {
+                    self.lost.store(true, Ordering::SeqCst);
+                }
+            })?;
             store.keep_plaintext(envelope, &plain);
             plain
         };
@@ -322,13 +360,22 @@ impl E2ee {
 
     /// Writes the store when the file is behind it. `false`: it still cannot be written, so
     /// nothing received may be acknowledged yet (the ratchet state would be lost with the
-    /// process).
+    /// process), or a change was dropped ([`Self::lost`]).
     pub(super) fn flush(&self) -> bool {
         if self.unwritten.load(Ordering::SeqCst) {
             let store = self.store();
-            self.save(&store);
+            // Reading it again may have settled that.
+            if self.unwritten.load(Ordering::SeqCst) {
+                self.save(&store);
+            }
         }
-        !self.unwritten.load(Ordering::SeqCst)
+        !self.unwritten.load(Ordering::SeqCst) && !self.lost()
+    }
+
+    /// Something this process read into the store was dropped for another process's file:
+    /// what it covers stays on the server until the next start.
+    pub(super) fn lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
 
     /// Runs `job`, the handling of a session item. Checkpoints made while it runs wait for it,
@@ -347,21 +394,6 @@ impl E2ee {
             }
             done.0.store(true, Ordering::SeqCst);
         });
-    }
-
-    fn save(&self, store: &E2eeStore) {
-        let Some(path) = &self.path else {
-            return;
-        };
-        let result = match &self.vault {
-            Vault::Sealed(k) => store.save_sealed(&mut OsRng, path, &k.0),
-            Vault::Plain => store.save(path),
-            Vault::Locked => return,
-        };
-        self.unwritten.store(result.is_err(), Ordering::SeqCst);
-        if let Err(e) = result {
-            log::warn!("e2ee: cannot save the key store: {e}");
-        }
     }
 
     fn realtime(&self) -> Option<RealtimeHandle> {
@@ -413,7 +445,11 @@ pub(super) fn seal_stores(root: &Path, keyring: &dyn SecretBackend) {
             continue;
         };
         // What an interrupted plain save left is a copy of the keys.
-        let _ = std::fs::remove_file(path.with_extension("tmp"));
+        let mut gate = shared::Gate::default();
+        if gate.lock(&path, shared::WAIT) {
+            shared::remove_partial(&path);
+            gate.unlock();
+        }
         if !E2eeStore::is_sealed(&path) {
             drop(E2ee::open(Some(root), uid, Some(keyring)));
         }
@@ -439,8 +475,6 @@ fn seal_in_place(store: &E2eeStore, path: &Path, key: &[u8; 32]) {
     if !path.exists() {
         return;
     }
-    // What an interrupted plain save left.
-    let _ = std::fs::remove_file(path.with_extension("tmp"));
     let copy = path.with_extension("sealing");
     let sealed = store
         .save_sealed(&mut OsRng, &copy, key)
@@ -549,6 +583,7 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
     }
     if !setup::resume(&live, &rt).await && had_keys {
         check_registration(&live, &rt).await;
+        setup::ask_owed(&live, &rt).await;
     }
     if live.e2ee.register && !registered(&live) {
         setup::run(&live, SetupCommand::Register).await;
@@ -791,7 +826,13 @@ async fn reach<T: Transport + 'static>(
             store.peers.entry(uid.to_owned()).or_default().devices =
                 devices.iter().copied().collect();
         }
-        live.e2ee.save(&store);
+        if !live.e2ee.save(&store) && !inits.is_empty() {
+            // Not kept, so not sent: the first message carries the session's start too.
+            return Ok(Reached {
+                devices: devices.into_iter().map(|(d, _)| d).collect(),
+                told: false,
+            });
+        }
     }
     let devices = devices.into_iter().map(|(d, _)| d).collect();
     let mut told = true;

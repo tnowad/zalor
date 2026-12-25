@@ -178,8 +178,7 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
             .retain(|t| now.saturating_sub(*t) < DAY_MS);
         store.setup.attempts.push(now);
         store.setup.pending = Some(local.clone());
-        live.e2ee.save(&store);
-        if live.e2ee.unwritten.load(Ordering::SeqCst) {
+        if !live.e2ee.save(&store) {
             store.setup.pending = None;
             store.setup.attempts.pop();
             return Err(SetupProblem::Storage);
@@ -244,6 +243,7 @@ fn adopt<T: Transport + 'static>(live: &Live<T>, mut local: LocalIdentity) -> bo
             store.reset_identity(local);
             store.setup.registered_at = map::now().millis();
             store.setup.awaiting_phone = true;
+            store.setup.ask_owed = true;
             live.e2ee.save(&store);
             drop(store);
             live.e2ee.set_blocked(None);
@@ -295,7 +295,8 @@ async fn settle<T: Transport + 'static>(
 /// At a new connection: what an earlier run left unsettled. Returns whether it was taken (the
 /// phone has then been asked).
 pub(super) async fn resume<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) -> bool {
-    if live.e2ee.store().setup.pending.is_none() {
+    // Only the process that has the account: another one's request may be on its way.
+    if !live.outbox.owns_account() || live.e2ee.store().setup.pending.is_none() {
         return false;
     }
     let _work = live.e2ee.work.lock().await;
@@ -315,6 +316,29 @@ pub(super) async fn resume<T: Transport + 'static>(live: &Live<T>, rt: &Realtime
     let step = ask_phone(live, rt).await;
     live.e2ee.set_step(step);
     true
+}
+
+/// The app ended (or the connection did) between the server taking the new keys and the
+/// phone being told: ask it, once. The mark is cleared before asking, so no restart repeats
+/// this; after that "Ask again" is the way.
+pub(super) async fn ask_owed<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
+    if !live.outbox.owns_account() || !live.e2ee.store().setup.ask_owed {
+        return;
+    }
+    let _work = live.e2ee.work.lock().await;
+    {
+        let mut store = live.e2ee.store();
+        // A request made meanwhile has told it.
+        if !(store.setup.ask_owed && store.setup.awaiting_phone) {
+            return;
+        }
+        store.setup.ask_owed = false;
+        if !live.e2ee.save(&store) {
+            return;
+        }
+    }
+    let step = ask_phone(live, rt).await;
+    live.e2ee.set_step(step);
 }
 
 async fn ask<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
@@ -338,6 +362,12 @@ async fn ask_phone<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) 
             false
         }
     };
+    if sent {
+        let mut store = live.e2ee.store();
+        if std::mem::take(&mut store.setup.ask_owed) {
+            live.e2ee.save(&store);
+        }
+    }
     if let Ok(list) = fetch_list(rt).await {
         apply_list(live, list);
     }

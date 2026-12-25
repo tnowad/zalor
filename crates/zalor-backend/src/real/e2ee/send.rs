@@ -206,7 +206,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
                 Err(e) => log::warn!("e2ee: cannot encrypt for a device: {e}"),
             }
         }
-        live.e2ee.save(&store);
+        if !live.e2ee.save(&store) {
+            live.outbox.note_unsent(id);
+            return Err(zalor_ui::i18n::t("e2ee.setup_storage").to_owned());
+        }
         if !entries
             .iter()
             .any(|e| e.get("toId").and_then(Value::as_str) == Some(peer))

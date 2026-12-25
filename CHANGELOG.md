@@ -25,6 +25,10 @@
   tried against Zalo.
 - Settings shows since when this device is set up and which other devices Zalo listed. Another
   Zalo PC's replacing the keys is remembered after a restart.
+- The confirmation says how to get encrypted chats back to Zalo PC (never tried live). If zalor
+  closes before your phone was asked, it asks once by itself at the next start.
+- A second zalor process no longer writes an older copy of the encryption keys over a newer one.
+  While it holds them, a chat it may have just encrypted gets nothing unencrypted.
 - A group seen encrypted is remembered also on a device that is not set up.
 - Encrypted groups now take photos, files, videos, voice messages, GIFs, forwarded links with their
   card and contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards,
