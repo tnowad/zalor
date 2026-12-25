@@ -149,3 +149,24 @@ Same source and transport as password login; never seen on the wire.
 `passwd` is the new password under AES-256-CBC with a zero IV and `enk` as the base64 key (the
 session cipher). PC also reads `getServerInfo` `settings.authen.passw_rules` to check the new
 password before sending it, and offers the code by voice call or Zalo message.
+
+## What is verified against captures
+
+Session `web-1`, redacted; the fixtures (`crates/*/tests/fixtures/captured/web-1`) stay out of git
+until reviewed. As of 2026-12-07:
+
+- Websocket frame headers, payload envelopes and `encrypt` handling (`zalo-proto`
+  `tests/captured.rs`), and a replay of the captured session against `zalo-realtime`
+  (`tests/fake_server.rs`).
+- Request query and form keys and response parsing of the 18 default `zalo-client` calls
+  (`src/api/tests.rs`). The QR login flow follows
+  [capture-2026-12-06-qr-login.md](capture-2026-12-06-qr-login.md); `login_flow.json` does not
+  drive a test.
+- Realtime event shapes: the queue container, group messages, delivery receipts, clear-unread,
+  E2EE session items, controls, 537 actions, 621.
+- The ciphers (`ParamCipher`, session cipher, websocket key) are checked against JS vectors from
+  zca-js and the official bundle; known-answer vectors from a raw capture are still to do.
+
+Not seen on the wire: the `unverified-api` calls above (both apps enable the feature),
+attachment sends, the changing calls of group administration, group tools and contacts, calls,
+E2EE, and the 1-1 message, recall, receipt, typing and reaction events.

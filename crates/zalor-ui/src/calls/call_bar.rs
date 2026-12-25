@@ -180,7 +180,7 @@ pub(crate) fn shown(state: &State, mut call: Call) -> Call {
 }
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
-/// as a top panel of `ui` (docs/ui-reference.md §5 step 0).
+/// as a top panel of `ui`.
 pub fn show(
     ui: &mut Ui,
     state: &State,
@@ -892,7 +892,7 @@ pub(crate) fn show_problem(ctx: &Context, problem: CallProblem) -> bool {
                 ui.label(RichText::new(problem_text(problem)).color(p.text));
                 ui.add_space(space::XL);
                 let ok = ui
-                    .add(filled(t("call.problem_ok"), status::ACCEPT))
+                    .add(call_button(ui, t("call.problem_ok"), status::ACCEPT))
                     .clicked();
                 ui.add_space(space::XL);
                 ok
@@ -940,5 +940,52 @@ mod tests {
             "Incoming call"
         );
         assert_eq!(status_text(&call(CallPhase::Connected), now), "1:05");
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_call_problem_fits() {
+        fits_a_finger("zalor-call-problem", |ui| {
+            show_problem(ui.ctx(), zalor_model::CallProblem::DeviceFailed);
+        });
+    }
+}
+
+#[cfg(test)]
+mod incoming_screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_incoming_call_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let call = Call {
+            call_id: Some(1),
+            conv: zalor_model::ConvId::new("u:2"),
+            peer: zalor_model::UserId::new("2"),
+            peer_name: crate::test_support::LONG.into(),
+            outgoing: false,
+            video: true,
+            phase: zalor_model::CallPhase::Ringing,
+            connected_at: None,
+            muted: false,
+            peer_muted: false,
+            camera_on: false,
+            peer_camera_on: false,
+            held: false,
+            peer_held: false,
+            link: zalor_model::CallLink::default(),
+            sharing: false,
+            group: None,
+        };
+        fits_a_finger("zalor-incoming-call", |ui| {
+            incoming(ui.ctx(), core.state(), &call, Timestamp(2_000), None);
+        });
     }
 }

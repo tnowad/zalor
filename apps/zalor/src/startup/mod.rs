@@ -1,6 +1,6 @@
 //! How a launch starts, hands over to the running instance, and how the app quits.
 //!
-//! [`StartGuard`] is here: a crash "start guard" for the window startup (docs/stage2-ui.md §5).
+//! [`StartGuard`] is here: a crash "start guard" for the window startup (docs/architecture.md).
 //!
 //! The app writes a marker file when it starts and removes it once the window has painted its
 //! first frames (or on a clean exit). If the marker is still there at the next start, the

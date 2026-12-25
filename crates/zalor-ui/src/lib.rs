@@ -1,6 +1,6 @@
 //! zalor desktop UI.
 //!
-//! The only zalor crate that depends on egui or eframe (docs/stage2-ui.md §4.1). The app crate
+//! The only zalor crate that depends on egui or eframe (docs/architecture.md). The app crate
 //! creates a [`SharedModel`] (a [`zalor_model::State`] behind a mutex) and a [`ModelThread`] that
 //! applies [`zalor_model::ClientEvent`]s to it, then calls [`launch`], which runs [`UiApp`] on the
 //! main thread. [`zalor_model::Command`]s go out through a [`CommandSink`]. The app crate never
@@ -126,7 +126,10 @@ use stickers::{
 use style::system_font;
 use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
 #[cfg(test)]
-use ui_tests::{painted_checks, perf_tests, responsive_tests, snapshot_tests};
+use ui_tests::{
+    menu_check, painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
+    support as test_support,
+};
 
 pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
@@ -196,7 +199,7 @@ impl Default for LaunchOptions {
 /// with.
 ///
 /// The window can close to the tray and come back while the process keeps running
-/// (docs/stage2-ui.md §5). For that, eframe's root viewport is **windowless** where the fork
+/// (docs/architecture.md). For that, eframe's root viewport is **windowless** where the fork
 /// supports it (Wayland, Windows, macOS): the root keeps the event loop, the tray and the shell
 /// logic alive without a window, and the UI is a document viewport whose native window is created
 /// on Show and destroyed on close. Where it is not supported, this uses a windowed root that is

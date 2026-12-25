@@ -413,16 +413,24 @@ impl NotiCenter {
         }
         response.context_menu(|ui| {
             menu_body(ui, |ui| {
-                if ui.button(t("star.jump")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::CHAT_CIRCLE, t("star.jump"))
+                    .clicked()
+                {
                     self.selected = Some(key.clone());
                     acts.push(RowAct::Open);
                     ui.close();
                 }
-                if r.unread && ui.button(t("noti.mark_read")).clicked() {
+                if r.unread
+                    && crate::components::menu::entry(ui, crate::icons::CHECK, t("noti.mark_read"))
+                        .clicked()
+                {
                     acts.push(RowAct::MarkRead);
                     ui.close();
                 }
-                if r.deletable && ui.button(t("noti.delete")).clicked() {
+                if r.deletable
+                    && crate::components::menu::danger(ui, crate::icons::X, t("noti.delete"))
+                        .clicked()
+                {
                     acts.push(RowAct::Delete);
                     ui.close();
                 }

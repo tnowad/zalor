@@ -1,6 +1,7 @@
 //! Headless tests of the media viewers and the call screen on every size of screen, driven by
 //! simulated fingers: the events `egui-winit` makes of a touch.
 
+use crate::test_support::painted;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -250,27 +251,8 @@ fn textured(output: &egui::FullOutput) -> Vec<Rect> {
     out
 }
 
-/// Every painted text and where its centre is.
-fn texts(output: &egui::FullOutput) -> Vec<(String, Pos2)> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
-        match shape {
-            egui::Shape::Text(t) => out.push((
-                t.galley.text().to_owned(),
-                t.pos + t.galley.rect.center().to_vec2(),
-            )),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for s in &output.shapes {
-        walk(&s.shape, &mut out);
-    }
-    out
-}
-
 fn at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    texts(output)
+    painted(output)
         .into_iter()
         .rev()
         .find(|(t, _)| t == want)

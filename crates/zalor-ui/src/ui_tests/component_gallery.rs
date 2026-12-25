@@ -1,8 +1,8 @@
 //! Every shared component drawn once: checked at every window size like a screen, and, with
-//! `ZALOR_GALLERY_DIR` set, saved as the pictures of `docs/ui-components.md`:
+//! `ZALOR_GALLERY_DIR` set, saved as pictures there (under `target/`, which git ignores):
 //!
 //! ```sh
-//! ZALOR_GALLERY_DIR=$PWD/docs/screenshots/components \
+//! ZALOR_GALLERY_DIR=$PWD/target/gallery \
 //!     cargo test -p zalor-ui component_gallery
 //! ```
 

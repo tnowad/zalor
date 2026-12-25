@@ -93,5 +93,5 @@ allow-git = []
 
 [sources.allow-org]
 # Stage 2: the storytold egui/winit fork (and later craft-libs) is pinned by git rev in the root
-# Cargo.toml [patch.crates-io] block (see docs/stage2-ui.md).
+# Cargo.toml [patch.crates-io] block (see docs/architecture.md).
 github = ["storytold"]

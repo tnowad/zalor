@@ -1118,3 +1118,22 @@ mod limit_tests {
         assert!(said.contains("zalor"), "{said}");
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_a_task_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut todo = TodoUi {
+            confirm_delete: Some("t".into()),
+            ..TodoUi::default()
+        };
+        fits_a_finger("zalor-todo-delete", |ui| {
+            todo.delete_dialog(ui.ctx(), &mut core);
+        });
+    }
+}

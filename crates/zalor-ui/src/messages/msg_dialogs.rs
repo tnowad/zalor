@@ -177,3 +177,26 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
     crate::components::scroll::finger_scroll(ui, &scrolled);
     ui.add_space(space::M);
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_message_details_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let conv = zalor_model::ConvId::new("g:1");
+        let uid = core
+            .state()
+            .messages(&conv)
+            .and_then(|w| w.last())
+            .expect("a message")
+            .uid;
+        let mut dialog = MsgDialog::details(conv.clone(), uid);
+        fits_a_finger("zalor-msg-detail", |ui| {
+            dialog.show(ui.ctx(), core.state(), &conv);
+        });
+    }
+}

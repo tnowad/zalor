@@ -285,3 +285,36 @@ fn welcome_screen(ui: &mut Ui, set_language: &mut Option<Lang>) -> bool {
         })
         .inner
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_crash_offer_fits() {
+        let mut notices = Notices::default();
+        fits_a_finger("zalor-crash-offer", |ui| {
+            notices.offer_crash(ui.ctx());
+        });
+    }
+}
+
+#[cfg(test)]
+mod signed_out_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_diagnostics_before_sign_in_fit() {
+        let mut notices = Notices {
+            dir: Some(std::env::temp_dir().join("zalor-no-such-folder")),
+            help: Some(super::super::page::HelpState::default()),
+            ..Notices::default()
+        };
+        let state = State::new();
+        fits_a_finger("zalor-signed-out-diagnostics", |ui| {
+            notices.signed_out(ui, &state, egui::Color32::BLACK);
+        });
+    }
+}

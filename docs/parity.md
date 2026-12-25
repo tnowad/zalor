@@ -1,5 +1,9 @@
 # Parity with Zalo PC: feature checklist
 
+The one checklist of what zalor still lacks against the desktop client; [ROADMAP.md](ROADMAP.md)
+gives only the direction. Gaps against the Android app are in
+[android/open-items.md](android/open-items.md).
+
 Written 2026-12-17 against zalor `main` at `393478b`. Research only: nothing here is implemented
 by this document. It lists every user-facing feature found in the official Zalo PC client
 (`~/Projects/zalo-for-linux/app/pc-dist`, version 26.11.20) and says where zalor stands.
@@ -161,7 +165,7 @@ is given while zalor runs, else at its next start; on Android not while it is in
 
 ## 4. Composer and sending
 
-- [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/stage2-ui.md §3.1
+- [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/architecture.md
 - [x] Rich-text formatting bar (bold, italic, underline, strike, size, colour, bullets, numbers, indent, undo/redo, clear) — ✅ — — — STR_FORMAT_*, STR_RTF_*
 - [x] Mentions with suggestions (@ and @All) — ✅ — — — STR_SETTING_SUGGEST_MENTION @8673013
 - [x] Quick messages (type `/keyword`) — ✅ — create, edit, delete — unverified on the wire — — Modal QM_MANAGER @1284006, QM_MODIFIER, QM_DELETION; `/api/quickmessage/create`
@@ -417,3 +421,17 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md
 - [x] CLI (`zalor`): login, chats, history, sync, send, tail, backup decrypt — ✅ — plus for zalor — — `apps/zalor-cli`
+
+## Open work that is not a feature
+
+- Live checks with a throwaway account: [live-checks.md](live-checks.md), the command line tool
+  included, a 1-1 call and a group call among them. No group call has been placed live; joining
+  one later (`12043 group/join`) and screen sharing on the wire are inferred (docs/re/calls.md).
+- Trusted-device login needs an account whose server turns `qr_format_trust_device` on; then
+  the Sync V2 live matrix S1-S5 (docs/re/sync-v2-flow.md).
+- Captures of 1-1 send, receipts, reactions, recall, image and file upload and calls, to move
+  them out of "unverified" (docs/re/api-verification.md).
+- The Vietnamese input matrix (docs/architecture.md, "Vietnamese input").
+- Packaging: a Windows MSI in the releases, and a signed apt/rpm repository (docs/packaging.md).
+- Dependency advisories ignored in `deny.toml` that need real fixes: `chrono` (move to jiff or
+  time) and `curve25519-dalek` 4 (move `zalo-sync` to curve25519-dalek 5 and x25519-dalek 3).

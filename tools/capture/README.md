@@ -146,7 +146,8 @@ hooks out.
 - `~/Projects/zalo-for-linux` with an extracted and **patched** app, Linux natives
   included (`npm run build:native && npm run prepare-app`). `npm start` must work. An
   extracted but unpatched `app/` starts, logs in, then stalls in the DB migration
-  forever (`docs/re/zalo-for-linux-post-login-stall.md`), so `zalor-capture-run`
+  forever: it never opens the websocket, because without SQLite its start-up never finishes (the
+  shared worker dies while loading). So `zalor-capture-run`
   refuses to start (exit 1) when
   `app/native/nativelibs/sqlite3/binding/napi-v6-linux-<arch>/node_sqlite3.node` or
   `app/native/nativelibs/db-cross-v4/prebuilt/linux/electron/<arch>/db-cross-v4-native.node`

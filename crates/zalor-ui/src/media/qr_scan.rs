@@ -264,3 +264,23 @@ mod tests {
         assert!(!openable("WIFI:S:x;;"));
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_found_codes_fit() {
+        let mut scan = QrScan {
+            result: Some(ScanResult::Codes(vec![
+                "https://example.com/a-very-long-address-without-a-break-in-it".into(),
+                "Xin chào".into(),
+            ])),
+            ..QrScan::default()
+        };
+        fits_a_finger("qr-scan", |ui| {
+            scan.dialog(ui.ctx());
+        });
+    }
+}

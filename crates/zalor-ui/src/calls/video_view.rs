@@ -1160,3 +1160,29 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_share_picker_fits() {
+        let mut view = VideoView {
+            picker: Some(vec![
+                ScreenSource::Monitor {
+                    id: 1,
+                    name: "Màn hình chính".into(),
+                },
+                ScreenSource::Window {
+                    id: 2,
+                    title: crate::test_support::LONG.into(),
+                },
+            ]),
+            ..VideoView::default()
+        };
+        fits_a_finger("zalor-share-picker", |ui| {
+            view.picker(ui.ctx());
+        });
+    }
+}

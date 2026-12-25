@@ -33,6 +33,10 @@
   on selected text in other apps, headset buttons for a playing voice message.
 - Settings, Notifications says what runs in the background and what the phone is sparing. The
   app no longer redraws four times a second while idle (Android 11 and later).
+- Every menu is made of the same entries: an icon each, removals in the error colour.
+- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
+  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
+  call-problem button that were too small for a finger.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
