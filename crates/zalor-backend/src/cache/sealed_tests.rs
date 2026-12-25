@@ -309,3 +309,27 @@ fn a_kill_at_any_step_of_the_joining_loses_nothing() {
         at_rest::set_key(root, "me", None);
     }
 }
+
+/// What could not be applied is a message too.
+#[test]
+fn a_set_aside_message_is_sealed_like_the_rest() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    lock_with(root, Some(1));
+    let folder = path_for(root, "me").unwrap();
+    store::private_dir(&folder).unwrap();
+    let rejected = zalor_model::Rejected::Unparsed {
+        conv: ConvId::new("u:1"),
+        msg: zalor_model::MsgId::new("1"),
+        raw: "secretraw".into(),
+    };
+    store::keep_aside(&folder, &rejected).unwrap();
+    let file = folder.join(store::ASIDE).join("0.json");
+    assert!(at_rest::is_sealed(&fs::read(&file).unwrap()));
+    assert!(String::from_utf8_lossy(&store::read_file(&file).unwrap()).contains("secretraw"));
+    // One written before there was a key changes over with the folder.
+    fs::write(&file, "secretraw").unwrap();
+    seal_folder(&folder).unwrap();
+    assert!(at_rest::is_sealed(&fs::read(&file).unwrap()));
+    lock_with(root, None);
+}

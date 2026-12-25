@@ -28,6 +28,7 @@ mod photo_text;
 #[cfg(test)]
 mod scale_tests;
 mod sealed;
+pub(crate) use sealed::system_store;
 #[cfg(test)]
 mod sealed_tests;
 mod sign_ins;

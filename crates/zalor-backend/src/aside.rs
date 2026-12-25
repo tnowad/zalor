@@ -6,6 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use zalo_client::at_rest::{HEADER, account, is_sealed};
+use zalo_client::session::SecretBackend;
+
 pub(crate) const DIR: &str = "kept";
 
 /// Where what is set aside of `uid` is; `None` for a uid that is not a plain id.
@@ -48,3 +51,82 @@ pub(crate) fn keep(data: &Path, uid: &str, stamp: &str, path: &Path) -> io::Resu
     }
     fs::rename(path, target)
 }
+
+/// Where `uid` has files that can be sealed.
+fn sealed_places(data: &Path, uid: &str) -> Vec<PathBuf> {
+    let mut places = vec![
+        data.join("messages").join(uid),
+        data.join(zalo_client::sync2::HISTORY_DIR).join(uid),
+    ];
+    for dir in ["chat-cache", "drafts", "outbox", "ocr-index"] {
+        let entries = fs::read_dir(data.join(dir)).into_iter().flatten().flatten();
+        places.extend(entries.filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            (name.split('.').next() == Some(uid)).then(|| e.path())
+        }));
+    }
+    places
+}
+
+/// The start of a file, as far as a sealed one says under which key it is.
+fn head(path: &Path) -> Vec<u8> {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    if let Ok(file) = fs::File::open(path) {
+        drop(file.take(HEADER as u64).read_to_end(&mut head));
+    }
+    head
+}
+
+/// Moves every sealed file under `path` that is not under `header`'s key.
+fn keep_unopenable(
+    data: &Path,
+    uid: &str,
+    stamp: &str,
+    path: &Path,
+    header: Option<&[u8]>,
+) -> io::Result<usize> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(0);
+    };
+    let other = |head: &[u8]| is_sealed(head) && header != Some(head);
+    // A cache folder is read as a whole: it goes as a whole.
+    let cache = meta.is_dir()
+        && path.parent() == Some(&data.join("chat-cache"))
+        && other(&head(&path.join("index")));
+    if cache || (meta.is_file() && other(&head(path))) {
+        keep(data, uid, stamp, path)?;
+        return Ok(1);
+    }
+    let mut moved = 0;
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            moved += keep_unopenable(data, uid, stamp, &entry?.path(), header)?;
+        }
+    }
+    Ok(moved)
+}
+
+/// The user's answer to a key that is gone for good: what it sealed is set aside, never
+/// deleted, and a new key is made. A store that does not answer changes nothing. Returns how
+/// much was set aside; nothing is when the key turns out to be there after all.
+pub(crate) fn start_over(data: &Path, uid: &str, store: &dyn SecretBackend) -> io::Result<usize> {
+    let no_answer = || io::Error::other("the system's secret store is not answering");
+    if account::open(data, uid, Some(store)).is_err() {
+        // Without this, a locked store would read as a lost key.
+        store
+            .get(&zalo_client::at_rest::key_account(uid))
+            .map_err(|_| no_answer())?;
+    }
+    let header = zalo_client::at_rest::key(data, uid).map(|k| k.header());
+    let stamp = stamp();
+    let mut moved = 0;
+    for place in sealed_places(data, uid) {
+        moved += keep_unopenable(data, uid, &stamp, &place, header.as_deref())?;
+    }
+    account::open(data, uid, Some(store)).map_err(|_| no_answer())?;
+    Ok(moved)
+}
+
+#[cfg(test)]
+mod tests;

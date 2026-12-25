@@ -143,7 +143,7 @@ pub(super) fn fetch_key(data_dir: &Path, uid: &str, keyring: Option<Arc<dyn Secr
     not(target_os = "android"),
     allow(clippy::unnecessary_wraps, reason = "a phone may have none")
 )]
-pub(super) fn system_store() -> Option<Arc<dyn SecretBackend>> {
+pub(crate) fn system_store() -> Option<Arc<dyn SecretBackend>> {
     #[cfg(target_os = "android")]
     {
         zalo_client::seal::SealedSecrets::installed()

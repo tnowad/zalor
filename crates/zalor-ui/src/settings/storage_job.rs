@@ -36,6 +36,9 @@ pub enum StorageJob {
     /// Delete the message history kept on this device, with the copies synced from the phone.
     /// The newest messages of each chat stay in the chat cache.
     ClearHistory,
+    /// The key of what is encrypted here is gone: set that aside, never delete it, and make a
+    /// new key. The user was asked.
+    StartOver,
     /// Delete every file downloaded or opened from chats; files the user saved stay.
     ClearDownloads,
     /// The user chose these limits for the message history.
@@ -55,6 +58,7 @@ zalo_redact::redacted_debug!(
         DeleteCopies,
         ClearOtherAccounts,
         ClearHistory,
+        StartOver,
         ClearDownloads,
         HistoryLimits,
     }
@@ -87,6 +91,8 @@ pub enum StorageOutcome {
     Cleared { job: StorageJobKind, bytes: u64 },
     /// The history stays: an export or a backup is reading it.
     HistoryInUse,
+    /// What a lost key had sealed was set aside, and there is a new key.
+    StartedOver,
     /// Some of the named downloads were removed, the others are still on this device.
     Partly {
         removed: usize,

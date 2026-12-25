@@ -93,6 +93,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("zalor-place", "zalor-place"),
     ("zalor-poll", "zalor-poll"),
     ("zalor-privacy-delete", "zalor-privacy-delete"),
+    ("zalor-privacy-start-over", "zalor-privacy-start-over"),
     ("a stranger's profile", "zalor-profile"),
     ("zalor-quick-delete", "zalor-quick-delete"),
     ("quick message form", "zalor-quick-form"),
