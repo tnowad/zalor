@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -173,32 +174,24 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
             live.outbox.command(live, command);
             return None;
         }
-        Command::Attach(AttachCommand::Cancel { local_id })
-            if live.outbox.cancel_waiting(live, local_id) =>
-        {
-            return None;
-        }
-        // What waits for a chat that is deleted or whose person is blocked stays, unsent.
-        Command::List(ListCommand::Delete { ref conv, .. }) => {
-            let sending = live
-                .outbox
-                .stop_chat(conv, CHAT_DELETED, &live.events, &live.fence);
-            // The chat is gone from view: what is already being sent does not stay unsaid.
-            for (id, upload) in sending {
-                // A file whose sending request is not made yet is stopped for certain.
-                let out = !upload || live.attachments.cancel(LocalId(id));
-                if out {
-                    live.emit(ClientEvent::OutboxRemoved {
-                        local_id: LocalId(id),
-                        removed: false,
-                    });
-                }
+        Command::Attach(AttachCommand::Cancel { local_id }) => {
+            if live.outbox.cancel_waiting(live, local_id) {
+                return None;
             }
+            live.outbox.note_cancel(local_id.0);
+        }
+        // What waits for a chat that is deleted or whose person is blocked stays, unsent; what
+        // is already being sent does not stay unsaid.
+        Command::List(ListCommand::Delete { ref conv, .. }) => {
+            let (events, fence) = (&live.events, &live.fence);
+            live.outbox
+                .stop_and_say(conv, CHAT_DELETED, &live.attachments, events, fence);
         }
         Command::Contacts(ContactsCommand::Block { ref user }) => {
             let conv = map::conv_id(ThreadKind::User, user.as_str());
+            let (events, fence) = (&live.events, &live.fence);
             live.outbox
-                .stop_chat(&conv, BLOCKED, &live.events, &live.fence);
+                .stop_and_say(&conv, BLOCKED, &live.attachments, events, fence);
         }
         _ => {}
     }
@@ -255,6 +248,7 @@ fn queue<T: Transport + 'static>(
         backlog,
         state: Saved::Waiting,
         or_else: None,
+        cancelled: Vec::new(),
         chosen: None,
         payload: payload.clone(),
     });
@@ -472,9 +466,8 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
                 sooner(at);
             }
             blocked.push(conv);
-            // What waited keeps its order across chats too. One that waits for its chat's
-            // timer does not hold the others up.
-            if backlog && !inner.put_off.contains(&key) {
+            // What waited keeps its order across chats too.
+            if backlog {
                 break;
             }
             continue;
@@ -550,7 +543,6 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
     inner.items[at].state = Saved::Sending;
     let item = inner.items[at].clone();
     if let Some(key) = item.ids.first() {
-        inner.put_off.remove(key);
         inner.waited.remove(key);
     }
     for id in &item.ids {
@@ -602,6 +594,7 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
             backlog: false,
             state: Saved::Sending,
             or_else: None,
+            cancelled: Vec::new(),
             chosen: None,
             payload: Payload::Text(text.to_owned()),
         });
@@ -612,10 +605,23 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
     if let Some(written) = written {
         let _ = written.await;
     }
-    if !outbox.is_written() {
-        // As in [`deliver`]: nothing leaves that the disk does not know of.
-        outbox.put_off(id, &live.events, &live.fence);
-        return;
+    #[cfg(test)]
+    wait_at_gate(text).await;
+    {
+        // As in [`deliver`]: nothing leaves that the disk does not know of, and nothing that
+        // was stopped while it was written.
+        let mut inner = outbox.lock();
+        let stopped = inner
+            .find(id)
+            .is_none_or(|at| inner.items[at].or_else.is_some());
+        if !outbox.is_written() || stopped {
+            outbox.apply(&mut inner, id, super::Outcome::NotSent);
+            drop(outbox.save(&inner));
+            announce(&inner, &live.events, &live.fence);
+            drop(inner);
+            outbox.wake.notify_one();
+            return;
+        }
     }
     let local_id = LocalId(id);
     let sent = send_caption_text(live, conv, local_id, text).await;
@@ -642,6 +648,31 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
                 live.emit(ClientEvent::CaptionFailed { reason });
             }
         }
+    }
+}
+
+/// Keeps the caption `text` between its write and the send, for a test to act there.
+#[cfg(test)]
+pub(in crate::real) static CAPTION_GATE: std::sync::Mutex<
+    Option<(&'static str, tokio::sync::oneshot::Receiver<()>)>,
+> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+async fn wait_at_gate(text: &str) {
+    let held = {
+        let mut gate = CAPTION_GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match gate.take() {
+            Some((wanted, held)) if wanted == text => Some(held),
+            other => {
+                *gate = other;
+                None
+            }
+        }
+    };
+    if let Some(held) = held {
+        let _ = held.await;
     }
 }
 
@@ -710,6 +741,9 @@ pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>) -> Joi
     })
 }
 
+/// How long a send that runs as the session expires is waited for.
+const EXPIRY_GRACE: Duration = Duration::from_secs(5);
+
 /// Sends one item and settles it by what its send reported.
 async fn deliver<T: Transport + 'static>(
     live: Arc<Live<T>>,
@@ -737,20 +771,36 @@ async fn deliver<T: Transport + 'static>(
         return;
     }
     // In its own task, so that a send that panics leaves its message unconfirmed, not stuck.
-    let task = tokio::spawn(send(live.clone(), item));
-    let abort = task.abort_handle();
+    let upload = !item.payload.files().is_empty();
+    let ids = item.ids.clone();
+    let mut task = tokio::spawn(send(live.clone(), item));
     let ended = live
         .fence
         .run(async {
-            if let Err(e) = task.await {
+            if let Err(e) = (&mut task).await {
                 log::warn!("a queued send ended badly: {e}");
             }
         })
         .await;
+    // What a send that said nothing may have done.
+    let mut unsaid = super::Outcome::Lost;
     if !ended {
-        // Signed out: nothing more of it leaves (the files of a batch still to go).
-        abort.abort();
-        return;
+        // An expired session turns requests away: what the send hears of that is waited for,
+        // so that what certainly never left goes by itself after the next login.
+        if !live.fence.is_expired() {
+            // Signed out: nothing more of it leaves (the files of a batch still to go).
+            task.abort();
+            return;
+        }
+        if tokio::time::timeout(EXPIRY_GRACE, &mut task).await.is_err() {
+            task.abort();
+            // Gone for certain before what it asked is looked at: it stops only where it
+            // next waits.
+            let _ = (&mut task).await;
+            if upload && !ids.iter().any(|&id| live.attachments.is_out(LocalId(id))) {
+                unsaid = super::Outcome::NotSent;
+            }
+        }
     }
     let mut inner = outbox.lock();
     // Still this try's mark: not settled already, and not tried again since.
@@ -772,7 +822,7 @@ async fn deliver<T: Transport + 'static>(
         return;
     }
     // Nothing said either way.
-    let outcome = mark.unwrap_or(super::Outcome::Lost);
+    let outcome = mark.unwrap_or(unsaid);
     outbox.apply(&mut inner, key, outcome);
     drop(outbox.save(&inner));
     announce(&inner, &live.events, &live.fence);
@@ -851,6 +901,9 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
     let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
         return fail("err.no_such_conv");
     };
+    for &id in &item.cancelled {
+        live.attachments.cancel(LocalId(id));
+    }
     let chosen = item.chosen;
     let send = send_payload(live.clone(), item, id, kind, fail);
     match chosen {

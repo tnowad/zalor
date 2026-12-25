@@ -232,6 +232,9 @@ pub(in crate::real) struct Item {
     /// have left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub or_else: Option<Saved>,
+    /// The files the user cancelled while they were on their way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancelled: Vec<u64>,
     /// The disappearing time the user chose for it, when asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen: Option<i64>,
@@ -353,6 +356,7 @@ mod tests {
             chosen: None,
             state: Saved::Waiting,
             or_else: None,
+            cancelled: Vec::new(),
             payload: Payload::Text("xin chào".into()),
         }
     }

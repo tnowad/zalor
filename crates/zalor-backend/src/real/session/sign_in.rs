@@ -219,8 +219,16 @@ impl<P: Platform> Runner<P> {
         let queue = {
             let (root, uid) = (sync_root.clone(), session.uid.clone());
             let check_at = tokio::time::Instant::now() + limits.check_after;
-            tokio::task::spawn_blocking(move || outbox::Outbox::open(root, &uid, limits, check_at))
-                .await
+            // What an earlier sign-in is still sending writes the stored queue no more: its
+            // copy of it is older than what this one is about to read and change.
+            let earlier: Vec<_> = self.ended.iter().map(|(_, w)| w[3].clone()).collect();
+            tokio::task::spawn_blocking(move || {
+                earlier
+                    .iter()
+                    .for_each(crate::real::stores::list_store::Writer::close);
+                outbox::Outbox::open(root, &uid, limits, check_at)
+            })
+            .await
         };
         let queue = queue.unwrap_or_else(|_| {
             let limits = self.platform.outbox_limits();
