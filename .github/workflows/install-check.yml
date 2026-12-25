@@ -72,6 +72,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive pkg/*.flatpak
-          out=$(flatpak run --command=zalor io.github.tnowad.Zalor --version)
+          out=$(flatpak run io.github.tnowad.Zalor --version)
           echo "$out"
-          [ "$out" = "zalor $VERSION" ]
+          # The Flatpak holds the desktop program only.
+          grep -qF "$VERSION" <<<"$out"
+          flatpak run --command=sh io.github.tnowad.Zalor -c "ldd /app/bin/zalor-desktop" > libs.txt
+          if grep "not found" libs.txt; then exit 1; fi
+          echo "all libraries found"
