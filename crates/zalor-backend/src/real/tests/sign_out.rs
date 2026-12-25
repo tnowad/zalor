@@ -538,8 +538,15 @@ fn a_sign_in_wins_over_an_older_note_that_cannot_be_removed() {
 
 /// A pasted picture still being copied while the session expires and another account signs in:
 /// logging in again does not wait for it, and it is kept in its own account's queue.
+/// The same when that other account then signs out, which is not a sign-out of the first.
 #[test]
 fn a_copy_under_way_as_another_account_signs_in_is_kept() {
+    for then_signs_out in [false, true] {
+        copy_under_way_as_another_account_signs_in(then_signs_out);
+    }
+}
+
+fn copy_under_way_as_another_account_signs_in(then_signs_out: bool) {
     use crate::real::stores::outbox_store as store;
     use zalor_model::{LocalId, MediaSource, OutgoingItem};
 
@@ -578,11 +585,12 @@ fn a_copy_under_way_as_another_account_signs_in_is_kept() {
     while let Ok(event) = h.events.try_recv() {
         h.state.apply(event);
     }
-    // The second account signs out, which is not a sign-out of the first.
-    h.send(Command::Logout);
-    h.run_until("signed out", |s, _| {
-        matches!(s.session(), ModelSession::SignedOut)
-    });
+    if then_signs_out {
+        h.send(Command::Logout);
+        h.run_until("signed out", |s, _| {
+            matches!(s.session(), ModelSession::SignedOut)
+        });
+    }
     std::fs::remove_file(&hold).unwrap();
     let copy = h.dir.path().join("outbox/100/1800000000900/paste.bin");
     let deadline = Instant::now() + WAIT;
