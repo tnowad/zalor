@@ -78,6 +78,7 @@ fn other_process() {
             }
             "has" => say(&has(&e2ee, arg).to_string()),
             "many" => {
+                PATIENT.store(true, Ordering::SeqCst);
                 for i in 0..100 {
                     add(&e2ee, &format!("{arg}{i}"));
                 }
@@ -214,8 +215,13 @@ fn two_processes_writing_at_once_lose_nothing() {
     drop(open(dir.path()));
     let mut first = Other::start(dir.path());
     let mut second = Other::start(dir.path());
+    let mine = open(dir.path());
+    let held = mine.store();
     first.tell("many first");
     second.tell("many second");
+    // Longer than the app waits: what a write can take on a loaded machine.
+    std::thread::sleep(WAIT + Duration::from_millis(500));
+    drop(held);
     assert_eq!(first.hear(), "true");
     assert_eq!(second.hear(), "true");
     assert_eq!(open(dir.path()).store().peers.len(), 200);
