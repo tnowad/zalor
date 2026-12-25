@@ -18,6 +18,8 @@ use super::*;
 const CHILD: &str = "ZALOR_SOAK_CHILD";
 /// Members who come and go in each round.
 const COMERS: u32 = 6;
+/// How many of them the screen shows.
+const ON_SCREEN: usize = 4;
 
 #[derive(Debug, Clone, Copy)]
 struct Held {
@@ -132,7 +134,7 @@ async fn group_call(rig: &mut Rig, rounds: u32) -> Vec<Held> {
     let mut samples = Vec::new();
     for round in 0..rounds {
         let uids: Vec<u32> = (0..COMERS).map(|i| 1000 + round * COMERS + i).collect();
-        let view = uids.iter().map(|&uid| (uid, 320)).collect();
+        let view = uids[..ON_SCREEN].iter().map(|&uid| (uid, 320)).collect();
         rig.inputs.send(CallInput::TileWidths(view)).unwrap();
         for seq in 0..6u16 {
             for &uid in &uids {
@@ -151,8 +153,8 @@ async fn group_call(rig: &mut Rig, rounds: u32) -> Vec<Held> {
         play(rig, 200).await;
         let now = held();
         assert!(
-            busy >= now.threads + COMERS as usize,
-            "a decoder each while here, none after: {busy} then {now:?}"
+            busy == now.threads + ON_SCREEN,
+            "a decoder for each on screen only, none after: {busy} then {now:?}"
         );
         samples.push(now);
     }
