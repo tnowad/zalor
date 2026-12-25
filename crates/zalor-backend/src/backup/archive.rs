@@ -43,6 +43,10 @@ const ARCHIVE_FILES: &[(&str, Place)] = &[
     (HISTORY_FILE, Place::Data),
     ("settings.json", Place::Config),
 ];
+/// Says that the account had an app lock; the lock itself is never in an archive.
+pub const LOCK_NOTE: &str = "app-lock-note.json";
+/// The settings a move's file takes along (`zalor_ui::move_prefs::Portable`).
+pub const MOVE_PREFS: &str = "move-prefs.json";
 /// The accounts' own preferences in the config directory.
 const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
 
@@ -50,6 +54,9 @@ const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
 /// written or read, so the session and other secrets in the data directory stay out, and a
 /// hostile archive cannot name a path (a cache name is `chat-cache/<plain id>.json` only).
 pub fn place_of(name: &str) -> Option<Place> {
+    if name == LOCK_NOTE || name == MOVE_PREFS {
+        return Some(Place::Config);
+    }
     if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
         return Some(*place);
     }
@@ -180,9 +187,7 @@ pub fn own_settings(bytes: &[u8], uid: &str) -> Option<Vec<u8>> {
     for field in FIELDS {
         fields.remove(field);
     }
-    if let Some(lock) = fields.get_mut("app_lock").and_then(Value::as_object_mut) {
-        lock.retain(|owner, _| owner == uid);
-    }
+    fields.remove("app_lock");
     if let Some(handled) = fields.get_mut("sync_handled").and_then(Value::as_array_mut) {
         handled.retain(|owner| owner.as_str() == Some(uid));
     }
@@ -210,8 +215,10 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
             }
         }
     }
+    let mut locked = zalor_ui::restored_lock::has(uid);
     if let Some(config) = &dirs.config {
         if let Some(bytes) = read_if_there(&config.join("settings.json"))? {
+            locked |= settings_lock(&bytes, uid);
             let own = own_settings(&bytes, uid).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "settings.json cannot be read")
             })?;
@@ -222,7 +229,23 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
             files.push((name, bytes));
         }
     }
+    if locked && !files.is_empty() {
+        files.push((LOCK_NOTE.to_owned(), b"true".to_vec()));
+    }
     Ok(files)
+}
+
+/// Whether `settings.json` holds a lock of `uid`: earlier versions put it into backups.
+fn settings_lock(bytes: &[u8], uid: &str) -> bool {
+    serde_json::from_slice::<Value>(bytes)
+        .is_ok_and(|s| s.get("app_lock").and_then(|l| l.get(uid)).is_some())
+}
+
+/// Whether the backup holding `files` was made where `uid` had an app lock.
+pub fn had_app_lock(files: &[(String, Vec<u8>)], uid: &str) -> bool {
+    files.iter().any(|(name, data)| {
+        name == LOCK_NOTE || (name == "settings.json" && settings_lock(data, uid))
+    })
 }
 
 /// The account's chat cache as one document; `None` when it has none. One that is there and
@@ -263,7 +286,9 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
 pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
     for (name, data) in files {
         // Not a file there: see [`MESSAGES_DIR`].
-        let Some(place) = place_of(name).filter(|_| !name.starts_with(MESSAGES_DIR)) else {
+        let Some(place) = place_of(name)
+            .filter(|_| !name.starts_with(MESSAGES_DIR) && name != LOCK_NOTE && name != MOVE_PREFS)
+        else {
             continue;
         };
         let Some(dir) = dirs.of(place) else {

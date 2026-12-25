@@ -241,12 +241,14 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         desktop_search,
         desktop_search_previews,
         lock_with_screen,
+        lock_after_idle,
         pictures_from_anywhere,
         // This account's own only.
-        app_lock,
         sync_handled,
         // This computer's: how it starts, where it keeps the login, its window, what is muted
         // for the moment.
+        // A lock never comes from a backup: the user is asked for a new one.
+        app_lock: _,
         autostart: _,
         start_minimized: _,
         store_in_keyring: _,
@@ -312,6 +314,11 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         desktop_search: kept.desktop_search && desktop_search,
         desktop_search_previews: kept.desktop_search_previews && desktop_search_previews,
         lock_with_screen: kept.lock_with_screen || lock_with_screen,
+        // A backup never makes the lock come later: the shorter of the two times that are on.
+        lock_after_idle: match (kept.lock_after_idle, lock_after_idle) {
+            (0, other) | (other, 0) => other,
+            (here, there) => here.min(there),
+        },
         pictures_from_anywhere: kept.pictures_from_anywhere && pictures_from_anywhere,
         ..kept.clone()
     };
@@ -340,12 +347,6 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
     new.files.auto_download_videos = files.auto_download_videos;
     if AUTO_DOWNLOAD_SIZES_MB.contains(&files.auto_download_max_mb) {
         new.files.auto_download_max_mb = files.auto_download_max_mb;
-    }
-    // A passcode set here stays; one of the account's own from the archive can only add a lock.
-    if new.app_lock.get(uid).is_none()
-        && let Some(entry) = app_lock.0.get(uid)
-    {
-        new.app_lock.set(uid, entry.clone());
     }
     if sync_handled.contains(uid) {
         new.sync_handled.insert(uid.to_owned());

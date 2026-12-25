@@ -18,6 +18,7 @@ pub(crate) mod android_a11y;
 pub(crate) mod android_ime;
 #[cfg(target_os = "android")]
 pub(crate) mod android_window;
+pub mod desktop_facts;
 pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;

@@ -317,7 +317,7 @@ fn the_review_keeps_one_copy_and_removes_only_what_is_confirmed() {
         }));
     s.settle();
     // The extra copy is ticked, one stays.
-    assert!(said(&s).contains("Remove 1"), "{}", said(&s));
+    assert!(said(&s).contains("Remove files: 1"), "{}", said(&s));
 }
 
 #[test]
@@ -424,11 +424,11 @@ fn remove_a_copy() -> Screen {
 fn removing_from_the_review_waits_names_what_stays_and_can_be_undone() {
     let mut s = remove_a_copy();
     assert!(s.rig.app.gallery_removals.is_empty(), "not at once");
-    assert!(!said(&s).contains("Remove 1"), "it is out of sight");
+    assert!(!said(&s).contains("Remove files: 1"), "it is out of sight");
     s.click("Undo");
     wait(&mut s);
     assert!(s.rig.app.gallery_removals.is_empty());
-    assert!(said(&s).contains("Remove 1"), "and back");
+    assert!(said(&s).contains("Remove files: 1"), "and back");
 
     let mut s = remove_a_copy();
     wait(&mut s);
@@ -440,7 +440,10 @@ fn removing_from_the_review_waits_names_what_stays_and_can_be_undone() {
     };
     assert_eq!(groups[0].remove, ["https://photo.zdn.vn/2.jpg"]);
     assert_eq!(groups[0].keep, ["https://photo.zdn.vn/1.jpg"]);
-    assert!(!said(&s).contains("Remove 1"), "nothing left to remove");
+    assert!(
+        !said(&s).contains("Remove files: 1"),
+        "nothing left to remove"
+    );
 }
 
 #[test]

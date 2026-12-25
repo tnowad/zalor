@@ -588,6 +588,12 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 forward: i.key_pressed(Key::ArrowRight),
                 back: i.key_pressed(Key::ArrowLeft),
             });
+            // Under a dialog the keys are not the player's; over one they are.
+            let keys = if ctx.memory(|m| m.allows_interaction(ui.layer_id())) {
+                keys
+            } else {
+                Keys::default()
+            };
             if keys.escape {
                 if s.fullscreen {
                     s.fullscreen = false;

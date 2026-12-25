@@ -40,6 +40,28 @@ settings; the message history if you include it. It holds no login, no encryptio
 messages still waiting to be sent. Without a password anyone who has the file can read your
 messages.
 
+## Move to another device
+
+To set up a phone or a second computer in a few minutes, connect both to the same network and
+sign in to the same account on both.
+
+1. On the device that has your chats, open **Settings** > **Sync & backup**, find **Move to
+   another device**, press **Send from this device**, choose what to move and press
+   **Show code**.
+2. On the other device press **Receive on this device**, then scan the code or type it.
+3. Check that both show the same number and press **Yes, send** on the first device.
+4. When everything has arrived, press **Add to this device**.
+
+It goes straight between the two devices, adds to what is already there, and leaves out the
+sign-in, encryption keys, the app lock code and (unless you type their PIN) hidden chats. This has
+not yet been tried between two real devices.
+
+No common network? On the same card press **Save a backup file**, take the file to the other
+device and press **Open a backup file** there. Downloaded files are not in it.
+
+The app lock is never in a backup. If the backup came from a device with a lock, zalor asks you to
+set a new one.
+
 ## Bring in a Zalo PC backup
 
 Under **Import a Zalo PC backup**, choose the file, type the **Backup key** that Zalo PC asked you

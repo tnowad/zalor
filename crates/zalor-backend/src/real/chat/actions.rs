@@ -235,12 +235,7 @@ async fn forward_one<T: Transport + 'static>(
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
-        // The sends before this one took a while: it may be closed by now.
-        if let Err(why) = live.outbox.may_send(&target) {
-            failed.push((target, why.to_owned()));
-            continue;
-        }
-        match send_again(live, &target, &source, text.as_deref(), drop_caption).await {
+        match to_encrypted(live, &target, &source, text.as_deref(), drop_caption).await {
             Ok(()) => sent.push((target, String::new())),
             Err(reason) => failed.push((target, reason)),
         }
@@ -293,6 +288,18 @@ async fn forward_one<T: Transport + 'static>(
         }
     }
     (sent.into_iter().map(|(c, _)| c).collect(), failed)
+}
+
+/// [`send_again`], unless the chat has been closed meanwhile: the sends before took a while.
+async fn to_encrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    target: &ConvId,
+    source: &GroupMsg,
+    text: Option<&str>,
+    drop_caption: bool,
+) -> Result<(), String> {
+    live.outbox.may_send(target).map_err(str::to_owned)?;
+    send_again(live, target, source, text, drop_caption).await
 }
 
 /// What is written here again (encrypted, or the note) carries its chat's disappearing time:

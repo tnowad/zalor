@@ -39,6 +39,27 @@ Bản sao lưu chứa trò chuyện của tài khoản này trên máy, tin so�
 sử tin nhắn nếu bạn chọn kèm. Không chứa thông tin đăng nhập, khóa mã hóa hay tin đang chờ gửi.
 Nếu không đặt mật khẩu, ai có file đều đọc được tin nhắn.
 
+## Chuyển sang thiết bị khác
+
+Để thiết lập điện thoại hoặc máy tính thứ hai trong vài phút, cho cả hai vào cùng một mạng và
+đăng nhập cùng tài khoản.
+
+1. Trên thiết bị đang có trò chuyện, mở **Cài đặt** > **Đồng bộ & sao lưu**, tìm **Chuyển sang
+   thiết bị khác**, bấm **Gửi từ thiết bị này**, chọn nội dung rồi bấm **Hiện mã**.
+2. Trên thiết bị kia bấm **Nhận vào thiết bị này**, rồi quét hoặc nhập mã.
+3. Kiểm tra hai bên hiện cùng một số rồi bấm **Đúng, gửi** trên thiết bị đầu.
+4. Khi đã nhận đủ, bấm **Thêm vào thiết bị này**.
+
+Dữ liệu đi thẳng giữa hai thiết bị, được thêm vào những gì có sẵn, và không kèm phiên đăng nhập,
+khóa mã hóa, mã khóa ứng dụng, cũng như trò chuyện ẩn (trừ khi bạn nhập mã PIN). Chức năng này
+chưa được thử giữa hai thiết bị thật.
+
+Không chung mạng? Trên cùng thẻ đó bấm **Lưu tệp sao lưu**, mang tệp sang thiết bị kia rồi bấm
+**Mở tệp sao lưu**. Tệp đã tải không nằm trong đó.
+
+Khoá ứng dụng không bao giờ nằm trong bản sao lưu. Nếu bản sao lưu đến từ thiết bị có khoá, zalor
+sẽ mời bạn đặt khoá mới.
+
 ## Nhập bản sao lưu từ Zalo PC
 
 Ở mục **Nhập bản sao lưu từ Zalo PC**, chọn file, nhập **Khóa sao lưu** mà Zalo PC đã hỏi bạn,

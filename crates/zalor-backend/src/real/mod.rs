@@ -77,6 +77,12 @@ pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, l
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media, read_local_photo};
 use files::{autodl, media_cache, resp_cache};
+pub(crate) use files::{candidates, safe_name};
+
+/// The stored drafts of `uid` as JSON; an error when they are there and cannot be read.
+pub(crate) fn stored_drafts(root: &std::path::Path, uid: &str) -> std::io::Result<Option<Vec<u8>>> {
+    draft_store::as_json(root, uid)
+}
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};
 pub use scrub::restored as scrub_restored;

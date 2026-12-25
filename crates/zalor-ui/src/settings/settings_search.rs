@@ -44,6 +44,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.keyring", Page::General),
     ("applock.row", Page::General),
     ("applock.with_screen", Page::General),
+    ("sec_idle.title", Page::General),
     ("applock.biometric", Page::General),
     ("applock.hide_screen", Page::General),
     ("settings.messages", Page::General),
@@ -126,6 +127,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("leaves.voice", Page::Privacy),
     ("leaves.pictures", Page::Privacy),
     ("leaves.calls", Page::Privacy),
+    ("leaves.move", Page::Privacy),
     ("leaves.update", Page::Privacy),
     ("leaves.browser", Page::Privacy),
     ("leaves.reports", Page::Privacy),
@@ -165,6 +167,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.sync_suggest", Page::Sync),
     ("backup.import_title", Page::Sync),
     ("backup.own_title", Page::Sync),
+    ("move.title", Page::Sync),
     ("backup.with_history", Page::Sync),
     ("autobackup.title", Page::Sync),
     ("autobackup.enabled", Page::Sync),
@@ -203,6 +206,7 @@ fn drawn_on(key: &str, os: &str) -> bool {
         | "settings.status_on_taskbar" => !matches!(os, "android" | ""),
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
+        "move.title" => !os.is_empty(),
         "leaves.update" => !matches!(os, "android" | ""),
         "applock.with_screen"
         | "settings.desktop"

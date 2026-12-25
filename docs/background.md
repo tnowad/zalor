@@ -114,7 +114,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/startup/single_instance.rs` | 3 | Listens for other launches | - | Not of an account | Socket released | - |
 | `apps/zalor/src/system/mod.rs` | 2 | Appearance and do-not-disturb | Nothing of an account | - | - | - |
 | `apps/zalor/src/system/network.rs` | 1 | Network changes | `NetworkChanged` | Ignored without a connection | - | - |
-| `apps/zalor/src/system/session.rs` | 3 | logind sleep, lock and shutdown | Commands | Ignored without a session | - | - |
+| `apps/zalor/src/system/session.rs` | 5 | logind sleep, lock and shutdown; screen saver signals and which of those services run | Commands (lock) and whether a screen lock can be seen | Ignored without a session | - | - |
 | `apps/zalor/src/media/inhibit.rs` | 1 | Keeps the screen awake in calls | Nothing of an account | Ends with the call | Released with the process | - |
 | `apps/zalor/src/media/mod.rs` | 1 | Pauses other players in calls | Nothing of an account | Ends with the call | - | - |
 | `apps/zalor/src/media/mpris.rs` | 1 | Media keys and now playing | Title of what plays | Follows the status, emptied with the model | Name released | Same |
@@ -153,6 +153,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalor-ui/src/app/model.rs` | 2 | The model thread and reminders | Events to the model, reminder notifications | The model forgets the account; reminders are rescheduled from it | Ends with the process | Same |
 | `crates/zalor-ui/src/calls/call_devices_ui.rs` | 1 | Lists and tests call devices | Nothing of an account | Ends with the view | - | - |
+| `crates/zalor-ui/src/settings/move_ui.rs` | 2 | Looks for the code in a camera picture; the save dialog | Nothing | The result is dropped with the card | Ends with the process | Card closed |
 | `crates/zalor-ui/src/shell/mod.rs` | 1 | Quit watchdog | - | - | Is the quit | - |
 | `crates/zalor-ui/src/export_ui/dialog.rs` | 3 | Save dialog, preparing and writing an export | The user's export file | Stopped at the sign-out (`LocalData::watch`), refused at its end (`commit`) | `.zalor-part` or `.part` files may stay beside the chosen name | Dialog and job dropped |
 | `crates/zalor-ui/src/contacts/tidy.rs` | 1 | vCard save dialog | The user's file | Not written if the account left (`leaving`) | - | Same |
@@ -194,5 +195,6 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-video/src/player.rs` | 1 | Video player | Frames | Dropped with the view | - | - |
 | `crates/zalor-video/src/clip.rs` | 1 | Video trimming | A new file | Editor dropped | - | - |
 | `crates/zalo-call-media/src/video/camera.rs` | 1 | Camera capture | Frames | Ends with the call | - | - |
+| `crates/zalor-backend/src/transfer/mod.rs` | 1 | One "Move to another device", sending or receiving | A port on the local network; the staging folder; on the receiving side history, downloads, drafts and stickers under the sign-in check | Stops at once, at app lock too, and the staging folder goes | Ends with the process; the staging folder goes at the next start | Stops |
 | `crates/zalor-fake/src/rt.rs` | 2 | Demo backend | Fake events | - | - | - |
 | `apps/zalor-web/src/lib.rs` | 2 | Web demo backend | Fake events | - | Tab closed | - |

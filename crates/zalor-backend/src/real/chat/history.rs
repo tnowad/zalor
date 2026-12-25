@@ -7,6 +7,7 @@ use crate::real::{
     fetch_chat_list_reporting, fetch_group_history, fetch_names, group_avatars, group_cache,
     is_self, local_history, map, merge_synced_rows, presence,
 };
+use zalo_client::list_cache::ListCache;
 
 pub(in crate::real) fn text_now_for<T: Transport + 'static>(
     live: &Live<T>,
@@ -148,16 +149,35 @@ impl Pace {
     }
 }
 
+/// The kept list a load starts from. With a group taken as left, the server is asked for the
+/// groups again.
+fn kept_list<T: Transport + 'static>(live: &Live<T>) -> ListCache {
+    let mut prior = live.list_cache().clone();
+    if live.outbox.has_left() {
+        prior.groups_listed_ms = 0;
+    }
+    prior
+}
+
+/// Only a list the server just gave says where the account is.
+fn heard_groups<T: Transport + 'static>(
+    live: &Live<T>,
+    cache: &ListCache,
+    now: u64,
+    asked: std::time::Instant,
+) {
+    if cache.groups_listed_ms == now {
+        live.outbox
+            .member_of(cache.group_ids.keys().map(String::as_str), asked);
+    }
+}
+
 /// The chat list as the PC client builds it (`compose::ChatList::finish`): conversations with
 /// activity (`get-last-msgs` and the synced store), "My Documents", pins, hidden chats, the
 /// "Other" tab and strangers.
 pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
-    let mut prior = live.list_cache().clone();
-    // A group taken as left: the server is asked, not the kept list.
-    if live.outbox.has_left() {
-        prior.groups_listed_ms = 0;
-    }
+    let prior = kept_list(&live);
     let hidden = |keys: Option<&_>, raw: &serde_json::Value| {
         chat_list::report_hidden(&live, keys, raw);
         if keys.is_none() {
@@ -168,11 +188,7 @@ pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Ar
     let fetched = fetch_chat_list_reporting(&live.api, &live.codec, &prior, now, hidden).await;
     let list = match fetched {
         Ok((list, cache)) => {
-            // Only a list the server just gave says where the account is.
-            if cache.groups_listed_ms == now {
-                live.outbox
-                    .member_of(cache.group_ids.keys().map(String::as_str), asked);
-            }
+            heard_groups(&live, &cache, now, asked);
             *live.list_cache() = cache;
             live.save_list_cache();
             list

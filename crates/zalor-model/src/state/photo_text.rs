@@ -46,7 +46,7 @@ enum Gone {
 #[derive(Clone, Default)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "separate facts, not one state"
+    reason = "independent facts, not one state"
 )]
 pub(super) struct PhotoTexts {
     /// The setting; `None` until the app said (nothing is erased before that).
