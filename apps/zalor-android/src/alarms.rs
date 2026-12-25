@@ -91,7 +91,7 @@ fn ask(vm: &JavaVM, alarms: &JObject<'_>) {
     let asked = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
         let done = env
             .call_method(alarms, jni_str!("blocked"), jni_sig!(() -> jboolean), &[])
-            .and_then(|v| v.z());
+            .and_then(jni::JValueOwned::z);
         if done.is_err() {
             env.exception_clear();
         }

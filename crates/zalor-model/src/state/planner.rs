@@ -572,7 +572,7 @@ impl State {
     }
 
     /// Everything dated between `from` and `to` (Unix milliseconds), soonest first, at most
-    /// [`MAX_LINES`]. What is overdue and not done is listed too when the span reaches `now`.
+    /// `MAX_LINES`. What is overdue and not done is listed too when the span reaches `now`.
     pub fn agenda(&self, from: i64, to: i64, now: i64, zone: Zone<'_>) -> Vec<AgendaItem> {
         let mut out = self.dated(from, to, now, zone, MAX_TIMES);
         out.truncate(MAX_LINES);
