@@ -298,6 +298,8 @@ pub(super) mod tests {
             rig.pump();
             let ctx = egui::Context::default();
             crate::fonts::install(&ctx);
+            // As in the app: the keyboard's plugin also cuts the tree a screen reader gets.
+            crate::focus_keys::install(&ctx);
             let mut screen = Self {
                 rig,
                 ctx,
@@ -327,10 +329,20 @@ pub(super) mod tests {
         }
 
         pub(in crate::app) fn frame(&mut self, events: Vec<egui::Event>) {
+            self.frame_dropping(events, Vec::new());
+        }
+
+        /// A frame with files dropped on the window.
+        pub(in crate::app) fn frame_dropping(
+            &mut self,
+            events: Vec<egui::Event>,
+            dropped_files: Vec<egui::DroppedFileHandle>,
+        ) {
             self.rig.pump();
             self.time += 0.05;
             let input = egui::RawInput {
                 events,
+                dropped_files,
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
                 time: Some(self.time),
                 ..Default::default()

@@ -103,6 +103,9 @@ impl UiApp {
         if matches!(self.dialog, Some(Dialog::Settings(_))) {
             self.settings_page.ownerless.found = self.ownerless(self.backup_status.unowned_history);
         }
+        if !matches!(self.dialog, Some(Dialog::Settings(_))) {
+            self.settings_page.moving = crate::move_ui::Page::default();
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -175,7 +178,10 @@ impl UiApp {
             None => {}
         }
         self.ask_ownerless(ui.ctx(), core.state());
-        if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
+        if let Some((url, name)) =
+            self.open_gate
+                .show(ui.ctx(), &mut self.app_prefs.files, core.state())
+        {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }

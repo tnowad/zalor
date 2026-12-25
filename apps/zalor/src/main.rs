@@ -27,7 +27,6 @@ mod notify;
 #[cfg(target_os = "linux")]
 mod saver;
 #[cfg(feature = "call-camera")]
-mod scan_camera;
 mod settings;
 mod speech;
 mod startup;
@@ -286,6 +285,10 @@ fn main() -> ExitCode {
         .as_deref()
         .map(settings::load)
         .unwrap_or_default();
+    // Wrong tries of the app lock survive a restart.
+    if !fake && let Some(dir) = &config_dir {
+        zalor_ui::app_lock_ui::keep_tries_in(dir);
+    }
     zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.
@@ -295,7 +298,7 @@ fn main() -> ExitCode {
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
     #[cfg(feature = "call-camera")]
-    scan_camera::register();
+    zalor_backend::scan_camera::register(|| Ok(()));
     zalor_ui::call_devices_ui::load();
     #[cfg(target_os = "linux")]
     saver::watch();

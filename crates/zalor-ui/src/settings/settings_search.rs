@@ -70,6 +70,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.autoplay_videos", Page::General),
     ("settings.desktop", Page::General),
     ("settings.desktop_search", Page::General),
+    ("sec_search.previews", Page::General),
     ("settings.sheet_paste", Page::General),
     ("settings.page_notifications", Page::Notifications),
     ("settings.notifications", Page::Notifications),
@@ -124,6 +125,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("leaves.voice", Page::Privacy),
     ("leaves.pictures", Page::Privacy),
     ("leaves.calls", Page::Privacy),
+    ("leaves.move", Page::Privacy),
     ("leaves.update", Page::Privacy),
     ("leaves.browser", Page::Privacy),
     ("leaves.reports", Page::Privacy),
@@ -163,6 +165,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.sync_suggest", Page::Sync),
     ("backup.import_title", Page::Sync),
     ("backup.own_title", Page::Sync),
+    ("move.title", Page::Sync),
     ("backup.with_history", Page::Sync),
     ("autobackup.title", Page::Sync),
     ("autobackup.enabled", Page::Sync),
@@ -200,8 +203,12 @@ fn drawn_on(key: &str, os: &str) -> bool {
         | "settings.status_on_taskbar" => !matches!(os, "android" | ""),
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
+        "move.title" => !os.is_empty(),
         "leaves.update" => !matches!(os, "android" | ""),
-        "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
+        "applock.with_screen"
+        | "settings.desktop"
+        | "settings.desktop_search"
+        | "sec_search.previews" => os == "linux",
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
         | "settings.notify_lock_screen"

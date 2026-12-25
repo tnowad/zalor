@@ -22,15 +22,15 @@ mod rows;
 use crate::lock_order::{self, Rank, Ranked};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use zalo_client::Transport;
-use zalor_model::outbox::OutboxCommand;
+use zalor_model::outbox::{OutboxCommand, OutboxState};
 use zalor_model::{AdminEvent, ClientEvent, ConvId, LocalId, MsgId};
 use zalor_ui::EventSink;
 
@@ -45,6 +45,47 @@ use super::files::Fence;
 use super::stores::list_store::Writer;
 use super::stores::outbox_store::{self as store, Item, Payload, Saved};
 use super::{Live, map};
+
+/// Take-backs being written now, in this process: quitting waits for them.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn taking_back() -> bool {
+    PENDING.load(Ordering::SeqCst) > 0
+}
+
+struct Pending;
+
+impl Pending {
+    fn begin() -> Self {
+        PENDING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        PENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// One write of the queue, under the writer's lock.
+fn write(
+    root: &Path,
+    uid: &str,
+    items: &[Item],
+    ticket: u64,
+    doubt: &AtomicU64,
+    unwritten: &AtomicBool,
+) {
+    let written = store::save(root, uid, items);
+    unwritten.store(!written, Ordering::SeqCst);
+    if !written {
+        store::mark_dirty(root, uid);
+    } else if ticket >= doubt.load(Ordering::SeqCst) {
+        // An older snapshot than the last take-back would not clear its mark.
+        store::mark_clean(root, uid);
+    }
+}
 
 /// Messages the queue holds at most; further ones are refused.
 const MAX_QUEUED: usize = 200;
@@ -130,16 +171,23 @@ impl Inner {
 /// No wildcard here or in [`Outbox::stop_chat`]: a new state from which a message goes by
 /// itself has to be named in both.
 fn hold_waiting(inner: &mut Inner) {
-    for item in &mut inner.items {
-        match item.state {
-            Saved::Waiting | Saved::AskTime(_) => item.state = Saved::Held,
-            Saved::Sending => {
-                item.or_else.get_or_insert(Saved::Held);
-            }
-            Saved::Failed(ref why) if why == STATE_UNKNOWN => item.state = Saved::Held,
-            Saved::Held | Saved::Unconfirmed | Saved::Failed(_) => {}
+    inner.items.iter_mut().for_each(hold);
+}
+
+/// `item` goes only when the user says so, if it would have gone by itself.
+fn hold(item: &mut Item) {
+    match item.state {
+        Saved::Waiting | Saved::AskTime(_) => item.state = Saved::Held,
+        Saved::Sending => {
+            item.or_else.get_or_insert(Saved::Held);
         }
+        Saved::Failed(ref why) if why == STATE_UNKNOWN => item.state = Saved::Held,
+        Saved::Held | Saved::Unconfirmed | Saved::Failed(_) => {}
     }
+}
+
+fn not_saved(events: &EventSink, fence: &Fence) {
+    fence.send(|| super::emit_to(events, ClientEvent::OutboxNotSaved));
 }
 
 /// Whether `item` waits for the key store, and goes by itself once that opens.
@@ -168,6 +216,8 @@ pub(super) struct Outbox {
     limits: Limits,
     /// The last write of the queue failed: nothing is sent on the strength of it.
     unwritten: Arc<AtomicBool>,
+    /// The ticket of the last take-back: an older write does not clear its mark.
+    doubt: Arc<AtomicU64>,
     /// Keeps other processes off this queue while it is used.
     held: Option<Arc<File>>,
 }
@@ -203,6 +253,7 @@ impl Outbox {
                 check.insert(id, check_at);
             }
         }
+        let doubtful = root.as_deref().is_some_and(|r| store::is_dirty(r, uid));
         if readable && let Some(root) = &root {
             store::sweep(root, uid, &items);
         }
@@ -215,12 +266,17 @@ impl Outbox {
         {
             root = None;
         }
+        let mut inner = Inner {
+            items,
+            check,
+            ..Inner::default()
+        };
+        // Something may have been taken back that the disk does not know of: the user says.
+        if doubtful {
+            hold_waiting(&mut inner);
+        }
         Self {
-            inner: Mutex::new(Inner {
-                items,
-                check,
-                ..Inner::default()
-            }),
+            inner: Mutex::new(inner),
             wake: Notify::new(),
             held_back: Notify::new(),
             try_now: Notify::new(),
@@ -229,6 +285,7 @@ impl Outbox {
             uid: uid.to_owned(),
             limits,
             unwritten: Arc::default(),
+            doubt: Arc::default(),
             held: lock,
         }
     }
@@ -295,13 +352,43 @@ impl Outbox {
         let root = self.root.clone()?;
         let (ticket, items) = (self.writer.ticket(), inner.items.clone());
         let (uid, writer) = (self.uid.clone(), self.writer.clone());
-        let unwritten = self.unwritten.clone();
+        let (unwritten, doubt) = (self.unwritten.clone(), self.doubt.clone());
         Some(tokio::task::spawn_blocking(move || {
             writer.run(ticket, || {
-                let written = store::save(&root, &uid, &items);
-                unwritten.store(!written, Ordering::SeqCst);
+                write(&root, &uid, &items, ticket, &doubt, &unwritten);
             });
         }))
+    }
+
+    /// [`Self::save`], done when it returns, and marked first: for what the user takes back.
+    /// It is shown as done only when this says the disk has it, or a quit or kill would bring
+    /// it back and send it. Returns whether it has.
+    fn save_now(&self, inner: &Inner) -> bool {
+        let Some(root) = &self.root else {
+            return true;
+        };
+        let _pending = Pending::begin();
+        let ticket = self.writer.ticket();
+        self.doubt.fetch_max(ticket, Ordering::SeqCst);
+        store::mark_dirty(root, &self.uid);
+        self.writer.run(ticket, || {
+            write(
+                root,
+                &self.uid,
+                &inner.items,
+                ticket,
+                &self.doubt,
+                &self.unwritten,
+            );
+        });
+        !self.unwritten.load(Ordering::SeqCst)
+    }
+
+    /// Tells that what was taken back is being written: it shows as such until it is.
+    fn announce_deleting(inner: &Inner, at: usize, events: &EventSink, fence: &Fence) {
+        let mut entries: Vec<_> = inner.items.iter().map(rows::entry).collect();
+        entries[at].state = OutboxState::Deleting;
+        fence.send(|| super::emit_to(events, ClientEvent::Outbox(entries)));
     }
 
     fn remove_copies(&self, ids: &[u64]) {
@@ -585,8 +672,11 @@ impl Outbox {
             }
         }
         if changed {
-            drop(self.save(&inner));
+            let written = self.save_now(&inner);
             announce(&inner, events, fence);
+            if !written {
+                not_saved(events, fence);
+            }
         }
         sending
     }
@@ -624,7 +714,9 @@ impl Outbox {
         let item = &mut inner.items[at];
         if item.state == Saved::Sending && !item.cancelled.contains(&id) {
             item.cancelled.push(id);
-            drop(self.save(&inner));
+            if !self.save_now(&inner) {
+                log::warn!("a cancel is not on disk: the next start asks before it sends");
+            }
         }
     }
 
@@ -657,7 +749,7 @@ impl Outbox {
             }
         }
         if changed {
-            drop(self.save(&inner));
+            self.save_now(&inner);
             announce(&inner, events, fence);
         }
     }
@@ -686,6 +778,43 @@ impl Outbox {
         drop(inner);
         self.wake.notify_one();
         true
+    }
+
+    /// Deletes the queued message of `local_id`, or hands its text back to be written again
+    /// (`edit`), and says which of it happened. Returns the ids that left the queue.
+    fn take_back<T: Transport + 'static>(
+        &self,
+        live: &Live<T>,
+        inner: &mut Inner,
+        local_id: LocalId,
+        edit: bool,
+    ) -> Vec<u64> {
+        let found = inner
+            .find(local_id.0)
+            .filter(|at| inner.items[*at].state != Saved::Sending);
+        let mut removed = Vec::new();
+        if let Some(at) = found {
+            Self::announce_deleting(inner, at, &live.events, &live.fence);
+            let Some(item) = self.take_out(inner, at) else {
+                not_saved(&live.events, &live.fence);
+                return removed;
+            };
+            removed = item.ids;
+        }
+        let done = found.is_some();
+        let event = if edit {
+            ClientEvent::OutboxTaken {
+                local_id,
+                taken: done,
+            }
+        } else {
+            ClientEvent::OutboxRemoved {
+                local_id,
+                removed: done,
+            }
+        };
+        live.fence.send(|| super::emit_to(&live.events, event));
+        removed
     }
 
     /// What the user does with a queued message.
@@ -743,34 +872,10 @@ impl Outbox {
                 _ => return announce(&inner, &live.events, &live.fence),
             },
             OutboxCommand::Delete { local_id } => {
-                let found = inner
-                    .find(local_id.0)
-                    .filter(|at| inner.items[*at].state != Saved::Sending);
-                if let Some(at) = found {
-                    removed = inner.items.remove(at).ids;
-                }
-                let gone = found.is_some();
-                // Ahead of the queue without it, which the model takes the rows from.
-                live.fence.send(|| {
-                    let event = ClientEvent::OutboxRemoved {
-                        local_id,
-                        removed: gone,
-                    };
-                    super::emit_to(&live.events, event);
-                });
+                removed = self.take_back(live, &mut inner, local_id, false);
             }
             OutboxCommand::Edit { local_id } => {
-                let found = inner
-                    .find(local_id.0)
-                    .filter(|at| inner.items[*at].state != Saved::Sending);
-                if let Some(at) = found {
-                    removed = inner.items.remove(at).ids;
-                }
-                let taken = found.is_some();
-                // Ahead of the queue without it, which the model reads the text from.
-                live.fence.send(|| {
-                    super::emit_to(&live.events, ClientEvent::OutboxTaken { local_id, taken });
-                });
+                removed = self.take_back(live, &mut inner, local_id, true);
             }
             OutboxCommand::Hold => hold_waiting(&mut inner),
             OutboxCommand::SendHeld => {
@@ -781,8 +886,16 @@ impl Outbox {
                 }
             }
         }
-        drop(self.save(&inner));
+        let written = if matches!(command, OutboxCommand::Hold) {
+            self.save_now(&inner)
+        } else {
+            drop(self.save(&inner));
+            true
+        };
         announce(&inner, &live.events, &live.fence);
+        if !written {
+            not_saved(&live.events, &live.fence);
+        }
         drop(inner);
         if let Some((conv, ttl_ms)) = chose {
             live.vanish.choose(&conv, ttl_ms);
@@ -792,6 +905,18 @@ impl Outbox {
     }
 
     /// The user cancelled the upload of a message that had not started.
+    /// Takes the item at `at` out, once the disk has the queue without it. If that cannot be
+    /// written it stays, held: nothing is shown as gone that a restart would bring back.
+    fn take_out(&self, inner: &mut Inner, at: usize) -> Option<Item> {
+        let item = inner.items.remove(at);
+        if self.save_now(inner) {
+            return Some(item);
+        }
+        inner.items.insert(at, item);
+        hold(&mut inner.items[at]);
+        None
+    }
+
     pub(super) fn cancel_waiting<T: Transport + 'static>(
         &self,
         live: &Live<T>,
@@ -805,6 +930,8 @@ impl Outbox {
             return false;
         };
         // One file of a batch: the others still wait.
+        Self::announce_deleting(&inner, at, &live.events, &live.fence);
+        let before = inner.items[at].clone();
         let item = &mut inner.items[at];
         let conv = ConvId::new(item.conv.as_str());
         item.ids.retain(|i| *i != local_id.0);
@@ -812,7 +939,17 @@ impl Outbox {
         if item.ids.is_empty() {
             inner.items.remove(at);
         }
-        drop(self.save(&inner));
+        if !self.save_now(&inner) {
+            if before.ids.len() == 1 {
+                inner.items.insert(at, before);
+            } else {
+                inner.items[at] = before;
+            }
+            hold(&mut inner.items[at]);
+            announce(&inner, &live.events, &live.fence);
+            not_saved(&live.events, &live.fence);
+            return true;
+        }
         live.fence.send(|| {
             super::emit_to(
                 &live.events,

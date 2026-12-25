@@ -691,6 +691,7 @@ mod group_invite;
 mod history;
 mod hostile;
 mod list_cache;
+mod local_ids;
 mod media_rules;
 mod message_actions;
 mod outbox;

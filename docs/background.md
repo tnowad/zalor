@@ -115,10 +115,9 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/media/mpris.rs` | 1 | Media keys and now playing | Title of what plays | Follows the status, emptied with the model | Name released | Same |
 | `apps/zalor/src/global_keys/portal.rs` | 1 | Global shortcuts | Requests to the window | Not of an account | - | - |
 | `apps/zalor/src/tray/linux.rs` | 3 | Tray icon and menu | Unread count | Follows the status | Removed | Same |
-| `apps/zalor/src/notify/dbus.rs` | 3 | Notification actions and badge | Notifications, badge | `Msg::SignedOut` closes them; badge 0 | Ends with the process | Same |
+| `apps/zalor/src/notify/dbus.rs` | 4 | Notification clicks, activation tokens, replies and badge | Notifications, badge | `Msg::SignedOut` closes them; badge 0 | Ends with the process | Same |
 | `apps/zalor/src/notify/mod.rs` | 1 | The notifier thread | Notifications, sounds | `Msg::SignedOut` clears what waits and closes what shows | Ends with the process | Same |
 | `apps/zalor/src/notify/sound.rs` | 2 | Sounds and ringtone | Sound | Ringing stopped | Ends with the process | - |
-| `apps/zalor/src/notify/toaster.rs` | 2 | Windows and macOS notification clicks | Requests to the window | Requests for a chat the model no longer has do nothing | Ends with the process | Same |
 | `apps/zalor/src/update/mod.rs` | 1 | Update checks | Nothing of an account | - | - | - |
 
 ## Command line (one command per process)
@@ -147,6 +146,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalor-ui/src/app/model.rs` | 2 | The model thread and reminders | Events to the model, reminder notifications | The model forgets the account; reminders are rescheduled from it | Ends with the process | Same |
 | `crates/zalor-ui/src/calls/call_devices_ui.rs` | 1 | Lists and tests call devices | Nothing of an account | Ends with the view | - | - |
+| `crates/zalor-ui/src/settings/move_ui.rs` | 1 | Looks for the code in a camera picture | Nothing | The result is dropped with the card | Ends with the process | Card closed |
 | `crates/zalor-ui/src/shell/mod.rs` | 1 | Quit watchdog | - | - | Is the quit | - |
 | `crates/zalor-ui/src/export_ui/dialog.rs` | 3 | Save dialog, preparing and writing an export | The user's export file | Stopped at the sign-out (`LocalData::watch`), refused at its end (`commit`) | `.zalor-part` or `.part` files may stay beside the chosen name | Dialog and job dropped |
 | `crates/zalor-ui/src/contacts/tidy.rs` | 1 | vCard save dialog | The user's file | Not written if the account left (`leaving`) | - | Same |
@@ -183,5 +183,6 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-video/src/player.rs` | 1 | Video player | Frames | Dropped with the view | - | - |
 | `crates/zalor-video/src/clip.rs` | 1 | Video trimming | A new file | Editor dropped | - | - |
 | `crates/zalo-call-media/src/video/camera.rs` | 1 | Camera capture | Frames | Ends with the call | - | - |
+| `crates/zalor-backend/src/transfer/mod.rs` | 1 | One "Move to another device", sending or receiving | A port on the local network; the staging folder; on the receiving side history, downloads, drafts and stickers under the sign-in check | Stops at once, at app lock too, and the staging folder goes | Ends with the process; the staging folder goes at the next start | Stops |
 | `crates/zalor-fake/src/rt.rs` | 2 | Demo backend | Fake events | - | - | - |
 | `apps/zalor-web/src/lib.rs` | 2 | Web demo backend | Fake events | - | Tab closed | - |

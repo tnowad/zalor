@@ -190,7 +190,9 @@ pub(crate) fn before_pass(ctx: &Context, raw: &mut RawInput) {
         }
     }
     // A picture goes in only where it becomes a chip: pasted elsewhere it would be sent at once.
-    if ctx.memory(|m| m.has_focus(crate::composer::input_id())) {
+    if ctx.memory(|m| m.has_focus(crate::composer::input_id()))
+        && crate::attach::input_reaches_chat(ctx)
+    {
         let held = BRIDGE.with(|b| std::mem::take(&mut b.borrow_mut().held));
         if !held.is_empty() {
             raw.events

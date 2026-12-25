@@ -75,6 +75,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     // A deletion of the history that was asked for and not finished.
     dir("history-deletion", Holds::Data, true, false),
     dir("messages", Holds::Data, true, false),
+    // What a "Move to another device" has brought and not merged yet.
+    dir("move-in", Holds::Data, true, false),
     // The sticker sets kept, and the stickers made here.
     dir("my-stickers", Holds::Data, true, true),
     dir("outbox", Holds::Data, true, false),
