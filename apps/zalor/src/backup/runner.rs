@@ -425,6 +425,32 @@ impl BackupRunner {
         self.write_for(who, || drop(self.settings.update(restore)))
     }
 
+    /// Adds what the backup kept for writing to the running app; planned messages arrive
+    /// switched off.
+    fn merge_writing(&self, uid: &str, data: &[u8]) {
+        let other = match zalor_model::writing::WritingData::from_file(data) {
+            Ok(other) => other,
+            Err(e) => {
+                log::warn!(
+                    "the restored writing file cannot be read: {}",
+                    zalo_redact::scrub(&e.to_string())
+                );
+                return;
+            }
+        };
+        let mut core = self.model.lock();
+        if core
+            .state()
+            .account()
+            .is_some_and(|a| a.user_id.as_str() == uid)
+        {
+            let merge = zalor_model::writing::WritingOp::Merge(Box::new(other));
+            let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
+            let save = core.state_mut().writing_op(merge, now);
+            core.dispatch_all(save);
+        }
+    }
+
     fn run_restore(
         &self,
         path: &Path,
@@ -503,27 +529,7 @@ impl BackupRunner {
         // Into the running app: no restart needed.
         for (name, data) in &scoped.files {
             if name.starts_with("writing/") {
-                let other = match zalor_model::writing::WritingData::from_file(data) {
-                    Ok(other) => other,
-                    Err(e) => {
-                        log::warn!(
-                            "the restored writing file cannot be read: {}",
-                            zalo_redact::scrub(&e.to_string())
-                        );
-                        continue;
-                    }
-                };
-                let mut core = self.model.lock();
-                if core
-                    .state()
-                    .account()
-                    .is_some_and(|a| a.user_id.as_str() == uid)
-                {
-                    let merge = zalor_model::writing::WritingOp::Merge(Box::new(other));
-                    let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
-                    let save = core.state_mut().writing_op(merge, now);
-                    core.dispatch_all(save);
-                }
+                self.merge_writing(&uid, data);
             }
             if name.starts_with("chat-cache/") {
                 let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {

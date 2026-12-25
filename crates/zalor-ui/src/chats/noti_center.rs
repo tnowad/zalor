@@ -66,7 +66,7 @@ pub enum NotiAction {
     /// Delete the message for the account only, and drop its rows.
     Delete(ConvId, MsgId),
     /// Something done in the list of planned messages.
-    Writing(WritingOp),
+    Writing(Box<WritingOp>),
     /// The back arrow.
     Back,
 }
@@ -300,7 +300,7 @@ impl NotiCenter {
             }
         }
         out.extend(done.into_iter().filter_map(|d| match d {
-            Done::Op(op) => Some(NotiAction::Writing(op)),
+            Done::Op(op) => Some(NotiAction::Writing(Box::new(op))),
             Done::Insert(_) => None,
         }));
     }

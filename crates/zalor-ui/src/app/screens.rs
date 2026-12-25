@@ -390,7 +390,7 @@ impl UiApp {
             match action {
                 NotiAction::Back => self.noti_open = false,
                 NotiAction::Writing(op) => {
-                    let commands = core.state_mut().writing_op(op, time_fmt::now());
+                    let commands = core.state_mut().writing_op(*op, time_fmt::now());
                     core.dispatch_all(commands);
                     core.reschedule();
                 }
