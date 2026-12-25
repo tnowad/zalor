@@ -638,6 +638,10 @@ struct Unstored {
     /// Whose they are.
     owner: Option<(String, u64)>,
     added: u64,
+    /// [`State::history_mark`] of the newest of `ops`, and of the newest written: what the
+    /// model may let go of.
+    mark: u64,
+    done: u64,
     /// `ops` start with what was loaded before the history existed.
     seeding: bool,
     /// What was last enforced, and on whose history.
@@ -670,6 +674,7 @@ impl Unstored {
             self.seeding = true;
         }
         self.ops.append(&mut state.take_history_ops());
+        self.mark = state.history_mark();
     }
 
     /// What a write leaves to do without the files' lock.
@@ -701,6 +706,7 @@ impl Unstored {
         }
         // Not `clear`: the first write's list holds every cached message.
         self.ops = Vec::new();
+        self.done = self.mark;
         let seeded = self.seeding;
         if self.seeding {
             history.set_seeded()?;
@@ -925,6 +931,7 @@ impl Writer {
                     })
                 },
             );
+        model.lock().state_mut().history_written(self.history.done);
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         tell_losses(model, dropped, damaged);
         self.history.follow_up(model, data_dir, &account.0);
@@ -956,6 +963,7 @@ impl Writer {
             let mut core = model.lock();
             drop(core.state_mut().take_save_marks());
             drop(core.state_mut().take_history_ops());
+            core.state_mut().history_lost();
         }
         self.history.ops.clear();
         self.marks.clear();

@@ -53,11 +53,14 @@ fn signed_in(history: bool) -> State {
     s
 }
 
+/// Receives `message`; the history writes it at once.
 fn receive(s: &mut State, chat: usize, message: IncomingMessage) {
     s.apply(ClientEvent::MessageReceived {
         conv: conv(chat),
         message,
     });
+    s.take_history_ops();
+    s.history_written(s.history_mark());
 }
 
 /// Opens `chat` and answers the history request that makes.
@@ -228,4 +231,38 @@ fn a_day_of_messages_stays_within_its_limit() {
     }
     assert_eq!(n, 48_000);
     assert!(most <= CHATS * KEPT + 1000, "{most} messages held");
+}
+
+#[test]
+fn only_what_is_on_the_disk_goes() {
+    let mut s = signed_in(true);
+    for n in 0..100 {
+        receive(&mut s, 1, message(n, "me"));
+    }
+    // The writer is behind, or its writes fail.
+    for n in 100..300 {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv(1),
+            message: message(n, "me"),
+        });
+    }
+    assert_eq!(s.trim_idle_chats(), 100);
+    assert_eq!(s.trim_idle_chats(), 0);
+    s.history_written(s.history_mark());
+    assert_eq!(s.trim_idle_chats(), 200 - KEPT);
+}
+
+#[test]
+fn what_the_log_lost_never_goes() {
+    let mut s = signed_in(true);
+    for n in 0..300 {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv(1),
+            message: message(n, "me"),
+        });
+    }
+    s.take_history_ops();
+    s.history_lost();
+    receive(&mut s, 1, message(300, "me"));
+    assert_eq!(s.trim_idle_chats(), 0);
 }

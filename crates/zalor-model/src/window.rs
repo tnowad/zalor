@@ -41,6 +41,9 @@ pub struct MessageWindow {
     pub(crate) notice: Option<String>,
     /// The server ids [`Self::forget_oldest`] let go, hashed, and whether each was ours.
     forgotten: std::collections::VecDeque<(u64, bool)>,
+    /// Changes not known to be in that history yet: their number in the history's log and the
+    /// row they changed.
+    unsaved: Vec<(u64, u64)>,
 }
 
 zalo_redact::redacted_debug!(struct MessageWindow { has_older, loading_older, requested, restored_tip, rev });
@@ -241,6 +244,28 @@ impl MessageWindow {
             .iter()
             .find(|(h, _)| *h == hash)
             .map(|(_, ours)| *ours)
+    }
+
+    /// The row `uid` changed as the `n`th entry of the history's log, of which everything up
+    /// to `written` is on the disk.
+    pub(crate) fn note_unsaved(&mut self, n: u64, uid: u64, written: u64) {
+        self.unsaved.retain(|(n, _)| *n > written);
+        self.unsaved.push((n, uid));
+    }
+
+    /// The rows with a change after `written`.
+    pub(crate) fn unsaved(&self, written: u64) -> std::collections::HashSet<u64> {
+        let newer = self.unsaved.iter().filter(|(n, _)| *n > written);
+        newer.map(|(_, uid)| *uid).collect()
+    }
+
+    /// The log lost what it held after `written`: those changes will never be on the disk.
+    pub(crate) fn lose_unsaved(&mut self, written: u64) {
+        for (n, _) in &mut self.unsaved {
+            if *n > written {
+                *n = u64::MAX;
+            }
+        }
     }
 
     /// Changes one message in place. The closure may change `ts` and `server_id`; the indexes

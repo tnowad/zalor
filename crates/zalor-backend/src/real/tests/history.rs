@@ -217,3 +217,87 @@ fn many_unknown_senders_are_looked_up_together() {
         asked.len()
     );
 }
+
+/// Writes what the model logged into the history, as the cache saver does, or fails to.
+fn save_history(h: &mut Harness) -> std::io::Result<()> {
+    let ops = h.state.take_history_ops();
+    let mark = h.state.history_mark();
+    let history = crate::cache::history::History::open(h.dir.path(), UID)
+        .ok_or_else(|| std::io::Error::other("no history"))?;
+    history.apply(&ops)?;
+    h.state.history_written(mark);
+    Ok(())
+}
+
+fn old_items(range: std::ops::Range<usize>) -> Vec<Value> {
+    range
+        .map(|n| {
+            let id = format!("{}", 1000 + n);
+            live_shaped_item(&id, "u2", &json!("cũ"), "webchat")
+        })
+        .collect()
+}
+
+/// A group whose window holds 200 messages from the server, not open any more.
+fn a_long_group_left() -> (Harness, ServerConn) {
+    let (mut h, conn) = restored();
+    h.state.keep_history();
+    h.http
+        .route(&url::<GetMiniProfiles>(), |_| Ok(reply(ok(&json!({})))));
+    h.http.push_ok(
+        &url::<GetGroupRecent>(),
+        200,
+        &live_shaped_page(&old_items(0..200), 1, 0, "1000"),
+    );
+    open(&mut h, &g1());
+    h.run_until("the page", |s, _| {
+        s.messages(&g1()).is_some_and(|w| w.len() == 200)
+    });
+    h.state.close_conversation();
+    (h, conn)
+}
+
+/// Gives the model two passes: the first only notes that the chat was open lately.
+fn trim(h: &mut Harness) -> usize {
+    h.state.trim_idle_chats() + h.state.trim_idle_chats()
+}
+
+/// With a disk that takes nothing, nothing leaves memory, in a group or a 1-1 chat.
+#[test]
+fn nothing_is_trimmed_that_a_failing_disk_did_not_take() {
+    let (mut h, conn) = a_long_group_left();
+    let msgs: Vec<_> = (0..200)
+        .map(|i| {
+            json!({"msgId": (5000 + i).to_string(), "cliMsgId": i.to_string(),
+                "uidFrom": "u9", "idTo": "0", "dName": "Chín", "msgType": "webchat",
+                "content": "riêng", "ts": (1_796_000_005_000_i64 + i).to_string()})
+        })
+        .collect();
+    conn.push(
+        501,
+        0,
+        &json!({"lastActionId": "12", "more": 0, "groupMsgs": [], "msgs": msgs}),
+    );
+    let direct = ConvId::new("u:u9");
+    h.run_until("the 1-1 messages", |s, _| {
+        s.messages(&direct).is_some_and(|w| w.len() == 200)
+    });
+    // A file where the history's folder has to be.
+    let root = h.dir.path().to_owned();
+    let folder = crate::cache::history::path_for(&root, UID).unwrap();
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(&folder, b"in the way").unwrap();
+    let ops = h.state.take_history_ops();
+    let history = crate::cache::history::History::open(&root, UID).unwrap();
+    assert!(history.apply(&ops).is_err());
+    assert_eq!(trim(&mut h), 0);
+    // The disk works again, and the writer writes what it kept.
+    std::fs::remove_file(&folder).unwrap();
+    history.apply(&ops).unwrap();
+    let mark = h.state.history_mark();
+    h.state.history_written(mark);
+    // Unread ones stay for the divider.
+    h.state.mark_conversation_read(&direct);
+    h.state.mark_conversation_read(&g1());
+    assert_eq!(trim(&mut h), 2 * (200 - zalor_model::CACHED_MESSAGES));
+}

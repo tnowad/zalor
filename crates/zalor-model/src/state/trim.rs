@@ -66,10 +66,12 @@ impl State {
                 .saturating_add(1),
         );
         let most = window.len().saturating_sub(keep);
+        // Still on its way to the disk, or the write failed.
+        let unsaved = window.unsaved(self.history_saved_to());
         window
             .iter()
             .take(most)
-            .position(|m| self.stays(conv, m))
+            .position(|m| unsaved.contains(&m.uid) || self.stays(conv, m))
             .unwrap_or(most)
     }
 
