@@ -172,16 +172,16 @@ impl Plugin for Keyboard {
         follow_the_menu(ctx, window);
         let focus = ctx.memory(egui::Memory::focused);
         if let Some((field, passes)) = window.tab_from {
-            if focus != Some(field) {
-                window.keys = true;
-                window.tab_from = None;
-                ctx.request_repaint();
-            } else {
+            if focus == Some(field) {
                 // Shift+Tab moves a pass later.
                 window.tab_from = (passes < 2).then_some((field, passes + 1));
                 if passes < 2 {
                     ctx.request_repaint();
                 }
+            } else {
+                window.keys = true;
+                window.tab_from = None;
+                ctx.request_repaint();
             }
         }
         if window.keys && window.focus != focus {
@@ -309,7 +309,12 @@ fn ring(ctx: &Context, id: Id) {
     let p = crate::theme::palette_in(ctx, ctx.global_style().visuals.dark_mode);
     let painter = ctx.layer_painter(response.layer_id);
     let corner = CornerRadius::same(radius::CONTROL);
-    painter.rect_stroke(rect, corner, Stroke::new(2.0, p.primary), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        corner,
+        Stroke::new(2.0, p.primary),
+        StrokeKind::Inside,
+    );
     // Within it, a line of the colour of words on the accent: on a button the accent fills
     // only this one shows.
     let within = CornerRadius::same(radius::CONTROL.saturating_sub(2));
