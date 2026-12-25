@@ -46,6 +46,10 @@ struct Pending {
     made: Made,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "separate facts about the folder"
+)]
 /// What the writer knows of one account's folder.
 struct Disk {
     /// Whose folder, and since which [`State::data_epoch`]: with another, everything kept here
@@ -75,6 +79,8 @@ struct Disk {
     people_rev: Option<u64>,
     /// The hidden set of the stub; `None` while there is no stub.
     stub: Option<Stubbed>,
+    /// The files that were plain have been sealed.
+    sealed: bool,
     /// Something may have been renamed or removed since the folders were last synced.
     unsynced: bool,
     /// The same for the folders above it: the folder's own name and the stub's.
@@ -124,6 +130,9 @@ impl Disk {
     fn open(data_dir: &Path, account: &(String, u64)) -> Option<Self> {
         let dir = path_for(data_dir, &account.0)?;
         let single = single_path(&dir);
+        if !super::sealed::step_aside(&dir) {
+            return None;
+        }
         let (stub, moving) = match store::read_single(&single) {
             Single::Missing => (None, false),
             Single::Stub(hidden) => (Some(Stubbed(hidden)), false),
@@ -169,6 +178,7 @@ impl Disk {
             people_made: None,
             people_rev: None,
             stub,
+            sealed: false,
             unsynced: true,
             parents_unsynced: true,
             moving,
@@ -272,7 +282,10 @@ impl Disk {
     fn intact(&self) -> bool {
         let whole = |path: PathBuf, digest: Option<Digest>| {
             digest.is_none_or(|digest| {
-                fs::symlink_metadata(path).is_ok_and(|m| m.len() == digest.len())
+                // The digest is of the words; a sealed file is longer by its wrapping.
+                let sealed = zalo_client::at_rest::sealed_len(digest.len());
+                fs::symlink_metadata(path)
+                    .is_ok_and(|m| m.len() == digest.len() || m.len() == sealed)
             })
         };
         (self.stub.is_none() || fs::symlink_metadata(&self.single).is_ok())
@@ -728,7 +741,8 @@ impl Unstored {
                     // Only what has disappeared goes.
                     Limits::default()
                 };
-                history.enforce_pausing(limits, super::now_ms(), pause)?;
+                // Limits wait for the key where they cannot be read: applied again at the next start.
+                let _ = history.enforce_pausing(limits, super::now_ms(), pause)?;
                 Ok(agreed)
             });
             match done {
@@ -902,6 +916,15 @@ impl Writer {
             self.marks.report(model, true);
             return false;
         };
+        // Once per account and run, as soon as there is a key: files that do not change would
+        // else stay plain. Under the files' lock, so that nothing removed comes back.
+        if !disk.sealed && zalo_client::at_rest::key(data_dir, &account.0).is_some() {
+            match super::sealed::seal_folder(&disk.dir) {
+                Ok(()) => disk.sealed = true,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => log::warn!("cannot encrypt the chat cache yet: {}", e.kind()),
+            }
+        }
         let history = History::open(data_dir, &account.0);
         let max_days = crate::real::file_prefs::current().history_keep().max_days;
         let (changes, look, photos, noted, photos_read) = {

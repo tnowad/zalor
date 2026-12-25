@@ -121,9 +121,123 @@ folder.
 
 The "Not encrypted" mark of a message is kept with it and put back when it is read, searched or
 restored from a backup. Hidden chats are stored like any other and left out of search while hidden; they cannot be
-opened without the PIN. The files are protected as the chat cache's are: by their permissions,
-not by encryption. Disappearing messages carry their time: they are not read once it is over and
+opened without the PIN. On disk they are protected by their permissions, and by
+encryption where there is a secret store (below). Disappearing messages carry their time: they are not read once it is over and
 are removed from the disk at the next limit check, or at once when a running app sees them go.
+
+## Encrypted at rest
+
+Encrypted under the account's key, on a device with a secret store:
+
+| What | Where |
+| --- | --- |
+| Message history and its search index | `messages/<uid>/…/meta.s`, `.sseg`, `.sidx` |
+| Synced history (from the phone) and its search signatures | `history/<uid>/<conv>.json.s`, `.json.sidx` |
+| Chat cache | every file in `chat-cache/<uid>/`, under its own name |
+| Drafts and their pictures | `drafts/<uid>.json.s`, `drafts/<uid>.pictures/` |
+| Send queue, chosen disappearing times | `outbox/<uid>.json.s`, `<uid>.times.json.s` |
+| The queue's copies of attachments | `outbox/<uid>.files/` |
+| Photo search index | `ocr-index/` |
+
+**Not encrypted**, so still readable from a copied disk: imported history
+(`imported-history/`), downloaded and decrypted media, the lists cache (contacts, groups), tasks
+and reminders, recent searches, the cache's stub (`chat-cache/<uid>.json`, the ids of hidden
+chats), the history's `salt`, `cleared`, `limits`, `seeded`, `late.json` (ids of messages
+recalled or reacted to while the key was away), and what an earlier version set aside as
+unreadable while it was plain. An attachment being sent is opened under
+`outbox/<uid>.files/<id>.open/` for as long as the send takes (removed after it, and at start).
+
+**Against whom.** It helps when somebody has a copy of the disk or of the home folder without
+the secret store: a stolen or discarded computer, a backup of the files, another user who can
+read them. It does **not** help against a program running as you, which can ask the secret store
+for the key just as zalor does, nor where the secret store itself is opened by the same copy (a
+keyring file with no or a known password).
+
+**Saying so.** Settings > Privacy > "Data on this device" and the diagnostics report say which
+it is: encrypted, changing over, not encrypted because there is no secret store, or the key not
+being available now.
+
+**Key.** One per account, 32 random bytes, in the system's secret store as `data:<uid>`
+(`zalo_client::at_rest`; on a phone the files sealed by the Android Keystore stand in). Fetched at
+sign-in, at most 20 s; deleted at sign-out, so that files that could not be removed cannot be read.
+
+| Secret store | Nothing sealed yet | Sealed files there |
+| --- | --- | --- |
+| none, or refuses to keep a key | plain files, `0600`, as before | left alone, a message says so |
+| locked, silent, or the entry gone | a key is never invented over what it cannot open | the same |
+
+While there is no key, new messages go to plain files beside the sealed ones; they are taken in
+at the next sign-in that has it.
+
+**Files.** A sealed file is `zalor-rest-1\n`, the key's id (8 bytes of its SHA-256) and records
+`length (u32 LE), nonce (12), AES-256-GCM ciphertext and tag`. Nonces are random, one per record,
+so no counter can go back after a crash or a restored copy. A record is bound to
+`messages/<conversation folder>/<file>` and to its offset. One append is one record; a cut one at
+the end is an interrupted append; a record that does not open costs what it held and nothing
+else. `meta.s`, `NNNNNNNNNN.sseg` and `.sidx` take the place of `meta`, `.seg` and `.idx`, in the
+same folders: a zalor that does not know them neither reads nor rewrites them. Its sign-out
+removes them; its "Delete history" goes conversation by conversation over what it can read and
+**leaves them** (and they come back when a newer zalor starts). `salt`, `cleared` (folder names and times), `limits`,
+`seeded` and `lock` stay plain. Folder names are salted hashes as before; file sizes and times
+show how much was written when.
+
+**Changing over** (`History::encrypt_all`, in the background some seconds after sign-in, and for
+a conversation that is read or written before that) takes one conversation at a time under the
+history's lock. A conversation with nothing sealed yet: each segment is sealed as it is and read
+back, `meta.s` is written last, then the plain files are removed. Until `meta.s` is there the
+plain files are whole and are what is read. A conversation with both (an interrupted removal,
+messages written without the key or by an older zalor): the plain lines are applied to the sealed
+history segment by segment, checked, and only then removed. A full disk leaves the plain files
+where they are and readable. A search reads a conversation that is still plain as it is.
+
+**Drafts and the queue** (`at_rest::kept`): `<uid>.json.s` beside where `<uid>.json` was. A
+plain file beside the sealed one is newer (written without the key or by an older zalor). The
+drafts of both are kept: where a chat has two, the newer is in the composer and the other is
+offered beside it ("Add to the message" or "Discard"); nothing typed or erased removes it
+otherwise, also when the key arrives while the app runs. The two queues are joined, and what
+waited sealed is held for the user to send.
+
+**The chat cache** is sealed file by file in place (`cache/sealed.rs`): a file is bound to its
+name, and plain and sealed ones are told apart by their first bytes. A folder that cannot be
+opened at a start is moved to `<uid>.sealed` and a plain cache is made; a later start with the
+key joins the two (stars, 1-1 messages, organizer and arrangement are taken over) and removes
+the folder only after that is written. When the cache is sealed, one question to the secret
+store comes before the window opens, waited for at most 5 s.
+
+Measured (release, a million messages in 200 chats, 170 MB, loaded machine, plain then sealed):
+newest page of every chat 404 / 404 ms, 100 pages back 193 / 207 ms, 200 messages stored one by
+one 99 / 106 ms, index build 3.9 / 4.1 s, searches the same within the noise; changing over 1 s.
+`ZALOR_SEARCH_BENCH_SEALED=1` with `measure_a_million` measures the sealed side.
+
+Start-up and the chat cache (release, 5 000 chats, 100 000 cached messages, 100 000 profiles,
+plain then sealed): read and apply at start 290 / 174 ms (within the machine's noise; the
+question to the keyring is not in it), saving everything 337 / 336 ms, saving one new message
+54 / 45 ms, a look with nothing changed 6 / 3 ms. `ZALOR_SCALE_SEALED=1` with `scale_cache`.
+
+**What cannot be read now** (no key, a late one, another one) is a third answer beside "content"
+and "nothing" (`kept::Sealed::Unreadable`, `history::Unread`), and each reader says what it does
+with it: nothing is written over it (new messages and drafts go to plain files beside it); a
+backup, a move to another device and an export of such a chat fail instead of leaving it out;
+"Delete history" removes the sealed files, which needs no key; `zalor` (the command line) asks
+the keyring for the key when something is sealed, and says so when it cannot have it. Backups
+hold drafts and their pictures opened, so the backup's password alone reads them.
+
+Not noticed: a whole file put back from an older copy, or one cut at a record's boundary. A
+damaged length in the middle of a file reads as an interrupted append, and the rest of that
+segment goes at the next one. A key the secret store has lost for good leaves the history
+unreadable and new messages plain; there is no way yet to start a new sealed history.
+
+A recall or reaction that arrives while its message cannot be read waits in the
+conversation's `late.json` and is applied once it can.
+
+**An older zalor** does not read sealed files and does not write over them: it sees an empty
+history, queue and drafts, keeps what it writes in plain files (joined later), and sets the chat
+cache aside as `<uid>.unreadable`, which this version takes back. Its sign-out removes the
+account's files. Its "Delete history" leaves the sealed history (see above).
+
+Limits: a conversation with very many segments keeps the history's lock for the whole of its
+change. Moving to another device carries an older draft that still waits as more text of the
+chat's draft.
 
 ## Other copies
 

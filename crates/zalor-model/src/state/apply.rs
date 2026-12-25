@@ -136,7 +136,10 @@ impl State {
             } => self.members_added(&conv, &added, &refused),
             ClientEvent::Invite(event) => self.apply_invite(event),
             ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
-            ClientEvent::SyncProgress(status) => self.sync = Some(status),
+            ClientEvent::SyncProgress(status) => {
+                self.find_again();
+                self.sync = Some(status);
+            }
             ClientEvent::HistoryLoaded {
                 conv,
                 messages,
@@ -272,6 +275,8 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::DraftsRecovered(_)
+            | ClientEvent::AtRest(_)
             | ClientEvent::WritingLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::SearchWordsLoaded(_)
@@ -488,6 +493,8 @@ impl State {
                 | ClientEvent::OutboxNotSaved
                 | ClientEvent::OutboxOtherNotTold
                 | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::DraftsRecovered(_)
+            | ClientEvent::AtRest(_)
                 | ClientEvent::WritingLoaded(_)
                 | ClientEvent::WritingSaved { .. }
                 | ClientEvent::RecentSearchesLoaded(_)

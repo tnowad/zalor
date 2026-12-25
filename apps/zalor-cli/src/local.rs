@@ -42,6 +42,17 @@ struct Hidden {
     unlocked: bool,
 }
 
+/// Registers the app's key for what of `uid` is encrypted on this device. Only when something
+/// is: the CLI never makes a key.
+pub fn unlock(dir: &std::path::Path, uid: &str) {
+    if zalo_client::at_rest::account::has_sealed(dir, uid) {
+        let store = zalo_client::session::KeyringBackend::default();
+        if zalo_client::at_rest::account::open(dir, uid, Some(&store)).is_err() {
+            eprintln!("warning: stored messages are encrypted and the system keyring gives no key");
+        }
+    }
+}
+
 pub struct Local {
     pub uid: String,
     dir: PathBuf,
@@ -71,6 +82,7 @@ impl Local {
             ));
         };
         let dir = data_dir().context("finding the data directory")?;
+        unlock(&dir, &session.uid);
         let snapshot = zalor_backend::cache::path_for(&dir, &session.uid)
             .and_then(|folder| zalor_backend::cache::load(&folder));
         let mut local = Self::from_parts(session.uid, dir, snapshot);
@@ -199,10 +211,16 @@ impl Local {
                 });
             }
         }
-        for stored in HistoryStore::open(HistoryStore::dir_in(&self.dir, &self.uid))
+        let synced = HistoryStore::open(HistoryStore::dir_in(&self.dir, &self.uid))
             .list()
-            .context("reading the synced history")?
-        {
+            .context("reading the synced history")?;
+        if synced.unread > 0 {
+            eprintln!(
+                "{} chats of the synced history are encrypted and cannot be read here.",
+                synced.unread
+            );
+        }
+        for stored in synced.conversations {
             let id = conv(stored.group, &stored.thread_id);
             if seen.insert(id.clone()) && !stored.messages.is_empty() {
                 chats.push(Known {
@@ -211,7 +229,14 @@ impl Local {
                 });
             }
         }
-        for id in zalor_backend::real::kept_chats(&self.dir, &self.uid) {
+        let (kept, unread) = zalor_backend::real::kept_chats(&self.dir, &self.uid);
+        if unread > 0 {
+            eprintln!(
+                "{unread} chats of the message history are encrypted and cannot be read here: \
+                 unlock the system keyring."
+            );
+        }
+        for id in kept {
             if seen.insert(id.clone()) {
                 chats.push(Known {
                     name: self.chat_name(&id),
@@ -271,7 +296,11 @@ impl Local {
         {
             return messages.clone();
         }
-        let mut all = zalor_backend::real::device_messages(&self.dir, &self.uid, id);
+        let mut all = zalor_backend::real::device_messages(&self.dir, &self.uid, id)
+            .unwrap_or_else(|e| {
+                eprintln!("the stored history of this chat is left out: {e}");
+                Vec::new()
+            });
         if let Some(s) = &self.snapshot {
             let timed: HashSet<_> = s.vanish.messages.iter().map(|(m, _)| m).collect();
             if let Some(cached) = s.messages.iter().find(|m| m.conv == *id) {

@@ -689,3 +689,39 @@ fn copy_under_way_as_another_account_signs_in(then_signs_out: bool) {
         );
     }
 }
+
+/// With a secret store: what is there is sealed at sign-in, and after sign-out neither the key
+/// nor a sealed file of the account is left, so that a copy made before can't be read.
+#[test]
+fn signing_out_removes_the_key_and_every_sealed_file() {
+    use zalo_client::session::SecretBackend as _;
+
+    let device = device();
+    let draft =
+        r#"{"u:1":{"text":{"text":"secret one","styles":[],"mentions":[]},"quote":null,"time":1}}"#;
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |dir| {
+            std::fs::write(dir.join(KEYRING_FILE), b"").unwrap();
+            std::fs::create_dir_all(dir.join("drafts")).unwrap();
+            std::fs::write(dir.join(format!("drafts/{UID}.json")), draft).unwrap();
+        },
+    );
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    let root = h.dir.path().to_owned();
+    let sealed = root.join(format!("drafts/{UID}.json.s"));
+    assert!(sealed.exists());
+    assert!(!root.join(format!("drafts/{UID}.json")).exists());
+    let account = format!("data:{UID}");
+    assert!(h.keyring.get(&account).unwrap().is_some());
+
+    sign_out(&mut h);
+    assert!(h.keyring.get(&account).unwrap().is_none());
+    assert!(!sealed.exists());
+    assert!(zalo_client::at_rest::key(&root, UID).is_none());
+}

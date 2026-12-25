@@ -140,6 +140,11 @@ pub enum Command {
         conv: ConvId,
         draft: Option<crate::drafts::StoredDraft>,
     },
+    /// Forget the older draft kept beside `conv`'s ([`crate::drafts::StoredDraft::older`]); no
+    /// answer.
+    DropOlderDraft {
+        conv: ConvId,
+    },
     /// Persist what is kept for writing ([`crate::writing`]); answered by
     /// [`crate::ClientEvent::WritingSaved`].
     SaveWriting {
@@ -411,6 +416,7 @@ zalo_redact::redacted_debug!(
         DeleteQuickMessage,
         SaveRecentSearches,
         SaveDraft,
+        DropOlderDraft,
         SaveWriting,
         MarkRead,
         React,

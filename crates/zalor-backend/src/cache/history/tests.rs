@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use zalor_model::storage::HistoryKeep;
 use zalor_model::{Reactions, Timestamp, UserId};
 
+use super::codec::META;
 use super::*;
 
-fn conv() -> ConvId {
+pub(super) fn conv() -> ConvId {
     ConvId::new("u:1")
 }
 
-fn msg(id: u32, ts: i64, text: &str) -> IncomingMessage {
+pub(super) fn msg(id: u32, ts: i64, text: &str) -> IncomingMessage {
     IncomingMessage {
         server_id: MsgId::new(id.to_string()),
         local_id: None,
@@ -21,7 +22,7 @@ fn msg(id: u32, ts: i64, text: &str) -> IncomingMessage {
     }
 }
 
-fn put_in(conv: &ConvId, m: IncomingMessage) -> HistoryOp {
+pub(super) fn put_in(conv: &ConvId, m: IncomingMessage) -> HistoryOp {
     HistoryOp::Put {
         conv: conv.clone(),
         message: Box::new(m),
@@ -30,15 +31,15 @@ fn put_in(conv: &ConvId, m: IncomingMessage) -> HistoryOp {
     }
 }
 
-fn put(id: u32, text: &str) -> HistoryOp {
+pub(super) fn put(id: u32, text: &str) -> HistoryOp {
     put_in(&conv(), msg(id, i64::from(id) * 10, text))
 }
 
-fn id(n: u32) -> MsgId {
+pub(super) fn id(n: u32) -> MsgId {
     MsgId::new(n.to_string())
 }
 
-fn open(dir: &Path) -> History {
+pub(super) fn open(dir: &Path) -> History {
     History::open(dir, "me").unwrap()
 }
 
@@ -49,12 +50,12 @@ fn texts(page: &Page) -> Vec<String> {
         .collect()
 }
 
-fn all(history: &History) -> Vec<String> {
+pub(super) fn all(history: &History) -> Vec<String> {
     texts(&history.page(&conv(), None, 100_000, 0).unwrap())
 }
 
 /// Every file of the history.
-fn files(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_type().unwrap().is_dir() {
@@ -66,7 +67,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn on_disk(dir: &Path, needle: &str) -> bool {
+pub(super) fn on_disk(dir: &Path, needle: &str) -> bool {
     files(dir)
         .iter()
         .any(|f| String::from_utf8_lossy(&fs::read(f).unwrap()).contains(needle))
@@ -291,7 +292,7 @@ fn a_lost_meta_is_rebuilt() {
     }
     assert_eq!(all(&history), ["one"]);
     let mut found = Vec::new();
-    history
+    let _ = history
         .scan(0, |c, m, _| found.push((c.clone(), m.server_id.clone())))
         .unwrap();
     assert_eq!(found, [(conv(), id(1))]);
@@ -328,7 +329,7 @@ fn disappearing_messages_are_not_read_and_are_removed() {
             .len(),
         1
     );
-    history.enforce(Limits::default(), 1_500).unwrap();
+    let _ = history.enforce(Limits::default(), 1_500).unwrap();
     assert!(!on_disk(d.path(), "vanishes"));
     assert!(on_disk(d.path(), "stays"));
 }
@@ -344,10 +345,10 @@ fn limits_remove_the_oldest_first() {
         .collect();
     history.apply(&ops).unwrap();
     let whole = history.size();
-    history.enforce(Limits::default(), 1_000_000).unwrap();
+    let _ = history.enforce(Limits::default(), 1_000_000).unwrap();
     assert_eq!(history.size(), whole, "keep everything");
 
-    history
+    let _ = history
         .enforce(
             Limits {
                 max_bytes: whole / 2,
@@ -367,7 +368,7 @@ fn limits_remove_the_oldest_first() {
     history.apply(&[put(1000, "t1000")]).unwrap();
     assert_eq!(all(&history), left);
 
-    history
+    let _ = history
         .enforce(
             Limits {
                 max_bytes: 0,
@@ -602,7 +603,7 @@ fn a_size_limit_remembers_what_was_deleted() {
         max_bytes: 1,
         max_age_ms: 0,
     };
-    history.enforce(limits, 0).unwrap();
+    let _ = history.enforce(limits, 0).unwrap();
     assert!(all(&history).is_empty());
     // From the phone or a backup: the deleted one is newer than all the limit removed.
     history
@@ -620,14 +621,18 @@ fn an_age_limit_does_not_store_again_what_it_removed_and_stored_messages_still_c
         max_bytes: 0,
         max_age_ms: 60,
     };
-    history.enforce(limits, 100).unwrap();
+    let _ = history.enforce(limits, 100).unwrap();
     assert_eq!(all(&history), ["kept"]);
     history.apply(&[put(1, "too old")]).unwrap();
     assert!(!on_disk(d.path(), "too old"));
     // A stored message below the floor (another segment's, or recalled early) still changes.
-    let mut meta_floor = Conv::read(history.folder(&history.salt().unwrap(), &conv()), None)
-        .unwrap()
-        .unwrap();
+    let mut meta_floor = Conv::read(
+        history.folder(&history.salt().unwrap(), &conv()),
+        None,
+        &Codec::default(),
+    )
+    .unwrap()
+    .unwrap();
     meta_floor.meta.cleared_before = 1_000;
     meta_floor.changed = true;
     meta_floor.write().unwrap();
@@ -974,7 +979,7 @@ fn every_message_is_read_with_its_disappearing_time() {
         .unwrap();
     let read = |now| {
         let mut seen = Vec::new();
-        history
+        let _ = history
             .scan_ttl_pausing(now, &mut || Ok(()), |_, m, ttl| {
                 seen.push((m.server_id.clone(), ttl));
             })

@@ -2,7 +2,7 @@
 //! `<data_dir>/history/<uid>/`, named `u_<uid>.json` or `g_<group id>.json`. A new sync merges
 //! into what is there (deduplicated by message id).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use super::convert::{RECALLED_MSG_TYPE, apply_recalls, mark_recalled};
 use super::run::{SyncResult, SyncedConversation, SyncedMessage};
-use crate::error::{Error, Result};
+use crate::at_rest::{
+    self,
+    kept::{self, Sealed},
+};
+use crate::error::Result;
 use crate::session::{data_dir, write_private};
 
 /// Directory inside the data directory.
@@ -61,16 +65,66 @@ impl StoredConversation {
     }
 }
 
-/// Removes what was made from a conversation's file (the app's search signature beside it):
+/// Removes what was made from a conversation's file (the app's search signatures beside it):
 /// it must not outlive what is taken out of the file.
 fn drop_signature(path: &Path) {
     drop(fs::remove_file(path.with_extension("idx")));
+    drop(fs::remove_file(path.with_extension("json.sidx")));
 }
 
-/// Writes a conversation's file anew.
-fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
-    drop_signature(path);
-    write_private(path, bytes)
+/// The plain name of a conversation's file, whether `path` is that or the sealed one; `None`
+/// for another file.
+pub fn plain_path(path: &Path) -> Option<PathBuf> {
+    match path.extension()?.to_str()? {
+        "json" => Some(path.to_owned()),
+        "s" => Some(path.with_extension("")).filter(|p| p.extension().is_some_and(|x| x == "json")),
+        _ => None,
+    }
+}
+
+/// `later` over `stored`: by message key, and a recall is final. Returns how many were new.
+fn merge(stored: &mut Vec<SyncedMessage>, later: &[SyncedMessage]) -> usize {
+    let mut added = 0;
+    let mut by_key: BTreeMap<String, SyncedMessage> =
+        stored.drain(..).map(|m| (m.key(), m)).collect();
+    for m in later {
+        match by_key.get_mut(&m.key()) {
+            // A recall is final: a later copy of the original does not undo it.
+            Some(old) if old.msg_type == RECALLED_MSG_TYPE => {}
+            Some(old) => old.clone_from(m),
+            None => {
+                by_key.insert(m.key(), m.clone());
+                added += 1;
+            }
+        }
+    }
+    *stored = by_key.into_values().collect();
+    stored.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.key().cmp(&b.key())));
+    added
+}
+
+fn parse(bytes: &[u8]) -> Result<StoredConversation> {
+    let mut c: StoredConversation = serde_json::from_slice(bytes)?;
+    // Files written before recalls were applied still hold their text.
+    apply_recalls(&mut c.messages);
+    Ok(c)
+}
+
+fn unreadable() -> crate::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "the synced history is encrypted and cannot be read now",
+    )
+    .into()
+}
+
+/// What [`HistoryStore::list`] found, and how many conversations are encrypted and cannot be
+/// opened now: whoever acts on the list says what it does about those.
+#[must_use]
+#[derive(Debug, Default)]
+pub struct Listed {
+    pub conversations: Vec<StoredConversation>,
+    pub unread: usize,
 }
 
 /// The synced conversations of one account.
@@ -121,43 +175,100 @@ impl HistoryStore {
         self.dir.join(format!("{prefix}_{}.json", safe(thread_id)))
     }
 
-    /// The stored conversation, if any.
-    pub fn load(&self, group: bool, thread_id: &str) -> Result<Option<StoredConversation>> {
-        let path = self.path(group, thread_id);
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let mut c: StoredConversation = serde_json::from_slice(&bytes)?;
-                // Files written before recalls were applied still hold their text.
-                apply_recalls(&mut c.messages);
-                Ok((c.version == FILE_VERSION).then_some(c))
+    /// The data directory and the account, which the key of the files goes by.
+    fn owner(&self) -> Option<(&Path, &str)> {
+        let uid = self.dir.file_name()?.to_str()?;
+        Some((self.dir.parent()?.parent()?, uid))
+    }
+
+    fn context(plain: &Path) -> String {
+        let name = plain.file_name().map(|n| n.to_string_lossy().into_owned());
+        format!("history/{}", name.unwrap_or_default())
+    }
+
+    /// What the file at `plain` or its sealed form holds, both taken together. An error when
+    /// the sealed one cannot be opened now.
+    fn read(&self, plain: &Path) -> Result<Option<StoredConversation>> {
+        let kept = match self.owner() {
+            Some((root, uid)) => kept::load(root, uid, &Self::context(plain), plain)?,
+            None => kept::Kept::default(),
+        };
+        let version = |c: &StoredConversation| c.version == FILE_VERSION;
+        let sealed = match kept.sealed {
+            Sealed::Content(bytes) => Some(parse(&bytes)?).filter(version),
+            Sealed::Nothing => None,
+            Sealed::Unreadable => return Err(unreadable()),
+        };
+        let newer = kept
+            .plain
+            .as_deref()
+            .map(parse)
+            .transpose()?
+            .filter(version);
+        Ok(match (sealed, newer) {
+            (Some(mut old), Some(new)) => {
+                merge(&mut old.messages, &new.messages);
+                apply_recalls(&mut old.messages);
+                old.last_ts = old.last_ts.max(new.last_ts);
+                old.synced_at = old.synced_at.max(new.synced_at);
+                old.responded_by_me |= new.responded_by_me;
+                Some(old)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
+            (old, new) => old.or(new),
+        })
+    }
+
+    /// Writes a conversation's file anew: sealed when the account has its key.
+    fn replace(&self, plain: &Path, bytes: &[u8]) -> Result<()> {
+        drop_signature(plain);
+        match self.owner() {
+            Some((root, uid)) => Ok(kept::save(
+                root,
+                uid,
+                &Self::context(plain),
+                plain,
+                bytes,
+                true,
+            )?),
+            None => write_private(plain, bytes),
         }
     }
 
-    /// Every stored conversation, newest activity first. Unreadable files are skipped.
-    pub fn list(&self) -> Result<Vec<StoredConversation>> {
+    fn remove_file(&self, plain: &Path) -> Result<()> {
+        drop_signature(plain);
+        match self.owner() {
+            Some((root, uid)) => Ok(kept::remove(root, uid, &Self::context(plain), plain)?),
+            None => Ok(fs::remove_file(plain)?),
+        }
+    }
+
+    /// The plain names of the conversations stored, sealed or not.
+    fn names(&self) -> Result<BTreeSet<PathBuf>> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
             Err(e) => return Err(e.into()),
         };
-        let mut out = Vec::new();
+        let mut out = BTreeSet::new();
         for entry in entries {
-            let path = entry?.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            match fs::read(&path)
-                .map_err(Error::from)
-                .and_then(|b| serde_json::from_slice::<StoredConversation>(&b).map_err(Error::from))
-            {
-                Ok(mut c) if c.version == FILE_VERSION => {
-                    apply_recalls(&mut c.messages);
-                    out.push(c);
-                }
-                Ok(_) => {}
+            out.extend(plain_path(&entry?.path()));
+        }
+        Ok(out)
+    }
+
+    /// The stored conversation, if any.
+    pub fn load(&self, group: bool, thread_id: &str) -> Result<Option<StoredConversation>> {
+        self.read(&self.path(group, thread_id))
+    }
+
+    /// Every stored conversation, newest activity first. Damaged files are skipped.
+    pub fn list(&self) -> Result<Listed> {
+        let mut out = Vec::new();
+        let mut unread = 0;
+        for plain in self.names()? {
+            match self.read(&plain) {
+                Ok(c) => out.extend(c),
+                Err(_) if kept::sealed_path(&plain).exists() => unread += 1,
                 Err(e) => log::warn!(
                     "sync2: skipping unreadable history file: {}",
                     zalo_redact::scrub(&e.to_string())
@@ -165,7 +276,37 @@ impl HistoryStore {
             }
         }
         out.sort_by_key(|c| std::cmp::Reverse(c.last_ts));
-        Ok(out)
+        Ok(Listed {
+            conversations: out,
+            unread,
+        })
+    }
+
+    /// Seals the conversations still plain, one at a time; `between` is called before each and
+    /// what it returns is held while the file changes. A file that cannot be read stays as it
+    /// is.
+    pub fn encrypt_all<G>(&self, mut between: impl FnMut() -> std::io::Result<G>) -> Result<()> {
+        let Some((root, uid)) = self.owner() else {
+            return Ok(());
+        };
+        if at_rest::key(root, uid).is_none() {
+            return Ok(());
+        }
+        for plain in self.names()? {
+            if !plain.exists() {
+                continue;
+            }
+            let _held = between()?;
+            match self.read(&plain) {
+                Ok(Some(c)) => self.replace(&plain, &serde_json::to_vec(&c)?)?,
+                Ok(None) => {}
+                Err(e) => log::warn!(
+                    "sync2: a history file stays as it is: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
+            }
+        }
+        Ok(())
     }
 
     /// Merges the resolved conversations of `result` into the store. Returns how many
@@ -177,38 +318,27 @@ impl HistoryStore {
             let Some(thread_id) = &conv.thread_id else {
                 continue;
             };
-            let mut stored = self
-                .load(conv.group, thread_id)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| StoredConversation {
-                    version: FILE_VERSION,
-                    group: conv.group,
-                    thread_id: thread_id.clone(),
-                    partition: conv.partition.clone(),
-                    global_id: conv.global_id.clone(),
-                    last_ts: 0,
-                    synced_at: 0,
-                    responded_by_me: false,
-                    messages: Vec::new(),
-                });
-            let mut by_key: BTreeMap<String, SyncedMessage> =
-                stored.messages.drain(..).map(|m| (m.key(), m)).collect();
-            for m in &conv.messages {
-                match by_key.get_mut(&m.key()) {
-                    // A recall is final: a later copy of the original does not undo it.
-                    Some(old) if old.msg_type == RECALLED_MSG_TYPE => {}
-                    Some(old) => old.clone_from(m),
-                    None => {
-                        by_key.insert(m.key(), m.clone());
-                        added += 1;
-                    }
+            let plain = self.path(conv.group, thread_id);
+            let found = match self.read(&plain) {
+                // Sealed and out of reach: what comes now goes beside it, over what came the
+                // same way before, and the two are put together later.
+                Err(_) if kept::sealed_path(&plain).exists() => {
+                    fs::read(&plain).ok().and_then(|bytes| parse(&bytes).ok())
                 }
-            }
-            stored.messages = by_key.into_values().collect();
-            stored
-                .messages
-                .sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.key().cmp(&b.key())));
+                found => found.ok().flatten(),
+            };
+            let mut stored = found.unwrap_or_else(|| StoredConversation {
+                version: FILE_VERSION,
+                group: conv.group,
+                thread_id: thread_id.clone(),
+                partition: conv.partition.clone(),
+                global_id: conv.global_id.clone(),
+                last_ts: 0,
+                synced_at: 0,
+                responded_by_me: false,
+                messages: Vec::new(),
+            });
+            added += merge(&mut stored.messages, &conv.messages);
             // A recall synced now may point at a message stored by an earlier sync.
             apply_recalls(&mut stored.messages);
             stored.partition.clone_from(&conv.partition);
@@ -223,7 +353,7 @@ impl HistoryStore {
                 continue;
             }
             let bytes = serde_json::to_vec(&stored)?;
-            replace(&self.path(conv.group, thread_id), &bytes)?;
+            self.replace(&plain, &bytes)?;
             written += 1;
         }
         Ok((written, added))
@@ -239,33 +369,38 @@ impl HistoryStore {
             Err(e) => return Err(e.into()),
         };
         let until = std::time::UNIX_EPOCH + std::time::Duration::from_millis(until_ms);
+        let mut names = BTreeSet::new();
         for entry in entries {
             let path = entry?.path();
             // A search signature is made again from what is kept. It may be gone already:
             // rewriting its conversation removes it.
-            if path.extension().is_some_and(|e| e == "idx") {
+            if path.extension().is_some_and(|e| e == "idx" || e == "sidx") {
                 drop(fs::remove_file(&path));
-                continue;
+            } else if let Some(plain) = plain_path(&path) {
+                names.insert(plain);
+            } else if fs::symlink_metadata(&path)?.modified()? <= until {
+                fs::remove_file(&path)?;
             }
-            let conversation = path
-                .extension()
-                .is_some_and(|e| e == "json")
-                .then(|| fs::read(&path))
-                .transpose()?
-                .and_then(|bytes| serde_json::from_slice::<StoredConversation>(&bytes).ok());
-            let Some(mut stored) = conversation else {
-                if fs::symlink_metadata(&path)?.modified()? <= until {
-                    fs::remove_file(&path)?;
+        }
+        for plain in names {
+            let Ok(Some(mut stored)) = self.read(&plain) else {
+                // No conversation, or one that cannot be opened: it goes by its age.
+                for path in [kept::sealed_path(&plain), plain.clone()] {
+                    match fs::symlink_metadata(&path) {
+                        Ok(m) if m.modified()? <= until => fs::remove_file(&path)?,
+                        Ok(_) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e.into()),
+                    }
                 }
                 continue;
             };
             let before = stored.messages.len();
             stored.messages.retain(|m| m.ts > until_ms);
             if stored.messages.is_empty() && stored.last_ts <= until_ms {
-                drop_signature(&path);
-                fs::remove_file(&path)?;
+                self.remove_file(&plain)?;
             } else if stored.messages.len() < before {
-                replace(&path, &serde_json::to_vec(&stored)?)?;
+                self.replace(&plain, &serde_json::to_vec(&stored)?)?;
             }
         }
         // Stays while something is in it.
@@ -291,7 +426,7 @@ impl HistoryStore {
         stored.messages.retain(|m| !m.vanished(ids, now_ms));
         let removed = before - stored.messages.len();
         if removed > 0 {
-            replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+            self.replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         }
         Ok(removed)
     }
@@ -313,14 +448,15 @@ impl HistoryStore {
         } else {
             mark_recalled(&mut stored.messages[at]);
         }
-        replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+        self.replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         Ok(true)
     }
 
     /// [`Self::prune_vanished`] on every stored conversation.
     pub fn prune_all_vanished(&self, now_ms: u64) -> Result<usize> {
         let mut removed = 0;
-        for c in self.list()? {
+        // Those that cannot be read are pruned once they can be.
+        for c in self.list()?.conversations {
             removed += self.prune_vanished(c.group, &c.thread_id, &[], now_ms)?;
         }
         Ok(removed)
@@ -344,7 +480,7 @@ impl HistoryStore {
             .retain(|m| m.ts > up_to && !ids.contains(&m.key()));
         let removed = before - stored.messages.len();
         if removed > 0 {
-            replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+            self.replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         }
         Ok(removed)
     }

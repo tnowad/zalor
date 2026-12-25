@@ -90,6 +90,7 @@ fn drafts_file() -> Vec<u8> {
         quote: None,
         time: zalor_model::Timestamp(7),
         images: Vec::new(),
+        older: None,
     };
     serde_json::to_vec(&Drafts::from([("u:1".to_owned(), draft)])).unwrap()
 }
@@ -688,7 +689,7 @@ fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
         Outcome::Restored
     );
     let back = crate::cache::history::History::open(&data, "42").unwrap();
-    assert_eq!(back.convs().unwrap(), [ConvId::new("u:1")]);
+    assert_eq!(back.convs().unwrap().0, [ConvId::new("u:1")]);
 }
 
 /// Quitting while a backup is written leaves its temporary files: they go at the next start,

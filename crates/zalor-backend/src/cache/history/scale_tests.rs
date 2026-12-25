@@ -91,7 +91,7 @@ fn scale_history() {
     timed("one message into the big chat", || one(&big, TOTAL + 2));
     timed("size", || history.size());
     timed("enforce, nothing due", || {
-        history.enforce(Limits::default(), 0).unwrap();
+        let _ = history.enforce(Limits::default(), 0).unwrap();
     });
-    timed("conversations", || history.convs().unwrap().len());
+    timed("conversations", || history.convs().unwrap().0.len());
 }

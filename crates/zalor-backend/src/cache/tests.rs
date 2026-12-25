@@ -24,7 +24,7 @@ impl CommandSink for Recorder {
     }
 }
 
-fn quiet_model() -> (SharedModel, Arc<Mutex<Vec<Command>>>) {
+pub(super) fn quiet_model() -> (SharedModel, Arc<Mutex<Vec<Command>>>) {
     let sent = Arc::default();
     let options = ModelOptions {
         auto_start_login: false,
@@ -36,7 +36,7 @@ fn quiet_model() -> (SharedModel, Arc<Mutex<Vec<Command>>>) {
     )
 }
 
-fn apply(model: &SharedModel, event: ClientEvent) {
+pub(super) fn apply(model: &SharedModel, event: ClientEvent) {
     model.lock().state_mut().apply(event);
 }
 
@@ -120,7 +120,7 @@ fn populated_as(uid: &str) -> SharedModel {
     model
 }
 
-fn populated() -> SharedModel {
+pub(super) fn populated() -> SharedModel {
     populated_as("me")
 }
 
@@ -139,7 +139,7 @@ fn writer_for(model: &SharedModel) -> Writer {
 }
 
 /// One look of a writer that starts now.
-fn save_model(model: &SharedModel, data: &Path) -> Writer {
+pub(super) fn save_model(model: &SharedModel, data: &Path) -> Writer {
     let mut writer = writer_for(model);
     writer.tick(model, data);
     writer

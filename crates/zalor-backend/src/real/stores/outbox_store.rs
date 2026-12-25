@@ -10,6 +10,7 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use zalo_client::at_rest::kept::{self, Sealed};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{
@@ -88,7 +89,11 @@ pub(in crate::real) fn choices_path(root: &Path, uid: &str) -> Option<PathBuf> {
 /// The kept choices; none when the file is missing or cannot be read (the user is asked again).
 pub(in crate::real) fn read_choices(root: &Path, uid: &str) -> Choices {
     let kept: Option<Vec<(String, i64, i64)>> = choices_path(root, uid)
-        .and_then(|p| fs::read(p).ok())
+        .and_then(|p| kept::load(root, uid, TIMES_CONTEXT, &p).ok())
+        .and_then(|kept| match (kept.plain, kept.sealed) {
+            (Some(bytes), _) | (None, Sealed::Content(bytes)) => Some(bytes),
+            (None, _) => None,
+        })
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     kept.into_iter()
         .flatten()
@@ -105,16 +110,12 @@ pub(in crate::real) fn save_choices(root: &Path, uid: &str, choices: &Choices) {
         .map(|(conv, (ttl, at))| (conv.as_str(), *ttl, *at))
         .collect();
     let written = if kept.is_empty() {
-        match fs::remove_file(&path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        }
+        kept::remove(root, uid, TIMES_CONTEXT, &path).map_err(|e| e.to_string())
     } else {
         serde_json::to_vec(&kept)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
-                zalo_client::session::write_private_with(&path, &bytes, true)
-                    .map_err(|e| e.to_string())
+                kept::save(root, uid, TIMES_CONTEXT, &path, &bytes, true).map_err(|e| e.to_string())
             })
     };
     if let Err(e) = written {
@@ -244,22 +245,42 @@ pub(in crate::real) struct Item {
 /// The stored queue; empty when there is none. A file that cannot be read is an error: what
 /// it holds must then be neither overwritten nor cleaned up after. One that is not valid is set
 /// aside as `<uid>.json.bad`.
+///
+/// A sealed queue whose key is not at hand stays where it is ([`unread`]) and what is queued
+/// meanwhile is kept plain beside it, so that it survives a restart. Once both can be read they
+/// are one queue, in which what waited sealed is held for the user to send.
 pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
     let Some(path) = path(root, uid) else {
         return Ok(Vec::new());
     };
-    match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-            log::warn!(
-                "the outbox {} is not valid: {}",
-                zalo_redact::file_label(&path),
-                zalo_redact::scrub(&e.to_string())
-            );
-            if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
-                log::warn!("cannot set the outbox aside: {}", e.kind());
+    let mut behind = None;
+    let stored =
+        kept::load(root, uid, CONTEXT, &path).map(|kept| match (kept.plain, kept.sealed) {
+            (Some(bytes), Sealed::Content(sealed)) => {
+                behind = (sealed != bytes).then_some(sealed);
+                Some(bytes)
             }
-        }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            (Some(bytes), _) | (None, Sealed::Content(bytes)) => Some(bytes),
+            (None, _) => None,
+        });
+    match stored {
+        Ok(None) => Ok(Vec::new()),
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes)
+            .map(|items| join(items, behind.as_deref()))
+            .map_err(|e| {
+                log::warn!(
+                    "the outbox {} is not valid: {}",
+                    zalo_redact::file_label(&path),
+                    zalo_redact::scrub(&e.to_string())
+                );
+                if path.exists() {
+                    if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
+                        log::warn!("cannot set the outbox aside: {}", e.kind());
+                    }
+                } else {
+                    set_aside(&kept::sealed_path(&path));
+                }
+            }),
         Err(e) => {
             log::warn!("cannot read the outbox: {}", e.kind());
             Err(())
@@ -267,10 +288,48 @@ pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
     }
 }
 
+/// `items` and what only the sealed queue `behind` them holds: nothing of that is sent
+/// without the user, since it has waited since before the key went.
+fn join(mut items: Vec<Item>, behind: Option<&[u8]>) -> Vec<Item> {
+    let behind: Vec<Item> = behind
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_default();
+    for mut item in behind {
+        if items.iter().all(|i| i.ids != item.ids) {
+            if item.state == Saved::Waiting {
+                item.state = Saved::Held;
+            }
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// Whether a sealed queue is there that cannot be opened now: its copies are not swept.
+pub(in crate::real) fn unread(root: &Path, uid: &str) -> bool {
+    path(root, uid).is_some_and(|path| {
+        kept::load(root, uid, CONTEXT, &path)
+            .map_or(true, |kept| matches!(kept.sealed, Sealed::Unreadable))
+    })
+}
+
 /// [`read`], with nothing for a queue that cannot be read.
 #[cfg(test)]
 pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<Item> {
     read(root, uid).unwrap_or_default()
+}
+
+const TIMES_CONTEXT: &str = "outbox-times";
+
+/// What the sealed queue is bound to.
+const CONTEXT: &str = "outbox";
+
+fn set_aside(path: &Path) {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(".old");
+    if let Err(e) = fs::rename(path, aside) {
+        log::warn!("cannot set the outbox aside: {}", e.kind());
+    }
 }
 
 /// Writes the queue (synced: it is what stops a second send after a power cut), removing the
@@ -290,9 +349,7 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
         }
     }
     if items.is_empty() {
-        if let Err(e) = fs::remove_file(&path)
-            && e.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(e) = kept::remove(root, uid, CONTEXT, &path) {
             log::warn!("cannot remove the outbox: {}", e.kind());
             return false;
         }
@@ -301,7 +358,7 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
     let result = serde_json::to_vec(items)
         .map_err(|e| e.to_string())
         .and_then(|bytes| {
-            zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
+            kept::save(root, uid, CONTEXT, &path, &bytes, true).map_err(|e| e.to_string())
         });
     if let Err(e) = &result {
         log::warn!("cannot write the outbox: {e}");
@@ -376,49 +433,150 @@ fn sync_dir(path: &Path) {
 
 /// Removes the copies of the message `local_id`.
 pub(in crate::real) fn remove_copies(root: &Path, uid: &str, local_id: u64) {
-    if let Some(dir) = files_dir(root, uid)
-        && let Err(e) = fs::remove_dir_all(dir.join(local_id.to_string()))
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove a queued file: {}", e.kind());
+    let (Some(plain), Some(sealed)) = (files_dir(root, uid), sealed_files_dir(root, uid)) else {
+        return;
+    };
+    for folder in [
+        plain.join(local_id.to_string()),
+        sealed.join(local_id.to_string()),
+        opened_dir(&sealed, local_id),
+    ] {
+        if let Err(e) = fs::remove_dir_all(folder)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("cannot remove a queued file: {}", e.kind());
+        }
     }
 }
 
-/// Removes the copies of messages that are no longer queued, and of queued ones what the queue
-/// does not name: a kill in the middle of copying leaves both.
+/// Removes the copies of messages that are no longer queued, of queued ones what the queue
+/// does not name (a kill in the middle of copying leaves both), and every copy opened for a
+/// send that did not finish.
 pub(in crate::real) fn sweep(root: &Path, uid: &str, items: &[Item]) {
-    let Some(entries) = files_dir(root, uid).and_then(|d| fs::read_dir(d).ok()) else {
+    let dirs = [files_dir(root, uid), sealed_files_dir(root, uid)];
+    for dir in dirs.into_iter().flatten() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            sweep_entry(&entry, items);
+        }
+    }
+}
+
+fn sweep_entry(entry: &fs::DirEntry, items: &[Item]) {
+    let folder = entry.file_name();
+    let kept = folder
+        .to_str()
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|id| items.iter().any(|i| i.ids.contains(&id)));
+    if !kept {
+        if let Err(e) = fs::remove_dir_all(entry.path()) {
+            log::warn!("cannot remove a queued file: {}", e.kind());
+        }
+        return;
+    }
+    // A link is not followed: what it points at is not zalor's.
+    if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        return;
+    }
+    let named: Vec<&Path> = items
+        .iter()
+        .flat_map(|i| i.payload.files())
+        .map(|f| f.path.as_path())
+        .filter(|path| path.starts_with(&folder))
+        .collect();
+    for file in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
+        let path = Path::new(&folder).join(file.file_name());
+        if !named.contains(&path.as_path())
+            && let Err(e) = fs::remove_file(file.path())
+        {
+            log::warn!("cannot remove a queued file: {}", e.kind());
+        }
+    }
+}
+
+/// `<root>/outbox/<uid>.files/`: the sealed copies, away from the folder an older zalor cleans
+/// of what its queue does not name.
+pub(in crate::real) fn sealed_files_dir(root: &Path, uid: &str) -> Option<PathBuf> {
+    files_dir(root, uid).map(|dir| dir.with_extension("files"))
+}
+
+/// Where a sealed copy is opened for its send.
+pub(in crate::real) fn opened_dir(sealed: &Path, local_id: u64) -> PathBuf {
+    sealed.join(format!("{local_id}.open"))
+}
+
+fn copy_context(local_id: u64) -> String {
+    format!("outbox-file/{local_id}")
+}
+
+/// Keeps `bytes` sealed as the copy `relative` of the queue whose plain folder is `dir`. `None`
+/// when the account has no key.
+pub(in crate::real) fn seal_copy(
+    dir: &Path,
+    local_id: u64,
+    relative: &Path,
+    bytes: &[u8],
+) -> Option<io::Result<()>> {
+    let uid = dir.file_name()?.to_str()?;
+    let root = dir.parent()?.parent()?;
+    zalo_client::at_rest::key(root, uid)?;
+    let written = zalo_client::at_rest::seal_blob(root, uid, &copy_context(local_id), bytes)
+        .and_then(|sealed| {
+            let to = dir.with_extension("files").join(relative);
+            zalo_client::session::write_private_with(&to, &sealed, true)
+                .map_err(|e| io::Error::other(e.to_string()))
+        });
+    Some(written)
+}
+
+/// The words of the sealed copy `relative`: `Ok(None)` when the copy is not sealed.
+pub(in crate::real) fn open_copy(
+    dir: &Path,
+    local_id: u64,
+    relative: &Path,
+) -> io::Result<Option<Vec<u8>>> {
+    let sealed = dir.with_extension("files").join(relative);
+    let bytes = match fs::read(sealed) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let (Some(uid), Some(root)) = (
+        dir.file_name().and_then(|n| n.to_str()),
+        dir.parent().and_then(Path::parent),
+    ) else {
+        return Ok(None);
+    };
+    match zalo_client::at_rest::open_blob(root, uid, &copy_context(local_id), bytes) {
+        zalo_client::at_rest::Blob::Bytes { bytes, .. } => Ok(Some(bytes)),
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    }
+}
+
+/// Copies made before there was a key are sealed, each removed once its sealed copy reads back.
+pub(in crate::real) fn seal_copies(root: &Path, uid: &str, items: &[Item]) {
+    if zalo_client::at_rest::key(root, uid).is_some()
+        && choices_path(root, uid).is_some_and(|p| p.exists())
+    {
+        save_choices(root, uid, &read_choices(root, uid));
+    }
+    let Some(dir) = files_dir(root, uid) else {
         return;
     };
-    for entry in entries.flatten() {
-        let folder = entry.file_name();
-        let kept = folder
-            .to_str()
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|id| items.iter().any(|i| i.ids.contains(&id)));
-        if !kept {
-            if let Err(e) = fs::remove_dir_all(entry.path()) {
-                log::warn!("cannot remove a queued file: {}", e.kind());
-            }
+    for file in items.iter().flat_map(|i| i.payload.files()) {
+        let plain = dir.join(&file.path);
+        if !file.path.is_relative() || !plain.is_file() {
             continue;
         }
-        // A link is not followed: what it points at is not zalor's.
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        let Ok(bytes) = fs::read(&plain) else {
             continue;
-        }
-        let named: Vec<&Path> = items
-            .iter()
-            .flat_map(|i| i.payload.files())
-            .map(|f| f.path.as_path())
-            .filter(|path| path.starts_with(&folder))
-            .collect();
-        for file in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
-            let path = Path::new(&folder).join(file.file_name());
-            if !named.contains(&path.as_path())
-                && let Err(e) = fs::remove_file(file.path())
-            {
-                log::warn!("cannot remove a queued file: {}", e.kind());
-            }
+        };
+        if matches!(
+            seal_copy(&dir, file.local_id, &file.path, &bytes),
+            Some(Ok(()))
+        ) && open_copy(&dir, file.local_id, &file.path).is_ok_and(|b| b == Some(bytes))
+            && let Err(e) = fs::remove_file(&plain)
+        {
+            log::warn!("cannot remove a plain queued file: {}", e.kind());
         }
     }
 }

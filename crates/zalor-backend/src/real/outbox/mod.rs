@@ -53,6 +53,7 @@ use super::files::Fence;
 use super::stores::list_store::Writer;
 use super::stores::outbox_store::{self as store, Item, Saved};
 use super::{Live, map};
+use zalo_client::at_rest::kept;
 
 /// Messages the queue holds at most; further ones are refused.
 const MAX_QUEUED: usize = 200;
@@ -246,15 +247,25 @@ impl Outbox {
             }
         }
         let doubtful = root.as_deref().is_some_and(|r| store::is_dirty(r, uid));
-        if readable && let Some(root) = &root {
+        if readable
+            && let Some(root) = &root
+            && !store::unread(root, uid)
+        {
             store::sweep(root, uid, &items);
+            // A queue still plain does not wait for its next change to be sealed.
+            if zalo_client::at_rest::key(root, uid).is_some()
+                && store::path(root, uid).is_some_and(|p| p.exists())
+            {
+                store::save(root, uid, &items);
+            }
+            store::seal_copies(root, uid, &items);
         }
         // A file that cannot even be set aside is left as it is.
         if !readable
             && root
                 .as_deref()
                 .and_then(|r| store::path(r, uid))
-                .is_some_and(|p| p.exists())
+                .is_some_and(|p| p.exists() || kept::sealed_path(&p).exists())
         {
             root = None;
         }

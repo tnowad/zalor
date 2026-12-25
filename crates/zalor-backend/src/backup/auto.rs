@@ -778,7 +778,31 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
     let cache = format!("{CACHE_DIR}/{uid}.json");
     let find = |wanted: &str| files.iter().find(|(name, _)| name == wanted);
     let drafts = match find(&drafts).map(|(_, data)| serde_json::from_slice::<Drafts>(data)) {
-        Some(Ok(drafts)) => drafts,
+        Some(Ok(mut drafts)) => {
+            let decode = |draft: &mut StoredDraft| {
+                draft.images.retain_mut(|image| {
+                    let name = format!("{DRAFTS_DIR}/{uid}/{}.png", image.hash);
+                    let pixels = find(&name)
+                        .and_then(|(_, png)| zalor_ui::picture::decode_own(png).ok())
+                        .map(image::DynamicImage::into_rgba8)
+                        .filter(|p| p.dimensions() == (image.width, image.height));
+                    match pixels {
+                        Some(pixels) => {
+                            image.rgba = pixels.into_raw().into();
+                            true
+                        }
+                        None => false,
+                    }
+                });
+            };
+            for draft in drafts.values_mut() {
+                decode(draft);
+                if let Some(older) = &mut draft.older {
+                    decode(older);
+                }
+            }
+            drafts
+        }
         Some(Err(_)) => return Err(Outcome::Verify),
         None => Drafts::new(),
     };

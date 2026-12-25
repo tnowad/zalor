@@ -96,13 +96,21 @@ impl<T: Transport + 'static> Live<T> {
             if let Some(root) = root {
                 crate::real::scrub::at_start(&root, &uid);
             }
-            store.list()
+            // Those that cannot be read were said at sign-in.
+            store.list().map(|listed| listed.conversations)
         })
         .await
         .unwrap_or_else(|e| {
             log::warn!("cannot read the synced history: {e}");
             Vec::new()
         })
+    }
+
+    /// Says which drafts a late key has made readable.
+    pub(in crate::real) fn drafts_recovered(&self, found: Vec<(ConvId, zalor_model::StoredDraft)>) {
+        if !found.is_empty() {
+            self.emit(ClientEvent::DraftsRecovered(found));
+        }
     }
 
     pub(in crate::real) fn sync_progress(&self, phase: SyncPhase, text: impl Into<String>) {

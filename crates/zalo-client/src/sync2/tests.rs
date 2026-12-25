@@ -731,7 +731,7 @@ fn group_and_rich_messages_map() {
 fn store_merges_lists_and_is_private() {
     let dir = TempDir::new("sync2-store");
     let store = HistoryStore::open(dir.path().join("history").join(SELF_UID));
-    assert!(store.list().unwrap().is_empty());
+    assert!(store.list().unwrap().conversations.is_empty());
     assert_eq!(store.load(false, PEER_UID).unwrap(), None);
 
     let mut conv = dm();
@@ -763,7 +763,7 @@ fn store_merges_lists_and_is_private() {
     assert_eq!(stored.messages[1].content, "b");
     assert_eq!((stored.last_ts, stored.synced_at), (2_500, 6));
     assert_eq!(stored.to_synced().thread_id.as_deref(), Some(PEER_UID));
-    assert_eq!(store.list().unwrap().len(), 1);
+    assert_eq!(store.list().unwrap().conversations.len(), 1);
     assert_eq!(store.load(true, PEER_UID).unwrap(), None);
 
     #[cfg(unix)]
@@ -776,7 +776,7 @@ fn store_merges_lists_and_is_private() {
         assert_eq!(mode & 0o777, 0o700);
     }
     store.clear().unwrap();
-    assert!(store.list().unwrap().is_empty());
+    assert!(store.list().unwrap().conversations.is_empty());
     store.clear().unwrap();
 }
 
@@ -923,6 +923,7 @@ fn store_applies_recalls_across_syncs() {
         store
             .list()
             .unwrap()
+            .conversations
             .iter()
             .flat_map(|c| &c.messages)
             .all(|m| m.content.is_empty())

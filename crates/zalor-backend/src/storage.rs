@@ -365,7 +365,10 @@ fn delete_history(data: &Path, account: &str, deletion: Deletion) -> io::Result<
         files.removing();
         // Arriving messages and reads go on between two conversations of a long history.
         let (done, _) = files.with_pauses(|pause| history.enforce_pausing(all, now, pause));
-        done?;
+        // Those that cannot be opened go unread; what was asked for is that they go.
+        if done?.0 > 0 {
+            history.remove_unread(now_ms)?;
+        }
         let _files = crate::cache::files(data);
         history.forget_damaged_copies();
     }

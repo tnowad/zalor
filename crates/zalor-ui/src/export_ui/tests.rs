@@ -180,14 +180,14 @@ fn what_was_collected_is_not_exported() {
 fn what_is_only_in_the_history_is_exported() {
     let local = LocalData {
         history: |_, _| {
-            vec![IncomingMessage {
+            Ok(vec![IncomingMessage {
                 server_id: zalor_model::MsgId::new("9"),
                 local_id: None,
                 sender: UserId::new("2"),
                 ts: zalor_model::Timestamp(1),
                 body: MessageBody::Text("only in the history".into()),
                 reactions: zalor_model::Reactions::default(),
-            }]
+            }])
         },
         file: |_, _| None,
         locked: |_, _| false,
@@ -205,15 +205,19 @@ fn what_is_only_in_the_history_is_exported() {
     assert_eq!(all.len(), 1);
 }
 
-fn history_of_one(_: &str, _: &zalor_model::ConvId) -> Vec<IncomingMessage> {
-    vec![IncomingMessage {
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the shape of `LocalData::history`"
+)]
+fn history_of_one(_: &str, _: &zalor_model::ConvId) -> std::io::Result<Vec<IncomingMessage>> {
+    Ok(vec![IncomingMessage {
         server_id: zalor_model::MsgId::new("9"),
         local_id: None,
         sender: UserId::new("2"),
         ts: zalor_model::Timestamp(1),
         body: MessageBody::Text("kept".into()),
         reactions: zalor_model::Reactions::default(),
-    }]
+    }])
 }
 
 /// The account is signed out as the export is written (the flag is set then, with no frame

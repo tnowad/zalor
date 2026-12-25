@@ -105,6 +105,15 @@ pub(crate) fn facts(state: &State) -> String {
         read(LAST_SYNC).unwrap_or_else(|| "none recorded".to_owned())
     );
     let _ = writeln!(out, "chats loaded: {}", state.conversations().len());
+    if let Some(at_rest) = state.at_rest() {
+        let words = match at_rest {
+            zalor_model::AtRest::Encrypted => "encrypted",
+            zalor_model::AtRest::ChangingOver => "changing over",
+            zalor_model::AtRest::NoStore => "not encrypted: no secret store",
+            zalor_model::AtRest::Locked => "new data not encrypted: the key is not available",
+        };
+        let _ = writeln!(out, "stored on this device: {words}");
+    }
     out
 }
 

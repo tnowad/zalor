@@ -125,14 +125,15 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
     let read = local_history::with_pauses(live, move |history, pause| {
         let mut items: Vec<GalleryItem> = Vec::new();
         let mut truncated = false;
-        history.scan_ttl_pausing(now, pause, |conv, m, ttl| {
+        let unread = history.scan_ttl_pausing(now, pause, |conv, m, ttl| {
             items.extend(items_of(conv, &m.server_id, &m.sender, m.ts, &m.body, ttl));
             if items.len() >= MAX_ITEMS + MAX_ITEMS / 4 {
                 newest(&mut items);
                 truncated = true;
             }
         })?;
-        truncated |= items.len() > MAX_ITEMS;
+        // Chats that are sealed and cannot be read now are missing from the list.
+        truncated |= unread.0 > 0 || items.len() > MAX_ITEMS;
         newest(&mut items);
         Ok((items, truncated))
     })

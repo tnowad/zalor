@@ -64,6 +64,17 @@ pub fn place_of(name: &str) -> Option<Place> {
     if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
         return Some(*place);
     }
+    // A picture of a draft: `drafts/<uid>/<hash>.png`.
+    if let Some((uid, picture)) = name
+        .strip_prefix(DRAFTS_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.split_once('/'))
+    {
+        crate::cache::path_for(Path::new(""), uid)?;
+        let hash = picture.strip_suffix(".png")?;
+        let hex = !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        return hex.then_some(Place::Data);
+    }
     let prefs = name.starts_with(PREFS_DIR);
     let uid = name
         .strip_prefix(CACHE_DIR)
@@ -361,6 +372,10 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
     }
     if let Some(data) = &dirs.data {
         for name in account_files(uid) {
+            if name.starts_with(DRAFTS_DIR) {
+                collect_drafts(data, uid, &name, &mut files)?;
+                continue;
+            }
             // The chat cache is a folder; the archive holds it as one document.
             let bytes = if name.starts_with("chat-cache/") {
                 export_cache(data, uid)?
@@ -392,6 +407,32 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
     Ok(files)
 }
 
+/// The drafts and their pictures, opened: the archive's own password is all that reads them.
+/// An error when some are there and cannot be read now.
+fn collect_drafts(
+    data: &Path,
+    uid: &str,
+    name: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+) -> io::Result<()> {
+    let (json, pictures) = match crate::real::draft_export(data, uid)? {
+        Some(found) => found,
+        // Nothing sealed: the file as it is, also one this version cannot make sense of.
+        None => (
+            match read_if_there(&data.join(name))? {
+                Some(bytes) => bytes,
+                None => return Ok(()),
+            },
+            Vec::new(),
+        ),
+    };
+    files.push((name.to_owned(), json));
+    for (picture, png) in pictures {
+        files.push((format!("{DRAFTS_DIR}/{uid}/{picture}"), png));
+    }
+    Ok(())
+}
+
 /// Whether `settings.json` holds a lock of `uid`: earlier versions put it into backups.
 fn settings_lock(bytes: &[u8], uid: &str) -> bool {
     serde_json::from_slice::<Value>(bytes)
@@ -408,6 +449,12 @@ pub fn had_app_lock(files: &[(String, Vec<u8>)], uid: &str) -> bool {
 /// The account's chat cache as one document; `None` when it has none. One that is there and
 /// gives nothing is an error.
 fn export_cache(data: &Path, uid: &str) -> io::Result<Option<Vec<u8>>> {
+    if crate::cache::waiting(data, uid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "part of the chat cache is encrypted and not joined yet",
+        ));
+    }
     if let Some(bytes) = crate::cache::export(data, uid) {
         return Ok(Some(bytes));
     }

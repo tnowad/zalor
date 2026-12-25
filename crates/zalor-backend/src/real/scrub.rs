@@ -72,7 +72,8 @@ pub(crate) fn at_start(root: &Path, uid: &str) {
     }
     let now = map::now().millis();
     let (past, _) = crate::cache::files(root).with_pauses(|pause| {
-        history.enforce_pausing(Limits::default(), now, pause)?;
+        // What cannot be read makes `removed_from` fail below, so it is done again.
+        let _ = history.enforce_pausing(Limits::default(), now, pause)?;
         history.removed_from(pause)
     });
     let others = expire_synced(root, uid, u64::try_from(now).unwrap_or(0));
@@ -92,8 +93,9 @@ fn expire_synced(root: &Path, uid: &str, now: u64) -> bool {
     let Ok(stored) = store.list() else {
         return false;
     };
-    let mut done = true;
-    for c in stored {
+    // Those that cannot be read are done again at a start that can.
+    let mut done = stored.unread == 0;
+    for c in stored.conversations {
         // One conversation at a time: others get the files in between.
         let _synced = synced();
         let files = crate::cache::files(root);

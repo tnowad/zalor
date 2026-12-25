@@ -47,6 +47,18 @@ zalo_redact::redacted_debug!(
     struct SaveMark {}
 );
 
+/// Whether what is kept on this device is encrypted (docs/history.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtRest {
+    Encrypted,
+    /// There is a key; what was plain is being sealed.
+    ChangingOver,
+    /// The device has no secret store: kept readable to this user only.
+    NoStore,
+    /// The secret store gives no key now: what is sealed stays closed, what is new is plain.
+    Locked,
+}
+
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum ClientEvent {
@@ -482,6 +494,10 @@ pub enum ClientEvent {
     },
     /// The drafts stored for this account, when it signs in.
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// Stored drafts that could be opened only later (their key came late).
+    DraftsRecovered(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// How what is kept on this device stands as to encryption.
+    AtRest(AtRest),
     /// What is kept for writing ([`crate::writing`]), when the account signs in.
     WritingLoaded(Box<crate::writing::WritingData>),
     /// The answer to [`crate::Command::SaveWriting`].
@@ -720,6 +736,8 @@ zalo_redact::redacted_debug!(
         QuickMessagesLoaded,
         QuickMessageChanged,
         DraftsLoaded,
+        DraftsRecovered,
+        AtRest,
         WritingLoaded,
         WritingSaved,
         RecentSearchesLoaded,

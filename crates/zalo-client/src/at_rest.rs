@@ -252,6 +252,16 @@ pub enum Blob {
     Damaged,
 }
 
+/// How long the file [`seal_blob`] makes of `plain` bytes is.
+pub fn sealed_len(plain: u64) -> u64 {
+    plain + (HEADER + 4 + NONCE + TAG) as u64
+}
+
+/// Whether a file's bytes are sealed.
+pub fn is_sealed(file: &[u8]) -> bool {
+    file.starts_with(MAGIC)
+}
+
 /// What to write as a whole file of `uid` under `root`: sealed when the account has a key, else
 /// `plain` as it is. `context` names the file (the same string opens it).
 pub fn seal_blob(root: &Path, uid: &str, context: &str, plain: &[u8]) -> std::io::Result<Vec<u8>> {
@@ -290,5 +300,7 @@ pub fn open_blob(root: &Path, uid: &str, context: &str, file: Vec<u8>) -> Blob {
     }
 }
 
+pub mod account;
+pub mod kept;
 #[cfg(test)]
 mod tests;

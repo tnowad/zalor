@@ -2,7 +2,9 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::components::button::Button;
 use crate::tokens::space;
+use zalor_model::StoredDraft;
 
 impl Composer {
     /// Draws the composer for `conv`.
@@ -74,6 +76,18 @@ impl Composer {
         let ctx = ui.ctx().clone();
         self.persist
             .fill(&mut self.drafts, state, conv, &mut self.next_image);
+        if let Some(older) = state.draft(conv).and_then(|d| d.older.as_deref()) {
+            match older_draft(ui, older) {
+                Some(true) => {
+                    let next = &mut self.next_image;
+                    self.persist
+                        .take_older(&mut self.drafts, older, conv, next, &mut out);
+                    out.push(ComposerOutput::DropOlderDraft(conv.clone()));
+                }
+                Some(false) => out.push(ComposerOutput::DropOlderDraft(conv.clone())),
+                None => {}
+            }
+        }
         if !self.drafts.contains_key(conv) {
             self.drop_blank_drafts();
         }
@@ -808,6 +822,29 @@ impl Composer {
         self.emoji.store(&ctx);
         out
     }
+}
+
+/// The offer of a draft that could be opened only after this input was in use. `Some(true)` to
+/// add it to the message, `Some(false)` to discard it.
+fn older_draft(ui: &mut Ui, older: &StoredDraft) -> Option<bool> {
+    let mut choice = None;
+    let words = older.text.text.trim().replace('\n', " ");
+    crate::components::note::muted(ui, t("composer.older_draft"));
+    if !words.is_empty() {
+        ui.add(egui::Label::new(words).truncate());
+    }
+    ui.horizontal_wrapped(|ui| {
+        if Button::secondary(t("composer.older_add"))
+            .show(ui)
+            .clicked()
+        {
+            choice = Some(true);
+        }
+        if Button::text(t("composer.older_drop")).show(ui).clicked() {
+            choice = Some(false);
+        }
+    });
+    choice
 }
 
 /// A picture was pasted and it is this box that would have taken it.

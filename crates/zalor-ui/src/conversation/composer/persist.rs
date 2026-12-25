@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use zalor_model::{ConvId, DraftImage, State};
+use zalor_model::{ConvId, DraftImage, State, StoredDraft};
 
 use super::draft::Draft;
 use super::{ComposerOutput, PastedImage};
@@ -90,7 +90,39 @@ impl Persist {
             d.quote.clone_from(&old.quote);
         }
         let added = existing.map(|d| d.attachments.clone()).unwrap_or_default();
-        for image in &stored.images {
+        self.attach(&mut d, stored, next_image);
+        self.saved.insert(conv.clone(), fingerprint(&d));
+        d.attachments.extend(added);
+        drafts.insert(conv.clone(), d);
+    }
+
+    /// Adds the draft that was opened late to the input, after what it holds, and hands the
+    /// whole over at once.
+    pub(super) fn take_older(
+        &mut self,
+        drafts: &mut HashMap<ConvId, Draft>,
+        older: &StoredDraft,
+        conv: &ConvId,
+        next_image: &mut u64,
+        out: &mut Vec<ComposerOutput>,
+    ) {
+        let d = drafts.entry(conv.clone()).or_default();
+        if d.text.trim().is_empty() {
+            let mut whole = Draft::from_rich(&older.text, d.quote.take().or(older.quote.clone()));
+            whole.attachments = std::mem::take(&mut d.attachments);
+            *d = whole;
+        } else {
+            let end = d.text.chars().count();
+            d.replace(end..end, &format!("\n{}", older.text.text));
+            d.quote = d.quote.take().or(older.quote.clone());
+        }
+        self.attach(d, older, next_image);
+        self.flush(drafts, conv, out);
+    }
+
+    /// Puts the stored pictures of `from` in the input.
+    fn attach(&mut self, d: &mut Draft, from: &StoredDraft, next_image: &mut u64) {
+        for image in &from.images {
             if image.rgba.len() as u64 == 4 * u64::from(image.width) * u64::from(image.height) {
                 *next_image += 1;
                 let a = pasted(image, *next_image);
@@ -99,9 +131,6 @@ impl Persist {
                 d.attachments.push(a);
             }
         }
-        self.saved.insert(conv.clone(), fingerprint(&d));
-        d.attachments.extend(added);
-        drafts.insert(conv.clone(), d);
     }
 
     /// Hands what is known of `conv`'s draft to the composer that shows it from now on.

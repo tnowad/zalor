@@ -544,6 +544,7 @@ fn a_saved_draft_fills_the_input_once_the_drafts_have_loaded() {
     rig.state.apply(ClientEvent::DraftsLoaded(vec![(
         ConvId::new("u:2"),
         zalor_model::StoredDraft {
+            older: None,
             text: rich,
             quote: None,
             time: zalor_model::Timestamp(3),
@@ -750,6 +751,7 @@ fn a_draft_keeps_pasted_pictures_and_style_changes() {
     rig.state.apply(ClientEvent::DraftsLoaded(vec![(
         ConvId::new("u:2"),
         zalor_model::StoredDraft {
+            older: None,
             text: RichText::plain(""),
             quote: None,
             time: zalor_model::Timestamp(3),
@@ -827,6 +829,33 @@ fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
 }
 
 mod writing_flows;
+
+#[test]
+fn a_draft_opened_late_is_offered_and_added_after_what_was_typed() {
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::DraftsLoaded(vec![]));
+    rig.type_text("u:2", "new");
+    let conv = ConvId::new("u:2");
+    let old = zalor_model::StoredDraft {
+        text: RichText::plain("old words"),
+        quote: None,
+        time: zalor_model::Timestamp(3),
+        images: Vec::new(),
+        older: None,
+    };
+    rig.state.apply(ClientEvent::DraftsRecovered(vec![(
+        conv.clone(),
+        old.clone(),
+    )]));
+    rig.frame("u:2", vec![]);
+    assert_eq!(rig.text("u:2"), "new", "offered, not put in");
+    let mut out = Vec::new();
+    let c = &mut rig.composer;
+    c.persist
+        .take_older(&mut c.drafts, &old, &conv, &mut c.next_image, &mut out);
+    assert_eq!(rig.text("u:2"), "new\nold words");
+    assert_eq!(draft_outputs(&out), [(&conv, Some("new\nold words"))]);
+}
 
 #[test]
 fn only_inputs_that_hold_nothing_are_let_go() {

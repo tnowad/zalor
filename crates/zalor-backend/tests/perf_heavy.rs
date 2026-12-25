@@ -568,7 +568,7 @@ fn message_history(dir: &std::path::Path) {
     });
     measure("stored history: search all of it", || {
         let mut found = 0;
-        history
+        let _ = history
             .scan(0, |_, m, _| {
                 found += usize::from(matches!(&m.body, MessageBody::Text(t) if t.contains("so 1")));
             })
@@ -576,7 +576,7 @@ fn message_history(dir: &std::path::Path) {
         found
     });
     measure("stored history: start-up check of the limits", || {
-        history.enforce(Limits::default(), 0).unwrap();
+        let _ = history.enforce(Limits::default(), 0).unwrap();
     });
 
     // Scrolled up to the oldest message: the window holds them all.

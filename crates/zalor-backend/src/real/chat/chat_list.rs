@@ -20,6 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
+use zalo_client::sync2::HistoryStore;
 
 use tokio::task::JoinHandle;
 use zalo_client::Transport;
@@ -599,29 +600,58 @@ pub(in crate::real) fn index_later<T: Transport + 'static>(live: &Arc<Live<T>>) 
         let Some(uid) = weak.upgrade().map(|live| live.uid.clone()) else {
             return;
         };
-        drop(tokio::task::spawn_blocking(move || build_index(&root, &uid)).await);
+        let sealed = tokio::task::spawn_blocking(move || build_index(&root, &uid)).await;
+        if sealed.unwrap_or(false)
+            && let Some(live) = weak.upgrade()
+        {
+            live.emit(ClientEvent::AtRest(zalor_model::AtRest::Encrypted));
+        }
     });
 }
 
-fn build_index(root: &Path, uid: &str) {
+/// Also seals what is still plain: whether all of the histories are sealed now.
+fn build_index(root: &Path, uid: &str) -> bool {
     crate::real::scrub::at_start(root, uid);
     let (Some(history), Some(folder)) = (
         History::open(root, uid),
         crate::cache::history::path_for(root, uid),
     ) else {
-        return;
+        return false;
     };
     let files = crate::cache::files(root);
     if files.signed_out(&folder) {
-        return;
+        return false;
     }
+    drop(files);
+    // The synced copy, a conversation at a time and not between a sync's read and its write.
+    let sealed = HistoryStore::open(HistoryStore::dir_in(root, uid)).encrypt_all(|| {
+        let held = crate::real::scrub::synced();
+        if crate::cache::path_for(root, uid)
+            .is_none_or(|folder| crate::cache::files(root).signed_out(&folder))
+        {
+            return Err(std::io::Error::other("signed out"));
+        }
+        Ok(held)
+    });
+    if let Err(e) = &sealed {
+        log::warn!("cannot encrypt the synced history yet: {e}");
+    }
+    let files = crate::cache::files(root);
     let (made, _) = files.with_pauses(|pause| {
+        history.encrypt_all(pause)?;
+        let all = sealed.is_ok() && zalo_client::at_rest::key(root, uid).is_some();
         let made = history.build_index(pause)?;
-        Ok::<_, std::io::Error>(made + synced_search::build(root, uid, pause)?)
+        Ok::<_, std::io::Error>((all, made + synced_search::build(root, uid, pause)?))
     });
     match made {
-        Ok(made) => log::debug!("search: {made} files indexed"),
-        Err(e) => log::warn!("cannot index the message history: {}", e.kind()),
+        Ok((all, made)) => {
+            log::debug!("search: {made} files indexed");
+            all
+        }
+        Err(e) => {
+            log::warn!("cannot index the message history: {}", e.kind());
+            false
+        }
     }
 }
 

@@ -29,6 +29,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use zalo_client::at_rest::account as data_key;
 
 use zalo_client::accounts::{PER_ACCOUNT, account_entries};
 use zalo_client::session::{
@@ -216,7 +217,11 @@ fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key
     // The backup key first: while it cannot be removed, the file that says it is stored stays,
     // and the next start tries again.
     let backup = crate::backup::auto::setup_path(root, uid);
-    let key_left = !forget_backup_key(platform, backup.as_deref(), uid);
+    let mut key_left = !forget_backup_key(platform, backup.as_deref(), uid);
+    // The key of the encrypted files: what cannot be removed below cannot be read either.
+    let sealed = data_key::has_sealed(root, uid);
+    let keyring = platform.e2ee_keyring();
+    key_left |= !data_key::forget(root, uid, keyring.as_deref()) && sealed;
     let mut all = !key_left;
     if imported_owed(root, uid) {
         all &= remove_imported(root, uid);

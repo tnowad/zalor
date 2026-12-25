@@ -1,7 +1,7 @@
 //! What a move takes: named kinds only, so the sign-in, the keys of encrypted chats, the app
 //! lock and the cached secrets have no way in. Hidden chats are left out unless asked for.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -227,12 +227,17 @@ pub(crate) struct Unreadable;
 
 /// The one place a move reads a part from the disk, as JSON; `None` when there is none. A part
 /// the backend keeps in another form (sealed, say) is read through its own function here.
-///
-/// With feat/history-at-rest the drafts are sealed: the drafts arm then asks
-/// `crate::real::draft_export` first (an error: unreadable; `None`: the plain file as here).
 pub(crate) fn stored(data: &Path, uid: &str, kind: Kind) -> Result<Option<Vec<u8>>, Unreadable> {
     let dir = match kind {
-        Kind::Drafts => return crate::real::stored_drafts(data, uid).map_err(|_| Unreadable),
+        Kind::Drafts => {
+            // Sealed drafts are opened here; `None` says the plain file has it all.
+            return match crate::real::draft_export(data, uid).map_err(|_| Unreadable)? {
+                Some((json, _)) => Ok(Some(one_each(json))),
+                None => crate::real::stored_drafts(data, uid)
+                    .map(|found| found.map(one_each))
+                    .map_err(|_| Unreadable),
+            };
+        }
         Kind::Imported => HISTORY_DIR,
         Kind::OwnStickers => OWN_STICKERS_DIR,
         Kind::MyStickers => MY_STICKERS_DIR,
@@ -245,6 +250,25 @@ pub(crate) fn stored(data: &Path, uid: &str, kind: Kind) -> Result<Option<Vec<u8
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(Unreadable),
     }
+}
+
+/// The other device takes one draft a chat: an older one that still waits to be taken over or
+/// discarded is moved as more text of it.
+fn one_each(json: Vec<u8>) -> Vec<u8> {
+    let Ok(mut map) = serde_json::from_slice::<BTreeMap<String, zalor_model::StoredDraft>>(&json)
+    else {
+        return json;
+    };
+    if map.values().all(|d| d.older.is_none()) {
+        return json;
+    }
+    for draft in map.values_mut() {
+        if let Some(older) = draft.older.take() {
+            let text = format!("{}\n{}", draft.text.text, older.text.text);
+            text.trim().clone_into(&mut draft.text.text);
+        }
+    }
+    serde_json::to_vec(&map).unwrap_or(json)
 }
 
 /// The parts `unread` names, as the card says them.

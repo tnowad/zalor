@@ -211,6 +211,9 @@ pub async fn typing(ctx: &Ctx, args: &TypingArgs) -> anyhow::Result<()> {
 /// The stored messages of a chat, oldest first: the synced copy (`zalor sync`) and, for a
 /// group, the newest page of its server history.
 async fn messages(ctx: &Ctx, group: bool, id: &str) -> anyhow::Result<Vec<GroupMsg>> {
+    if let Ok(dir) = zalo_client::session::data_dir() {
+        crate::local::unlock(&dir, &ctx.uid);
+    }
     let store = HistoryStore::at_default_path(&ctx.uid).context("opening the history store")?;
     let mut out: Vec<GroupMsg> = match store
         .load(group, id)

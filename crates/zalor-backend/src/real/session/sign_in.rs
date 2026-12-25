@@ -9,6 +9,42 @@ use crate::real::{
     my_profile, outbox, password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store,
     t, tf, todo, vanish, versions_live, voice_text, watch, writing_store,
 };
+use zalo_client::Transport;
+use zalo_client::at_rest::NoKey;
+use zalo_client::at_rest::account as data_key;
+use zalor_model::AtRest;
+
+/// How long a sign-in waits for the secret store.
+/// Offers the drafts that were out of reach once a late key is there.
+fn recover_drafts<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &Arc<Live<T>>) {
+    let live = Arc::downgrade(live);
+    drop(tokio::spawn(async move {
+        if !matches!(fetch.await, Ok(Ok(()))) {
+            return;
+        }
+        let Some(live) = live.upgrade() else {
+            return;
+        };
+        // What was written meanwhile changes over at the next start.
+        live.emit(ClientEvent::AtRest(AtRest::ChangingOver));
+        let found = tokio::task::spawn_blocking({
+            let live = live.clone();
+            move || {
+                live.sync_root
+                    .as_deref()
+                    .map_or_else(Vec::new, |root| live.drafts.recover(root, &live.uid))
+            }
+        })
+        .await
+        .unwrap_or_default();
+        live.drafts_recovered(found);
+    }));
+}
+
+const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A key fetch that outlasted the sign-in's wait.
+type KeyFetch = tokio::task::JoinHandle<Result<(), NoKey>>;
 
 impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn startup(&mut self) {
@@ -206,6 +242,11 @@ impl<P: Platform> Runner<P> {
                 None
             }
         };
+        // Before anything stored of the account is read.
+        let late_key = match sync_root.clone() {
+            Some(root) => self.open_data_key(root, &session.uid).await,
+            None => None,
+        };
         let keyring = self.platform.e2ee_keyring();
         let uid = session.uid.clone();
         let root = sync_root.clone();
@@ -228,11 +269,11 @@ impl<P: Platform> Runner<P> {
         let drafts = match sync_root.clone() {
             Some(root) => {
                 let uid = session.uid.clone();
-                tokio::task::spawn_blocking(move || draft_store::load(&root, &uid))
+                tokio::task::spawn_blocking(move || draft_store::load_and_seal(&root, &uid))
                     .await
                     .unwrap_or_default()
             }
-            None => std::collections::BTreeMap::default(),
+            None => draft_store::Loaded::default(),
         };
         let limits = self.platform.outbox_limits();
         let limits_ttl = limits.ttl;
@@ -334,6 +375,9 @@ impl<P: Platform> Runner<P> {
             // Held sends have their way out in the notice, also while offline.
             e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            if let Some(fetch) = late_key {
+                recover_drafts(fetch, live);
+            }
             live.outbox.show(&self.events, &live.fence);
             // Only the process that has the account's queue plans and sends: never twice.
             if live.sync_root.is_none() || live.outbox.owns_account() {
@@ -397,6 +441,30 @@ impl<P: Platform> Runner<P> {
             maintenance::start(live, device.server_hints);
         }
         self.connect_realtime(&session, &device);
+    }
+
+    /// The key of what is kept encrypted on this device. A secret store that does not answer
+    /// does not hold up the sign-in: the fetch still under way is returned.
+    async fn open_data_key(&self, root: std::path::PathBuf, uid: &str) -> Option<KeyFetch> {
+        let keyring = self.platform.e2ee_keyring();
+        let uid = uid.to_owned();
+        let mut fetch =
+            tokio::task::spawn_blocking(move || data_key::open(&root, &uid, keyring.as_deref()));
+        let at_rest = match tokio::time::timeout(KEY_WAIT, &mut fetch).await {
+            Ok(Ok(Ok(()))) => AtRest::ChangingOver,
+            Ok(Ok(Err(NoKey::NoStore))) => {
+                log::info!("no secret store: the message history is not encrypted");
+                AtRest::NoStore
+            }
+            Ok(Ok(Err(NoKey::Locked)) | Err(_)) | Err(_) => AtRest::Locked,
+        };
+        self.emit(ClientEvent::AtRest(at_rest));
+        if at_rest == AtRest::Locked {
+            self.emit(ClientEvent::Error {
+                message: t("err.history_locked").into(),
+            });
+        }
+        (!fetch.is_finished()).then_some(fetch)
     }
 
     pub(in crate::real) fn connect_realtime(&mut self, session: &Session, device: &DeviceId) {

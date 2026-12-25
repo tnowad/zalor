@@ -117,6 +117,9 @@ async fn connect(
 pub async fn run(ctx: &Ctx, args: &SyncArgs) -> anyhow::Result<()> {
     let mut identity =
         SyncIdentity::at_default_path(&ctx.uid).context("loading the sync identity key")?;
+    if let Ok(dir) = zalo_client::session::data_dir() {
+        crate::local::unlock(&dir, &ctx.uid);
+    }
     let store = HistoryStore::at_default_path(&ctx.uid).context("opening the history store")?;
     let mut cfg = config_with_file_queues(&ctx.session, &ctx.device, None)
         .context("building the realtime connection from the stored session")?;

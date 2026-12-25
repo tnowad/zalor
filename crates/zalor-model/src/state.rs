@@ -268,6 +268,9 @@ pub struct State {
     pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// Whether what is kept on this device is encrypted; `None` where that is not a question
+    /// (the web) or not yet known.
+    pub(crate) at_rest: Option<crate::event::AtRest>,
     /// What is kept for writing ([`crate::writing`]).
     pub(crate) writing: crate::writing::Writing,
     /// [`crate::recent_search`].
@@ -368,6 +371,11 @@ impl State {
 
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    /// How what is kept on this device stands as to encryption.
+    pub fn at_rest(&self) -> Option<crate::event::AtRest> {
+        self.at_rest
     }
 
     pub fn account(&self) -> Option<&Account> {

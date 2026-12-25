@@ -7,12 +7,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use zalor_model::{ConvId, IncomingMessage, MessageBody, MsgId};
 
-use super::super::store::{self, read_file, write_file};
+use super::super::store;
+use super::codec::Codec;
 
 /// A segment takes no more lines past either of these; a change rewrites one segment.
 const MAX_LINES: usize = 500;
 const MAX_BYTES: u64 = 128 * 1024;
-const EXT: &str = ".seg";
 
 // Nearly every line is a message: boxing it would only add an allocation per line.
 #[allow(clippy::large_enum_variant)]
@@ -135,14 +135,6 @@ pub(super) struct Seg {
     added: u64,
 }
 
-pub(super) fn name(number: u64) -> String {
-    format!("{number:010}{EXT}")
-}
-
-pub(super) fn number(name: &str) -> Option<u64> {
-    name.strip_suffix(EXT)?.parse().ok()
-}
-
 fn encode(out: &mut Vec<u8>, line: &Line) -> io::Result<()> {
     serde_json::to_writer(&mut *out, line).map_err(io::Error::other)?;
     out.push(b'\n');
@@ -191,9 +183,14 @@ impl Seg {
     }
 
     /// Reads the file. A damaged one is kept aside and its readable lines written again.
-    pub(super) fn scan(path: &Path, number: u64) -> io::Result<(Option<Self>, Option<ConvId>)> {
-        let bytes = read_file(path)?;
-        let (lines, len, damaged) = parse(&bytes);
+    pub(super) fn scan(
+        path: &Path,
+        number: u64,
+        codec: &Codec,
+    ) -> io::Result<(Option<Self>, Option<ConvId>)> {
+        let content = codec.read(path)?;
+        let (lines, len, mut damaged) = parse_content(&content);
+        damaged |= content.damaged;
         let mut info = Info {
             number,
             len,
@@ -224,14 +221,14 @@ impl Seg {
             added: 0,
         };
         if damaged {
-            seg.write(path)?;
+            seg.write(path, codec)?;
         }
         Ok((Some(seg), conv))
     }
 
-    pub(super) fn load(&mut self, path: &Path) -> io::Result<&mut Vec<Line>> {
+    pub(super) fn load(&mut self, path: &Path, codec: &Codec) -> io::Result<&mut Vec<Line>> {
         if self.lines.is_none() {
-            self.lines = Some(parse(&read_file(path)?).0);
+            self.lines = Some(parse_content(&codec.read(path)?).0);
         }
         Ok(self.lines.get_or_insert_default())
     }
@@ -287,7 +284,7 @@ impl Seg {
     }
 
     /// Writes what is pending and syncs it. Returns whether a name in the folder changed.
-    pub(super) fn write(&mut self, path: &Path) -> io::Result<bool> {
+    pub(super) fn write(&mut self, path: &Path, codec: &Codec) -> io::Result<bool> {
         let lines = self.lines.as_deref().unwrap_or_default();
         let mut bytes = Vec::new();
         let renamed = match self.pending {
@@ -299,6 +296,7 @@ impl Seg {
                 for line in &lines[from..] {
                     encode(&mut bytes, line)?;
                 }
+                let bytes = codec.appended(path, self.info.len, bytes)?;
                 // Not in append mode: Windows refuses to shorten a file opened that way.
                 let mut file = fs::OpenOptions::new().write(true).open(path)?;
                 // What an interrupted append left is cut off first.
@@ -329,8 +327,7 @@ impl Seg {
                 super::step()?;
                 // First: nothing made from what is being removed may outlive it.
                 super::index::drop_signature(path);
-                write_file(path, &bytes)?;
-                self.info.len = bytes.len() as u64;
+                self.info.len = codec.write(path, bytes)?;
                 true
             }
         };
@@ -341,6 +338,18 @@ impl Seg {
 }
 
 /// The lines of a segment file as they are, for a reader that changes nothing.
-pub(super) fn read_lines(path: &Path) -> io::Result<Vec<Line>> {
-    Ok(parse(&read_file(path)?).0)
+pub(super) fn read_lines(path: &Path, codec: &Codec) -> io::Result<Vec<Line>> {
+    Ok(parse_content(&codec.read(path)?).0)
+}
+
+/// [`parse`] of what a file holds; the length is the file's own. A sealed record holds whole
+/// lines only, so a cut one is not an interrupted append.
+fn parse_content(content: &super::codec::Content) -> (Vec<Line>, u64, bool) {
+    let (lines, whole, damaged) = parse(&content.bytes);
+    let len = if content.len == content.bytes.len() as u64 {
+        whole
+    } else {
+        content.len
+    };
+    (lines, len, damaged)
 }

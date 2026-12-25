@@ -43,6 +43,7 @@ mod composer;
 mod contacts;
 mod e2ee;
 mod export_data;
+pub(crate) use stores::draft_store::export as draft_export;
 mod files;
 mod groups;
 mod live;
@@ -52,6 +53,8 @@ pub(crate) use outbox::taking_back;
 mod phrases;
 mod platform;
 pub(crate) mod scrub;
+#[cfg(test)]
+mod sealed_stores_tests;
 mod session;
 mod stores;
 #[cfg(test)]
@@ -78,6 +81,12 @@ pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media, read_local_photo};
 use files::{autodl, media_cache, resp_cache};
 pub(crate) use files::{candidates, safe_name};
+
+/// Seals drafts written plain, as the next sign-in would.
+#[cfg(test)]
+pub(crate) fn seal_drafts(root: &std::path::Path, uid: &str) {
+    let _ = draft_store::load_and_seal(root, uid);
+}
 
 /// The stored drafts of `uid` as JSON; an error when they are there and cannot be read.
 pub(crate) fn stored_drafts(root: &std::path::Path, uid: &str) -> std::io::Result<Option<Vec<u8>>> {

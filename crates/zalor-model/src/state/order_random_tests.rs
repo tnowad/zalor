@@ -290,6 +290,7 @@ fn step(
         }
         18 => {
             let draft = StoredDraft {
+                older: None,
                 text: RichText::plain("cũ"),
                 quote: None,
                 time: now,

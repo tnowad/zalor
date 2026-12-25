@@ -261,6 +261,7 @@ fn full_device() -> Device {
     }
     std::fs::create_dir_all(a.dir.path().join("drafts")).unwrap();
     let draft = |text: &str| zalor_model::StoredDraft {
+        older: None,
         text: zalor_model::RichText::plain(text),
         quote: None,
         time: Timestamp(5),
@@ -280,8 +281,49 @@ fn full_device() -> Device {
 
 #[test]
 fn a_move_merges_everything_but_the_hidden_chat_after_both_numbers_agree() {
+    a_whole_move(&full_device(), &device("42"));
+}
+
+/// The same between two devices that keep everything sealed, each under its own key: what
+/// arrives is the same, and neither disk holds the words.
+#[test]
+fn a_sealed_account_moves_to_another_sealed_one_whole() {
+    let lock = |device: &Device, key: u8| {
+        let key = zalo_client::at_rest::DataKey::new([key; 32]);
+        zalo_client::at_rest::set_key(device.dir.path(), "42", Some(key));
+    };
     let a = full_device();
+    lock(&a, 1);
+    crate::cache::history::History::open(a.dir.path(), "42")
+        .unwrap()
+        .encrypt_all(&mut || Ok(()))
+        .unwrap();
+    crate::real::seal_drafts(a.dir.path(), "42");
     let b = device("42");
+    lock(&b, 2);
+    for words in ["hello from the computer", "half written"] {
+        assert!(!on_disk(a.dir.path(), words), "{words}");
+    }
+    a_whole_move(&a, &b);
+    assert!(!on_disk(b.dir.path(), "hello from the computer"));
+}
+
+fn on_disk(dir: &std::path::Path, needle: &str) -> bool {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            let path = e.path();
+            if path.is_dir() {
+                on_disk(&path, needle)
+            } else {
+                String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(needle)
+            }
+        })
+}
+
+fn a_whole_move(a: &Device, b: &Device) {
     b.history("u:7", "3", "already on the phone");
     let sender = a.send();
     let receiver = b.transfer.receive(&shown_code(sender.as_ref()));
@@ -313,7 +355,8 @@ fn a_move_merges_everything_but_the_hidden_chat_after_both_numbers_agree() {
             core.state().organizer().note(&UserId::new("7")),
             Some("likes tea")
         );
-        assert!(core.state().draft(&ConvId::new("u:7")).is_some());
+        let draft = core.state().draft(&ConvId::new("u:7")).unwrap();
+        assert_eq!(draft.text.text, "half written");
     }
     assert!(
         b.commands

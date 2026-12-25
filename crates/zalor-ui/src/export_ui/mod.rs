@@ -24,8 +24,9 @@ pub(crate) use dialog::ExportUi;
 /// What the app's backend reads from this device for an export, without connecting.
 #[derive(Clone, Copy)]
 pub struct LocalData {
-    /// `(uid, chat)`: the messages in the history on this device, oldest first.
-    pub history: fn(&str, &ConvId) -> Vec<IncomingMessage>,
+    /// `(uid, chat)`: the messages in the history on this device, oldest first. An error when
+    /// they cannot be read now: an export without them would pass for all of the chat.
+    pub history: fn(&str, &ConvId) -> std::io::Result<Vec<IncomingMessage>>,
     /// `(uid, url)`: the file on this device that holds what is at `url`.
     pub file: fn(&str, &str) -> Option<PathBuf>,
     /// `(uid, url)`: whether this device holds it only still encrypted.
