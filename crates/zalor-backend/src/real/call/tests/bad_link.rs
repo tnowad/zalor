@@ -72,15 +72,15 @@ impl Way {
     }
 }
 
-struct BadLink {
+pub(super) struct BadLink {
     /// What the driver takes for the relay.
-    addr: SocketAddr,
+    pub(super) addr: SocketAddr,
     state: Arc<Mutex<State>>,
     rebind: mpsc::UnboundedSender<()>,
 }
 
 impl BadLink {
-    async fn new(relay: SocketAddr, seed: u64) -> Self {
+    pub(super) async fn new(relay: SocketAddr, seed: u64) -> Self {
         let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let addr = front.local_addr().unwrap();
         let state = Arc::new(Mutex::new(State::default()));
@@ -138,16 +138,16 @@ impl BadLink {
             .profile = profile;
     }
 
-    /// Nothing passes, either way, for `secs`.
-    fn break_for(&self, secs: u64) {
+    /// Nothing passes, either way, for `ms`.
+    pub(super) fn break_for_ms(&self, ms: u64) {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .broken_until = Some(Instant::now() + Duration::from_secs(secs));
+            .broken_until = Some(Instant::now() + Duration::from_millis(ms));
     }
 
     /// The relay sees us on another address from now on, as after Wi-Fi to mobile.
-    fn change_address(&self) {
+    pub(super) fn change_address(&self) {
         let _ = self.rebind.send(());
     }
 }
@@ -203,8 +203,12 @@ async fn a_call_goes_on_over_a_bad_link_after_breaks_and_on_a_new_address() {
     let _ = links(&rig);
     link.set(Profile::default());
 
-    for secs in [1, 5, 20] {
-        link.break_for(secs);
+    // The session's own test (`zalo-call-media/tests/dead_minute.rs`) loses a whole minute on a
+    // made-up clock. Here the driver is shown to say so and recover; the 20 s break, which adds
+    // only waiting, is for the long run.
+    let long = std::env::var_os("ZALOR_SOAK_ROUNDS").is_some();
+    for secs in if long { &[1, 5, 20][..] } else { &[1, 5] }.iter().copied() {
+        link.break_for_ms(secs * 1000);
         rig.speaker_rms(secs * 1000).await;
         heard_within(&mut rig, 20).await;
         if secs > 1 {

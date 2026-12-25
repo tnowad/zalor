@@ -7,6 +7,7 @@
 mod bad_link;
 mod devices;
 mod group;
+mod soak;
 mod video;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,12 +130,16 @@ struct FakeSfu {
     addr: SocketAddr,
     seen: Arc<Mutex<Vec<Seen>>>,
     refuse_share: Arc<AtomicBool>,
+    /// Packets the SFU sends by itself: where to, and what.
+    send: UnboundedSender<(SocketAddr, Vec<u8>)>,
 }
 
 impl FakeSfu {
     async fn start() -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (send, mut outgoing) = mpsc::unbounded_channel::<(SocketAddr, Vec<u8>)>();
         let sfu = Self {
+            send,
             addr: socket.local_addr().unwrap(),
             seen: Arc::default(),
             refuse_share: Arc::default(),
@@ -142,7 +147,17 @@ impl FakeSfu {
         let (seen, refuse) = (sfu.seen.clone(), sfu.refuse_share.clone());
         tokio::spawn(async move {
             let mut buf = vec![0u8; 2048];
-            while let Ok((n, from)) = socket.recv_from(&mut buf).await {
+            loop {
+                let (n, from) = tokio::select! {
+                    Some((to, data)) = outgoing.recv() => {
+                        let _ = socket.send_to(&data, to).await;
+                        continue;
+                    }
+                    got = socket.recv_from(&mut buf) => match got {
+                        Ok(got) => got,
+                        Err(_) => break,
+                    },
+                };
                 let note = |s: Seen| seen.lock().unwrap_or_else(PoisonError::into_inner).push(s);
                 match zrtp::unwrap_packet(&buf[..n]) {
                     Some(Packet::Control(cp))
