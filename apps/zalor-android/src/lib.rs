@@ -122,6 +122,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     );
     // From the locale set above; what the activity reports counts more.
     zalor_ui::i18n::set_language(zalor_ui::i18n::detect_system());
+    zalor_ui::prewarm();
     let gallery_app = app.clone();
     set_qr_saver(Box::new(move |png| gallery::save_png(&gallery_app, png)));
     if let Err(e) = media::install(&app) {

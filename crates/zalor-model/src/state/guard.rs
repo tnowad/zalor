@@ -145,7 +145,28 @@ impl State {
     }
 
     pub(super) fn before(&self, conv: &ConvId, message: &IncomingMessage) -> Before {
-        let held = self.windows.get(conv).and_then(|w| {
+        Before {
+            held: self.held(conv, message),
+            row: self.conversations.get(conv).cloned(),
+            segment: self.segments.get(conv).cloned(),
+            mentioned: self.list.mentions.contains(conv),
+            logged: self.history_logged(),
+        }
+    }
+
+    /// `before` of one message of a conversation, for the next of the same one.
+    pub(super) fn held_before(
+        &self,
+        conv: &ConvId,
+        message: &IncomingMessage,
+        before: &mut Before,
+    ) {
+        before.held = self.held(conv, message);
+    }
+
+    /// The row of the log that `message` would change.
+    fn held(&self, conv: &ConvId, message: &IncomingMessage) -> Option<Message> {
+        self.windows.get(conv).and_then(|w| {
             let uid = w
                 .uid_for_server(&message.server_id)
                 .or_else(|| message.local_id.and_then(|id| w.uid_for_local(id)))
@@ -155,14 +176,7 @@ impl State {
                         .then(|| w.call_line_near(outgoing, message.ts, false))?
                 })?;
             w.by_uid(uid).cloned()
-        });
-        Before {
-            held,
-            row: self.conversations.get(conv).cloned(),
-            segment: self.segments.get(conv).cloned(),
-            mentioned: self.list.mentions.contains(conv),
-            logged: self.history_logged(),
-        }
+        })
     }
 
     /// Runs `apply`; `None` when it panicked, and then whatever `undo` names of `conv` is as it
@@ -199,14 +213,14 @@ impl State {
 
     /// Takes what a message that panicked left in the window of `conv` out again; the copy
     /// that was there before stays as it was.
-    pub(super) fn drop_half_added(&mut self, conv: &ConvId, id: &MsgId, before: Before) {
+    pub(super) fn drop_half_added(&mut self, conv: &ConvId, id: &MsgId, before: &Before) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };
         if let Some(uid) = window.uid_for_server(id) {
             window.remove(uid);
         }
-        if let Some(held) = before.held {
+        if let Some(held) = before.held.clone() {
             window.remove(held.uid);
             window.insert(held);
         }
@@ -307,7 +321,7 @@ mod tests {
         let window = s.windows.get_mut(&conv("a")).expect("a window");
         let uid = window.uid_for_server(&redelivered.server_id).expect("held");
         window.remove(uid);
-        s.drop_half_added(&conv("a"), &redelivered.server_id, before);
+        s.drop_half_added(&conv("a"), &redelivered.server_id, &before);
         assert_eq!(state_of_a(&s).1, kept);
 
         s.open_conversation(&conv("a"));
@@ -326,7 +340,7 @@ mod tests {
         let before = s.before(&conv("a"), &echo);
         receive(&mut s, echo.clone());
         assert_ne!(mine(&s), pending, "the echo changed the row");
-        s.drop_half_added(&conv("a"), &echo.server_id, before);
+        s.drop_half_added(&conv("a"), &echo.server_id, &before);
         assert_eq!(mine(&s), pending);
     }
 

@@ -143,6 +143,8 @@ pub(crate) struct Choices {
     pub desktop_accent: Option<[u8; 3]>,
     pub high_contrast: bool,
     pub reduce_motion: bool,
+    /// A weak device or a software renderer ([`set_light`]).
+    pub light: bool,
 }
 
 fn choices_id() -> Id {
@@ -173,9 +175,16 @@ pub fn set_access(ctx: &Context, high_contrast: bool, reduce_motion: bool) {
     });
 }
 
+/// Draws as little as it can, for a weak device or a software renderer: nothing moves on its
+/// own, no shadows, and text is rendered the cheap way.
+pub fn set_light(ctx: &Context) {
+    choose(ctx, |c| c.light = true);
+}
+
 /// Whether nothing should move on its own.
 pub(crate) fn reduced_motion(ctx: &Context) -> bool {
-    choices(ctx).reduce_motion
+    let c = choices(ctx);
+    c.reduce_motion || c.light
 }
 
 /// The look in force, in the light or the dark theme.
@@ -306,5 +315,33 @@ mod tests {
         let style = ctx.style_of(egui::Theme::Light);
         assert_eq!(style.animation_time, egui::Style::default().animation_time);
         assert_eq!(style.visuals.widgets.noninteractive.bg_stroke.width, 1.0);
+    }
+
+    #[test]
+    fn a_light_window_moves_nothing_casts_no_shadow_and_hints_no_text() {
+        let ctx = Context::default();
+        theme::apply(&ctx);
+        set_light(&ctx);
+        // A change of the accent or the theme restyles: it stays light.
+        theme::apply_accent(&ctx, Some([1, 2, 3]));
+        for which in [egui::Theme::Light, egui::Theme::Dark] {
+            let style = ctx.style_of(which);
+            assert_eq!(style.animation_time, 0.0);
+            assert_eq!(style.visuals.window_shadow, egui::Shadow::NONE);
+            assert_eq!(style.visuals.popup_shadow, egui::Shadow::NONE);
+            let text = style.visuals.text_options;
+            assert!(!text.font_hinting && !text.subpixel_binning);
+        }
+        assert!(reduced_motion(&ctx));
+        // What is loading does not ask for frame after frame.
+        let mut asked = Vec::new();
+        for _ in 0..5 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                crate::components::loading::show(ui, None);
+            });
+            out.textures_delta.clear();
+            asked.push(crate::ui_tests::perf_tests::repaint_requested(&out));
+        }
+        assert_eq!(asked.last(), Some(&false), "{asked:?}");
     }
 }

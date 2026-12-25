@@ -269,6 +269,15 @@
   last checked one, and none before you say so. This replaces "Backups to keep".
 - No room, a folder that is not there and a missing password are said, with what to do.
 
+### Old phones and computers
+
+- zalor starts sooner: the fonts are unpacked while the saved chats are read, and reading them
+  is about a fifth less work.
+- On a computer with under 3 GB of memory, without a graphics card, or with `--safe-mode`,
+  zalor draws less: no shadows or animations, stickers and GIFs keep still, and text is not
+  hinted, which makes new text several times faster to draw. Android phones do not hint text
+  either.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

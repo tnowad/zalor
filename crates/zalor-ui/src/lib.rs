@@ -254,6 +254,8 @@ pub fn launch(
         title: options.title.clone(),
         app_id: options.app_id.clone(),
     };
+    #[cfg(target_os = "linux")]
+    platform::budget::detect();
     let prefs = options.prefs.sanitized();
     let mut parts = Some((model, desktop));
     let wayland = wayland_session(|var| std::env::var_os(var));
@@ -301,6 +303,7 @@ pub fn launch(
                         options.window.unwrap_or_default(),
                         prefs,
                         desktop,
+                        safe,
                     )))
                 }),
             );
@@ -325,6 +328,29 @@ pub fn launch(
     }))
 }
 
+/// Whether the window is drawn by the processor, as without a graphics driver.
+#[cfg(not(target_arch = "wasm32"))]
+fn software_renderer(cc: &eframe::CreationContext<'_>) -> bool {
+    cc.wgpu_render_state.as_ref().is_some_and(|render| {
+        render.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu
+    })
+}
+
+/// Unpacks the bundled fonts and reads the texts on a thread of its own, while the window and
+/// the cached chats are made ready: the first frame needs both, and unpacking the emoji font is
+/// more work than drawing it. Call once the language is set; a first frame that comes sooner
+/// waits for what is under way.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prewarm() {
+    // A thread that cannot start only leaves the work to the first frame.
+    let _ = std::thread::Builder::new()
+        .name("zalor-prewarm".into())
+        .spawn(|| {
+            fonts::definitions();
+            i18n::t("common.cancel");
+        });
+}
+
 /// Builds the [`UiApp`] from a fresh eframe creation context: installs the fonts and theme, applies
 /// the zoom and saved preferences, attaches the [`Waker`] and wires the optional [`Desktop`]. Shared
 /// by [`launch`] (native) and `launch_web` (web) so both start the UI identically.
@@ -341,6 +367,7 @@ fn build_app(
     window_state: WindowState,
     prefs: UiPrefs,
     desktop: Option<Desktop>,
+    #[cfg_attr(target_arch = "wasm32", expect(unused_variables))] safe_mode: bool,
 ) -> UiApp {
     // Zalo's own icons, when the user has extracted them (`zalor icons extract`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -351,6 +378,10 @@ fn build_app(
     #[cfg(not(target_arch = "wasm32"))]
     system_font::spawn_discovery(&cc.egui_ctx);
     theme::apply(&cc.egui_ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    if safe_mode || platform::budget::low_memory() || software_renderer(cc) {
+        look::set_light(&cc.egui_ctx);
+    }
     // The zoom keys are handled by the app (layout::zoom_keys), once per press. The zoom
     // multiplies the display's own scale factor, which eframe applies.
     cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -479,6 +510,7 @@ pub async fn launch_web(
                     window_state,
                     prefs,
                     None,
+                    false,
                 );
                 web_bridge::setup(&cc.egui_ctx);
                 Ok(Box::new(WebApp {

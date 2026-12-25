@@ -120,13 +120,26 @@ fn boundary_after(text: &str, at: usize) -> bool {
         .is_none_or(|c| c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?'))
 }
 
+/// The bytes a key of [`EMOTICONS`] starts with: most words of a text are ruled out by theirs,
+/// without comparing them with every key.
+const STARTS: [bool; 256] = {
+    let mut starts = [false; 256];
+    let mut i = 0;
+    while i < EMOTICONS.len() {
+        starts[EMOTICONS[i].0.as_bytes()[0] as usize] = true;
+        i += 1;
+    }
+    starts
+};
+
 /// Emoticons in `text` that stand alone (whitespace or the text's ends around them): their byte
 /// ranges and emoji, in order, not overlapping.
 pub fn find(text: &str) -> Vec<(Range<usize>, &'static str)> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < text.len() {
-        if boundary_before(text, at)
+        if STARTS[usize::from(text.as_bytes()[at])]
+            && boundary_before(text, at)
             && let Some((key, emoji)) = EMOTICONS
                 .iter()
                 .find(|(k, _)| text[at..].starts_with(k) && boundary_after(text, at + k.len()))
