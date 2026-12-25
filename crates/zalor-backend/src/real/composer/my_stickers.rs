@@ -54,34 +54,25 @@ fn file(root: &Path, dir: &str, uid: &str) -> Option<PathBuf> {
         .then(|| root.join(dir).join(format!("{uid}.json")))
 }
 
-/// Stickers made that could not be written, by the file they belong in: the picture is not
-/// lost with a full disk. Written with the next read that can.
-static UNSAVED: Mutex<BTreeMap<PathBuf, Vec<OwnSticker>>> = Mutex::new(BTreeMap::new());
-
-fn unsaved() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Vec<OwnSticker>>> {
-    UNSAVED.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Signing out: what was not written yet goes too.
 pub(in crate::real) fn forget(root: &Path, uid: &str) {
     // Not while a retry is writing: what it wrote goes with the account's other files.
-    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(path) = file(root, OWN, uid) {
-        unsaved().remove(&path);
+        locked().remove(&path);
     }
 }
 
-/// Writes what an earlier attempt could not. Under [`LOCK`].
-fn retry(root: &Path, uid: &str) {
+/// Writes what an earlier attempt could not.
+fn retry(root: &Path, uid: &str, unsaved: &mut Unsaved) {
     let Some(path) = file(root, OWN, uid) else {
         return;
     };
-    let Some(waiting) = unsaved().get(&path).cloned() else {
+    let Some(waiting) = unsaved.get(&path).cloned() else {
         return;
     };
     // Signed out since: the file is not to come back.
     if root.join(SIGNED_OUT_DIR).join(uid).exists() {
-        unsaved().remove(&path);
+        unsaved.remove(&path);
         return;
     }
     // Never over a file that is there and cannot be read.
@@ -96,12 +87,21 @@ fn retry(root: &Path, uid: &str) {
         my.apply(MyStickersEdit::AddOwn(sticker));
     }
     if write(root, OWN, uid, &encoded(&my.own)) {
-        unsaved().remove(&path);
+        unsaved.remove(&path);
     }
 }
 
 /// Held over each read and rewrite: the client thread edits while a restore merges.
-static LOCK: Mutex<()> = Mutex::new(());
+///
+/// It holds the stickers made that could not be written, by the file they belong in: the picture
+/// is not lost with a full disk. Written with the next read that can.
+static LOCK: Mutex<BTreeMap<PathBuf, Vec<OwnSticker>>> = Mutex::new(BTreeMap::new());
+
+type Unsaved = BTreeMap<PathBuf, Vec<OwnSticker>>;
+
+fn locked() -> std::sync::MutexGuard<'static, Unsaved> {
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Where a file that cannot be understood is set aside.
 fn aside(path: &Path) -> PathBuf {
@@ -196,8 +196,8 @@ fn own(root: &Path, uid: &str) -> Vec<OwnSticker> {
     decoded(read(root, OWN, uid).unwrap_or_default())
 }
 
-fn load(root: &Path, uid: &str) -> MyStickers {
-    retry(root, uid);
+fn load(root: &Path, uid: &str, unsaved: &mut Unsaved) -> MyStickers {
+    retry(root, uid, unsaved);
     let k = kept(root, uid);
     MyStickers {
         own: own(root, uid),
@@ -211,7 +211,7 @@ fn load(root: &Path, uid: &str) -> MyStickers {
 /// Applies `change` to what is on disk; what is kept after it, and whether that could be
 /// written.
 fn edit(root: &Path, uid: &str, change: MyStickersEdit) -> (MyStickers, bool) {
-    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut unsaved = locked();
     let touches_own = change.touches_own();
     // A file that is there and cannot be read is not written over.
     let readable = if touches_own {
@@ -219,7 +219,7 @@ fn edit(root: &Path, uid: &str, change: MyStickersEdit) -> (MyStickers, bool) {
     } else {
         read::<Kept>(root, PREFS, uid).is_some()
     };
-    let mut my = load(root, uid);
+    let mut my = load(root, uid, &mut unsaved);
     if !readable {
         return (my, false);
     }
@@ -244,11 +244,11 @@ fn edit(root: &Path, uid: &str, change: MyStickersEdit) -> (MyStickers, bool) {
     if saved {
         (my, true)
     } else {
-        let after = load(root, uid);
+        let after = load(root, uid, &mut unsaved);
         if let Some(sticker) = made
             && let Some(path) = file(root, OWN, uid)
         {
-            unsaved().entry(path).or_default().insert(0, sticker);
+            unsaved.entry(path).or_default().insert(0, sticker);
         }
         (after, false)
     }
@@ -356,8 +356,7 @@ pub(super) fn command<T: Transport + 'static>(live: &Live<T>, command: MySticker
     let mut my = None;
     match command {
         MyStickersCommand::Load => {
-            let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-            my = Some(load(root, &live.uid));
+            my = Some(load(root, &live.uid, &mut locked()));
         }
         MyStickersCommand::Edit(change) => {
             let mut saved = true;
@@ -411,13 +410,13 @@ mod tests {
         );
         edit(root, "1", MyStickersEdit::PauseMotion(true));
         save_favorites(root, "1", vec![StoredSticker::default()]);
-        let my = load(root, "1");
+        let my = load(root, "1", &mut locked());
         assert_eq!(my.own, [sticker(5)]);
         assert!(my.hidden_packs.contains(&7));
         assert_eq!(my.pause_motion, Some(true));
         assert_eq!(kept(root, "1").favorites.map(|f| f.len()), Some(1));
-        assert_eq!(load(root, "2"), MyStickers::default());
-        assert_eq!(load(root, "../1"), MyStickers::default());
+        assert_eq!(load(root, "2", &mut locked()), MyStickers::default());
+        assert_eq!(load(root, "../1", &mut locked()), MyStickers::default());
         assert!(
             [PREFS, OWN]
                 .iter()
@@ -465,8 +464,8 @@ mod tests {
         assert!(!saved);
         assert_eq!(my.own, [sticker(5)]);
         mode(0o700);
-        assert_eq!(load(root, "1").own, [sticker(6), sticker(5)]);
-        assert!(unsaved().get(&file(root, OWN, "1").unwrap()).is_none());
+        assert_eq!(load(root, "1", &mut locked()).own, [sticker(6), sticker(5)]);
+        assert!(locked().get(&file(root, OWN, "1").unwrap()).is_none());
     }
 
     #[test]
@@ -474,10 +473,10 @@ mod tests {
         let dir = zalo_client::testing::TempDir::new("zalor-my-stickers-gone");
         let root = dir.path();
         let path = file(root, OWN, "1").unwrap();
-        unsaved().insert(path.clone(), vec![sticker(5)]);
+        locked().insert(path.clone(), vec![sticker(5)]);
         zalo_client::session::note_signed_out(root, "1").unwrap();
-        assert!(load(root, "1").own.is_empty());
-        assert!(!path.exists() && !unsaved().contains_key(&path));
+        assert!(load(root, "1", &mut locked()).own.is_empty());
+        assert!(!path.exists() && !locked().contains_key(&path));
     }
 
     #[test]
@@ -506,7 +505,7 @@ mod tests {
         let (my, saved) = edit(root, "1", MyStickersEdit::AddOwn(sticker(6)));
         assert!(!saved);
         assert_eq!(my.own, [sticker(5)]);
-        assert_eq!(load(root, "1").own, [sticker(5)]);
+        assert_eq!(load(root, "1", &mut locked()).own, [sticker(5)]);
     }
 
     #[test]
@@ -531,7 +530,7 @@ mod tests {
             restore(&file(new, dir, "1").unwrap(), own, &data).unwrap();
             restore(&file(new, dir, "1").unwrap(), own, b"not json").unwrap();
         }
-        let my = load(new, "1");
+        let my = load(new, "1", &mut locked());
         assert_eq!(my.own, [sticker(2), sticker(1)]);
         let recent: Vec<_> = my.gif_recent.iter().map(|g| g.id.as_str()).collect();
         assert_eq!(recent, ["now", "then"]);

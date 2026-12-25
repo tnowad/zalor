@@ -128,8 +128,8 @@ pub(crate) fn privacy(
     if settings.load_failed() && Button::secondary(t("common.retry")).show(ui).clicked() {
         actions.push(DialogAction::PrivacyRetry);
     }
-    ui.add_enabled_ui(editable, |ui| {
-        card(ui, t("privacy.personal"), |ui| {
+    card(ui, t("privacy.personal"), |ui| {
+        ui.add_enabled_ui(editable, |ui| {
             choice_row(
                 ui,
                 (PrivacyKey::ViewBirthday, t("privacy.show_birthday"), None),
@@ -145,7 +145,9 @@ pub(crate) fn privacy(
                 actions,
             );
         });
-        card(ui, t("privacy.msg_call_title"), |ui| {
+    });
+    card(ui, t("privacy.msg_call_title"), |ui| {
+        ui.add_enabled_ui(editable, |ui| {
             toggle_row(
                 ui,
                 PrivacyKey::DisplaySeenStatus,
@@ -184,34 +186,38 @@ pub(crate) fn privacy(
             view.blocked = true;
         }
     });
-    ui.add_enabled_ui(editable, |ui| find_me(ui, state, actions));
+    find_me(ui, editable, state, actions);
 }
 
 /// "Search source" and "Allow strangers to add you as friend" (modules `Va` and `Ha`).
-fn find_me(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
+fn find_me(ui: &mut Ui, editable: bool, state: &State, actions: &mut Vec<DialogAction>) {
     card(ui, t("privacy.search_title"), |ui| {
-        let phone = state
-            .account()
-            .and_then(|a| a.phone.as_deref())
-            .unwrap_or_default();
-        let phone = (!phone.is_empty()).then_some(phone);
-        let label = t("privacy.search_desc");
-        switch_row(
-            ui,
-            (PrivacyKey::AddFriendViaPhone, label, phone),
-            state,
-            actions,
-        );
+        ui.add_enabled_ui(editable, |ui| {
+            let phone = state
+                .account()
+                .and_then(|a| a.phone.as_deref())
+                .unwrap_or_default();
+            let phone = (!phone.is_empty()).then_some(phone);
+            let label = t("privacy.search_desc");
+            switch_row(
+                ui,
+                (PrivacyKey::AddFriendViaPhone, label, phone),
+                state,
+                actions,
+            );
+        });
     });
     card(ui, t("privacy.fr_title"), |ui| {
-        for (key, label) in [
-            (PrivacyKey::AddFriendViaQr, t("privacy.my_qr")),
-            (PrivacyKey::AddFriendViaGroup, t("privacy.mutual_groups")),
-            (PrivacyKey::AddFriendViaContact, t("privacy.name_card")),
-            (PrivacyKey::DisplayOnRecommendFriend, t("privacy.recommend")),
-        ] {
-            switch_row(ui, (key, label, None), state, actions);
-        }
+        ui.add_enabled_ui(editable, |ui| {
+            for (key, label) in [
+                (PrivacyKey::AddFriendViaQr, t("privacy.my_qr")),
+                (PrivacyKey::AddFriendViaGroup, t("privacy.mutual_groups")),
+                (PrivacyKey::AddFriendViaContact, t("privacy.name_card")),
+                (PrivacyKey::DisplayOnRecommendFriend, t("privacy.recommend")),
+            ] {
+                switch_row(ui, (key, label, None), state, actions);
+            }
+        });
     });
 }
 
