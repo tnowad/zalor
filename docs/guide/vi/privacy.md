@@ -40,6 +40,12 @@ Mở **Cài đặt** > **Quyền riêng tư** để chỉnh **Hiển thị trạ
 Muốn chặn ai, mở trang cá nhân của họ và chọn **Chặn tin nhắn và cuộc gọi**. Bỏ chặn ở
 **Danh bạ** > **Danh sách chặn**.
 
+## Xem những gì được lưu và gửi đi
+
+Đầu trang **Cài đặt** > **Quyền riêng tư** là phần **Tổng quan**. Phía dưới, **Dữ liệu rời khỏi thiết bị**
+liệt kê zalor gửi gì và cho ai, còn **Dữ liệu trên máy** cho bạn xóa theo từng loại.
+zalor không mã hóa tin nhắn và file lưu ở đây.
+
 ## Thông tin đăng nhập
 
 Khi **Lưu đăng nhập trong kho mật khẩu của máy** đang bật (**Cài đặt** > **Cài đặt chung**),

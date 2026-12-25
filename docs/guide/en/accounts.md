@@ -34,8 +34,10 @@ press **Sync messages from phone** and confirm on the phone. Keep Zalo open on t
 ## Sign out
 
 Click your picture (top left on a computer, bottom left on a phone) to open **Account**, then
-**Log out**. This removes the account's chats, drafts and downloaded files from this device.
-Files you saved yourself stay. Encryption keys and app settings stay too.
+**Log out** and confirm. This removes the account's chats, drafts and downloaded files from this
+device. Files you saved yourself stay. Encryption keys and app settings stay too, and so do
+messages you imported and your attachment settings; tick **Also delete imported messages** to
+remove the imported messages as well.
 
 If you see **Session expired**, press **Log in**. Your chats stay on the device.
 

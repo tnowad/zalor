@@ -147,8 +147,9 @@ impl UiApp {
                         self.storage_status.outcome = None;
                     }
                 }
-            } else if action == DialogAction::Logout && !core.state().outbox().is_empty() {
-                self.unsent_logout = true;
+            } else if action == DialogAction::Logout {
+                self.asking_logout = true;
+                self.logout_imported = false;
             } else {
                 Self::dialog_action(core, &action);
             }
@@ -221,6 +222,8 @@ impl UiApp {
         self.call_history_ui(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
         crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
+        crate::snooze::show(&ctx, core);
+        self.chat_list.settle_held(&ctx, core);
         if let Some((conv, msg)) = self.collections.show(&ctx, core) {
             self.leave(core, Leave::chat(conv, Some(msg), None));
         }

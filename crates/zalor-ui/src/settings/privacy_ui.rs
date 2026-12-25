@@ -9,7 +9,9 @@
 //!    boxes: my QR code, mutual groups, Zalo name card, "People you may know".
 //!
 //! A control shows its new value at once and sends it; the model rolls back when the server
-//! refuses ([`zalor_model::Privacy`]). Until the settings load, the controls are disabled.
+//! refuses ([`zalor_model::Privacy`]). One change is on its way at a time. Until the settings
+//! load, and while a change waits, the controls are disabled. A failed read is not repeated
+//! by itself: the page offers to try again.
 
 use egui::{Id, RichText, Ui};
 use zalor_model::{ConversationKind, Lookup, PrivacyKey, SpecialChat, State, UserId};
@@ -40,6 +42,8 @@ pub(crate) struct PrivacyView {
     pub(crate) adding: Option<String>,
     /// The number last looked up, so an old answer is not offered for a new search.
     pub(crate) searched: Option<String>,
+    /// The "Data on this device" card ([`crate::privacy_hub`]).
+    pub(crate) data: crate::privacy_hub::DataState,
 }
 
 /// One choice of a dropdown.
@@ -108,7 +112,7 @@ pub(crate) fn privacy(
     actions: &mut Vec<DialogAction>,
 ) {
     // The app asks once; this repeats until the answer is in.
-    if !state.privacy().loaded() {
+    if !state.privacy().loaded() && !state.privacy().load_failed() {
         actions.push(DialogAction::PrivacyLoad);
     }
     if view.blocked {
@@ -117,8 +121,15 @@ pub(crate) fn privacy(
     }
     crate::e2ee_setup_ui::card(ui, state);
     let settings = state.privacy();
-    ui.add_enabled_ui(settings.loaded(), |ui| {
-        card(ui, t("privacy.personal"), |ui| {
+    let editable = settings.loaded() && !settings.busy();
+    if let Some(error) = settings.error() {
+        ui.colored_label(theme::palette(ui).error, error);
+    }
+    if settings.load_failed() && Button::secondary(t("common.retry")).show(ui).clicked() {
+        actions.push(DialogAction::PrivacyRetry);
+    }
+    card(ui, t("privacy.personal"), |ui| {
+        ui.add_enabled_ui(editable, |ui| {
             choice_row(
                 ui,
                 (PrivacyKey::ViewBirthday, t("privacy.show_birthday"), None),
@@ -134,7 +145,9 @@ pub(crate) fn privacy(
                 actions,
             );
         });
-        card(ui, t("privacy.msg_call_title"), |ui| {
+    });
+    card(ui, t("privacy.msg_call_title"), |ui| {
+        ui.add_enabled_ui(editable, |ui| {
             toggle_row(
                 ui,
                 PrivacyKey::DisplaySeenStatus,
@@ -173,42 +186,38 @@ pub(crate) fn privacy(
             view.blocked = true;
         }
     });
-    ui.add_enabled_ui(settings.loaded(), |ui| find_me(ui, state, actions));
-    if let Some(error) = settings.error() {
-        ui.colored_label(theme::palette(ui).error, error);
-    }
+    find_me(ui, editable, state, actions);
 }
 
 /// "Search source" and "Allow strangers to add you as friend" (modules `Va` and `Ha`).
-fn find_me(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
-    let settings = state.privacy();
+fn find_me(ui: &mut Ui, editable: bool, state: &State, actions: &mut Vec<DialogAction>) {
     card(ui, t("privacy.search_title"), |ui| {
-        let phone = state
-            .account()
-            .and_then(|a| a.phone.as_deref())
-            .unwrap_or_default();
-        let mut on = settings.flag(PrivacyKey::AddFriendViaPhone);
-        let phone = (!phone.is_empty()).then_some(phone);
-        let label = t("privacy.search_desc");
-        if switch::setting(ui, &mut on, label, phone, true).changed() {
-            actions.push(DialogAction::PrivacySet(
-                PrivacyKey::AddFriendViaPhone,
-                on.into(),
-            ));
-        }
+        ui.add_enabled_ui(editable, |ui| {
+            let phone = state
+                .account()
+                .and_then(|a| a.phone.as_deref())
+                .unwrap_or_default();
+            let phone = (!phone.is_empty()).then_some(phone);
+            let label = t("privacy.search_desc");
+            switch_row(
+                ui,
+                (PrivacyKey::AddFriendViaPhone, label, phone),
+                state,
+                actions,
+            );
+        });
     });
     card(ui, t("privacy.fr_title"), |ui| {
-        for (key, label) in [
-            (PrivacyKey::AddFriendViaQr, t("privacy.my_qr")),
-            (PrivacyKey::AddFriendViaGroup, t("privacy.mutual_groups")),
-            (PrivacyKey::AddFriendViaContact, t("privacy.name_card")),
-            (PrivacyKey::DisplayOnRecommendFriend, t("privacy.recommend")),
-        ] {
-            let mut on = settings.flag(key);
-            if switch::setting(ui, &mut on, label, None, true).changed() {
-                actions.push(DialogAction::PrivacySet(key, on.into()));
+        ui.add_enabled_ui(editable, |ui| {
+            for (key, label) in [
+                (PrivacyKey::AddFriendViaQr, t("privacy.my_qr")),
+                (PrivacyKey::AddFriendViaGroup, t("privacy.mutual_groups")),
+                (PrivacyKey::AddFriendViaContact, t("privacy.name_card")),
+                (PrivacyKey::DisplayOnRecommendFriend, t("privacy.recommend")),
+            ] {
+                switch_row(ui, (key, label, None), state, actions);
             }
-        }
+        });
     });
 }
 
@@ -220,10 +229,41 @@ fn toggle_row(
     state: &State,
     actions: &mut Vec<DialogAction>,
 ) {
-    let mut on = state.privacy().flag(key);
-    if switch::setting(ui, &mut on, label, None, true).changed() {
-        actions.push(DialogAction::PrivacySet(key, on.into()));
+    switch_row(ui, (key, label, None), state, actions);
+}
+
+/// A switch; where Zalo has not said how the setting stands, a choice that says so instead of a
+/// switch that would look off.
+fn switch_row(
+    ui: &mut Ui,
+    (key, label, subtitle): (PrivacyKey, &str, Option<&str>),
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    let settings = state.privacy();
+    if let Some(value) = settings.known(key) {
+        let mut on = value != 0;
+        if switch::setting(ui, &mut on, label, subtitle, true).changed() {
+            actions.push(DialogAction::PrivacySet(key, on.into()));
+        }
+    } else {
+        section::setting(ui, label, subtitle, CHOICE_WIDTH, |ui| {
+            let options = [(1, t("privacy.on")), (0, t("privacy.off"))];
+            let mut chosen = -1;
+            if Dropdown::new(key.wire(), label)
+                .width(CHOICE_WIDTH)
+                .placeholder(unknown(settings.loaded()))
+                .show(ui, &options, &mut chosen)
+            {
+                actions.push(DialogAction::PrivacySet(key, chosen));
+            }
+        });
     }
+}
+
+/// What stands in for a value that is not there: nothing before the settings are read.
+fn unknown(loaded: bool) -> &'static str {
+    if loaded { t("privacy.unknown") } else { "" }
 }
 
 /// A title (with an optional subtitle) and a dropdown (`si.DropDown`).
@@ -234,13 +274,17 @@ fn choice_row(
     state: &State,
     actions: &mut Vec<DialogAction>,
 ) {
-    let current = state.privacy().get(key);
+    let current = state.privacy().known(key);
     section::setting(ui, title, subtitle, CHOICE_WIDTH, |ui| {
         let options: Vec<_> = choices.iter().map(|c| (c.value, t(c.label))).collect();
-        let mut chosen = current;
+        let mut chosen = current.unwrap_or(-1);
+        let placeholder = current.map_or_else(
+            || unknown(state.privacy().loaded()),
+            |value| choice_label(choices, value),
+        );
         if Dropdown::new(key.wire(), title)
             .width(CHOICE_WIDTH)
-            .placeholder(choice_label(choices, current))
+            .placeholder(placeholder)
             .show(ui, &options, &mut chosen)
         {
             actions.push(DialogAction::PrivacySet(key, chosen));
@@ -253,7 +297,7 @@ fn choice_row(
 fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec<DialogAction>) {
     let p = theme::palette(ui);
     let contacts = state.contacts();
-    if !contacts.blocked_loaded() {
+    if !contacts.blocked_loaded() && !contacts.blocked_failed() {
         actions.push(DialogAction::PrivacyLoadBlocked);
     }
     let back = format!("{} {}", icons::CARET_LEFT, t("privacy.back"));
@@ -268,6 +312,11 @@ fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec
             if contacts.blocked_loaded() {
                 EmptyState::new(t("privacy.block_empty")).show(ui);
                 ui.add_space(space::XXL);
+            } else if contacts.blocked_failed() {
+                ui.label(t("privacy.block_failed"));
+                if Button::secondary(t("common.retry")).show(ui).clicked() {
+                    actions.push(DialogAction::PrivacyRetryBlocked);
+                }
             } else {
                 loading::show(ui, Some(t("privacy.loading")));
             }

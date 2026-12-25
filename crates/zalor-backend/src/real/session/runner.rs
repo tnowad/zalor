@@ -6,6 +6,7 @@ use crate::real::{
     RealtimeEvent, Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to,
     mpsc, t,
 };
+use std::time::Duration;
 use zalor_model::VanishCommand;
 
 impl<P: Platform> Runner<P> {
@@ -25,6 +26,7 @@ impl<P: Platform> Runner<P> {
             live: None,
             receipts_task: None,
             outbox_task: None,
+            list_calls: Vec::new(),
             store_task: None,
             login_task: None,
             password_login: None,
@@ -92,6 +94,8 @@ impl<P: Platform> Runner<P> {
                 }
             }
         }
+        // What was just asked (a "mark as read" held until now) gets to leave.
+        finish(std::mem::take(&mut self.list_calls), QUIT_GRACE).await;
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
@@ -200,6 +204,19 @@ impl<P: Platform> Runner<P> {
         self.start_qr();
     }
 
+    /// [`Command::DeleteImportedHistory`].
+    pub(in crate::real) async fn delete_imported_history(&mut self) {
+        let live = self.live.as_ref().map(|l| l.uid.clone());
+        let Some(uid) = self.account.clone().or(live) else {
+            return;
+        };
+        let p = self.platform.clone();
+        let removed = tokio::task::spawn_blocking(move || sign_out::delete_imported(&*p, &uid));
+        if let Err(e) = removed.await {
+            log::warn!("removing the imported messages failed: {e}");
+        }
+    }
+
     /// [`Command::Logout`], also when the session has expired: removes what the account left on
     /// this computer ([`sign_out`] has the list).
     pub(in crate::real) async fn logout(&mut self) {
@@ -265,5 +282,42 @@ pub(in crate::real) async fn next_realtime(
     match rx {
         Some(rx) => rx.recv().await,
         None => std::future::pending().await,
+    }
+}
+
+/// How long quitting waits for what is being sent; the app itself waits a little longer.
+const QUIT_GRACE: Duration = Duration::from_millis(1500);
+
+/// Waits for `calls`, together no longer than `limit`.
+async fn finish(calls: Vec<tokio::task::JoinHandle<()>>, limit: Duration) {
+    let all = async {
+        for call in calls {
+            let _ = call.await;
+        }
+    };
+    if tokio::time::timeout(limit, all).await.is_err() {
+        log::warn!("quitting before every change was sent");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn quitting_waits_for_a_call_on_its_way_but_not_for_one_that_hangs() {
+        let sent = Arc::new(AtomicBool::new(false));
+        let done = sent.clone();
+        let call = tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            done.store(true, Ordering::SeqCst);
+        });
+        finish(vec![call], Duration::from_secs(60)).await;
+        assert!(sent.load(Ordering::SeqCst));
+        let hangs = tokio::spawn(std::future::pending());
+        finish(vec![hangs], Duration::ZERO).await;
     }
 }

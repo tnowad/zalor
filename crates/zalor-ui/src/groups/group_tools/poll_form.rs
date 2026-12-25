@@ -159,6 +159,7 @@ fn add_option(ui: &mut Ui) -> bool {
     let p = theme::palette(ui);
     let height = crate::input_mode::target(ui.ctx(), 20.0);
     let (rect, response) = ui.allocate_exact_size(vec2(140.0, height), Sense::click());
+    crate::components::named(&response, || t("tools.add_option_link").to_owned());
     let painter = ui.painter();
     // A heavier plus than the icon font has.
     let at = Pos2::new(rect.min.x + 15.0, rect.center().y);

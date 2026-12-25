@@ -463,6 +463,7 @@ fn snapshot_renders_both_themes() {
 // All names and texts are made up; nothing comes from the reference screenshots.
 
 mod looks;
+mod places;
 mod shell;
 
 /// The screens added to the reference after the first eight: the message menu and hover, the
@@ -1051,6 +1052,13 @@ fn setup_states_at(
         // The settings' categories take the whole of a small window first.
         let mut shell = shell::e2ee_setup(setup, online, view, size);
         let want = crate::i18n::t(shows);
+        // The end of the page's card may be below the fold of a small window.
+        for _ in 0..4 {
+            if view != shell::SetupView::Card || shell.text_at(want).is_some() {
+                break;
+            }
+            shell.scroll_down(120.0);
+        }
         if shell.text_at(want).is_none() {
             failed.push(format!("{name} {size:?} {lang:?}: no {want:?}"));
         }
@@ -1211,5 +1219,82 @@ fn typing_in_an_encrypted_chat_asks_nothing_with_the_text() {
                 .is_some(),
             "{chat}: the text is in the box"
         );
+    }
+}
+
+/// The same of the sticker panel's and the GIF panel's search boxes and of `@gif` and
+/// `@sticker`: in a chat that may be encrypted nothing typed goes to Zalo before Enter.
+#[test]
+fn searching_for_stickers_and_gifs_in_an_encrypted_chat_waits_for_enter() {
+    use zalor_model::{ClientEvent, Command, ConvId};
+    let search = |c: &Command| {
+        matches!(
+            c,
+            Command::SearchStickers { .. }
+                | Command::Gif(zalor_model::GifCommand::Feed {
+                    keyword: Some(_),
+                    ..
+                })
+        )
+    };
+    for (surface, chat) in ["sticker", "gif", "@gif", "@sticker"]
+        .into_iter()
+        .flat_map(|s| ["plain", "encrypted", "not known"].map(|c| (s, c)))
+    {
+        let plain = chat == "plain";
+        let mut shell = shell::encrypted_hint(false, [1200, 900]);
+        if chat != "encrypted" {
+            let mut core = shell.model.lock();
+            core.apply(ClientEvent::E2eeStatus {
+                conv: ConvId::new("g:0"),
+                status: None,
+            });
+            core.apply(ClientEvent::E2eeListed {
+                peers: plain,
+                groups: plain,
+            });
+        }
+        shell.frames(4);
+        let input = shell
+            .text_at("@, Message Weekend hiking club")
+            .expect("input");
+        match surface {
+            "sticker" | "gif" => {
+                // The toolbar's first button, above the input.
+                shell.press_at(egui::pos2(435.0, 829.0));
+                let hint = if surface == "gif" {
+                    let tab = shell.text_at("GIF").expect("the GIF tab");
+                    shell.press_at(tab);
+                    "gif.search"
+                } else {
+                    "composer.search_stickers"
+                };
+                let field = shell.text_at(crate::i18n::t(hint)).expect("the box");
+                shell.press_at(field);
+            }
+            _ => {
+                shell.click_at(input);
+                shell.frames(2);
+                shell.frame(vec![egui::Event::Text(format!("{surface} "))]);
+            }
+        }
+        shell.frames(4);
+        shell.commands();
+        shell.frame(vec![egui::Event::Text("s3cret".into())]);
+        shell.frames(40);
+        let asked = shell.commands().iter().any(search);
+        assert_eq!(asked, plain, "{surface}, {chat}: before Enter");
+        if !plain {
+            shell.frame(vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            shell.frames(10);
+            let commands = shell.commands();
+            assert!(commands.iter().any(search), "{surface}: {commands:?}");
+        }
     }
 }

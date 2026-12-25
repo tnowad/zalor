@@ -427,7 +427,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.set_min_size(screen.size());
-            let backdrop = ui.interact(screen, id().with("backdrop"), Sense::click_and_drag());
+            crate::focus_keys::covers(ui);
+            let backdrop = ui.interact(screen, id().with("backdrop"), Sense::CLICK | Sense::DRAG);
             ui.painter()
                 .rect_filled(screen, CornerRadius::ZERO, overlay::BACKDROP);
             let item = v.items[v.index].clone();
@@ -659,6 +660,10 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     let thumb = ui
                         .interact(rect, id().with(("thumb", i)), Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    crate::components::named_choice(&thumb, i == v.index, || {
+                        let name = &v.items[i].name;
+                        format!("{} {}, {name}", t("common.photo"), i + 1)
+                    });
                     match media::texture(ui, state, &v.items[i].thumb_url) {
                         Some(tex) => crate::message_parts::paint_cover(ui, &tex, rect, 4.0),
                         None => {

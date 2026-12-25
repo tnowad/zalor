@@ -20,12 +20,14 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft};
+use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft, Timestamp};
 use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
 use super::archive::{self, Dirs, Key};
-use super::{CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR};
+use super::{
+    CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR,
+};
 use crate::cache::history::History;
 
 mod files;
@@ -85,6 +87,9 @@ impl App {
                             .apply(ClientEvent::Restored(Box::new(snapshot)));
                         core.dispatch_all(follow_ups);
                     }
+                    core.dispatch(zalor_model::Command::MyStickers(
+                        zalor_model::my_stickers::MyStickersCommand::Load,
+                    ));
                     for (conv, draft) in drafts {
                         let conv = ConvId::new(conv);
                         if core.state().draft(&conv).is_some() {
@@ -569,6 +574,8 @@ impl AutoBackup {
         let Some(key) = self.key_of(uid, setup) else {
             return Outcome::NeedPassphrase;
         };
+        // The history is not deleted by hand while a copy of it is made.
+        let _history = zalor_model::storage::use_history(uid);
         let mut collected = match archive::collect_files(&self.0.dirs, uid) {
             Ok(files) if !files.is_empty() => files,
             Ok(_) => return Outcome::Data,
@@ -670,10 +677,11 @@ impl AutoBackup {
         setup: &Setup,
         password: &Password,
     ) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts, messages), used) = match self.open_newest(uid, setup, password) {
-            Ok(opened) => opened,
-            Err(e) => return (e, None),
-        };
+        let ((snapshot, drafts, messages, stickers), used) =
+            match self.open_newest(uid, setup, password) {
+                Ok(opened) => opened,
+                Err(e) => return (e, None),
+            };
         if self.gone(uid, session) {
             return (Outcome::Data, None);
         }
@@ -685,14 +693,34 @@ impl AutoBackup {
             // The synced copy may hold what was removed since the backup was made.
             crate::real::scrub_restored(data, uid);
         }
+        if let Some(data) = self.0.dirs.data.as_deref() {
+            let dirs = Dirs {
+                data: Some(data.to_owned()),
+                config: None,
+            };
+            let write = || archive::write_files(&dirs, &stickers);
+            match crate::cache::unless_signed_out(data, uid, session, write) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    log::warn!("cannot restore own stickers: {}", e.kind());
+                    return (Outcome::Data, None);
+                }
+                None => return (Outcome::Data, None),
+            }
+        }
         (self.0.app.restore)(uid, snapshot, drafts);
         (Outcome::Restored, Some(used))
     }
 }
 
 /// What a restore brings back.
-/// The chat cache, the drafts and the message history of a backup.
-type Contents = (Option<Snapshot>, Drafts, Option<Vec<u8>>);
+/// The chat cache, the drafts, the message history and the files of own stickers of a backup.
+type Contents = (
+    Option<Snapshot>,
+    Drafts,
+    Option<Vec<u8>>,
+    Vec<(String, Vec<u8>)>,
+);
 
 /// The chats cache and drafts of `uid` in an archive's files.
 fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome> {
@@ -707,14 +735,22 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
     let snapshot = match find(&cache) {
         Some((_, data)) => match serde_json::from_slice::<Snapshot>(data) {
             // The name says whose; the cache says it too, and both must.
-            Ok(snapshot) if snapshot.account.user_id.as_str() == uid => Some(snapshot),
+            Ok(mut snapshot) if snapshot.account.user_id.as_str() == uid => {
+                let now = Timestamp(chrono::Utc::now().timestamp_millis());
+                snapshot.arrangement.drop_overdue(now);
+                Some(snapshot)
+            }
             _ => return Err(Outcome::Verify),
         },
         None => None,
     };
     let messages = format!("{MESSAGES_DIR}/{uid}.json");
     let messages = find(&messages).map(|(_, data)| data.clone());
-    Ok((snapshot, drafts, messages))
+    let stickers = [MY_STICKERS_DIR, OWN_STICKERS_DIR]
+        .iter()
+        .filter_map(|dir| find(&format!("{dir}/{uid}.json")).cloned())
+        .collect();
+    Ok((snapshot, drafts, messages, stickers))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.

@@ -68,6 +68,7 @@ use chat::local_history;
 use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };
+pub(crate) use composer::my_stickers::restore as restore_stickers;
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
@@ -285,6 +286,8 @@ struct Runner<P: Platform> {
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,
+    /// Chat list actions still on their way to Zalo, given a moment when the app quits.
+    list_calls: Vec<JoinHandle<()>>,
     /// Waits for a key store that cannot be used yet (`e2ee::watch`).
     store_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,

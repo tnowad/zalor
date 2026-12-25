@@ -471,7 +471,7 @@ impl Preview {
     }
 
     fn picture(&mut self, ui: &mut Ui, size: Vec2) {
-        let (area, tap) = ui.allocate_exact_size(size, Sense::click());
+        let (area, tap) = ui.allocate_exact_size(size, Sense::CLICK);
         if let Some(texture) = &self.texture {
             let size = texture.size_vec2();
             let scale = (area.width() / size.x).min(area.height() / size.y);

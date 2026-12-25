@@ -36,6 +36,23 @@
 
 All unverified on the wire.
 
+## Kept on this device (zalor's own, nothing sent)
+
+`my-stickers/<uid>.json` (favourite stickers, GIF favourites and recents, hidden sets, the pause
+choice) and `own-stickers/<uid>.json` (stickers made from a picture, PNG, at most 60 of 512 KB).
+Both are removed at sign-out, are not part of "clear cache" and are in zalor's backup.
+
+- Hidden sets are left out of the panel on this device only; the account's list is unchanged.
+- **Own stickers have no documented form.** The bundle's "own stickers from the phone" (recent
+  list) and the AI/photo stickers were not read, so zalor sends one as an ordinary photo
+  (`message/photo_original`, JPEG): a transparent background arrives white, and the other side
+  sees a picture, not a sticker.
+- The panel's search also matches stickers already loaded, by their text or set name, without
+  Vietnamese marks. In a chat that may be end-to-end encrypted (`State::may_look_up` is false),
+  typed words go to `sticker/search` or `giphy/search` only on Enter or "Search Zalo".
+- Animations: paused when the person says so, else with "reduce motion"; a paused sticker or GIF
+  plays while pointed at. Nothing is redrawn for them in a window that is not visible.
+
 ## Not done in zalor
 
 Sharing a pack, full-screen sticker effects, AI/photo stickers, voice stickers, the popup's gear button, the on-device suggestion model.

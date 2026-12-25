@@ -95,9 +95,29 @@ pub(crate) fn items(
     group_avatar_item(ui, state, conv, m, actions);
     #[cfg(not(target_arch = "wasm32"))]
     platform_items(ui, state.sharing_blocked(conv), m, actions);
-    let Some(text) = text_of(m) else {
-        return;
-    };
+    if let Some(text) = text_of(m) {
+        text_items(ui, state, conv, m, text, selected, actions);
+    }
+    // Last, so that what was in reach of a short window stays there.
+    if !state.is_hidden(conv)
+        && let Some(id) = &m.server_id
+        && ui.button(t("snooze.message")).clicked()
+    {
+        crate::snooze::request(ui.ctx(), conv.clone(), Some(id.clone()));
+        ui.close();
+    }
+}
+
+/// What only a message with words offers.
+fn text_items(
+    ui: &mut egui::Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    text: &str,
+    selected: Option<&str>,
+    actions: &mut Vec<LogAction>,
+) {
     crate::speech_ui::menu_item(ui, text);
     if !state.task_people(conv).is_empty() && ui.button(t("todo.assign")).clicked() {
         actions.push(LogAction::AssignTask {

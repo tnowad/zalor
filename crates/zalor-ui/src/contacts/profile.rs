@@ -177,7 +177,15 @@ impl ProfileDialog {
         let mut view_picture = false;
         ui.add_space(space::XL);
         ui.vertical_centered(|ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::click());
+            let sense = if full.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), sense);
+            if full.is_some() {
+                crate::components::named(&response, || t("myprofile.view_picture").to_owned());
+            }
             if full.is_some() {
                 view_picture = response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)

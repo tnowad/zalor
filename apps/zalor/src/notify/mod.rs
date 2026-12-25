@@ -315,7 +315,7 @@ fn sound_for(settings: &Settings, toast: &Toast) -> SoundChoice {
     };
     match latest.kind {
         NoticeKind::Reaction => reactions,
-        NoticeKind::Birthday => reminders,
+        NoticeKind::Birthday | NoticeKind::Snooze => reminders,
         NoticeKind::Message if latest.reminder => reminders,
         NoticeKind::Message if latest.mention => mentions,
         NoticeKind::Message if latest.group => groups,
@@ -818,6 +818,11 @@ mod tests {
         );
         assert_eq!(
             of(&settings, &toast(&|n| n.reminder = true, "g1")),
+            SoundChoice::Knock
+        );
+        // A snooze that is over sounds as a reminder, not as a new message.
+        assert_eq!(
+            of(&settings, &toast(&|n| n.kind = NoticeKind::Snooze, "d1")),
             SoundChoice::Knock
         );
         settings.notify_sound = false;

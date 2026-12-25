@@ -35,6 +35,11 @@ pub enum HistoryOp {
         conv: ConvId,
         msg: MsgId,
     },
+    /// A live location ended whose message is not on screen.
+    LiveEnd {
+        conv: ConvId,
+        end: super::LiveEnd,
+    },
     /// The conversation was deleted: nothing up to `up_to` is kept.
     DropChat {
         conv: ConvId,
@@ -49,6 +54,7 @@ zalo_redact::redacted_debug!(
         Recall,
         Delete,
         DropChat,
+        LiveEnd,
     }
 );
 

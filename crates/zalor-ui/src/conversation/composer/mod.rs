@@ -110,6 +110,10 @@ pub enum Request {
     EditPacks(zalor_model::sticker::PackEdit),
     /// Add (`true`) or remove a favourite sticker.
     Favorite(Box<StickerInfo>, bool),
+    /// A change to what is kept on this device.
+    MyStickers(Box<zalor_model::my_stickers::MyStickersEdit>),
+    /// Send one of the person's own stickers, as a picture.
+    SendOwn(Box<zalor_model::my_stickers::OwnSticker>),
 }
 
 /// What the composer asks the app for.
@@ -258,6 +262,15 @@ pub fn apply(
                 Request::StickerStore => s.request_sticker_store(),
                 Request::EditPacks(edit) => s.edit_sticker_packs(edit),
                 Request::Favorite(sticker, on) => s.set_favorite_sticker(&sticker, on),
+                Request::MyStickers(edit) => s.edit_my_stickers(*edit),
+                Request::SendOwn(own) => {
+                    let photo = crate::attach::pick::photo_from_png(
+                        "sticker.png",
+                        own.png.to_vec(),
+                        (own.width, own.height),
+                    );
+                    s.send_photos(conv, vec![photo], false, now)
+                }
             }
         }
     };
@@ -773,12 +786,12 @@ fn attachment_chips(ui: &mut Ui, conv: &ConvId, draft: &mut Draft) -> Option<Com
                         let side = egui::vec2(THUMBNAIL, THUMBNAIL);
                         ui.add(egui::Image::new(picture).fit_to_exact_size(side));
                     }
-                    if ui
+                    let text = ui
                         .add(egui::Label::new(label).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(t("editor.edit"))
-                        .clicked()
-                    {
+                        .on_hover_text(t("editor.edit"));
+                    crate::components::named(&text, || t("editor.edit").to_owned());
+                    if text.clicked() {
                         edit = Some(ComposerAction::EditPasted(a.clone()));
                     }
                     if close_button(ui, t("common.remove")) {

@@ -30,6 +30,7 @@ pub(crate) struct SecurityView {
 fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) -> egui::Response {
     ui.label(label);
     let mut field = TextField::new(label, text)
+        .name(label)
         .style(FieldStyle::Filled)
         .width(240.0)
         .char_limit(100);

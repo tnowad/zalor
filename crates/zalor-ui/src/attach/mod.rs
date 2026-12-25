@@ -369,6 +369,11 @@ impl AttachUi {
 
     /// Dropped files, pasted images and the screenshot shortcuts.
     fn input(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
+        // The sticker maker takes what is dropped or pasted on it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::sticker_maker::is_open(ctx) {
+            return;
+        }
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || self.editing.is_some()
@@ -799,6 +804,17 @@ impl AttachUi {
         for file in self.trimmed.take_done(state) {
             video_edit::remove_copy(&file);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_doodle(&mut self, conv: &ConvId) {
+        self.doodle(conv);
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn open_video_editor(&mut self, conv: &ConvId) {
+        let clip = std::env::temp_dir().join("zalor-a11y-walk-no-such-clip.mp4");
+        self.video_edit = Some(video_edit::VideoEdit::new(conv, vec![clip]));
     }
 
     /// The video editor: photos picked with it go first.

@@ -3,7 +3,7 @@
 //! | Removed | Where |
 //! |---|---|
 //! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
-//! | its search index, stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
+//! | its search index, stickers, own stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
 //! | messages waiting to be sent, and their files | `outbox/<uid>.json`, `outbox/<uid>/` |
 //! | what else its folders hold by its name | [`PER_ACCOUNT`] |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
@@ -31,7 +31,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zalo_client::accounts::{PER_ACCOUNT, account_entries};
-use zalo_client::session::{SIGNED_OUT_DIR, is_account_id as plain, note_signed_out};
+use zalo_client::session::{
+    SIGNED_OUT_DIR, is_account_id as plain, note_signed_out, write_private,
+};
 use zalo_client::sync2::{IDENTITY_FILE, SyncIdentity};
 
 use super::download_index;
@@ -138,6 +140,38 @@ fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
     }
 }
 
+/// What the note in `signed-out/<uid>` says when the imported history is to go too.
+const AND_IMPORTED: &[u8] = b"imported";
+
+/// Whether the note of `uid` asks for its imported history as well.
+fn imported_owed(root: &Path, uid: &str) -> bool {
+    plain(uid)
+        && fs::read(root.join(SIGNED_OUT_DIR).join(uid)).is_ok_and(|note| note == AND_IMPORTED)
+}
+
+fn remove_imported(root: &Path, uid: &str) -> bool {
+    each(
+        account_entries(&root.join("imported-history"), uid),
+        |path| remove_below(root, &path),
+    )
+}
+
+/// Removes what was imported of `uid`'s history, when asked for at sign-out. Noted first: a
+/// file that cannot be removed now, or an app that ends here, leaves it for [`retry`].
+pub(in crate::real) fn delete_imported<P: Platform>(platform: &P, uid: &str) {
+    let Ok(root) = platform.sync_root() else {
+        return;
+    };
+    if plain(uid) {
+        owe(platform, uid);
+        let note = root.join(SIGNED_OUT_DIR).join(uid);
+        if let Err(e) = write_private(&note, AND_IMPORTED) {
+            log::warn!("cannot note what is to be removed: {e}");
+        }
+    }
+    remove_imported(&root, uid);
+}
+
 /// Every file of account `uid` under the data folder `root` (not the login, not the keys).
 fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     // The chat cache first: its folder goes before the stub.
@@ -177,6 +211,7 @@ fn forget_backup_key<P: Platform>(platform: &P, setup: Option<&Path>, uid: &str)
 /// say whose it is goes only when `unnamed_key` (the account is the one signing out).
 fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
     search_index::forget(uid);
+    crate::real::composer::my_stickers::forget(root, uid);
     // The cache writer may be writing this account from what the model held a moment ago.
     let _files = crate::cache::signing_out(root, uid);
     let _one = download_index::changing();
@@ -185,6 +220,9 @@ fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key
     let backup = crate::backup::auto::setup_path(root, uid);
     let key_left = !forget_backup_key(platform, backup.as_deref(), uid);
     let mut all = !key_left;
+    if imported_owed(root, uid) {
+        all &= remove_imported(root, uid);
+    }
     all &= each(account_paths(root, uid), |path| {
         (key_left && Some(&path) == backup.as_ref())
             || holds_saved(platform, &path)
@@ -275,7 +313,10 @@ pub(in crate::real) fn owe<P: Platform>(platform: &P, uid: &str) {
     if let Err(e) = zalo_client::accounts::remember_accounts(&root, [uid]) {
         log::warn!("cannot note the account: {e}");
     }
-    if let Err(e) = note_signed_out(&root, uid) {
+    // A note that is there may ask for more than a new one would.
+    if !imported_owed(&root, uid)
+        && let Err(e) = note_signed_out(&root, uid)
+    {
         log::warn!("cannot note what is to be removed: {e}");
     }
 }

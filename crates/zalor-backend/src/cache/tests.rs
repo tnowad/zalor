@@ -1733,6 +1733,26 @@ fn the_organizer_has_a_file_of_its_own() {
 }
 
 #[test]
+fn folders_the_archive_and_snoozes_have_a_file_of_their_own() {
+    let d = dir("arrangement");
+    let model = populated();
+    let conv = ConvId::new("g:2");
+    assert!(model.lock().state_mut().set_archived(&conv, true));
+    let mut writer = save_model(&model, d.path());
+    let file = folder(d.path()).join("arrangement");
+    assert!(file.exists());
+    let index = fs::read_to_string(folder(d.path()).join("index")).unwrap();
+    assert!(!index.contains("arrangement"), "{index}");
+    assert_eq!(
+        &loaded(d.path()).arrangement,
+        model.lock().state().arrangement()
+    );
+    assert!(model.lock().state_mut().set_archived(&conv, false));
+    writer.tick(&model, d.path());
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_message_recalled_under_an_older_version_leaves_its_collection() {
     let d = dir("organizer-recall");
     let model = organized();

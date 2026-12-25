@@ -48,6 +48,7 @@ pub(crate) fn header_lock(
         .interact(rect, ui.scope_id().with("e2ee-lock"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint);
+    crate::components::named(&lock, || hint.to_string());
     if lock.clicked() {
         ui.data_mut(|d| d.insert_temp(intro_id(), conv.clone()));
     }
@@ -166,6 +167,12 @@ const SEARCH_LEAVES: &str = "zalor-search-leaves-the-chat";
 /// that they go to Zalo.
 pub(crate) fn set_search_line(ctx: &egui::Context, say: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEARCH_LEAVES), say));
+}
+
+/// Whether a search here waits to be asked for: where the chat may be encrypted, nothing
+/// typed leaves the device before the person searches.
+pub(crate) fn search_asks(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique(SEARCH_LEAVES))) == Some(true)
 }
 
 /// That a search goes to Zalo, where the chat may be encrypted: the search is the user's own,

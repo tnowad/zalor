@@ -46,6 +46,23 @@ pub enum ListIntent {
     RetryHidden,
     /// Show the chats without knowing which are hidden, after that failed.
     ShowAnyway,
+    /// One action on several chats, with "Undo" ([`crate::reversal`]).
+    Bulk(Bulk, Vec<ConvId>),
+}
+
+/// What [`ListIntent::Bulk`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bulk {
+    Read,
+    Label(Option<i64>),
+    /// Into the local archive, or out of it.
+    Archive(bool),
+    /// Into a folder's chosen chats, or out of them.
+    Folder(u32, bool),
+    /// To "Other", or back to "Focused".
+    MoveTab(bool),
+    Unsnooze,
+    Mute(MuteChoice),
 }
 
 zalo_redact::redacted_debug!(
@@ -62,6 +79,7 @@ zalo_redact::redacted_debug!(
         DeleteLabel,
         RetryHidden,
         ShowAnyway,
+        Bulk,
     }
 );
 
@@ -85,6 +103,8 @@ pub fn apply(state: &mut State, intent: ListIntent, now: Timestamp) -> Option<Co
             state.edit_label(id, Some(&text), Some(&color))
         }
         ListIntent::DeleteLabel(id) => state.delete_label(id),
+        // Run by [`crate::reversal::run`], which keeps the way back.
+        ListIntent::Bulk(..) => None,
     }
 }
 
@@ -105,6 +125,10 @@ pub enum MenuItem {
     },
     /// An entry that opens a dialog: nickname, add to group, unfriend, report.
     Extra(Extra),
+    /// Opens the snooze dialog.
+    Snooze(ConvId),
+    /// The user's folders, each ticked while the chat was put there by hand.
+    Folders,
     /// Leave a group: opens the confirmation of `group_admin`.
     LeaveGroup(ConvId),
     Separator,
@@ -112,7 +136,7 @@ pub enum MenuItem {
 
 /// What the menu offers for `conv`, in the official order (`docs/re/chat-list-actions.md` §1):
 /// pin | label, read mark, nickname | add to group, mute, the tab, hide, delete | unfriend or
-/// leave group, report. `muted` is whether `conv` is muted now.
+/// leave group, report. Archive, snooze and folders stand with the tab, apart from the rest. `muted` is whether `conv` is muted now.
 pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     let Some(c) = state.conversation(conv) else {
         return Vec::new();
@@ -152,6 +176,8 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
         items.push(MenuItem::Extra(Extra::AddToGroup));
     }
     items.push(MenuItem::Mute { muted });
+    // Where the chat is listed, apart from the two above and from what takes it away.
+    items.push(MenuItem::Separator);
     if state.privacy().separate_tabs() {
         items.push(match c.tab {
             ChatTab::Focused => action(
@@ -164,6 +190,24 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
             ),
         });
     }
+    if !state.is_hidden(conv) {
+        let archived = state.is_archived(conv);
+        let label = if archived {
+            t("list.unarchive")
+        } else {
+            t("list.archive")
+        };
+        let bulk = |b| ListIntent::Bulk(b, vec![conv.clone()]);
+        items.push(action(label, bulk(Bulk::Archive(!archived))));
+        if state.snoozed_until(conv).is_some() {
+            items.push(action(t("snooze.cancel"), bulk(Bulk::Unsnooze)));
+        }
+        items.push(MenuItem::Snooze(conv.clone()));
+        if !state.arrangement().folders.is_empty() {
+            items.push(MenuItem::Folders);
+        }
+    }
+    items.push(MenuItem::Separator);
     if state.is_hidden(conv) {
         items.push(action(
             t("list.unhide"),
@@ -275,6 +319,13 @@ pub fn show_menu(
                 }
             }
             MenuItem::Labels => label_submenu(ui, state, conv, out),
+            MenuItem::Snooze(c) => {
+                if ui.button(t("snooze.menu")).clicked() {
+                    crate::snooze::request(ui.ctx(), c, None);
+                    ui.close();
+                }
+            }
+            MenuItem::Folders => folder_submenu(ui, state, conv, out),
             MenuItem::Mute { muted: true } => {
                 if ui.button(t("mute.turn_on")).clicked() {
                     out.mutes.push(MuteRequest {
@@ -417,6 +468,27 @@ pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -
         );
     }
     response
+}
+
+fn folder_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
+    ui.menu_button(t("folders.add_to"), |ui| {
+        ui.set_min_width(170.0);
+        menu_body(ui, |ui| {
+            for f in &state.arrangement().folders {
+                let chosen = f.rules.chats.contains(conv);
+                let text = if chosen {
+                    format!("{}  {}", f.name, crate::icons::CHECK)
+                } else {
+                    f.name.clone()
+                };
+                if ui.button(text).clicked() {
+                    let bulk = Bulk::Folder(f.id, !chosen);
+                    out.intents.push(ListIntent::Bulk(bulk, vec![conv.clone()]));
+                    ui.close();
+                }
+            }
+        });
+    });
 }
 
 fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
@@ -562,7 +634,9 @@ impl LabelManager {
                         .unwrap_or(0);
                     let mut next = at;
                     color_dot(ui, &l.color, &mut next);
-                    TextField::new("chat-label-edit", draft).show(ui);
+                    TextField::new("chat-label-edit", draft)
+                        .name(t("a11y.label_name"))
+                        .show(ui);
                     if next != at {
                         intents.push(ListIntent::EditLabel {
                             id,
@@ -675,6 +749,8 @@ mod tests {
                 MenuItem::Mute { muted: false } => Some(t("mute.mute")),
                 MenuItem::Mute { muted: true } => Some(t("mute.turn_on")),
                 MenuItem::Extra(extra) => Some(t(extra.label_key())),
+                MenuItem::Snooze(_) => Some(t("snooze.menu")),
+                MenuItem::Folders => Some(t("folders.add_to")),
                 MenuItem::Separator => None,
             })
             .collect()
@@ -694,6 +770,8 @@ mod tests {
                 t("row.add_to_group"),
                 t("mute.mute"),
                 t("list.move_other"),
+                t("list.archive"),
+                t("snooze.menu"),
                 t("list.hide"),
                 t("list.delete"),
                 t("row.unfriend"),
@@ -717,6 +795,8 @@ mod tests {
                 t("row.add_to_group"),
                 t("mute.mute"),
                 t("list.move_other"),
+                t("list.archive"),
+                t("snooze.menu"),
                 t("list.hide"),
                 t("row.unfriend"),
                 t("row.report")
@@ -731,6 +811,8 @@ mod tests {
                 t("list.mark_unread"),
                 t("mute.mute"),
                 t("list.move_other"),
+                t("list.archive"),
+                t("snooze.menu"),
                 t("list.hide"),
                 t("list.delete"),
                 t("gadmin.row_leave"),

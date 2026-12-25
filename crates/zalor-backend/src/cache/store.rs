@@ -32,6 +32,8 @@ pub(super) const PEOPLE: &str = "people";
 /// [`Organizer`], in a file of its own and never in `index`: a version that does not know it
 /// rewrites `index` without what it cannot read, and leaves other files alone.
 pub(super) const ORGANIZER: &str = "organizer";
+/// [`Arrangement`], apart for the same reason.
+pub(super) const ARRANGEMENT: &str = "arrangement";
 const CHAT_EXT: &str = ".chat";
 /// What the stub says it is.
 const STUB_FORMAT: &str = "folder";
@@ -613,6 +615,7 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
             starred: index.starred,
             notices: index.notices,
             organizer,
+            arrangement: read_part(dir, ARRANGEMENT, &mut damaged).unwrap_or_default(),
             unshown: index.unshown,
             vanish,
             hidden: index.hidden,
@@ -684,6 +687,9 @@ pub(super) fn write_folder(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
     write_file(&dir.join(INDEX), &encode(&head)?)?;
     if !snapshot.organizer.is_empty() {
         write_file(&dir.join(ORGANIZER), &encode(&snapshot.organizer)?)?;
+    }
+    if !snapshot.arrangement.is_empty() {
+        write_file(&dir.join(ARRANGEMENT), &encode(&snapshot.arrangement)?)?;
     }
     sync_dir(dir)
 }

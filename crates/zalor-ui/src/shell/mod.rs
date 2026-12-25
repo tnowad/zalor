@@ -424,6 +424,8 @@ pub enum NoticeKind {
     Reaction,
     /// A friend's birthday is today.
     Birthday,
+    /// A snooze the user set is over: a muted chat does not hold it back.
+    Snooze,
 }
 
 /// A call event for a desktop notification.
@@ -549,6 +551,20 @@ pub(crate) struct PendingNotice {
     everyone: bool,
 }
 
+/// What a notification says of a place: that one was sent, never where (it shows on a locked
+/// phone).
+fn place_preview(body: &zalor_model::MessageBody) -> Option<String> {
+    let zalor_model::MessageBody::Location(l) = body else {
+        return None;
+    };
+    let key = if l.live.is_some() {
+        "notify.live_location"
+    } else {
+        "notify.location"
+    };
+    Some(crate::i18n::t(key).to_owned())
+}
+
 impl PendingNotice {
     /// Checks against the state **before** applying: not our own message, not a duplicate, not
     /// the echo of an optimistic send.
@@ -568,7 +584,14 @@ impl PendingNotice {
         {
             return None;
         }
+        // An update of a live location is no message, so nobody is told.
+        if let zalor_model::MessageBody::Location(l) = &message.body
+            && l.update_of().is_some()
+        {
+            return None;
+        }
         let mut preview = task_preview(state, &message.sender, &message.body)
+            .or_else(|| place_preview(&message.body))
             .unwrap_or_else(|| crate::system_line::body_line(&message.body));
         if state.not_encrypted(Some(&message.server_id), &message.body) {
             preview = format!("{}: {preview}", crate::i18n::t("e2ee.plain_mark"));

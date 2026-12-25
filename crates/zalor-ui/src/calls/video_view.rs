@@ -378,12 +378,12 @@ impl VideoView {
                     egui::StrokeKind::Outside,
                 );
                 // Where there is a front and a back camera, a tap on our picture switches.
-                if let Some(c) = call_controls()
-                    && ui
-                        .interact(rect, ui.scope_id().with("flip"), Sense::click())
-                        .clicked()
-                {
-                    (c.flip_camera)();
+                if let Some(c) = call_controls() {
+                    let flip = ui.interact(rect, ui.scope_id().with("flip"), Sense::click());
+                    crate::components::named(&flip, || t("call.flip_camera").to_owned());
+                    if flip.clicked() {
+                        (c.flip_camera)();
+                    }
                 }
             }
         }
@@ -431,12 +431,13 @@ impl VideoView {
                 continue;
             }
             let silenced = g.silenced.contains(&m.uid);
-            ui.interact(
+            let tile = ui.interact(
                 *rect,
                 ui.scope_id().with(("member", m.uid)),
                 egui::Sense::click(),
-            )
-            .context_menu(|ui| {
+            );
+            crate::components::named(&tile, || member_words(m, silenced));
+            tile.context_menu(|ui| {
                 menu_body(ui, |ui| {
                     let label = if silenced {
                         t("group_call.unsilence")
@@ -933,6 +934,7 @@ impl VideoView {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                crate::components::named(&response, || t("a11y.full_player").to_owned());
                 ui.painter().rect_filled(rect, radius::CARD, overlay::STAGE);
                 match picture {
                     Some(tex) => {
@@ -1031,6 +1033,32 @@ fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Cal
         egui::FontId::proportional(text::BODY),
         overlay::FG_DIM,
     );
+}
+
+/// A member's tile in words: the name, and what the tile's icons and colour say.
+fn member_words(m: &CallMember, silenced: bool) -> String {
+    let name = if m.name.is_empty() {
+        t("group_call.member").to_owned()
+    } else {
+        crate::describe::name(&m.name)
+    };
+    let name = name.as_str();
+    let mut words = match m.state {
+        CallMemberState::Calling => tf("group_call.member_calling", &[("name", name)]),
+        CallMemberState::Ringing => tf("group_call.member_ringing", &[("name", name)]),
+        CallMemberState::Failed(why) => call_bar::outcome_text(name, why),
+        _ => name.to_owned(),
+    };
+    for (on, key) in [
+        (m.muted, "a11y.mic_off"),
+        (m.speaking, "a11y.speaking"),
+        (silenced, "a11y.silenced"),
+    ] {
+        if on {
+            words = format!("{words}, {}", t(key));
+        }
+    }
+    words
 }
 
 #[cfg(test)]

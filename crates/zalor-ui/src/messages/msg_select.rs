@@ -414,6 +414,10 @@ pub(crate) fn row_overlay(ui: &Ui, uid: u64, rect: Rect, bubble: Rect) {
     let r = ui
         .interact(rect, ui.scope_id().with(("multi-row", uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    r.widget_info(|| {
+        let label = crate::i18n::t("msg.select");
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label)
+    });
     if r.clicked() {
         let shift = ui.input(|i| i.modifiers.shift);
         if let Some(mut m) = multi_get(ui.ctx()) {

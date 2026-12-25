@@ -16,6 +16,9 @@ pub enum Command {
     StartQrLogin,
     CancelQrLogin,
     Logout,
+    /// Removes what the user imported of the signed-in account's history. Signing out keeps it
+    /// (it may not be had again) unless this was asked for first; no answer.
+    DeleteImportedHistory,
     /// After [`ClientEvent::SessionExpired`](crate::ClientEvent::SessionExpired): forget the stored session (the chat cache stays
     /// until another account signs in) and show a login QR code.
     LogInAgain,
@@ -255,6 +258,8 @@ pub enum Command {
     Link(crate::link_preview::LinkCommand),
     /// Load a page of GIFs or send one ([`crate::gif`]).
     Gif(crate::gif::GifCommand),
+    /// Own stickers, GIF favourites and the like, kept on this device.
+    MyStickers(crate::my_stickers::MyStickersCommand),
     /// Read the account's own product catalogs ([`crate::catalog`]).
     Catalog(crate::catalog::CatalogCommand),
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
@@ -351,6 +356,7 @@ zalo_redact::redacted_debug!(
         StartQrLogin,
         CancelQrLogin,
         Logout,
+        DeleteImportedHistory,
         LogInAgain,
         LoadConversations,
         LoadHistory,
@@ -422,6 +428,7 @@ zalo_redact::redacted_debug!(
         Contacts,
         Link,
         Gif,
+        MyStickers,
         Catalog,
         Privacy,
         Security,

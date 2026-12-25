@@ -1,5 +1,6 @@
 mod desktop;
 mod mutes;
+mod places;
 use desktop::{conv, with_desktop};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -145,6 +146,40 @@ fn back_reaches_nothing_behind_the_lock() {
     assert_eq!(rig.app.section, Section::Contacts);
     assert!(rig.app.info_drawer);
     assert_eq!(rig.app.model().lock().state().active(), Some(&a));
+}
+
+/// The privacy page goes under the lock with everything else, and no question of it stays up.
+#[test]
+fn the_privacy_page_is_under_the_app_lock() {
+    use zalor_model::app_lock::{LockEntry, LockStore};
+    let mut rig = Rig::new();
+    let mut h = Headless::new();
+    rig.signed_in();
+    rig.pump();
+    rig.app.dialog = Some(crate::dialogs::Dialog::Settings(
+        crate::dialogs::Page::Privacy,
+    ));
+    let title = crate::i18n::t("hub.overview");
+    for _ in 0..3 {
+        h.frame(&mut rig, Vec::new());
+    }
+    assert!(h.painted(&mut rig).contains_key(title));
+    let mut store = LockStore::default();
+    store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+    rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(rig.app.lock.lock_now("me", &store));
+    for _ in 0..3 {
+        h.frame(&mut rig, Vec::new());
+    }
+    let painted = h.painted(&mut rig);
+    for key in [
+        "hub.overview",
+        "hub.data",
+        "leaves.title",
+        "privacy.personal",
+    ] {
+        assert!(!painted.contains_key(crate::i18n::t(key)), "{key}");
+    }
 }
 
 fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
@@ -327,6 +362,44 @@ fn expired_session_prompt_confirmed_sends_logout() {
     click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
     assert!(rig.commands.try_iter().any(|c| c == Command::Logout));
     assert!(!rig.app.expired_logout);
+}
+
+/// Every sign-out asks, says what stays, and takes the imported messages only when ticked.
+#[test]
+fn signing_out_keeps_the_imported_messages_unless_ticked() {
+    use crate::i18n::t;
+    for tick in [false, true] {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut rig = Rig::new();
+        rig.signed_in();
+        while rig.commands.try_recv().is_ok() {}
+        rig.app.dialog = Some(Dialog::Account);
+        let mut time = 0.0;
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
+        let log_out = format!("{} {}", crate::icons::SIGN_OUT, t("account.log_out"));
+        click(&ctx, &mut rig, &mut time, &log_out);
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
+        assert!(
+            rig.commands.try_iter().all(|c| c != Command::Logout),
+            "asked"
+        );
+        if tick {
+            click(&ctx, &mut rig, &mut time, t("applock.logout_imported"));
+        }
+        click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+        let sent: Vec<Command> = rig
+            .commands
+            .try_iter()
+            .filter(|c| matches!(c, Command::Logout | Command::DeleteImportedHistory))
+            .collect();
+        let mut wanted = vec![Command::Logout];
+        if tick {
+            wanted.insert(0, Command::DeleteImportedHistory);
+        }
+        assert_eq!(sent, wanted, "{tick}");
+    }
 }
 
 /// Draws the chat list and a long conversation, then scrolls the log to the top.

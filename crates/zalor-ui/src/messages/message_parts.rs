@@ -300,6 +300,9 @@ pub(crate) fn paint_album(ui: &Ui, state: &State, group: &[&Message], rect: Rect
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::components::named(&response, || {
+            format!("{} {}", crate::i18n::t("common.photo"), i + 1)
+        });
         if response.clicked() {
             open_viewer(ui, state, a);
         }
@@ -488,6 +491,8 @@ pub(crate) fn card_layout(
     p: &Palette,
     body: &MessageBody,
     max_width: f32,
+    // Who sent it, for the cards that say so.
+    sharer: &str,
 ) -> Option<CardLayout> {
     if let MessageBody::Template(t) = body {
         let l = crate::template_card::layout(painter, p, t, crate::template_card::width(max_width));
@@ -507,6 +512,12 @@ pub(crate) fn card_layout(
         2
     } else {
         1
+    };
+    // A place has a line for each of its facts, and they wrap on a narrow card.
+    let body_rows = if matches!(body, MessageBody::Location(_)) {
+        8
+    } else {
+        4
     };
     let width = card_width(max_width);
     let text_width = |lead: bool| if lead { width - TILE - 12.0 } else { width };
@@ -540,22 +551,18 @@ pub(crate) fn card_layout(
             t("parts.contact_card").to_owned(),
             None,
         ),
-        MessageBody::Location(l) => (
-            None,
-            Some(Lead::Icon(icons::MAP_PIN, p.error)),
-            if l.label.is_empty() {
-                t("parts.location").to_owned()
-            } else {
-                l.label.clone()
-            },
-            if l.lat.is_empty() {
-                String::new()
-            } else {
-                format!("{}, {}", l.lat, l.lng)
-            },
-            t("parts.open_map").to_owned(),
-            (!l.lat.is_empty()).then(|| l.map_url()),
-        ),
+        MessageBody::Location(l) => {
+            let (body, footer) = crate::place_ui::card_text(l, sharer);
+            (
+                l.picture_url().map(|u| (u, (width * 0.52).round())),
+                Some(Lead::Icon(icons::MAP_PIN, p.error)),
+                crate::place_ui::title(l),
+                body,
+                footer,
+                // A click opens the place's own dialog, not a browser (see `place_ui`).
+                None,
+            )
+        }
         MessageBody::Poll(poll) if poll.event.is_none() => (
             None,
             Some(Lead::Icon(icons::CHART_BAR, p.teal)),
@@ -647,7 +654,7 @@ pub(crate) fn card_layout(
         theme::regular(text::SMALL),
         p.text_secondary,
         tw,
-        4,
+        body_rows,
     );
     let footer = wrapped(
         painter,
@@ -697,7 +704,11 @@ pub(crate) fn paint_card(
         match media::texture(ui, state, url) {
             Some(texture) => paint_cover(ui, &texture, banner, 6.0),
             None if media::held_tile(ui, url, banner, 6) => {}
-            None => placeholder(ui, banner, icons::LINK, 6),
+            None => {
+                let pin = matches!(card.lead, Some(Lead::Icon(icon, _)) if icon == icons::MAP_PIN);
+                let icon = if pin { icons::MAP_PIN } else { icons::LINK };
+                placeholder(ui, banner, icon, 6);
+            }
         }
         y = banner.max.y + 8.0;
     }

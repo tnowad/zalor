@@ -16,6 +16,8 @@ fn account_files_of(uid: &str) -> Vec<String> {
         "list-cache",
         "search-index",
         "sticker-store",
+        "my-stickers",
+        "own-stickers",
         "download-index",
         "settings-cache",
         "drafts",
@@ -51,6 +53,7 @@ fn kept_files() -> Vec<String> {
             // The user's own import: it stays, and only its owner is shown it.
             "imported-history.json",
             "imported-history/100.json",
+            "attachments/100.json",
             "e2ee/222.json",
             "device.json",
             "trust.json",
@@ -120,6 +123,23 @@ fn assert_signed_out_cleanly(h: &Harness) {
     assert_eq!(present(root, &[format!("media/{UID}")]), none);
     assert_eq!(present(root, &["signed-out/100".to_owned()]), none);
     assert_all_there(root, &kept_files());
+}
+
+/// Asked for with the sign-out, the imported messages go with it; the rest that is kept stays.
+#[test]
+fn the_imported_messages_go_when_asked_for() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    put(h.dir.path(), &shared_files());
+    put(h.dir.path(), &kept_files());
+    h.send(Command::DeleteImportedHistory);
+    sign_out(&mut h);
+    let root = h.dir.path();
+    let gone = ["imported-history/100.json".to_owned()];
+    assert_eq!(present(root, &gone), Vec::<String>::new());
+    let mut kept = kept_files();
+    kept.retain(|f| !gone.contains(f));
+    assert_all_there(root, &kept);
 }
 
 fn sign_out(h: &mut Harness) {
@@ -329,6 +349,55 @@ fn start_up_finishes_an_earlier_sign_out() {
         present(root, &["signed-out/222".into(), "signed-out/100".into()]),
         Vec::<String>::new()
     );
+}
+
+/// Asked for at sign-out and not removed then, the imported messages still go at the next
+/// start; without the asking they stay.
+#[test]
+fn imported_messages_that_were_asked_for_go_at_the_next_start() {
+    let device = device();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |dir| {
+            put(
+                dir,
+                &[
+                    "imported-history/222.json".to_owned(),
+                    "imported-history/333.json".to_owned(),
+                    "signed-out/222".to_owned(),
+                    "signed-out/333".to_owned(),
+                ],
+            );
+            std::fs::write(dir.join("signed-out/222"), "imported").unwrap();
+        },
+    );
+    h.run_until("signed in", |s, _| s.account().is_some());
+    let root = h.dir.path();
+    assert!(!root.join("imported-history/222.json").exists());
+    assert!(root.join("imported-history/333.json").exists());
+    assert!(!root.join("signed-out/222").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn imported_messages_that_cannot_be_removed_stay_noted() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    let folder = h.dir.path().join("imported-history");
+    put(h.dir.path(), &[format!("imported-history/{UID}.json")]);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let writable = std::fs::write(folder.join("probe"), b"").is_ok();
+    h.send(Command::DeleteImportedHistory);
+    sign_out(&mut h);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let note = std::fs::read_to_string(h.dir.path().join("signed-out/100"));
+    assert_eq!(note.ok().as_deref(), (!writable).then_some("imported"));
 }
 
 /// A file that cannot be removed does not stop sign-out, and is noted for the next start.

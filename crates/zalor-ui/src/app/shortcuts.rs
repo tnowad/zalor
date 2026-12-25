@@ -56,6 +56,10 @@ pub enum Action {
     /// The open conversation in a window of its own.
     OpenWindow,
     FocusSearch,
+    /// Only the unread chats, or all again.
+    FilterUnread,
+    /// The chat list's filter menu.
+    OpenFilters,
     NewGroup,
     NextConversation,
     PreviousConversation,
@@ -70,6 +74,8 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     CloseDialog,
+    /// The menu of what has the keyboard (`style/keyboard.rs`; the Menu key too).
+    ContextMenu,
     Bold,
     Italic,
     Underline,
@@ -93,6 +99,8 @@ impl Action {
             Self::CommandPalette => "shortcuts.palette",
             Self::OpenWindow => "shortcuts.open_window",
             Self::FocusSearch => "shortcuts.search",
+            Self::FilterUnread => "shortcuts.filter_unread",
+            Self::OpenFilters => "shortcuts.filters",
             Self::NewGroup => "shortcuts.new_group",
             Self::NextConversation => "shortcuts.next_chat",
             Self::PreviousConversation => "shortcuts.previous_chat",
@@ -105,6 +113,7 @@ impl Action {
             Self::ZoomOut => "shortcuts.zoom_out",
             Self::ZoomReset => "shortcuts.zoom_reset",
             Self::CloseDialog => "shortcuts.close",
+            Self::ContextMenu => "shortcuts.context_menu",
             Self::Bold => "shortcuts.bold",
             Self::Italic => "shortcuts.italic",
             Self::Underline => "shortcuts.underline",
@@ -129,6 +138,7 @@ impl Action {
                 | Self::ZoomOut
                 | Self::ZoomReset
                 | Self::CloseDialog
+                | Self::ContextMenu
                 | Self::Bold
                 | Self::Italic
                 | Self::Underline
@@ -172,6 +182,9 @@ pub const BINDINGS: &[Binding] = &[
     bind(Action::CommandPalette, CMD, Key::K, Scope::Global),
     bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
     bind(Action::NewGroup, CMD, Key::N, Scope::Global),
+    // Not Ctrl+Shift+U: IBus takes that for typing a character by its number.
+    bind(Action::FilterUnread, CMD_SHIFT, Key::M, Scope::Global),
+    bind(Action::OpenFilters, CMD_SHIFT, Key::L, Scope::Global),
     bind(Action::OpenWindow, CMD_SHIFT, Key::O, Scope::Global),
     bind(Action::NextConversation, CMD, Key::Tab, Scope::Global),
     bind(Action::NextConversation, CMD, Key::PageDown, Scope::Global),
@@ -209,6 +222,12 @@ pub const BINDINGS: &[Binding] = &[
     bind(Action::ZoomOut, CMD, Key::Minus, Scope::Global),
     bind(Action::ZoomReset, CMD, Key::Num0, Scope::Global),
     bind(Action::CloseDialog, NONE, Key::Escape, Scope::Global),
+    bind(
+        Action::ContextMenu,
+        Modifiers::SHIFT,
+        Key::F10,
+        Scope::Global,
+    ),
     bind(Action::Bold, CMD, Key::B, Scope::Composer),
     bind(Action::Italic, CMD, Key::I, Scope::Composer),
     bind(Action::Underline, CMD, Key::U, Scope::Composer),
@@ -543,5 +562,24 @@ mod tests {
         }
         let mac = egui::os::OperatingSystem::Mac;
         assert_eq!(polled(mac, &[(Key::Tab, command(mac))]), []);
+    }
+
+    /// The filters' keys, also next to Ctrl+L (lock) and in the list of the palette.
+    #[test]
+    fn the_filter_keys_are_told_apart_from_the_lock() {
+        for os in SYSTEMS {
+            let shift = command(os).plus(Modifiers::SHIFT);
+            assert_eq!(
+                polled(os, &[(Key::L, shift)]),
+                [Action::OpenFilters],
+                "{os:?}"
+            );
+            assert_eq!(
+                polled(os, &[(Key::M, shift)]),
+                [Action::FilterUnread],
+                "{os:?}"
+            );
+            assert_eq!(polled(os, &[(Key::L, command(os))]), [Action::LockApp]);
+        }
     }
 }

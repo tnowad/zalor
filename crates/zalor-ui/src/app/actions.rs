@@ -6,6 +6,14 @@ use crate::calls::pop_out::PopOut;
 use crate::shell::ShellRequest;
 use crate::tokens::pad;
 
+/// Signs out, first removing the imported messages when that was asked for.
+pub(super) fn sign_out(core: &mut ModelCore, imported: bool) {
+    if imported {
+        core.dispatch(Command::DeleteImportedHistory);
+    }
+    core.dispatch(Command::Logout);
+}
+
 impl UiApp {
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
     /// nothing of the account is drawn then (`_closeActivityWhenLock`).
@@ -61,7 +69,7 @@ impl UiApp {
             }
             self.call_action(core, action);
         }
-        if let Some(crate::app_lock_ui::LockAction::Logout) =
+        if let Some(crate::app_lock_ui::LockAction::Logout { imported }) =
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
             if let Some(user) = &user {
@@ -70,7 +78,7 @@ impl UiApp {
                 }
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
-            core.dispatch(Command::Logout);
+            sign_out(core, imported);
         }
     }
 
@@ -247,9 +255,9 @@ impl UiApp {
             }
             // Handled by the caller, which owns the desktop hooks.
             DialogAction::PrivacyLoad => core.state_mut().request_privacy(),
-            DialogAction::PrivacyLoadBlocked => {
-                Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
-            }
+            DialogAction::PrivacyLoadBlocked => core.state_mut().request_blocked(),
+            DialogAction::PrivacyRetry => core.state_mut().retry_privacy(),
+            DialogAction::PrivacyRetryBlocked => core.state_mut().retry_blocked(),
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::MediaBox(on) => {
                 core.state_mut().organize(|o| {
@@ -659,6 +667,18 @@ impl UiApp {
                     core.state_mut().close_conversation();
                 }
                 self.focus_search();
+            }
+            Action::FilterUnread | Action::OpenFilters => {
+                self.section = Section::Messages;
+                if self.mode.single_pane() {
+                    core.state_mut().close_conversation();
+                }
+                if action == Action::FilterUnread {
+                    self.chat_list.toggle_unread_filter();
+                } else {
+                    self.chat_list.open_filters();
+                }
+                ctx.request_repaint();
             }
             Action::NewGroup => {
                 self.section = Section::Messages;

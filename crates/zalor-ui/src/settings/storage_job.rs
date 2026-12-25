@@ -30,6 +30,11 @@ pub enum StorageJob {
     DeleteItems(Vec<String>),
     /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
     ClearOtherAccounts,
+    /// Delete the message history kept on this device, with the copies synced from the phone.
+    /// The newest messages of each chat stay in the chat cache.
+    ClearHistory,
+    /// Delete every file downloaded or opened from chats; files the user saved stay.
+    ClearDownloads,
     /// The user chose these limits for the message history.
     HistoryLimits(zalor_model::storage::HistoryKeep),
 }
@@ -45,6 +50,8 @@ zalo_redact::redacted_debug!(
         ClearConversations,
         DeleteItems,
         ClearOtherAccounts,
+        ClearHistory,
+        ClearDownloads,
         HistoryLimits,
     }
 );
@@ -54,6 +61,8 @@ zalo_redact::redacted_debug!(
 pub enum StorageOutcome {
     /// `bytes` were freed (`STR_RESMGMT_CLEAN_CACHE_SUCCESS`, `..._CLEAR_OTHER_ACCOUNTS_SUCCESS`).
     Cleared { job: StorageJobKind, bytes: u64 },
+    /// The history stays: an export or a backup is reading it.
+    HistoryInUse,
     /// Something could not be deleted (`STR_RESMGMT_CLEAN_CACHE_FAIL`).
     Failed { job: StorageJobKind, detail: String },
 }
@@ -64,6 +73,7 @@ pub enum StorageJobKind {
     Cache,
     Conversations,
     OtherAccounts,
+    History,
 }
 
 /// What the app is doing for the page.

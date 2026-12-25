@@ -26,6 +26,7 @@ pub struct TextField<'a> {
     id: &'a str,
     value: &'a mut String,
     hint: &'a str,
+    name: &'a str,
     style: FieldStyle,
     icon: Option<&'a str>,
     clearable: bool,
@@ -44,6 +45,7 @@ impl<'a> TextField<'a> {
             id,
             value,
             hint: "",
+            name: "",
             style: FieldStyle::Outlined,
             icon: None,
             clearable: false,
@@ -65,6 +67,12 @@ impl<'a> TextField<'a> {
 
     pub(crate) fn kind(mut self, kind: Kind) -> Self {
         self.kind = kind;
+        self
+    }
+
+    /// What a screen reader calls the field, where the hint does not say it.
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = name;
         self
     }
 
@@ -171,6 +179,16 @@ impl<'a> TextField<'a> {
                 .desired_width(edit_rect.width()),
         );
         keyboard::set(&field, self.kind);
+        // Also while it is scrolled out of view, when egui says nothing about it.
+        let name = if self.name.is_empty() {
+            self.hint
+        } else {
+            self.name
+        };
+        if !name.is_empty() {
+            ui.ctx()
+                .accesskit_node_builder(field.id, |node| node.set_label(name));
+        }
         let corner = if filled {
             radius::CONTROL
         } else {

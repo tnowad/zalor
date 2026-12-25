@@ -52,7 +52,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use egui::Context;
-use zalor_model::{AdminCommand, Command, ConvId, State};
+use zalor_model::{AdminCommand, Command, ConvId, State, UserId};
 
 use crate::i18n::{t, tf};
 use crate::platform::{ExportTo, Platform};
@@ -70,6 +70,8 @@ pub enum FileAction {
     GroupAvatar,
     /// Scan the sheet of paper in the picture, to send it to the open conversation.
     ScanDocument,
+    /// Make a sticker of the picture.
+    MakeSticker,
     /// The rest are offered where there is a [`Platform`] (a phone).
     Share,
     SaveToGallery,
@@ -93,6 +95,8 @@ enum Job {
     Edit(ConvId),
     /// Open the picture in the document scanner, for this conversation.
     Scan(ConvId),
+    /// Open the picture in the sticker maker, for the account that asked.
+    MakeSticker(UserId),
 }
 
 struct Pending {
@@ -164,6 +168,7 @@ impl FileJobs {
             FileAction::ScanQr => Job::ScanQr,
             FileAction::GroupAvatar => Job::GroupAvatar(state.active()?.clone()),
             FileAction::ScanDocument => Job::Scan(state.active()?.clone()),
+            FileAction::MakeSticker => Job::MakeSticker(state.account()?.user_id.clone()),
         };
         self.begin(state, url, name, job)
     }
@@ -334,6 +339,14 @@ fn run(
             ctx.request_repaint();
             Ok(None)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Job::MakeSticker(account) => {
+            crate::sticker_store_dialog::request_make_from(ctx, account.clone(), path.into());
+            ctx.request_repaint();
+            Ok(None)
+        }
+        #[cfg(target_arch = "wasm32")]
+        Job::MakeSticker(_) => Ok(None),
         Job::ScanQr => {
             crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::of_file(path));
             Ok(None)

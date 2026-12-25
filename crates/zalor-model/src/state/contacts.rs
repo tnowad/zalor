@@ -67,6 +67,18 @@ impl State {
         Some(Command::Contacts(ContactsCommand::Load))
     }
 
+    /// Asks for the block list; `None` when signed out, loaded, on its way or failed.
+    pub fn request_blocked(&mut self) -> Option<Command> {
+        self.account()?;
+        self.contacts.request_blocked().map(Command::Contacts)
+    }
+
+    /// Reads the block list again after a failure.
+    pub fn retry_blocked(&mut self) -> Option<Command> {
+        self.contacts.retry_blocked();
+        self.request_blocked()
+    }
+
     /// Looks `phone` up; text with letters and no spaces is a username. `None` when the text
     /// is neither (the lookup then says so).
     pub fn find_by_phone(&mut self, phone: &str) -> Option<Command> {
@@ -310,5 +322,27 @@ impl State {
                 ConversationKind::Direct { peer: p } if p == peer => Some(id.clone()),
                 _ => None,
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Account, ClientEvent, ContactsEvent, State, UserId};
+
+    #[test]
+    fn the_block_list_is_asked_for_once_and_again_only_when_told() {
+        let mut state = State::new();
+        assert!(state.request_blocked().is_none());
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(state.request_blocked().is_some());
+        assert!(state.request_blocked().is_none());
+        state.apply(ClientEvent::Contacts(ContactsEvent::BlockedFailed));
+        assert!(state.request_blocked().is_none());
+        assert!(state.retry_blocked().is_some());
     }
 }

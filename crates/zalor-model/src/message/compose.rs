@@ -316,6 +316,8 @@ pub struct ComposerData {
     store_requested: bool,
     quick: Option<Vec<QuickMessage>>,
     quick_requested: bool,
+    my: Option<Box<crate::my_stickers::MyStickers>>,
+    my_requested: bool,
 }
 
 zalo_redact::redacted_debug!(struct ComposerData { packs_requested, store_requested, quick_requested });
@@ -556,6 +558,21 @@ impl ComposerData {
 
     pub(crate) fn favorites_loaded(&mut self, list: Vec<StickerInfo>) {
         self.favorites = list;
+    }
+
+    /// Own stickers, GIF favourites and the like, once read from this device.
+    pub fn my_stickers(&self) -> Option<&crate::my_stickers::MyStickers> {
+        self.my.as_deref()
+    }
+
+    pub(crate) fn request_my_stickers(&mut self) -> Option<Command> {
+        (!std::mem::replace(&mut self.my_requested, true)).then_some(Command::MyStickers(
+            crate::my_stickers::MyStickersCommand::Load,
+        ))
+    }
+
+    pub(crate) fn my_stickers_loaded(&mut self, my: Box<crate::my_stickers::MyStickers>) {
+        self.my = Some(my);
     }
 
     /// The store's packs, once loaded.

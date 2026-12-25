@@ -22,6 +22,7 @@ use zalor_model::app_lock::{
 };
 
 use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
 use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
@@ -38,7 +39,17 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 /// The app is locked: notifications say only "You have a new message", the tray lists no
 /// conversations and the desktop search finds nothing.
 pub fn is_locked() -> bool {
+    #[cfg(test)]
+    if TEST_LOCKED.get() {
+        return true;
+    }
     LOCKED.load(Ordering::Relaxed)
+}
+
+// Tests share one process: each sees only its own window's lock.
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Counts a stored passcode as locked before there is a window to say so: for a platform whose
@@ -53,14 +64,15 @@ fn publish(locked: bool) {
     #[cfg(not(test))]
     LOCKED.store(locked, Ordering::Relaxed);
     #[cfg(test)]
-    let _ = locked;
+    TEST_LOCKED.set(locked);
 }
 
 /// What the lock screen asks the app for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockAction {
     /// The user confirmed "Log out" (the way out when the passcode is forgotten).
-    Logout,
+    /// `imported`: the imported messages are to go too.
+    Logout { imported: bool },
 }
 
 /// A request from elsewhere in the UI (the Settings row).
@@ -187,6 +199,8 @@ pub struct AppLock {
     check: Option<Receiver<Verdict>>,
     dialog: Option<Dialog>,
     logout_confirm: bool,
+    /// The box of that question: the imported messages go too.
+    logout_imported: bool,
     /// The window just locked: the passcode field takes the keyboard from whatever had it.
     grab_focus: bool,
     toast: Toast,
@@ -201,9 +215,15 @@ pub struct AppLock {
     told_passcode: Option<(String, bool)>,
 }
 
-/// The "Do you want to log out?" question, of the lock screen and the expired-session prompt.
-/// `unsent`: messages still waiting to be sent, which signing out deletes.
-pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str, unsent: usize) -> Option<Choice> {
+/// The "Do you want to log out?" question, of every way of signing out.
+/// `unsent`: messages still waiting to be sent, which signing out deletes. `imported`: whether
+/// the imported messages, which signing out keeps, are to go too.
+pub(crate) fn confirm_logout(
+    ctx: &egui::Context,
+    id: &str,
+    unsent: usize,
+    imported: &mut bool,
+) -> Option<Choice> {
     ConfirmDialog::new(id, t("applock.logout"), t("applock.logout_yes"))
         .cancel_label(t("applock.logout_no"))
         .width(360.0)
@@ -215,6 +235,12 @@ pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str, unsent: usize) -> Op
                     "outbox.logout_unsent",
                     &[("n", &unsent.to_string())],
                 ));
+            }
+            ui.label(t("applock.logout_keeps"));
+            let box_id = egui::Id::unique((id, "imported"));
+            let label = t("applock.logout_imported");
+            if Checkbox::new(box_id, *imported, label).show(ui).clicked() {
+                *imported = !*imported;
             }
         })
         .0
@@ -237,6 +263,7 @@ impl AppLock {
             check: None,
             dialog: None,
             logout_confirm: false,
+            logout_imported: false,
             grab_focus: true,
             toast: Toast::default(),
             device: crate::platform::device::device(),
@@ -528,6 +555,7 @@ impl AppLock {
                             ui.add_space(gap.max(space::XL));
                             if Button::text(t("applock.logout")).show(ui).clicked() {
                                 self.logout_confirm = true;
+                                self.logout_imported = false;
                             }
                         });
                     });
@@ -535,10 +563,13 @@ impl AppLock {
             });
         if self.logout_confirm {
             let unsent = state.outbox().len();
-            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm", unsent) {
+            let imported = &mut self.logout_imported;
+            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm", unsent, imported) {
                 Some(Choice::Confirm) => {
                     self.logout_confirm = false;
-                    action = Some(LockAction::Logout);
+                    action = Some(LockAction::Logout {
+                        imported: self.logout_imported,
+                    });
                 }
                 Some(Choice::Cancel) => self.logout_confirm = false,
                 None => {}

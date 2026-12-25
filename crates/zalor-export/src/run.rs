@@ -4,7 +4,7 @@
 use std::io::{self, Write as _};
 use std::sync::atomic::Ordering;
 
-use zalor_model::IncomingMessage;
+use zalor_model::{IncomingMessage, MessageBody};
 
 use crate::entry::{Builder, initials, one_line};
 use crate::html::{self, Html};
@@ -37,7 +37,10 @@ pub fn write_json(
     let mut first = true;
     source.messages(&chat.id, &mut |m| {
         let ts = m.ts.millis();
-        if options.from.is_some_and(|f| ts < f) || options.to.is_some_and(|t| ts >= t) {
+        if is_update(m)
+            || options.from.is_some_and(|f| ts < f)
+            || options.to.is_some_and(|t| ts >= t)
+        {
             return Ok(());
         }
         let entry = builder.entry(source, m);
@@ -50,6 +53,11 @@ pub fn write_json(
         )
     })?;
     json::foot(out)
+}
+
+/// A change to another message, which is no message of its own.
+fn is_update(m: &IncomingMessage) -> bool {
+    matches!(&m.body, MessageBody::Location(l) if l.update_of().is_some())
 }
 
 /// Messages between two progress reports.
@@ -190,7 +198,10 @@ impl Run<'_, '_> {
                 return Err(cancelled());
             }
             let ts = m.ts.millis();
-            if options.from.is_some_and(|f| ts < f) || options.to.is_some_and(|t| ts >= t) {
+            if is_update(m)
+                || options.from.is_some_and(|f| ts < f)
+                || options.to.is_some_and(|t| ts >= t)
+            {
                 return Ok(());
             }
             each(sink, builder, source, m)?;

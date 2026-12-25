@@ -79,6 +79,11 @@ fn single_path(folder: &Path) -> PathBuf {
     beside(folder, ".json")
 }
 
+/// Where the writer keeps the messages it could not apply.
+pub(crate) fn set_aside_dir(data_dir: &Path, uid: &str) -> Option<PathBuf> {
+    path_for(data_dir, uid).map(|folder| folder.join(store::ASIDE))
+}
+
 /// Everything that can hold chats of `uid`: the folder, the file beside it, and what an
 /// interrupted write or a damaged file left of either.
 pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
@@ -440,6 +445,9 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
             }
         }
         newer.organizer = organizer;
+    }
+    if newer.arrangement.is_empty() {
+        newer.arrangement = older.arrangement.clone();
     }
     // A star that is there already is not added twice.
     newer.starred.extend(stars);

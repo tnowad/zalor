@@ -253,6 +253,7 @@ impl State {
             | ClientEvent::RecentStickersLoaded(_)
             | ClientEvent::FavoriteStickersLoaded(_)
             | ClientEvent::StickerStoreLoaded(_)
+            | ClientEvent::MyStickersLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
@@ -349,6 +350,7 @@ impl State {
         self.clear_history_log();
         self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
+        self.live_ends.clear();
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();
@@ -359,6 +361,7 @@ impl State {
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.organizer = crate::organizer::Organizer::default();
+        self.arrangement = crate::organizer::arrange::Arrangement::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();

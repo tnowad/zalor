@@ -56,7 +56,13 @@ pub(super) fn save_favorites<T>(live: &Live<T>, list: &[StickerInfo]) {
                 .unwrap_or_default();
             to_stored(i, &sum)
         })
-        .collect();
+        .collect::<Vec<_>>();
+    if let Some(root) = live.sync_root.as_deref() {
+        let kept = items.clone();
+        live.fence
+            .write(|| super::my_stickers::save_favorites(root, &live.uid, kept));
+    }
+    // Also where earlier versions look.
     store.set_favorites(items);
     save_sticker_store(live, &store);
 }
@@ -185,8 +191,11 @@ pub(super) async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
         .map(stored_info)
         .collect();
     live.emit(ClientEvent::RecentStickersLoaded(recent));
-    let favorites = sticker_store(&live)
-        .favorites()
+    let favorites = live
+        .sync_root
+        .as_deref()
+        .and_then(|root| super::my_stickers::kept(root, &live.uid).favorites)
+        .unwrap_or_else(|| sticker_store(&live).favorites().to_vec())
         .iter()
         .map(stored_info)
         .collect();

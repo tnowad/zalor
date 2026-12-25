@@ -339,6 +339,8 @@ impl BackupRunner {
     ) -> io::Result<BackupOutcome> {
         self.step("backup.step_export", 0.3);
         let uid = who.uid.clone();
+        // The history is not deleted by hand while a copy of it is made.
+        let _history = zalor_model::storage::use_history(&uid);
         // Not while a history file is being moved or written.
         let mut files = {
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
@@ -368,6 +370,20 @@ impl BackupRunner {
         } else {
             BackupOutcome::Exported
         })
+    }
+
+    /// Has the running app read the restored stickers again.
+    fn reload_stickers(&self, uid: &str) {
+        let mut core = self.model.lock();
+        if core
+            .state()
+            .account()
+            .is_some_and(|a| a.user_id.as_str() == uid)
+        {
+            core.dispatch(zalor_model::Command::MyStickers(
+                zalor_model::my_stickers::MyStickersCommand::Load,
+            ));
+        }
     }
 
     /// The restored settings and preferences of `who`, unless it has signed out.
@@ -429,6 +445,7 @@ impl BackupRunner {
         let uid = who.uid.clone();
         let signed_out = || io::Error::other("signed out");
         let mut scoped = super::scope::scope(files, &uid);
+        forget_old_snoozes(&mut scoped.files);
         {
             // Not while a history without an owner is being moved.
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
@@ -496,6 +513,7 @@ impl BackupRunner {
                 }
             }
         }
+        self.reload_stickers(&uid);
         self.restore_settings(who, scoped.settings, scoped.prefs)
             .ok_or_else(signed_out)?;
         // Restored imported history: read again, for the account it belongs to only.
@@ -506,5 +524,15 @@ impl BackupRunner {
             history_aside: scoped.unowned_history.is_some(),
             account_settings: scoped.unowned_prefs,
         }))
+    }
+}
+
+/// The snoozes of a backed-up chat cache that are over are not to ring once it is restored.
+fn forget_old_snoozes(files: &mut [(String, Vec<u8>)]) {
+    let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
+    for (name, data) in files {
+        if name.starts_with("chat-cache/") {
+            zalor_backend::backup::without_old_snoozes(data, now);
+        }
     }
 }

@@ -195,7 +195,10 @@ fn searchable(body: &MessageBody) -> Option<Cow<'_, str>> {
             Some(format!("{} {} {} {}", l.text, l.title, l.description, l.url).into())
         }
         MessageBody::Contact(c) => Some(format!("{} {}", c.name, c.detail).into()),
-        MessageBody::Location(l) => Some(l.label.as_str().into()),
+        // An update of a live location is no message.
+        MessageBody::Location(l) if l.update_of().is_some() => None,
+        MessageBody::Location(l) if l.address.is_empty() => Some(l.label.as_str().into()),
+        MessageBody::Location(l) => Some(format!("{} {}", l.label, l.address).into()),
         MessageBody::Poll(p) => Some(p.question.as_str().into()),
         MessageBody::Template(t) => Some(t.preview_text().into()),
         _ => None,
@@ -235,6 +238,8 @@ pub struct MessageHit {
     pub score: u32,
     /// The file's name when the message is a file (the "Files" tab and its type filter).
     pub file_name: Option<String>,
+    /// The message is a place or a live location.
+    pub place: bool,
 }
 
 zalo_redact::redacted_debug!(struct MessageHit { conv, msg, sender, outgoing, ts, score });
@@ -544,6 +549,7 @@ fn push_hit(
         ts,
         score,
         file_name,
+        place: matches!(body, MessageBody::Location(_)),
     });
 }
 

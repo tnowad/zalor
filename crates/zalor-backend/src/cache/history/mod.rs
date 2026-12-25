@@ -490,6 +490,19 @@ impl Conv {
                     _ => Ok(()),
                 }
             }
+            HistoryOp::LiveEnd { end, .. } => {
+                let Some((at, line)) = self.find(end.target())? else {
+                    return Ok(());
+                };
+                let Line::M { m, ttl, plain } = &self.lines(at)?[line] else {
+                    return Ok(());
+                };
+                let (mut m, ttl, plain) = (m.clone(), *ttl, *plain);
+                if !end.apply(&m.sender, &mut m.body) {
+                    return Ok(());
+                }
+                self.set(at, line, Line::M { m, ttl, plain })
+            }
             HistoryOp::DropChat { up_to, .. } => {
                 let up_to = up_to.millis();
                 self.meta.cleared_before = self.meta.cleared_before.max(up_to);
@@ -522,6 +535,10 @@ impl Conv {
                     return Ok(());
                 }
                 let mut merged = new.clone();
+                // Over is over: a copy from before the end does not start it again.
+                if ended(&old.body) && !ended(&merged.body) {
+                    merged.body = old.body.clone();
+                }
                 // A copy from elsewhere (the phone, the cloud) may come without them.
                 if merged.reactions.is_empty() {
                     merged.reactions = old.reactions.clone();
@@ -616,18 +633,22 @@ impl Conv {
 
     /// Copies set aside as damaged may hold what has just been removed.
     fn forget_copies(&self) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if zalo_client::seal::ASIDE_SUFFIXES
-                .iter()
-                .any(|suffix| name.ends_with(suffix))
-            {
-                remove_path(&entry.path());
-            }
+        forget_copies(&self.dir);
+    }
+}
+
+fn forget_copies(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if zalo_client::seal::ASIDE_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        {
+            remove_path(&entry.path());
         }
     }
 }
@@ -676,6 +697,21 @@ impl History {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.dir)
+    }
+
+    /// The bytes of the segments that hold messages: zero once everything was removed.
+    pub(crate) fn messages_size(&self) -> u64 {
+        let mut bytes = 0;
+        let done = self.each_conv(true, &mut no_pause, |open, _| {
+            let held = open.segments.iter().filter(|s| s.info.messages > 0);
+            bytes += held.map(|s| s.info.len).sum::<u64>();
+            Ok(())
+        });
+        if done.is_err() {
+            // In doubt there is something to delete.
+            return self.size();
+        }
+        bytes
     }
 
     /// The bytes on the disk.
@@ -817,7 +853,7 @@ impl History {
                     open.apply(op)?;
                     removes |= match op {
                         HistoryOp::Put { message, .. } => message.body == MessageBody::Recalled,
-                        HistoryOp::React { .. } => false,
+                        HistoryOp::React { .. } | HistoryOp::LiveEnd { .. } => false,
                         _ => true,
                     };
                 }
@@ -1181,6 +1217,18 @@ impl History {
         open.write()
     }
 
+    /// Removes every copy set aside as damaged: it may hold what has just been deleted.
+    pub(crate) fn forget_damaged_copies(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                forget_copies(&entry.path());
+            }
+        }
+    }
+
     /// Removes what has disappeared and what is over the limits, oldest first. What a limit
     /// removed is not stored again; ids removed before are still remembered.
     pub fn enforce(&self, limits: Limits, now: i64) -> io::Result<()> {
@@ -1271,13 +1319,19 @@ impl History {
     }
 }
 
+/// Whether `body` shows a live location that is over.
+fn ended(body: &MessageBody) -> bool {
+    matches!(body, MessageBody::Location(p) if p.live.as_ref().is_some_and(|l| l.ended_at.is_some()))
+}
+
 fn conv_of(op: &HistoryOp) -> &ConvId {
     match op {
         HistoryOp::Put { conv, .. }
         | HistoryOp::React { conv, .. }
         | HistoryOp::Recall { conv, .. }
         | HistoryOp::Delete { conv, .. }
-        | HistoryOp::DropChat { conv, .. } => conv,
+        | HistoryOp::DropChat { conv, .. }
+        | HistoryOp::LiveEnd { conv, .. } => conv,
     }
 }
 

@@ -351,6 +351,7 @@ fn held_picture(ui: &Ui, url: &str, rect: Rect) {
     let rows = (rect.height() / line).max(1.0) as usize;
     let width = (rect.width() - 8.0).max(20.0);
     let galley = crate::media::host_label(ui.painter(), words, &host, &font, color, width, rows);
+    crate::components::named(&response, || crate::i18n::tf(words, &[("host", &host)]));
     let at = rect.center() - galley.size() / 2.0;
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))
@@ -999,5 +1000,29 @@ mod address_tests {
         allow(url);
         assert!(lookup(url).is_none());
         REGISTRY.with(|r| assert_eq!(r.borrow().wanted, [url]));
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    /// The place of a waiting picture is a button: a screen reader is told whose it is.
+    #[test]
+    fn a_waiting_picture_has_a_name() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        ctx.enable_accesskit();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160.0, 90.0));
+            held_picture(ui, "https://pictures.example.test/a.png", rect);
+        });
+        out.textures_delta.clear();
+        let update = out.platform_output.accesskit_update.expect("a tree");
+        assert!(update.nodes.iter().any(|(_, n)| {
+            n.role() == egui::Role::Button
+                && n.label()
+                    .is_some_and(|l| l.contains("pictures.example.test"))
+        }));
     }
 }

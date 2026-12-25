@@ -43,6 +43,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, marked: &BTreeSet<String>) -> Opt
                 for c in shown {
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(CELL, AVATAR + 24.0), Sense::click());
+                    crate::components::named(&response, || c.name.clone());
                     let response = response
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(&c.name);

@@ -555,8 +555,14 @@ impl ModelCore {
         self.state
             .next_task_reminder(now)
             .into_iter()
+            .chain(self.state.next_snooze())
             .chain(birthday)
             .min()
+    }
+
+    /// Whether a reminder thread is there to give what falls due.
+    pub(crate) fn reminds(&self) -> bool {
+        self.reminders.is_some()
     }
 
     /// Call after a change that may move the next reminder: tells the reminder thread.
@@ -587,6 +593,9 @@ impl ModelCore {
             .into_iter()
             .map(|task| self.task_notice(&task))
             .collect();
+        for due in self.state.take_due_snoozes(now) {
+            notices.push(self.snooze_notice(&due));
+        }
         let today = crate::extra_notices::today();
         if days > 0
             && self.birthdays_ahead_noticed != Some(today)
@@ -596,6 +605,32 @@ impl ModelCore {
             notices.push(notice);
         }
         notices
+    }
+
+    /// The notice of a snooze that is over: the message it was about when that is still here.
+    fn snooze_notice(&self, due: &zalor_model::DueSnooze) -> MessageNotice {
+        let said = due.msg.as_ref().and_then(|msg| {
+            let m = self.state.messages(&due.conv)?.by_server_id(msg)?;
+            if matches!(m.body, zalor_model::MessageBody::Recalled) {
+                return None;
+            }
+            // Its words go from the notification when the message goes.
+            let ttl = self.state.message_ttl(m);
+            let gone = (ttl > 0).then(|| m.ts.millis().saturating_add(ttl));
+            Some((m.body.preview_text(), msg.clone(), gone))
+        });
+        let (text, msg, expires_ms) = match said {
+            Some((text, msg, gone)) => (text, Some(msg), gone),
+            None => (t("snooze.due_body").to_owned(), None, None),
+        };
+        let mut notice = self.reminder_notice(&due.conv, &text, "⏰", due.at);
+        (notice.msg, notice.expires_ms) = (msg, expires_ms);
+        t("snooze.notice").clone_into(&mut notice.sender_name);
+        if !notice.group {
+            notice.sender_name.clone_from(&notice.conv_name);
+        }
+        notice.kind = NoticeKind::Snooze;
+        notice.redacted_if_hidden(&self.state)
     }
 
     fn task_notice(&self, task: &zalor_model::Task) -> MessageNotice {

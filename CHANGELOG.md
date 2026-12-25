@@ -10,6 +10,71 @@
 - A hostile backup database or an oversized archive is refused instead of filling the memory.
 - A share from another Android app that arrives while you are choosing no longer ticks a chat.
 - docs/security.md says what zalor protects and what it does not.
+### Accessibility
+- Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
+  new messages of the open chat are read out, without flooding and never for hidden, muted or
+  covered chats. While a picture, a video or a full-window page is open, what is under it is
+  not handed to screen readers.
+- Keyboard: a focus ring, Shift+F10 or the menu key for context menus, arrows that scroll long
+  lists, dialogs and viewers that keep and give back the keyboard, Escape closing one thing at a
+  time, and Tab leaving the message box (it no longer types a tab character there; in a list or
+  with the format bar it still indents).
+- An off switch is easier to see; the member count stays readable in narrow windows.
+
+### Places
+- A received place is a card with its name, address and coordinates, and a dialog that copies
+  them or opens a map when pressed (the phone's map app on Android; OpenStreetMap or Google Maps
+  elsewhere). No map picture is fetched from anyone but Zalo.
+- A live location says who shares it and, once stopped, when; it changes in place.
+- A chat's places are listed in its info panel and found by search, name or address.
+- Notifications say that a location was sent, never where.
+
+### Stickers and GIFs
+- Make a sticker from a picture: crop, remove a background by colour or by hand, add a white
+  outline. It is kept on this device per account, is in the backup, and is sent as a picture.
+  A picture can also be dropped or pasted on the maker, or taken from a chat's picture (not in
+  chats that are or may be encrypted, block sharing, or for disappearing messages).
+- Hide sticker sets on this device.
+- The sticker search also finds stickers already loaded, with or without Vietnamese marks. In
+  an encrypted chat, typed words go to Zalo only on Enter or "Search Zalo".
+- GIF favourites and recently sent GIFs, a note that a GIF search goes to Zalo, and a button to
+  pause animations (follows "reduce motion" until pressed).
+- Favourite stickers are no longer lost by "clear cache".
+- Sticker animations are not restarted after the window was idle, and are not redrawn while the
+  window is hidden.
+
+### Organising chats (on this device only; Zalo does not see any of it)
+- Filters over the list: unread, mentions, groups, people, "their message is last" and waiting
+  to be sent, combined with each other and a label (Ctrl+Shift+L; Ctrl+Shift+M for unread).
+- Folders with a name, an icon and rules (labels, people or groups, chosen chats), as tabs or,
+  in a wide column, a side list; in your order, with unread counts. Focused, Other and, if you
+  like, the Media Box are entries of the same list.
+- Archive a chat: it leaves the list and its counts, and by default comes back with a new
+  message. Archived chats are under "…" and at the end of the list, and search finds them.
+  Archived and snoozed chats are in no unread count: tabs, tray, window title, widget, badge.
+- Snooze a chat or a message until tonight, tomorrow morning, next week or a time of your own;
+  it comes back to the top with a notification, also when the chat is muted. A new message
+  does not end a snooze early. zalor has to be running (on Android, in front).
+- Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
+  A bulk "mark as read" is sent only once "Undo" is gone.
+
+### Privacy
+- One privacy page (Settings > Privacy): app lock, encrypted chats, backups and what is stored
+  here at the top; where to sign out other devices; everything zalor sends and to whom; the
+  data on this device by kind, with a delete for each; and what signing out removes and keeps.
+  A setting Zalo does not report is shown as "Not known" rather than off.
+- Privacy settings on Zalo now change one at a time, and a failed read offers "Retry" instead of
+  asking again and again (the block list too).
+- Signing out keeps imported messages, and the dialog says so, with "Also delete imported
+  messages" (off by default).
+- On a phone the privacy page shows its overview and then sections that open when pressed. The
+  cache is deleted there too; Data & storage links to it.
+
+### Fixed
+- A long menu is no longer cut off in a window that has room for it, and a chat's menu is
+  grouped.
+- "Mark as read" that still shows Undo is sent when the app quits, and Enter confirms the snooze
+  date and time and a folder's name.
 
 ## 0.1.1-nightly.20261225.1
 

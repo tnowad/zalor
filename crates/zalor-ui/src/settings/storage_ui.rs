@@ -37,7 +37,6 @@ use crate::tokens::{size, space, text};
 /// A clean-up the user is asked to confirm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Confirm {
-    Cache,
     OtherAccounts,
     Conversations,
     Items,
@@ -491,14 +490,20 @@ fn overview(
             None,
             || {},
         );
+        // Data is deleted by kind in one place: Settings, Privacy.
+        let mut to_privacy = false;
         row(
             ui,
             t("storage.cache"),
             t("storage.cache_desc"),
             report.cache,
-            Some((t("storage.clear_cache"), !status.busy && report.cache > 0)),
-            || page.confirm = Some(Confirm::Cache),
+            Some((t("storage.delete_in_privacy"), true)),
+            || to_privacy = true,
         );
+        if to_privacy {
+            crate::settings_search::jump(ui.ctx(), t("hub.data"));
+            actions.push(DialogAction::ShowPage(crate::dialogs::Page::Privacy));
+        }
         for (title, desc, bytes) in [
             ("storage.history", "storage.history_desc", report.history),
             ("storage.system", "storage.system_desc", report.system),
@@ -559,7 +564,7 @@ fn clock(at_ms: u64) -> String {
         .map_or_else(String::new, |t| t.format("%H:%M - %d/%m/%Y").to_string())
 }
 
-fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
+pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
     let p = theme::palette(ui);
     match &status.outcome {
         Some(StorageOutcome::Cleared { job, bytes }) => {
@@ -567,8 +572,12 @@ fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
                 StorageJobKind::Cache => "storage.cache_cleared",
                 StorageJobKind::Conversations => "storage.data_deleted",
                 StorageJobKind::OtherAccounts => "storage.others_removed",
+                StorageJobKind::History => "storage.history_deleted",
             };
             ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
+        }
+        Some(StorageOutcome::HistoryInUse) => {
+            ui.label(RichText::new(t("storage.history_in_use")).color(p.error));
         }
         Some(StorageOutcome::Failed { job, detail }) => {
             let key = match job {
@@ -840,7 +849,6 @@ fn confirm_dialog(
         Some(Choice::Confirm) => {
             page.confirm = None;
             let job = match which {
-                Confirm::Cache => StorageJob::ClearCache,
                 Confirm::OtherAccounts => StorageJob::ClearOtherAccounts,
                 Confirm::Conversations => StorageJob::ClearConversations {
                     convs: page.view.selected().to_vec(),
@@ -864,18 +872,6 @@ fn confirm_text(
 ) -> (&'static str, &'static str, Vec<String>) {
     match which {
         Confirm::History { .. } => unreachable!("asked by history_dialog"),
-        Confirm::Cache => (
-            t("storage.clear_cache"),
-            t("storage.clear"),
-            vec![
-                format!(
-                    "{} {}",
-                    format_bytes(report.cache),
-                    t("storage.clear_cache_desc")
-                ),
-                t("storage.clear_cache_ask").to_owned(),
-            ],
-        ),
         Confirm::OtherAccounts => (
             t("storage.others_title"),
             t("storage.remove_data"),
@@ -1044,14 +1040,11 @@ mod tests {
     #[test]
     fn confirmations_name_sizes_and_counts() {
         let report = StorageReport {
-            cache: 2048,
             other_accounts: 1024,
             other_account_count: 2,
             ..StorageReport::default()
         };
         let view = CleanupView::default();
-        let (_, _, lines) = confirm_text(Confirm::Cache, &report, &view);
-        assert!(lines[0].starts_with("2.0 KB"), "{lines:?}");
         let (_, _, lines) = confirm_text(Confirm::OtherAccounts, &report, &view);
         assert!(
             lines[0].contains("1.0 KB") && lines[0].contains('2'),

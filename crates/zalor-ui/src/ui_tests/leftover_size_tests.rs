@@ -333,7 +333,7 @@ fn the_expired_session_prompt_and_its_question_fit_a_finger() {
         crate::dialogs::session_expired(ui.ctx());
     });
     fits_a_finger("log out question", |ui| {
-        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm", 3);
+        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm", 3, &mut false);
     });
 }
 

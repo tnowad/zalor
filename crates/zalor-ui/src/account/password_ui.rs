@@ -166,6 +166,7 @@ impl PasswordInput {
             |ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
                 TextField::new("password-country", &mut self.iso)
+                    .name(t("password.country"))
                     .char_limit(2)
                     .kind(crate::keyboard::Kind::Code)
                     .style(FieldStyle::Filled)

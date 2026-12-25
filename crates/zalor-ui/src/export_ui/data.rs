@@ -25,6 +25,8 @@ pub(super) struct Loaded {
     vanishing: HashSet<MsgId>,
     /// URL to file, for what was downloaded in this run.
     files: HashMap<String, PathBuf>,
+    /// The history is not deleted by hand until the export is over.
+    pub history_use: Option<zalor_model::storage::HistoryUse>,
 }
 
 fn urls(body: &MessageBody) -> Vec<&str> {

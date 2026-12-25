@@ -544,8 +544,8 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
     let mut own = zalor_backend::backup::archive::account_files("me").to_vec();
     own.push("settings.json".to_owned());
     assert_eq!(names, own);
-    assert!(files[..3].iter().all(|(_, bytes)| bytes == b"me"));
-    let exported: Settings = serde_json::from_slice(&files[3].1).unwrap();
+    assert!(files[..5].iter().all(|(_, bytes)| bytes == b"me"));
+    let exported: Settings = serde_json::from_slice(&files[5].1).unwrap();
     assert_eq!(exported.app_lock.0.keys().collect::<Vec<_>>(), ["me"]);
     assert_eq!(exported.sync_handled.iter().collect::<Vec<_>>(), ["me"]);
     assert!(collect_files(&dirs, "../other").unwrap().is_empty());

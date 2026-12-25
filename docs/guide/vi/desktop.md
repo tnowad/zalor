@@ -12,6 +12,12 @@ trên máy Mac và tiêu đề cửa sổ hiện số tin chưa đọc.
 - **Cài đặt** > **Cài đặt chung**: bật **Dùng phím tắt toàn hệ thống** để mở zalor, hoặc tắt
   tiếng cuộc gọi, từ ứng dụng khác. Không phải hệ điều hành nào cũng hỗ trợ.
 
+## Dễ nhìn, dễ dùng hơn
+
+**Cài đặt** > **Cài đặt chung** > **Trợ năng** có **Độ tương phản cao** và **Giảm chuyển động**.
+Trình đọc màn hình đọc được tên các nút và báo có tin mới mà không đọc nội dung; việc này chưa
+được thử với trình đọc màn hình thật.
+
 ## Phiên bản mới
 
 **Cài đặt** > **Giới thiệu** > **Kiểm tra bản cập nhật**, hoặc bật **Tự động kiểm tra**. zalor

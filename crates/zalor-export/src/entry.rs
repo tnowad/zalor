@@ -416,9 +416,15 @@ impl<'a> Builder<'a> {
             MessageBody::Location(l) => {
                 entry.kind = "location";
                 entry.text = self.words.line(&m.body);
-                if !l.lat.is_empty() && !l.lng.is_empty() {
+                if !l.address.is_empty() {
+                    entry.text = format!("{}\n{}", entry.text, one_line(&l.address));
+                }
+                if let Some(at) = l.coords_text() {
+                    entry.text = format!("{}\n{at}", entry.text);
+                }
+                if l.live.as_ref().is_some_and(|v| v.ended_at.is_some()) {
                     entry.text =
-                        format!("{}\n{}, {}", entry.text, one_line(&l.lat), one_line(&l.lng));
+                        format!("{}\n{}", entry.text, self.words.word("place.ended_plain"));
                 }
             }
             MessageBody::Call(_) => {

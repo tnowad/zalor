@@ -3,7 +3,7 @@
 //! says what was removed.
 
 use crate::lock_order::{self, Rank, Ranked};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 use std::sync::{Mutex, PoisonError};
@@ -23,16 +23,42 @@ static STARTED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// between the two.
 static SYNCED: Mutex<()> = Mutex::new(());
 
-pub(super) fn synced() -> Ranked<MutexGuard<'static, ()>> {
+pub(crate) fn synced() -> Ranked<MutexGuard<'static, ()>> {
     lock_order::ranked(Rank::Synced, || {
         SYNCED.lock().unwrap_or_else(PoisonError::into_inner)
     })
+}
+
+/// How often each account's history was deleted by hand since the start, by data folder.
+static DELETIONS: Mutex<BTreeMap<(PathBuf, String), u64>> = Mutex::new(BTreeMap::new());
+
+/// Changes when `uid`'s history is deleted: what was read before must not be written after.
+pub(crate) fn history_generation(root: &Path, uid: &str) -> u64 {
+    let key = (root.to_path_buf(), uid.to_owned());
+    let all = DELETIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.get(&key).copied().unwrap_or(0)
+}
+
+pub(crate) fn history_deleting(root: &Path, uid: &str) {
+    let key = (root.to_path_buf(), uid.to_owned());
+    let mut all = DELETIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    *all.entry(key).or_default() += 1;
+}
+
+/// Removes the search index of `uid`, on disk and in memory: it holds the messages' text.
+pub(crate) fn forget_search_index(root: &Path, uid: &str) -> std::io::Result<()> {
+    search_index::forget(uid);
+    match search_index::path(root, uid).map(std::fs::remove_file) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Once per start, and before anything stored is shown or searched: what disappeared while
 /// zalor was not running leaves the disk, and so does what an earlier run or version removed
 /// from the history only. Whoever calls this meanwhile waits for it. Not under the files' lock.
 pub(crate) fn at_start(root: &Path, uid: &str) {
+    crate::storage::finish_history_deletion(root, uid);
     let (Some(history), Some(folder)) = (
         History::open(root, uid),
         crate::cache::history::path_for(root, uid),

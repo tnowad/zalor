@@ -594,6 +594,9 @@ pub fn paint_chip(
     let response = ui
         .interact(target, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::components::named(&response, || {
+        crate::describe::reactions(u64::from(r.total()))
+    });
     let radius = CornerRadius::from(height / 2.0);
     painter.rect_filled(
         chip.expand(1.0),

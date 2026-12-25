@@ -14,6 +14,16 @@ made-up data. They may fail or behave differently.
 
 Some of these may be under **More** on a small window.
 
+## Stickers and places
+
+- **Sticker store** adds and hides sets. **Make a sticker** turns a picture into one of your own;
+  it is kept on this device and sent as a picture. In a chat that is not encrypted you can also
+  choose **Make a sticker from this picture** in a picture's menu.
+- A place someone sends shows as a card; **View place** opens it. A chat's info lists its
+  **Places**. Opening one in a map site tells that site the place and your IP address.
+
+zalor cannot send your own location.
+
 ## Send a voice message
 
 1. Press the microphone (**Voice message**) and speak.
@@ -43,6 +53,7 @@ Open **Settings** > **Data & storage**.
 
 - **Review and clean up** deletes downloaded photos, videos and files of chats you pick.
   Messages are not deleted.
-- **Clear cache** deletes temporary files.
+- **Delete in Privacy** beside the cache opens the page where you delete **Pictures and temporary
+  copies**, and the message history, files from chats and logs.
 - **Download files and voice messages when they arrive** can be turned off.
 - **Save file in folder** chooses where saved files go.

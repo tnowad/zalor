@@ -71,8 +71,13 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("list-cache", Holds::Data, true, false),
     // Signing out keeps the files saved here by the user: it takes `ZaloDownloads` only.
     dir("media", Holds::Data, false, false),
+    // A deletion of the history that was asked for and not finished.
+    dir("history-deletion", Holds::Data, true, false),
     dir("messages", Holds::Data, true, false),
+    // The sticker sets kept, and the stickers made here.
+    dir("my-stickers", Holds::Data, true, true),
     dir("outbox", Holds::Data, true, false),
+    dir("own-stickers", Holds::Data, true, true),
     dir("queues", Holds::Data, true, false),
     dir("recent-search", Holds::Data, true, false),
     dir("search-index", Holds::Cache, true, false),

@@ -78,11 +78,11 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
             });
         let rect = frame.response.rect;
         let id = ui.scope_id().with("link-card");
-        if ui
+        let card = ui
             .interact(rect, id, Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::components::named(&card, || link.src.clone());
+        if card.clicked() {
             opened = true;
         }
         // Top right, 8 px in (`.preview-close`).

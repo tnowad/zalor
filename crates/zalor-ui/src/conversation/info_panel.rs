@@ -58,6 +58,7 @@ struct Shared {
     media: Vec<(String, Option<String>, bool)>,
     files: Vec<(String, u64)>,
     links: Vec<String>,
+    places: Vec<crate::place_ui::Entry>,
 }
 
 fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared {
@@ -83,6 +84,7 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
                     shared.links.push(l.url.clone());
                 }
             }
+            MessageBody::Location(_) => shared.places.extend(crate::place_ui::entry(m)),
             MessageBody::Text(text) | MessageBody::RichText(zalor_model::RichText { text, .. }) => {
                 for range in find_links(text) {
                     let url = link_url(&text[range]);
@@ -131,6 +133,7 @@ impl InfoPanel {
             .show(ctx, |ui| {
                 ui.set_min_size(size);
                 ui.set_max_size(size);
+                crate::modal::name_dialog(ui, t("conv.show_info"));
                 let body = ui.max_rect();
                 intents = self.show(ui, state, conv);
                 let button = if page {
@@ -186,14 +189,16 @@ impl InfoPanel {
         let group = c.is_group();
         let (header, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+        let title = if group {
+            t("info.group_info")
+        } else {
+            t("info.conversation_info")
+        };
+        crate::components::say(ui, ui.scope_id().with("title"), header, || title.to_owned());
         ui.painter().text(
             header.center(),
             Align2::CENTER_CENTER,
-            if group {
-                t("info.group_info")
-            } else {
-                t("info.conversation_info")
-            },
+            title,
             theme::semibold(text::HEADLINE),
             p.text,
         );
@@ -288,6 +293,9 @@ impl InfoPanel {
                         crate::group_admin::StorageTab::Links,
                     );
                 }
+            });
+            self.section(ui, t("info.places"), |ui| {
+                crate::place_ui::rows(ui, conv, &shared.places);
             });
             if group {
                 self.section(ui, t("info.privacy"), |ui| {

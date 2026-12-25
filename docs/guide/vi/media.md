@@ -14,6 +14,16 @@ Chúng có thể lỗi hoặc hoạt động khác.
 
 Khi cửa sổ nhỏ, một số nút nằm trong **Thêm**.
 
+## Sticker và vị trí
+
+- **Kho sticker** để thêm và ẩn bộ sticker. **Tạo sticker** biến một ảnh thành sticker của riêng
+  bạn; nó được giữ trên máy này và gửi dạng ảnh. Trong trò chuyện không mã hóa, bạn cũng có thể
+  chọn **Tạo sticker từ ảnh này** trong menu của ảnh.
+- Vị trí người khác gửi hiện thành một thẻ; **Xem vị trí** để mở. Thông tin trò chuyện liệt kê
+  **Vị trí** đã gửi. Mở bằng trang bản đồ thì trang đó biết vị trí và địa chỉ IP của bạn.
+
+zalor không gửi được vị trí của bạn.
+
 ## Gửi tin nhắn thoại
 
 1. Bấm micro (**Tin nhắn thoại**) và nói.
@@ -44,6 +54,7 @@ Mở **Cài đặt** > **Dữ liệu và lưu trữ**.
 
 - **Xem và dọn dẹp** xóa ảnh, video, file đã tải của những cuộc trò chuyện bạn chọn.
   Tin nhắn không bị xóa.
-- **Dọn dẹp Bộ nhớ đệm** xóa file tạm.
+- **Xóa ở Quyền riêng tư** cạnh bộ nhớ đệm mở trang để xóa **Ảnh và bản sao tạm**, cùng lịch sử
+  tin nhắn, file từ trò chuyện và nhật ký.
 - Có thể tắt **Tự động tải trước file và tin nhắn thoại khi nhận**.
 - **File được lưu tại thư mục** để chọn nơi lưu file.

@@ -3,6 +3,7 @@
 
 pub(crate) mod brand;
 pub mod contrast;
+pub(crate) mod focus_keys;
 pub mod fonts;
 pub mod icons;
 pub(crate) mod input_mode;

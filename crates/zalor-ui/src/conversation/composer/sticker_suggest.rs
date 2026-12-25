@@ -170,6 +170,17 @@ impl StickerSuggest {
                                 for (i, s) in shown.stickers.iter().enumerate() {
                                     let (cell, response) =
                                         ui.allocate_exact_size(CELL, Sense::click());
+                                    crate::components::named_choice(
+                                        &response,
+                                        self.picked == Some(i),
+                                        || {
+                                            format!(
+                                                "{} {}",
+                                                crate::i18n::t("preview.sticker"),
+                                                i + 1
+                                            )
+                                        },
+                                    );
                                     let picked = self.picked == Some(i);
                                     if picked || response.hovered() {
                                         ui.painter().rect_filled(

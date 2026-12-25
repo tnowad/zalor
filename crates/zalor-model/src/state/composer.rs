@@ -117,6 +117,7 @@ impl State {
             ClientEvent::RecentStickersLoaded(list) => self.composer.recent_loaded(list),
             ClientEvent::FavoriteStickersLoaded(list) => self.composer.favorites_loaded(list),
             ClientEvent::StickerStoreLoaded(packs) => self.composer.store_loaded(packs),
+            ClientEvent::MyStickersLoaded(my) => self.composer.my_stickers_loaded(my),
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),

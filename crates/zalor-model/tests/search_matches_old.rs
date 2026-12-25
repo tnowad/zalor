@@ -179,6 +179,7 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
                 ts,
                 score,
                 file_name,
+                place: matches!(body, MessageBody::Location(_)),
             });
         };
     for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {

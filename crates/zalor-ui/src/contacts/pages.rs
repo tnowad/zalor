@@ -571,12 +571,12 @@ fn my_qr(ui: &mut Ui, state: &State) {
                 let code = egui::Image::new(&texture)
                     .fit_to_exact_size(egui::vec2(SIDE, SIDE))
                     .sense(egui::Sense::click());
-                if ui
+                let code = ui
                     .add(code)
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(t("contacts.qr_open"))
-                    .clicked()
-                {
+                    .on_hover_text(t("contacts.qr_open"));
+                crate::components::named(&code, || t("contacts.qr_open").to_owned());
+                if code.clicked() {
                     crate::profile_media_ui::view(ui.ctx(), url, "zalo-qr.png");
                 }
                 ui.weak(t("contacts.my_qr_hint"));
@@ -613,6 +613,7 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
                 for person in online {
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                    crate::components::named(&response, || person.display_name.clone());
                     avatar::show(
                         ui,
                         state,

@@ -897,3 +897,47 @@ fn damaged_history_files_do_not_panic() {
         let _ = history.page(&conv(), None, 100, i64::MAX);
     }
 }
+
+/// The end of a live location reaches the stored message, and an older copy does not undo it.
+#[test]
+fn a_live_location_that_ended_stays_ended() {
+    use zalor_model::{Live, Location};
+
+    let dir = zalo_client::testing::TempDir::new("zalor-history-live");
+    let history = open(dir.path());
+    let place = |live: Live, id_: u32| {
+        let mut m = msg(id_, 10, "");
+        m.body = MessageBody::Location(Location {
+            lat: "21".into(),
+            lng: "105.8".into(),
+            live: Some(live),
+            ..Location::default()
+        });
+        m
+    };
+    let start = place(Live::default(), 1);
+    history.apply(&[put_in(&conv(), start.clone())]).unwrap();
+    // The end, as the model makes it of an update whose message it does not have loaded.
+    let mut state = zalor_model::State::new();
+    state.keep_history();
+    let mut update = place(
+        Live {
+            ended_at: None,
+            update_of: Some(start.server_id.clone()),
+        },
+        2,
+    );
+    update.sender = start.sender.clone();
+    state.apply(zalor_model::ClientEvent::MessageReceived {
+        conv: conv(),
+        message: update,
+    });
+    let ops = state.take_history_ops();
+    history.apply(&ops).unwrap();
+    history.apply(&[put_in(&conv(), start)]).unwrap();
+    let page = history.page(&conv(), None, 10, 2_000).unwrap();
+    let MessageBody::Location(kept) = &page.messages[0].body else {
+        panic!("a location");
+    };
+    assert!(kept.live.as_ref().unwrap().ended_at.is_some());
+}

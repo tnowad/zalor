@@ -34,8 +34,10 @@ bấm **Đồng bộ tin nhắn từ điện thoại** rồi xác nhận trên �
 ## Đăng xuất
 
 Bấm ảnh đại diện của bạn (góc trên bên trái trên máy tính, góc dưới bên trái trên điện thoại) để
-mở **Tài khoản**, rồi bấm **Đăng xuất**. Việc này xóa trò chuyện, tin chưa gửi và file đã tải của
-tài khoản khỏi thiết bị. File bạn tự lưu vẫn còn. Khóa mã hóa và cài đặt ứng dụng cũng vẫn còn.
+mở **Tài khoản**, rồi bấm **Đăng xuất** và xác nhận. Việc này xóa trò chuyện, tin chưa gửi và file đã tải của
+tài khoản khỏi thiết bị. File bạn tự lưu vẫn còn. Khóa mã hóa và cài đặt ứng dụng cũng vẫn còn,
+cũng như tin nhắn bạn đã nhập và cài đặt tệp đính kèm; chọn **Xóa cả tin nhắn đã nhập** để xóa
+luôn tin nhắn đã nhập.
 
 Nếu thấy **Phiên đăng nhập đã hết hạn**, bấm **Đăng nhập**. Trò chuyện vẫn còn trên thiết bị.
 

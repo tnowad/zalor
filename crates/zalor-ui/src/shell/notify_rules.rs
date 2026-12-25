@@ -103,7 +103,8 @@ impl<'a> Rules<'a> {
             } else {
                 through.me
             })
-            || (notice.reminder && through.reminders);
+            || (notice.reminder && through.reminders)
+            || notice.kind == NoticeKind::Snooze;
         // The 1-1 and group switches; a friend request is neither.
         let reaction_ok = notice.kind != NoticeKind::Reaction || self.reactions;
         let kind_on = if notice.kind == NoticeKind::Birthday {

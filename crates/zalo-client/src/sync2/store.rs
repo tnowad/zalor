@@ -217,6 +217,43 @@ impl HistoryStore {
         Ok((written, added))
     }
 
+    /// Drops the messages no newer than `until_ms` from every conversation; a file left with
+    /// nothing that new goes. A file that is no conversation (a damaged one, what an
+    /// interrupted write left) goes when it was last written by then.
+    pub fn forget_until(&self, until_ms: u64) -> Result<()> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let until = std::time::UNIX_EPOCH + std::time::Duration::from_millis(until_ms);
+        for entry in entries {
+            let path = entry?.path();
+            let conversation = path
+                .extension()
+                .is_some_and(|e| e == "json")
+                .then(|| fs::read(&path))
+                .transpose()?
+                .and_then(|bytes| serde_json::from_slice::<StoredConversation>(&bytes).ok());
+            let Some(mut stored) = conversation else {
+                if fs::symlink_metadata(&path)?.modified()? <= until {
+                    fs::remove_file(&path)?;
+                }
+                continue;
+            };
+            let before = stored.messages.len();
+            stored.messages.retain(|m| m.ts > until_ms);
+            if stored.messages.is_empty() && stored.last_ts <= until_ms {
+                fs::remove_file(&path)?;
+            } else if stored.messages.len() < before {
+                write_private(&path, &serde_json::to_vec(&stored)?)?;
+            }
+        }
+        // Stays while something is in it.
+        let _ = fs::remove_dir(&self.dir);
+        Ok(())
+    }
+
     /// Drops the stored messages that disappeared: those whose `meta.ttl` (disappearing messages,
     /// milliseconds) has run out at `now_ms` (the PC's `filterDBMessage`, which compares
     /// `ttl + time` with the clock on every read), and those named in `ids` (message keys) when

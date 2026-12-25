@@ -11,6 +11,7 @@ use super::{Rejected, Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
 use crate::ids::{ConvId, MsgId};
 use crate::organizer::Organizer;
+use crate::organizer::arrange::Arrangement;
 use crate::segments::{CloudSegment, SegmentLog};
 use crate::starred::StarredMessage;
 use crate::vanish::VanishSnapshot;
@@ -105,6 +106,9 @@ pub struct Snapshot<M = Vec<CachedMessages>> {
     /// written before they existed.
     #[serde(default, skip_serializing_if = "Organizer::is_empty")]
     pub organizer: Organizer,
+    /// Folders, the archive and snoozes. Absent in caches written before they existed.
+    #[serde(default, skip_serializing_if = "Arrangement::is_empty")]
+    pub arrangement: Arrangement,
     /// The messages the user was already told could not be shown, so that they are not told
     /// again in every session. Ids only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -170,6 +174,7 @@ impl State {
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
             organizer: self.organizer.clone(),
+            arrangement: self.arrangement.clone(),
             unshown: self.announced(),
             vanish: self.vanish_snapshot(),
             hidden: self.hidden_snapshot(),
@@ -193,6 +198,7 @@ impl State {
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
         self.restore_organizer(snapshot.organizer);
+        self.restore_arrangement(snapshot.arrangement);
         // Before the messages: a cached one that panics again is not news.
         self.restore_announced(snapshot.unshown);
         self.restore_vanish(snapshot.vanish);
@@ -314,6 +320,7 @@ impl State {
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
             organizer: self.organizer.clone(),
+            arrangement: self.arrangement.clone(),
             unshown: self.announced(),
             vanish,
             hidden: self.hidden_snapshot(),

@@ -104,6 +104,31 @@ const ENTRIES: &[(&str, Page)] = &[
     ("security.title", Page::Privacy),
     ("e2ee.setup_card", Page::Privacy),
     ("e2ee.setup_button", Page::Privacy),
+    ("hub.overview", Page::Privacy),
+    ("hub.app_lock", Page::Privacy),
+    ("hub.keys", Page::Privacy),
+    ("hub.backups", Page::Privacy),
+    ("hub.stored", Page::Privacy),
+    ("hub.devices", Page::Privacy),
+    ("leaves.title", Page::Privacy),
+    ("leaves.zalo", Page::Privacy),
+    ("leaves.notices", Page::Privacy),
+    ("leaves.link", Page::Privacy),
+    ("leaves.stickers", Page::Privacy),
+    ("leaves.translate", Page::Privacy),
+    ("leaves.voice", Page::Privacy),
+    ("leaves.pictures", Page::Privacy),
+    ("leaves.calls", Page::Privacy),
+    ("leaves.update", Page::Privacy),
+    ("leaves.browser", Page::Privacy),
+    ("leaves.reports", Page::Privacy),
+    ("hub.data", Page::Privacy),
+    ("hub.data_history", Page::Privacy),
+    ("hub.data_downloads", Page::Privacy),
+    ("hub.data_pictures", Page::Privacy),
+    ("hub.data_exports", Page::Privacy),
+    ("hub.data_reports", Page::Privacy),
+    ("hub.sign_out", Page::Privacy),
     ("settings.page_shortcuts", Page::Shortcuts),
     ("settings.shortcuts", Page::Shortcuts),
     ("settings.change_shortcuts", Page::Shortcuts),
@@ -170,6 +195,7 @@ fn drawn_on(key: &str, os: &str) -> bool {
         | "settings.status_on_taskbar" => !matches!(os, "android" | ""),
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
+        "leaves.update" => !matches!(os, "android" | ""),
         "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
@@ -216,6 +242,30 @@ fn jump_id() -> egui::Id {
     egui::Id::unique("zalor-setting-jump")
 }
 
+fn again_id() -> egui::Id {
+    egui::Id::unique("zalor-setting-jump-again")
+}
+
+/// Set for the frame of a jump whose place was found the frame before.
+fn placed_id() -> egui::Id {
+    egui::Id::unique("zalor-setting-jump-placed")
+}
+
+/// The label a jump is still looking for.
+pub(crate) fn pending(ctx: &egui::Context) -> Option<&'static str> {
+    ctx.data(|d| d.get_temp::<&str>(jump_id()))
+}
+
+/// Whether the place of the pending jump is not known yet.
+pub(crate) fn is_searching(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(placed_id())).is_none() && pending(ctx).is_some()
+}
+
+/// Jumps to `label` once more in the next frame, its place being known now.
+pub(crate) fn again(ctx: &egui::Context, label: &'static str) {
+    ctx.data_mut(|d| d.insert_temp(again_id(), label));
+}
+
 /// Asks the settings to scroll to the line or card titled `label`.
 pub(crate) fn jump(ctx: &egui::Context, label: &'static str) {
     ctx.data_mut(|d| d.insert_temp(jump_id(), label));
@@ -233,6 +283,14 @@ pub(crate) fn scroll_here(ctx: &egui::Context, label: &str, response: &egui::Res
 /// After a page was drawn: a setting it did not show is not looked for on the next one.
 pub(crate) fn arrived(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<&str>(jump_id()));
+    // The one [`again`] asks for, and no more than once.
+    let found = ctx.data_mut(|d| d.remove_temp::<&str>(again_id()));
+    if let Some(label) = found {
+        jump(ctx, label);
+        ctx.data_mut(|d| d.insert_temp(placed_id(), true));
+    } else {
+        ctx.data_mut(|d| d.remove::<bool>(placed_id()));
+    }
 }
 
 /// The search box of the settings.
@@ -344,6 +402,14 @@ mod tests {
                     assert_ne!(t(key), *key, "{lang:?}");
                 }
             });
+        }
+    }
+
+    #[test]
+    fn what_leaves_the_device_is_searchable() {
+        for entry in crate::settings::outside::LIST {
+            let found = ENTRIES.iter().any(|e| e.0 == entry.title);
+            assert!(found, "{}", entry.title);
         }
     }
 

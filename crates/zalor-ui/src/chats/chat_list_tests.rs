@@ -234,7 +234,7 @@ fn the_label_filter_limits_the_rows() {
         "the filter dropdown is there: {all:?}"
     );
 
-    rig.list.filter = Some(1);
+    rig.list.filters.label = Some(1);
     let (out, _) = rig.frame(vec![]);
     let all = texts(&out);
     assert!(all.iter().any(|t| t == "Trần Văn An"));
@@ -242,7 +242,7 @@ fn the_label_filter_limits_the_rows() {
     assert!(all.iter().any(|t| t.starts_with("Công việc")));
 
     // A label nobody has: the empty notice.
-    rig.list.filter = Some(99);
+    rig.list.filters.label = Some(99);
     let (out, _) = rig.frame(vec![]);
     assert!(
         texts(&out)
@@ -256,7 +256,7 @@ fn the_unread_filter_keeps_unread_and_open_conversations() {
     let mut rig = Rig::new();
     load(&rig);
     let names = |rig: &mut Rig| texts(&rig.frame(vec![]).0);
-    rig.list.unread_only = true;
+    rig.list.filters.unread = true;
     assert!(
         names(&mut rig)
             .iter()
@@ -373,14 +373,14 @@ fn deleting_the_filtered_label_clears_the_filter() {
     let mut rig = Rig::new();
     load(&rig);
     with_labels(&rig);
-    rig.list.filter = Some(2);
+    rig.list.filters.label = Some(2);
     rig.list.out.intents.push(ListIntent::DeleteLabel(2));
     let ctx = rig.ctx.clone();
     {
         let mut core = rig.model.lock();
         rig.list.drive(&ctx, &mut core);
     }
-    assert_eq!(rig.list.filter, None);
+    assert_eq!(rig.list.filters.label, None);
     assert_eq!(rig.model.lock().state().labels().len(), 1);
 }
 

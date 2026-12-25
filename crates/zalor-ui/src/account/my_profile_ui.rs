@@ -703,7 +703,7 @@ impl AvatarDialog {
                     let side = CROP_SIDE.min(ui.available_width()).min(half.max(160.0));
                     ui.vertical_centered(|ui| {
                         let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
+                            ui.allocate_exact_size(Vec2::splat(side), Sense::CLICK | Sense::DRAG);
                         let crop = Crop::zoomed(w, h, self.zoom, self.cx, self.cy);
                         if let Some(texture) = texture {
                             paint_crop(ui, rect, texture, crop, (w, h));
