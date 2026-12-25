@@ -6,7 +6,7 @@
 mod fake_relay;
 mod net;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use fake_relay::{connect, relay_addr, session};
@@ -73,7 +73,7 @@ fn end(role: Role, local: u32, peer: u32, seed: u64, t0: Instant) -> End {
 #[ignore = "an hour of audio: run with --release"]
 fn an_hour_of_a_call_does_not_grow() {
     let t0 = Instant::now();
-    let mut ends = [
+    let mut ends = vec![
         end(Role::Caller, 111_222_333, 444_555_666, 1, t0),
         end(Role::Callee, 444_555_666, 111_222_333, 2, t0),
     ];
@@ -81,8 +81,7 @@ fn an_hour_of_a_call_does_not_grow() {
     for tick in 0..HOUR {
         let ms = tick * 20;
         let now = t0 + Duration::from_millis(ms);
-        for i in 0..2 {
-            let e = &mut ends[i];
+        for e in &mut ends {
             let opus = e.sender.encode(&voice(tick)).unwrap();
             e.session.send_audio(&opus).unwrap();
             e.session.handle_timeout(now);
@@ -110,7 +109,9 @@ fn an_hour_of_a_call_does_not_grow() {
                     break;
                 }
                 let (_, data) = ends[i].flight.pop_first().unwrap();
-                ends[1 - i].session.handle_datagram(relay_addr(), &data, now);
+                ends[1 - i]
+                    .session
+                    .handle_datagram(relay_addr(), &data, now);
             }
         }
         for e in &mut ends {
@@ -139,13 +140,18 @@ fn an_hour_of_a_call_does_not_grow() {
     );
 }
 
+/// Someone in a group call: their jitter buffer, their network, what is on the way.
+type Member = (AudioReceiver, Net, BTreeSet<(u64, u32)>);
+
 #[test]
 #[ignore = "an hour of audio: run with --release"]
 fn an_hour_of_a_group_call_does_not_grow() {
     let t0 = Instant::now();
     let mut sender = AudioSender::new(EncoderConfig::default()).unwrap();
-    let packets: Vec<Vec<u8>> = (0..500).map(|i| sender.encode(&voice(i)).unwrap()).collect();
-    let mut members: Vec<(AudioReceiver, Net, BTreeMap<(u64, u32), ()>)> = (0..7)
+    let packets: Vec<Vec<u8>> = (0..500)
+        .map(|i| sender.encode(&voice(i)).unwrap())
+        .collect();
+    let mut members: Vec<Member> = (0..7)
         .map(|k: u32| {
             let profile = Profile {
                 loss: 0.01 * f64::from(k),
@@ -156,7 +162,7 @@ fn an_hour_of_a_group_call_does_not_grow() {
             (
                 AudioReceiver::new(JitterConfig::default()).unwrap(),
                 Net::new(profile, u64::from(k) + 3),
-                BTreeMap::new(),
+                BTreeSet::new(),
             )
         })
         .collect();
@@ -167,9 +173,9 @@ fn an_hour_of_a_group_call_does_not_grow() {
         let index = u32::try_from(tick).unwrap();
         for (receiver, net, flight) in &mut members {
             if let Some(at) = net.carry(ms) {
-                flight.insert((at, index), ());
+                flight.insert((at, index));
             }
-            while let Some((&(at, i), ())) = flight.first_key_value() {
+            while let Some(&(at, i)) = flight.first() {
                 if at > ms {
                     break;
                 }

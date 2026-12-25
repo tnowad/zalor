@@ -115,12 +115,11 @@ pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, Outgoi
 pub use auto_reply::{
     AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
 };
-pub use call::{CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
-pub use state::CallDesk;
 pub use call::{
     CallCommand, CallLink, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
     GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
+pub use call::{CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
 pub use card_action::{CardAction, QuickReply};
 pub use catalog::{
     Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product, ProductDraft,
@@ -174,6 +173,7 @@ pub use reactions::Reactions;
 pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
 pub use sharing::SharingEvent;
+pub use state::CallDesk;
 pub use state::DueSnooze;
 pub use state::ReactionLine;
 pub use state::contacts::direct_conv_id;

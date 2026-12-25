@@ -2,17 +2,15 @@
 //! it spent on in-band FEC (a lost frame is then rebuilt from the next one). The wire format
 //! stays as it is; only Opus' own settings move.
 
+use std::cmp::Ordering;
+
 use crate::codec::EncoderConfig;
 
 /// Samples (one a second) below the level's limit before going back up.
 const CALM: u8 = 8;
 
 /// (loss at or above which the level applies, bitrate, loss the FEC is sized for).
-const LEVELS: [(f32, i32, i32); 3] = [
-    (0.0, 32_000, 5),
-    (0.03, 24_000, 20),
-    (0.15, 20_000, 25),
-];
+const LEVELS: [(f32, i32, i32); 3] = [(0.0, 32_000, 5), (0.03, 24_000, 20), (0.15, 20_000, 25)];
 
 /// Picks the encoder's settings from the loss seen, one sample a second.
 #[derive(Debug, Default)]
@@ -40,19 +38,23 @@ impl AudioAdapter {
     /// change: worse at once, better one step after a calm while.
     pub fn sample(&mut self, loss: f32) -> Option<EncoderConfig> {
         let wanted = LEVELS.iter().rposition(|l| loss >= l.0).unwrap_or(0);
-        if wanted > self.level {
-            self.level = wanted;
-            self.calm = 0;
-        } else if wanted < self.level {
-            self.calm += 1;
-            if self.calm < CALM {
+        match wanted.cmp(&self.level) {
+            Ordering::Greater => {
+                self.level = wanted;
+                self.calm = 0;
+            }
+            Ordering::Less => {
+                self.calm += 1;
+                if self.calm < CALM {
+                    return None;
+                }
+                self.level -= 1;
+                self.calm = 0;
+            }
+            Ordering::Equal => {
+                self.calm = 0;
                 return None;
             }
-            self.level -= 1;
-            self.calm = 0;
-        } else {
-            self.calm = 0;
-            return None;
         }
         Some(config(self.level))
     }

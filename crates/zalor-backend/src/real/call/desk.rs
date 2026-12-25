@@ -39,7 +39,8 @@ impl Desk {
         if percent == 100 {
             self.volumes.remove(&uid);
         } else if self.volumes.len() < 64 {
-            self.volumes.insert(uid, percent.min(zalor_model::MAX_PEER_VOLUME));
+            self.volumes
+                .insert(uid, percent.min(zalor_model::MAX_PEER_VOLUME));
         }
     }
 
@@ -77,7 +78,9 @@ impl<A: AudioIo> CallDriver<A> {
         let group = self.group_state.as_ref().map(|g| g.call_id);
         let one = self.current.as_ref().and_then(|c| c.call_id);
         if let Some(call_id) = one.or(group) {
-            self.emit(ClientEvent::CallUpdate(CallUpdate::TalkingMuted { call_id }));
+            self.emit(ClientEvent::CallUpdate(CallUpdate::TalkingMuted {
+                call_id,
+            }));
         }
     }
 

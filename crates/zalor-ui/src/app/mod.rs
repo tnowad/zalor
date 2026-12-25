@@ -335,6 +335,7 @@ impl UiApp {
         )
     }
 
+    #[expect(clippy::too_many_lines, reason = "one field per line")]
     pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
         Self {
             model,
@@ -837,6 +838,7 @@ impl UiApp {
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            self.call_tools_locked(ui.ctx(), &mut core);
             // Nothing said before the lock is left to be read behind it.
             self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]

@@ -271,6 +271,17 @@ fn pop_out_button(ui: &mut Ui, action: &mut Option<CallAction>) {
 }
 
 /// The in-call bar: accent fill, white text, mute and hang up.
+/// What beside the status says how the call is: the call tools' word, and that we share.
+fn state_marks(ui: &mut Ui, call: &Call, note: Option<&str>, on: egui::Color32) {
+    if let Some(note) = note {
+        ui.label(RichText::new(note).color(on));
+    }
+    if call.sharing {
+        sending_mark(ui, Sending::Screen);
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "the bar's buttons in order")]
 fn bar(ui: &mut Ui, call: &Call, now: Timestamp, note: Option<&str>) -> Option<CallAction> {
     let mut action = None;
     let p = theme::palette(ui);
@@ -307,12 +318,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp, note: Option<&str>) -> Option<C
                     });
                 }
                 ui.label(RichText::new(status).color(on));
-                if let Some(note) = note {
-                    ui.label(RichText::new(note).color(on));
-                }
-                if call.sharing {
-                    sending_mark(ui, Sending::Screen);
-                }
+                state_marks(ui, call, note, on);
                 if call.peer_muted && call.phase == CallPhase::Connected {
                     ui.label(
                         RichText::new(format!("{} {}", icons::MICROPHONE_SLASH, t("call.muted")))

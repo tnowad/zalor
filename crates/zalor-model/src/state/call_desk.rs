@@ -8,6 +8,7 @@ use crate::event::Command;
 
 /// The running call's own switches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent switches and states of one call
 pub struct CallDesk {
     call_id: u32,
     /// Nobody is played here.

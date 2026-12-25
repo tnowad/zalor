@@ -10,11 +10,11 @@ use zalor_model::{
     Call, CallLink, CallNote, CallPhase, MAX_CALL_NOTE, MAX_PEER_VOLUME, State, Timestamp,
 };
 
-use crate::model::ModelCore;
 use crate::components::button::Button;
 use crate::components::switch::Switch;
 use crate::components::text_area::TextArea;
 use crate::i18n::{t, tf};
+use crate::model::ModelCore;
 use crate::tokens::{overlay, pad, radius, space, status, text};
 use crate::{input_mode, modal, theme};
 
@@ -101,7 +101,7 @@ impl CallTools {
             return;
         }
         self.open |= asked;
-        self.pause_for_privacy(core, &call, private);
+        pause_for_privacy(core, &call, private);
         push_to_talk(ctx, core, &call);
         warnings(ctx, core, &call);
         if self.open {
@@ -127,16 +127,12 @@ impl CallTools {
         }
     }
 
-    fn pause_for_privacy(&mut self, core: &mut ModelCore, call: &Call, private: bool) {
-        if call.sharing {
-            core.call_intent(|state| state.set_share_paused(private));
-        }
-    }
-
     fn panel(&mut self, ctx: &Context, core: &mut ModelCore, call: &Call, now: Timestamp) {
         let started = call.connected_at.unwrap_or(now).millis();
         // A note begun before the call connected keeps its place.
-        if self.draft.as_ref().is_none_or(|d| d.note.conv != call.conv) {
+        if !core.state().is_hidden(&call.conv)
+            && self.draft.as_ref().is_none_or(|d| d.note.conv != call.conv)
+        {
             let text = core.state().call_note(&call.conv, started).to_owned();
             self.draft = Some(Draft {
                 note: CallNote {
@@ -172,6 +168,9 @@ impl CallTools {
 
     fn body(&mut self, ui: &mut Ui, core: &mut ModelCore, call: &Call) {
         let p = theme::palette(ui);
+        // Of a hidden chat neither names nor notes are shown.
+        let hidden = core.state().is_hidden(&call.conv);
+        let call = &crate::calls::call_bar::shown(core.state(), call.clone());
         let desk = core.state().call_desk();
         let heading = |ui: &mut Ui, words: &str| {
             ui.label(
@@ -241,23 +240,28 @@ impl CallTools {
                 core.call_intent(|state| state.set_call_volume(uid, percent));
             }
         }
+        if hidden {
+            return;
+        }
         ui.add_space(space::L);
         heading(ui, t("calltools.note"));
         ui.label(RichText::new(t("calltools.note_hint")).color(p.text_secondary));
         if let Some(draft) = &mut self.draft {
-            let field = TextArea::new(
-                "zalor-call-note",
-                t("calltools.note"),
-                &mut draft.note.text,
-            )
-            .rows(3)
-            .char_limit(MAX_CALL_NOTE)
-            .show(ui);
+            let field = TextArea::new("zalor-call-note", t("calltools.note"), &mut draft.note.text)
+                .rows(3)
+                .char_limit(MAX_CALL_NOTE)
+                .show(ui);
             if field.changed() {
                 draft.changed = Some(Instant::now());
                 ui.ctx().request_repaint_after(SAVE_AFTER);
             }
         }
+    }
+}
+
+fn pause_for_privacy(core: &mut ModelCore, call: &Call, private: bool) {
+    if call.sharing {
+        core.call_intent(|state| state.set_share_paused(private));
     }
 }
 

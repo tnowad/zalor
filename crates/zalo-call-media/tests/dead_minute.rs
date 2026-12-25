@@ -60,10 +60,7 @@ fn a_dead_minute_and_a_new_network_do_not_end_the_call() {
             match ev {
                 RelayEvent::Audio(p) => receiver.push(p.index, p.payload, now),
                 RelayEvent::Media(m) => {
-                    assert!(
-                        !format!("{m:?}").contains("Timeout"),
-                        "tick {tick}: {m:?}"
-                    );
+                    assert!(!format!("{m:?}").contains("Timeout"), "tick {tick}: {m:?}");
                 }
                 _ => {}
             }

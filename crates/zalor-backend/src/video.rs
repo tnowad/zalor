@@ -197,6 +197,7 @@ impl Uplink {
     }
 
     /// Like [`Self::start`]; `preview` says whether the pictures are shown locally.
+    #[expect(clippy::too_many_lines, reason = "the capture thread and its wiring")]
     pub fn start_with(
         camera: &mut dyn CameraIo,
         cfg: SenderConfig,

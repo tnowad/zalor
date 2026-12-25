@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui::{Context, RichText, ScrollArea, Ui};
-use zalor_model::{CallLogEntry, CallOutcome, ConvId, State};
+use zalor_model::{CallLogEntry, CallNote, CallOutcome, ConvId, State, Timestamp};
 
 use crate::calls::call_text::describe;
 use crate::components::button::Button;
@@ -30,6 +30,48 @@ pub(crate) fn request(ctx: &Context) {
 /// after it, ms.
 const NOTE_SLACK: i64 = 60_000;
 const NOTE_WITHIN: i64 = 4 * 3_600_000;
+
+/// For each note, which of `rows` it belongs under.
+fn place_notes(notes: &[&CallNote], rows: &[&CallLogEntry]) -> Vec<Option<usize>> {
+    notes
+        .iter()
+        .map(|n| {
+            rows.iter()
+                .enumerate()
+                .filter(|(_, e)| e.conv == n.conv)
+                .map(|(i, e)| (i, e.ts.millis() - n.started))
+                .filter(|(_, after)| (-NOTE_SLACK..NOTE_WITHIN).contains(after))
+                .min_by_key(|(_, after)| after.abs())
+                .map(|(i, _)| i)
+        })
+        .collect()
+}
+
+fn note_label(ui: &mut Ui, words: &str, p: theme::Palette) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(words)
+                .size(text::CAPTION)
+                .color(p.text_secondary),
+        )
+        .wrap(),
+    );
+}
+
+/// A note whose call is not among the loaded ones.
+fn lone_note(ui: &mut Ui, state: &State, note: &CallNote, now: Timestamp, p: theme::Palette) {
+    let when = time_fmt::list_time_relative(Timestamp(note.started), now);
+    ui.add(
+        egui::Label::new(
+            RichText::new(format!("{} · {when}", name_of(state, &note.conv)))
+                .font(theme::semibold(text::BODY))
+                .color(p.text),
+        )
+        .truncate(),
+    );
+    note_label(ui, &note.text, p);
+    ui.add_space(space::M);
+}
 
 /// What a row asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +135,7 @@ impl CallHistory {
         action
     }
 
+    #[expect(clippy::too_many_lines, reason = "one list, top to bottom")]
     fn body(&mut self, ui: &mut Ui, state: &State, action: &mut Option<HistoryAction>) {
         let p = theme::palette(ui);
         let all = [
@@ -123,33 +166,12 @@ impl CallHistory {
             .filter(|n| self.person.as_ref().is_none_or(|c| *c == n.conv))
             .filter(|_| !self.missed_only)
             .collect();
-        let of_entry: Vec<Option<usize>> = notes
-            .iter()
-            .map(|n| {
-                rows.iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.conv == n.conv)
-                    .map(|(i, e)| (i, e.ts.millis() - n.started))
-                    .filter(|(_, after)| (-NOTE_SLACK..NOTE_WITHIN).contains(after))
-                    .min_by_key(|(_, after)| after.abs())
-                    .map(|(i, _)| i)
-            })
-            .collect();
+        let of_entry = place_notes(&notes, &rows);
         if rows.is_empty() && notes.is_empty() {
             ui.add_space(space::L);
             ui.label(RichText::new(t("calls.history_empty")).color(p.text_secondary));
             return;
         }
-        let note_label = |ui: &mut Ui, text: &str| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(text)
-                        .size(text::CAPTION)
-                        .color(p.text_secondary),
-                )
-                .wrap(),
-            );
-        };
         let room = (ui.ctx().content_rect().height() - 200.0).clamp(120.0, 480.0);
         ScrollArea::vertical().max_height(room).show(ui, |ui| {
             for (row, entry) in rows.iter().enumerate() {
@@ -205,23 +227,17 @@ impl CallHistory {
                         });
                     });
                 });
-                for (note, _) in notes.iter().zip(&of_entry).filter(|(_, at)| **at == Some(row)) {
-                    note_label(ui, &note.text);
+                for (note, _) in notes
+                    .iter()
+                    .zip(&of_entry)
+                    .filter(|(_, at)| **at == Some(row))
+                {
+                    note_label(ui, &note.text, *p);
                 }
                 ui.add_space(space::M);
             }
             for (note, _) in notes.iter().zip(&of_entry).filter(|(_, at)| at.is_none()) {
-                let when = time_fmt::list_time_relative(zalor_model::Timestamp(note.started), now);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("{} · {when}", name_of(state, &note.conv)))
-                            .font(theme::semibold(text::BODY))
-                            .color(p.text),
-                    )
-                    .truncate(),
-                );
-                note_label(ui, &note.text);
-                ui.add_space(space::M);
+                lone_note(ui, state, note, now, *p);
             }
         });
         if only.is_some() {

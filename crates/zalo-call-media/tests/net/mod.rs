@@ -11,6 +11,7 @@ impl Rng {
     }
 
     /// In `0..1`.
+    #[allow(clippy::cast_precision_loss)] // 53 bits, which an f64 holds
     pub fn next_f(&mut self) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;

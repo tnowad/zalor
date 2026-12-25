@@ -13,7 +13,9 @@ fn voice(i: usize, phase: &mut f64) -> Frame {
         let pitch = 120.0 + 40.0 * (t * 2.1).sin();
         *phase += std::f64::consts::TAU * pitch / 16_000.0;
         let level = 0.55 + 0.45 * (t * 9.0).sin();
-        let v: f64 = (1..12).map(|h| (*phase * f64::from(h)).sin() / f64::from(h)).sum();
+        let v: f64 = (1..12)
+            .map(|h| (*phase * f64::from(h)).sin() / f64::from(h))
+            .sum();
         *s = (v * level * 5000.0) as i16;
     }
     f

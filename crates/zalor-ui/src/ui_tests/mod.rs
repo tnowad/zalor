@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod a11y_tests;
 #[cfg(test)]
+mod call_tools_tests;
+#[cfg(test)]
 pub(crate) mod dialog_size_tests;
 #[cfg(test)]
 mod guide_tests;
@@ -31,5 +33,3 @@ pub(crate) mod transfer_tests;
 pub(crate) mod video_player_tests;
 #[cfg(test)]
 pub(crate) mod video_tests;
-#[cfg(test)]
-mod call_tools_tests;

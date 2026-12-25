@@ -717,8 +717,8 @@ impl ChatList {
 
     /// The hidden chats, shown while the search field holds the hidden-chat PIN.
     fn show_hidden(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
-        crate::calls::call_tools::mark_private(ui.ctx());
         use crate::hidden_chats::{HiddenAction, show};
+        crate::calls::call_tools::mark_private(ui.ctx());
         let mut open = None;
         for action in show(ui, state) {
             match action {

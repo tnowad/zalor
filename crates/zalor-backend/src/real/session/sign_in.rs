@@ -4,10 +4,10 @@ use crate::real::files::sign_out;
 use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
-    blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
-    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile, outbox,
-    password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, call_note_store, t, tf, todo, vanish,
-    versions_live, voice_text, watch,
+    blocking, call, call_note_store, composer, config_from_session, connection, draft_store, e2ee,
+    emoji, files, group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc,
+    my_profile, outbox, password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store,
+    t, tf, todo, vanish, versions_live, voice_text, watch,
 };
 
 impl<P: Platform> Runner<P> {
@@ -308,10 +308,9 @@ impl<P: Platform> Runner<P> {
                 self.emit(ClientEvent::SearchWordsLoaded(words));
                 let root = live.sync_root.clone().unwrap_or_default();
                 let uid = live.uid.clone();
-                let notes =
-                    tokio::task::spawn_blocking(move || call_note_store::load(&root, &uid))
-                        .await
-                        .unwrap_or_default();
+                let notes = tokio::task::spawn_blocking(move || call_note_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default();
                 self.emit(ClientEvent::CallUpdate(
                     zalor_model::CallUpdate::NotesLoaded(notes),
                 ));

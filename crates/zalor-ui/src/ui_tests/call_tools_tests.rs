@@ -99,7 +99,11 @@ fn the_panel_shows_connection_volume_and_notes_at_every_size() {
     ] {
         let (mut bench, _commands) = call(size);
         let t = open_panel(&mut bench);
-        for want in ["Sound and notes", "Connection is good", "Mute everyone for me"] {
+        for want in [
+            "Sound and notes",
+            "Connection is good",
+            "Mute everyone for me",
+        ] {
             assert!(t.iter().any(|x| x == want), "{size:?} {want}: {t:?}");
         }
     }
@@ -113,23 +117,27 @@ fn talking_while_muted_warns_and_unmutes() {
         .model()
         .lock()
         .call_intent(|state| state.set_call_muted(true));
-    bench.app.model().lock().apply(ClientEvent::CallUpdate(CallUpdate::TalkingMuted { call_id: 5 }));
+    bench
+        .app
+        .model()
+        .lock()
+        .apply(ClientEvent::CallUpdate(CallUpdate::TalkingMuted {
+            call_id: 5,
+        }));
     let t = texts(&frames(&mut bench, 3));
-    assert!(
-        t.iter().any(|x| x.starts_with("You are muted.")),
-        "{t:?}"
-    );
+    assert!(t.iter().any(|x| x.starts_with("You are muted.")), "{t:?}");
     commands.try_iter().for_each(drop);
 }
 
 #[test]
 fn a_shared_screen_pauses_while_a_password_is_on_screen() {
     let (mut bench, commands) = call(vec2(1280.0, 800.0));
-    bench
-        .app
-        .model()
-        .lock()
-        .call_intent(|state| state.share_screen(Some(zalor_model::ScreenSource::Monitor { id: 1, name: "Screen 1".into() })));
+    bench.app.model().lock().call_intent(|state| {
+        state.share_screen(Some(zalor_model::ScreenSource::Monitor {
+            id: 1,
+            name: "Screen 1".into(),
+        }))
+    });
     frames(&mut bench, 2);
     commands.try_iter().for_each(drop);
     crate::calls::call_tools::mark_private(&bench.ctx);
@@ -188,6 +196,25 @@ fn picture(
 }
 
 #[test]
+fn a_locked_app_pauses_the_shared_screen() {
+    let (mut bench, commands) = call(vec2(1280.0, 800.0));
+    bench.app.model().lock().call_intent(|state| {
+        state.share_screen(Some(zalor_model::ScreenSource::Monitor {
+            id: 1,
+            name: "Screen 1".into(),
+        }))
+    });
+    frames(&mut bench, 2);
+    commands.try_iter().for_each(drop);
+    bench.app.run_call_tools_locked(&bench.ctx.clone());
+    assert!(
+        commands
+            .try_iter()
+            .any(|c| c == Command::Call(CallCommand::PauseShare { on: true }))
+    );
+}
+
+#[test]
 #[ignore = "writes pictures to look at"]
 fn looks_at_the_call_tools() {
     for size in [vec2(360.0, 800.0), vec2(1280.0, 800.0)] {
@@ -200,7 +227,9 @@ fn looks_at_the_call_tools() {
             let mut core = bench.app.model().lock();
             core.call_intent(|state| state.set_call_muted(true));
             core.state_mut().set_push_to_talk(true);
-            core.apply(ClientEvent::CallUpdate(CallUpdate::TalkingMuted { call_id: 5 }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::TalkingMuted {
+                call_id: 5,
+            }));
         }
         picture(bench.app.model().clone(), size, "call-muted", |_, _| {});
 

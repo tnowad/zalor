@@ -651,7 +651,9 @@ impl<A: AudioIo> CallDriver<A> {
         }
         // Once a second: the loss of every member's stream (usually our own link) sets how we
         // encode.
-        if g.sampled_at.is_none_or(|t| now >= t + Duration::from_secs(1)) {
+        if g.sampled_at
+            .is_none_or(|t| now >= t + Duration::from_secs(1))
+        {
             g.sampled_at = Some(now);
             let (played, lost) = a.members.values().fold((0, 0), |sum, r| {
                 let s = r.stats();

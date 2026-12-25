@@ -414,7 +414,11 @@ impl State {
                     }
                 }
             }
-            CallUpdate::Speaking { call_id, uid: 0, on } => {
+            CallUpdate::Speaking {
+                call_id,
+                uid: 0,
+                on,
+            } => {
                 if self.call.as_ref().and_then(|c| c.call_id) == Some(call_id)
                     && let Some(desk) = self.desk_mut()
                 {
@@ -422,7 +426,10 @@ impl State {
                 }
             }
             CallUpdate::TalkingMuted { call_id } => {
-                if self.call.as_ref().is_some_and(|c| c.call_id == Some(call_id) && c.muted)
+                if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| c.call_id == Some(call_id) && c.muted)
                     && let Some(desk) = self.desk_mut()
                 {
                     desk.talking_muted = true;

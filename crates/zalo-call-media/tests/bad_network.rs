@@ -4,7 +4,7 @@
 
 mod net;
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use net::{Net, Profile};
@@ -32,7 +32,7 @@ fn listen(profile: &Profile, secs: u64, ignore: &[(u64, u64)]) -> Heard {
     let mut net = Net::new(profile.clone(), 7);
     let mut jitter = JitterBuffer::new(JitterConfig::default());
     let t0 = Instant::now();
-    let mut flight: BTreeMap<(u64, u32), ()> = BTreeMap::new();
+    let mut flight: BTreeSet<(u64, u32)> = BTreeSet::new();
     let mut heard = Heard::default();
     let mut delays = Vec::new();
     let mut run = 0;
@@ -41,9 +41,9 @@ fn listen(profile: &Profile, secs: u64, ignore: &[(u64, u64)]) -> Heard {
         let now = tick * 20;
         let index = u32::try_from(tick).unwrap();
         if let Some(at) = net.carry(now) {
-            flight.insert((at, index), ());
+            flight.insert((at, index));
         }
-        while let Some((&(at, i), ())) = flight.first_key_value() {
+        while let Some(&(at, i)) = flight.first() {
             if at > now {
                 break;
             }
@@ -167,7 +167,6 @@ fn speech_survives_a_bad_network() {
             "clean" => 0.1,
             "loss 10%" => 2.5,
             "bursts" => 5.0,
-            "jitter 150" | "spikes 250" => 1.5,
             "jitter 300" => 4.0,
             _ => 1.5,
         };
