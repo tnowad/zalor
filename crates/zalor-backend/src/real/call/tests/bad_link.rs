@@ -60,12 +60,12 @@ impl Way {
             return None;
         }
         let mut at = now;
-        if p.kbps > 0 {
+        if let Some(took) = (bytes as u64 * 8 * 1000).checked_div(p.kbps) {
             at = self.free_at.max(now);
             if at - now > Duration::from_millis(600) {
                 return None;
             }
-            at += Duration::from_micros(bytes as u64 * 8 * 1000 / p.kbps);
+            at += Duration::from_micros(took);
             self.free_at = at;
         }
         Some(at + Duration::from_millis(p.delay_ms + self.roll(p.jitter_ms + 1)))

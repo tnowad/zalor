@@ -17,6 +17,7 @@ const TALK_LEASE: Duration = Duration::from_millis(500);
 
 /// What the user chose for the running call.
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub(super) struct Desk {
     pub(super) deafened: bool,
     /// Percent by media UID (0: the 1-1 peer), where not 100.
