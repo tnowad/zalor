@@ -333,8 +333,16 @@ fn new_uid(own: &Own) -> String {
     hash.update(own.id.to_le_bytes());
     hash.update(own.title.as_bytes());
     let bytes = hash.finalize();
-    let hex: String = bytes.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("{hex}@zalor")
+    format!("{}@zalor", short_hex(&bytes))
+}
+
+/// The first 16 bytes of a digest in hex.
+fn short_hex(digest: &[u8]) -> String {
+    let mut first = [0; 16];
+    for (to, from) in first.iter_mut().zip(digest) {
+        *to = *from;
+    }
+    format!("{:032x}", u128::from_be_bytes(first))
 }
 
 /// A title as kept: one line, at most [`MAX_TITLE`] characters.

@@ -30,7 +30,9 @@ pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
 use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellStatus};
 
 pub use coalesce::{CoalesceLimits, Coalescer};
-pub use rules::{Clock, notice_allowed, should_notify, silenced_by_system, tone_allowed};
+#[cfg(test)]
+pub use rules::should_notify;
+pub use rules::{Clock, notice_allowed, silenced_by_system, tone_allowed};
 pub use toaster::{DESKTOP_ENTRY, SystemToaster};
 
 use rules::call_allowed;

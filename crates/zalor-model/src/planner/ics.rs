@@ -439,8 +439,7 @@ fn uid_of(own: &Own) -> String {
     hash.update(own.at.to_le_bytes());
     hash.update(format!("{:?}{}", own.every, own.title).as_bytes());
     let bytes = hash.finalize();
-    let hex: String = bytes.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("h-{hex}")
+    format!("h-{}", super::short_hex(&bytes))
 }
 
 /// The events of a calendar file as reminders. Times before `now` that do not repeat come in as

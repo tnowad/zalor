@@ -13,7 +13,6 @@
 - Reminders wait out the quiet hours, are said once after a restart or sleep (several missed
   ones together) and keep their clock time in another time zone. zalor has to be running.
 - Import and export as .ics files; nothing is sent anywhere.
-- Fixed: a snooze notification showed the message with notification previews off.
 
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
