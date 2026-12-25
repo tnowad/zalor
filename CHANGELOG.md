@@ -257,23 +257,6 @@
   GIFs could: a 35-byte one closed the app, and again each time its chat was opened. A picture
   too large to show is now a warning tile with its size.
 - A message with very many styles, mentions, links or emoticons no longer freezes the window.
-
-## 0.1.1-nightly.20261224.2
-
-This nightly is mostly about not losing messages, keeping each account's data its own and being
-honest about encrypted chats.
-
-Limits to know before you rely on it:
-
-- None of this has been tried against live Zalo, and Android and touch screens have not been
-  tried on a real phone.
-- The Android APK is test-signed (there is no release signing key yet). It does not install over
-  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
-- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
-  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
-  chats). How long the server holds messages for an app that is closed is not known.
-
-### Reliability
 - A widget card can no longer close zalor: its document (from whoever sent the message) is read
   within fixed bounds, and a very long one is shown shortened. A web card from outside Zalo is no
   longer fetched just by showing it: it shows the host's name and loads when you press it. Only
