@@ -3,12 +3,12 @@
 //! Media the server no longer has: Zalo keeps files for a while only, and a download that
 //! answers 404 or 410 makes the message show as unavailable instead of failing again and again.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use super::State;
 use super::{Media, VideoLoad};
 use crate::event::{ClientEvent, Command};
 use crate::system_line::{encode, token};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The most bytes of fetched pictures, voice messages and cards waiting in the model to be
 /// decoded.

@@ -11,8 +11,8 @@ use eframe::egui;
 pub use winit::platform::android::activity::AndroidApp;
 
 use crate::app::Back;
-use crate::ime_bridge::{Bridge, ToJava};
 use crate::diagnostics::vitals;
+use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,

@@ -59,7 +59,10 @@ pub fn restore(text: String) {
 
 /// What is waiting to be restored, once.
 pub(crate) fn take() -> Option<Place> {
-    let text = ASKED.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+    let text = ASKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()?;
     Place::read(&text)
 }
 

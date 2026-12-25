@@ -11,9 +11,9 @@
 //! 4001, 5011, 5012) and the client goes back to the first one after
 //! `reset_endpoint` (300 s).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::event::{DisconnectReason, RealtimeEvent, TerminalReason};

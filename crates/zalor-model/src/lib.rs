@@ -60,7 +60,6 @@ pub mod sharing {
 pub mod voice_text {
     pub use crate::message::translate::VoiceText;
 }
-pub use state::limit_held_media;
 pub use account::app_lock;
 pub use account::catalog;
 pub use account::e2ee;
@@ -111,6 +110,7 @@ pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
+pub use state::limit_held_media;
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};

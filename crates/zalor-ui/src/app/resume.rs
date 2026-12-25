@@ -15,7 +15,11 @@ impl UiApp {
         }
         let model = self.model.clone();
         let mut core = model.lock();
-        let Some(account) = core.state().account().map(|a| a.user_id.as_str().to_owned()) else {
+        let Some(account) = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned())
+        else {
             // Signed out: nothing of the account is to be kept.
             keep(None);
             return;
@@ -46,11 +50,14 @@ impl UiApp {
             let command = composer.save_now(&conv, core.state_mut());
             core.dispatch_all(command);
         }
-        keep(active.map(|conv| Place {
-            account,
-            at: self.conversation.place(&conv, core.state()),
-            conv: conv.as_str().to_owned(),
-        })
-        .as_ref());
+        keep(
+            active
+                .map(|conv| Place {
+                    account,
+                    at: self.conversation.place(&conv, core.state()),
+                    conv: conv.as_str().to_owned(),
+                })
+                .as_ref(),
+        );
     }
 }

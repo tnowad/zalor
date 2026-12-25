@@ -661,7 +661,9 @@ mod tests {
         let image = decode(&png(2048, 512)).unwrap();
         assert_eq!(image.size, [512, 128]);
         assert_eq!(
-            decode_max(&png(4096, 512), budget::full_side()).unwrap().size,
+            decode_max(&png(4096, 512), budget::full_side())
+                .unwrap()
+                .size,
             [2048, 256]
         );
         assert!(decode(b"not a picture").is_err());

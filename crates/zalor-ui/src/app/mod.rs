@@ -5,9 +5,9 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+mod desktop;
 #[cfg(any(target_os = "android", test))]
 mod resume;
-mod desktop;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
