@@ -23,6 +23,7 @@ fn status() -> StorageStatus {
     StorageStatus {
         report: Some(StorageReport {
             history: 2 << 20,
+            history_messages: 2 << 20,
             history_synced: 1 << 20,
             chat_data: 5 << 20,
             cache: 7 << 20,
@@ -118,6 +119,35 @@ impl Bench {
             .filter(|a| **a != scan)
             .cloned()
             .collect()
+    }
+}
+
+/// The record of what was removed stays on disk: that is not something left to delete.
+#[test]
+fn a_deleted_history_shows_as_empty() {
+    with_lang(Lang::En, || {
+        let mut bench = Bench::new();
+        bench.status.report = Some(StorageReport {
+            history: 400,
+            ..StorageReport::default()
+        });
+        let shown = bench.frame(Vec::new());
+        assert!(shown.iter().any(|(text, _)| text == "Empty"), "{shown:?}");
+        bench.click("Delete", 0);
+        assert!(bench.page.confirm.is_none());
+    });
+}
+
+#[test]
+fn the_questions_say_what_stays_and_whose_pictures_go() {
+    for (lang, restart, others) in [
+        (Lang::En, "until you restart zalor", "other accounts"),
+        (Lang::Vi, "đến khi bạn mở lại zalor", "tài khoản khác"),
+    ] {
+        with_lang(lang, || {
+            assert!(t("hub.confirm_history").contains(restart));
+            assert!(t("hub.confirm_pictures").contains(others));
+        });
     }
 }
 

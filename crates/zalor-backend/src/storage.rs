@@ -34,7 +34,7 @@ use crate::real::download_index;
 /// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
 const CACHE_PER_ACCOUNT: [&str; 2] = ["search-index", "sticker-store"];
 /// Directories of `<data>` that hold one `<uid>.json` per account and are system data.
-const SYSTEM_PER_ACCOUNT: [&str; 8] = [
+const SYSTEM_PER_ACCOUNT: [&str; 11] = [
     "auto-backup",
     "chat-cache",
     "list-cache",
@@ -43,6 +43,9 @@ const SYSTEM_PER_ACCOUNT: [&str; 8] = [
     "todo",
     "download-index",
     "recent-search",
+    "outbox",
+    crate::backup::MY_STICKERS_DIR,
+    crate::backup::OWN_STICKERS_DIR,
 ];
 
 /// Finds a history imported by an earlier desktop version that is not `account`'s: whose it is
@@ -182,6 +185,12 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
     }
     paths.push(HistoryStore::dir_in(data, uid));
     paths.push(data.join("media").join(uid));
+    // Whatever sign-out removes, so that the two lists cannot drift apart.
+    for path in crate::real::sign_out_paths(data, uid) {
+        if !paths.iter().any(|p| path.starts_with(p)) {
+            paths.push(path);
+        }
+    }
     paths
 }
 
@@ -213,36 +222,69 @@ fn history_size(data: &Path, account: &str) -> u64 {
 /// The copies go first: stopped half-way, what is left is still shown in the sizes and none of
 /// it comes back into what is already deleted.
 pub fn clear_history(dirs: &Dirs, account: &str, now_ms: i64) -> io::Result<u64> {
-    if !plain(account) {
-        return Ok(0);
+    delete_history(&dirs.data, account, now_ms)
+}
+
+/// Where a deletion that was asked for and has not finished is noted, with its time.
+pub(crate) fn pending_history_deletion(data: &Path, account: &str) -> Option<PathBuf> {
+    plain(account).then(|| data.join(HISTORY_DELETION).join(account))
+}
+
+/// Folder of the notes of [`pending_history_deletion`].
+const HISTORY_DELETION: &str = "history-deletion";
+
+/// Finishes a deletion that a killed process or an error left half done.
+pub(crate) fn finish_history_deletion(data: &Path, account: &str) {
+    let Some(note) = pending_history_deletion(data, account) else {
+        return;
+    };
+    let Ok(asked) = fs::read_to_string(&note) else {
+        return;
+    };
+    let asked = asked.parse().unwrap_or(0);
+    if let Err(e) = delete_history(data, account, asked) {
+        log::warn!("cannot finish deleting the message history: {}", e.kind());
     }
-    let before = history_size(&dirs.data, account);
+}
+
+fn delete_history(data: &Path, account: &str, now_ms: i64) -> io::Result<u64> {
+    let Some(note) = pending_history_deletion(data, account) else {
+        return Ok(0);
+    };
+    zalo_client::session::write_private_with(&note, now_ms.to_string().as_bytes(), true)
+        .map_err(io::Error::other)?;
+    // A sync or a search that started before this must not write what it read.
+    crate::real::scrub::history_deleting(data, account);
+    let before = history_size(data, account);
     {
         // Not between a sync's read and write of the synced copy.
         let _synced = crate::real::scrub::synced();
-        let mut files = crate::cache::files(&dirs.data);
+        let mut files = crate::cache::files(data);
         files.removing();
-        for path in history_copies(&dirs.data, account) {
+        for path in history_copies(data, account) {
             remove_counted(&path)?;
         }
-        crate::real::scrub::forget_search_index(&dirs.data, account)?;
+        // Again: a search may have listed the copies while they were being removed.
+        crate::real::scrub::history_deleting(data, account);
+        crate::real::scrub::forget_search_index(data, account)?;
     }
-    if let Some(history) = History::open(&dirs.data, account).filter(History::exists) {
+    if let Some(history) = History::open(data, account).filter(History::exists) {
         // Everything older than a day from now: all of it, whatever the clocks say.
         let all = Limits {
             max_bytes: 0,
             max_age_ms: 1,
         };
         let now = now_ms.saturating_add(24 * 60 * 60 * 1000);
-        let mut files = crate::cache::files(&dirs.data);
+        let mut files = crate::cache::files(data);
         files.removing();
         // Arriving messages and reads go on between two conversations of a long history.
         let (done, _) = files.with_pauses(|pause| history.enforce_pausing(all, now, pause));
         done?;
-        let _files = crate::cache::files(&dirs.data);
+        let _files = crate::cache::files(data);
         history.forget_damaged_copies();
     }
-    Ok(before.saturating_sub(history_size(&dirs.data, account)))
+    remove_counted(&note)?;
+    Ok(before.saturating_sub(history_size(data, account)))
 }
 
 /// Deletes every file downloaded or opened from chats for `account`; saved files stay, and so
@@ -351,6 +393,13 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .iter()
         .map(|p| size_of(p))
         .sum();
+    report.history_messages =
+        History::open(data, account)
+            .filter(History::exists)
+            .map_or(0, |history| {
+                let _files = crate::cache::files(data);
+                history.messages_size()
+            });
     report.history_ask = history_ask(data, account);
     report.system = size_of(data)
         .saturating_sub(report.history)
@@ -665,10 +714,18 @@ impl StorageRunner {
                 StorageJobKind::Conversations,
                 delete_items(dirs, account, urls),
             )),
-            StorageJob::ClearHistory => Some((
-                StorageJobKind::History,
-                clear_history(dirs, account, i64::try_from(now_ms()).unwrap_or(i64::MAX)),
-            )),
+            StorageJob::ClearHistory => {
+                let Some(_alone) = zalor_model::storage::delete_history_use(account) else {
+                    let report = scan(dirs, account, now_ms());
+                    return self.update(|s| {
+                        s.busy = false;
+                        s.report = Some(report);
+                        s.outcome = Some(StorageOutcome::HistoryInUse);
+                    });
+                };
+                let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+                Some((StorageJobKind::History, clear_history(dirs, account, now)))
+            }
             StorageJob::ClearDownloads => Some((
                 StorageJobKind::Conversations,
                 clear_downloads(dirs, account),
@@ -862,6 +919,97 @@ mod tests {
                 .exists()
         );
         assert!(d.data.join("chat-cache").join("me.json").exists());
+    }
+
+    fn one_message(data: &Path, uid: &str) -> History {
+        use zalor_model::{HistoryOp, IncomingMessage};
+
+        let history = History::open(data, uid).unwrap();
+        history
+            .apply(&[HistoryOp::Put {
+                conv: ConvId::new("g:1"),
+                message: Box::new(IncomingMessage {
+                    server_id: zalor_model::MsgId::new("1"),
+                    local_id: None,
+                    sender: zalor_model::UserId::new("x"),
+                    ts: zalor_model::Timestamp(1_000),
+                    body: MessageBody::Text("a secret line".into()),
+                    reactions: zalor_model::Reactions::default(),
+                }),
+                ttl: 0,
+                plain: false,
+            }])
+            .unwrap();
+        history
+    }
+
+    #[test]
+    fn a_deletion_cut_short_is_finished_at_the_next_start() {
+        let root = TempDir::new("privacy-killed");
+        let d = dirs(&root);
+        let history = one_message(&d.data, "killed");
+        // As a killed process leaves it: asked, and nothing removed yet.
+        let note = pending_history_deletion(&d.data, "killed").unwrap();
+        put(&note, 0);
+        fs::write(&note, "2000").unwrap();
+        assert!(scan(&d, "killed", 1).history_messages > 0);
+        crate::real::scrub::at_start(&d.data, "killed");
+        assert!(!note.exists());
+        assert!(
+            history
+                .page(&ConvId::new("g:1"), None, 10, 2_000)
+                .unwrap()
+                .messages
+                .is_empty()
+        );
+        // The record of what was removed stays; no message does.
+        let report = scan(&d, "killed", 1);
+        assert_eq!((report.history_messages, report.history_synced), (0, 0));
+        assert!(report.history > 0);
+    }
+
+    #[test]
+    fn the_history_is_not_deleted_while_a_copy_of_it_is_made() {
+        let root = TempDir::new("privacy-busy");
+        let d = dirs(&root);
+        one_message(&d.data, "busy");
+        let runner = StorageRunner::new(d.clone(), Waker::new());
+        let request = StorageRequest {
+            account: "busy".into(),
+            job: StorageJob::ClearHistory,
+        };
+        let copying = zalor_model::storage::use_history("busy");
+        runner.run(&request);
+        assert!(matches!(
+            runner.status().outcome,
+            Some(StorageOutcome::HistoryInUse)
+        ));
+        assert!(scan(&d, "busy", 1).history_messages > 0);
+        drop(copying);
+        runner.run(&request);
+        assert_eq!(scan(&d, "busy", 1).history_messages, 0);
+    }
+
+    #[test]
+    fn another_accounts_outbox_and_stickers_are_counted_and_removed() {
+        let root = TempDir::new("privacy-new-files");
+        let d = dirs(&root);
+        let theirs = [
+            d.data.join("own-stickers").join("old.json"),
+            d.data.join("own-stickers").join("old.json.damaged"),
+            d.data.join("my-stickers").join("old.json"),
+            d.data.join("outbox").join("old.json"),
+            d.data.join("chat-cache").join("old").join("arrangement"),
+            d.data.join("history-deletion").join("old"),
+        ];
+        for path in &theirs {
+            put(path, 10);
+        }
+        let mine = d.data.join("own-stickers").join("me.json");
+        put(&mine, 10);
+        assert_eq!(scan(&d, "me", 1).other_accounts, 60);
+        assert_eq!(clear_other_accounts(&d, "me").unwrap(), 60);
+        assert!(theirs.iter().all(|p| !p.exists()) && mine.exists());
     }
 
     #[test]

@@ -526,6 +526,8 @@ impl AutoBackup {
         let Some(key) = self.key_of(uid, setup) else {
             return Outcome::NeedPassphrase;
         };
+        // The history is not deleted by hand while a copy of it is made.
+        let _history = zalor_model::storage::use_history(uid);
         let mut collected = match archive::collect_files(&self.0.dirs, uid) {
             Ok(files) if !files.is_empty() => files,
             Ok(_) => return Outcome::Data,

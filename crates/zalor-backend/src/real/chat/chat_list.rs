@@ -577,8 +577,12 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
     let Some(q) = Query::new(&query) else {
         return;
     };
-    let stored = live.stored_conversations().await;
     let (uid, root) = (live.uid.clone(), live.sync_root.clone());
+    // Before the copies are listed: a deletion from here on makes the list stale.
+    let since = root
+        .as_deref()
+        .map_or(0, |r| crate::real::scrub::history_generation(r, &uid));
+    let stored = live.stored_conversations().await;
     // The search saves its index (and keeps it in memory): neither after sign-out.
     let fence = live.fence.clone();
     let search = move || {
@@ -586,7 +590,7 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
             crate::real::scrub::at_start(root, &uid);
         }
         // Only the index is written; reading the history holds up no sign-out.
-        let hits = fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q))?;
+        let hits = fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q, since))?;
         let mut marked = Vec::new();
         let hits = with_local_hits(root.as_deref(), &uid, hits, &q, &mut marked);
         Some((hits, marked))
@@ -661,6 +665,7 @@ fn stored_hits(
     uid: &str,
     stored: &[StoredConversation],
     q: &Query,
+    since: u64,
 ) -> Vec<StoredHit> {
     let now_ms = u64::try_from(map::now().millis()).unwrap_or(0);
     let run = |index: &mut SearchIndex| {
@@ -707,6 +712,10 @@ fn stored_hits(
     };
     let found = match root {
         Some(root) => search_index::with(root, uid, |index| {
+            // Deleted since the copies were listed: indexing them would write them back.
+            if crate::real::scrub::history_generation(root, uid) != since {
+                return Vec::new();
+            }
             let (found, changed) = run(index);
             if changed {
                 search_index::save(root, uid, index);
@@ -1006,13 +1015,30 @@ mod stored_search_tests {
     /// Several hits in one conversation, between hits of another: newest first, each in its
     /// own conversation.
     #[test]
+    fn a_search_that_listed_the_copies_before_a_deletion_indexes_nothing() {
+        let dir = zalo_client::testing::TempDir::new("zalor-search-deleted");
+        let root = dir.path();
+        let stored = [stored("1", &[(10, "báo cáo a")])];
+        let q = Query::new("bao cao").unwrap();
+        let index = root.join("search-index").join("me.json");
+        let since = crate::real::scrub::history_generation(root, "me");
+        crate::real::scrub::history_deleting(root, "me");
+        assert!(stored_hits(Some(root), "me", &stored, &q, since).is_empty());
+        assert!(!index.exists());
+        let since = crate::real::scrub::history_generation(root, "me");
+        assert_eq!(stored_hits(Some(root), "me", &stored, &q, since).len(), 1);
+        assert!(index.exists());
+        crate::real::scrub::forget_search_index(root, "me").unwrap();
+    }
+
+    #[test]
     fn hits_of_several_conversations_keep_their_order() {
         let stored = [
             stored("1", &[(10, "báo cáo a"), (30, "báo cáo c"), (40, "khác")]),
             stored("2", &[(20, "báo cáo b")]),
         ];
         let q = Query::new("bao cao").unwrap();
-        let hits: Vec<(String, u64)> = stored_hits(None, "me", &stored, &q)
+        let hits: Vec<(String, u64)> = stored_hits(None, "me", &stored, &q, 0)
             .into_iter()
             .map(|h| (h.conv.to_string(), h.message.ts.0.unsigned_abs()))
             .collect();
@@ -1030,7 +1056,7 @@ mod stored_search_tests {
         let stored = [stored("1", &texts), stored("2", &[(1, "khác")])];
         let q = Query::new("bao cao").unwrap();
         CONVERSIONS.set(0);
-        assert_eq!(stored_hits(None, "me", &stored, &q).len(), 100);
+        assert_eq!(stored_hits(None, "me", &stored, &q, 0).len(), 100);
         assert_eq!(CONVERSIONS.get(), 1);
     }
 

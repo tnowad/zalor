@@ -6,6 +6,9 @@
 //! every rule with where it was read. Scanning and deleting are the app's (`zalor-backend`, `storage.rs`);
 //! this module has no I/O.
 
+use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -408,6 +411,9 @@ pub struct StorageReport {
     /// The copies of messages beside the long history: synced from the phone, imported, and
     /// those that could not be applied. No limit removes them.
     pub history_synced: u64,
+    /// What of [`Self::history`] holds messages: zero once it is empty, although the record of
+    /// what was removed stays.
+    pub history_messages: u64,
     /// Data of other accounts that signed in on this computer.
     pub other_accounts: u64,
     /// How many other accounts.
@@ -609,6 +615,59 @@ pub fn format_bytes(bytes: u64) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit])
+}
+
+/// The accounts whose stored messages an export or a backup is reading (their number), or that
+/// are being deleted (`-1`).
+static HISTORY_USES: (Mutex<BTreeMap<String, i32>>, Condvar) =
+    (Mutex::new(BTreeMap::new()), Condvar::new());
+
+/// Held while the stored messages of one account are read into a copy, or deleted.
+#[must_use]
+pub struct HistoryUse(String);
+
+fn history_uses() -> MutexGuard<'static, BTreeMap<String, i32>> {
+    HISTORY_USES
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// For an export or a backup of `uid`'s messages. Waits while they are being deleted.
+pub fn use_history(uid: &str) -> HistoryUse {
+    let mut uses = history_uses();
+    while uses.get(uid).is_some_and(|n| *n < 0) {
+        uses = HISTORY_USES
+            .1
+            .wait(uses)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+    *uses.entry(uid.to_owned()).or_default() += 1;
+    HistoryUse(uid.to_owned())
+}
+
+/// For deleting `uid`'s messages: `None` while a copy of them is being made (it would go out
+/// without them), or another deletion runs.
+pub fn delete_history_use(uid: &str) -> Option<HistoryUse> {
+    let mut uses = history_uses();
+    if uses.contains_key(uid) {
+        return None;
+    }
+    uses.insert(uid.to_owned(), -1);
+    Some(HistoryUse(uid.to_owned()))
+}
+
+impl Drop for HistoryUse {
+    fn drop(&mut self) {
+        let mut uses = history_uses();
+        if let Some(n) = uses.get_mut(&self.0) {
+            *n -= 1;
+            if *n <= 0 || *n == -2 {
+                uses.remove(&self.0);
+            }
+        }
+        HISTORY_USES.1.notify_all();
+    }
 }
 
 #[cfg(test)]

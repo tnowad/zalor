@@ -1,5 +1,7 @@
 //! "Sync messages from phone".
 
+use std::path::Path;
+
 use crate::real::*;
 
 /// The model's sync status for a progress event.
@@ -61,6 +63,8 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
         codec: &live.codec,
     };
     let events = live.events.clone();
+    // A history deleted while the phone is sending stays deleted.
+    let since = crate::real::scrub::history_generation(&root, &live.uid);
     let result = SyncRun {
         io: &io,
         controls: &mut controls,
@@ -92,9 +96,13 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
         }
     };
     live.sync_progress(SyncPhase::Running, t("sync.saving"));
-    let saved = save_synced(&live, &result).await;
+    let saved = save_synced(&live, &result, since).await;
     if let Err(e) = &saved {
         log::warn!("cannot save the synced history: {e}");
+    }
+    if crate::real::scrub::history_generation(&root, &live.uid) != since {
+        live.sync_progress(SyncPhase::Failed, t("sync.history_deleted"));
+        return;
     }
     apply_synced(&live, &result).await;
     let mut text = tf(
@@ -126,9 +134,10 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
 }
 
 /// Writes a sync result to the synced history, unless signed out meanwhile.
-async fn save_synced<T: Transport + 'static>(
+pub(in crate::real) async fn save_synced<T: Transport + 'static>(
     live: &Live<T>,
     result: &SyncResult,
+    since: u64,
 ) -> Result<(), String> {
     let store = live.history_store().ok_or("no data directory")?;
     let (result, fence) = (result.clone(), live.fence.clone());
@@ -140,7 +149,8 @@ async fn save_synced<T: Transport + 'static>(
                 let _synced = crate::real::scrub::SYNCED
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                store.save(&result, now)
+                let root = root.as_deref();
+                save_unless_deleted(&store, root, &uid, since, &result, now)
             })
             .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())));
         // The phone may still have what was removed here.
@@ -246,5 +256,53 @@ pub(in crate::real) async fn apply_synced<T: Transport + 'static>(
             messages,
             has_older: false,
         });
+    }
+}
+
+/// Saves `result`, unless the history was deleted since `since` was taken. Under
+/// [`crate::real::scrub::SYNCED`], which the deletion holds too.
+fn save_unless_deleted(
+    store: &HistoryStore,
+    root: Option<&Path>,
+    uid: &str,
+    since: u64,
+    result: &SyncResult,
+    now: u64,
+) -> zalo_client::Result<()> {
+    if root.is_some_and(|r| crate::real::scrub::history_generation(r, uid) != since) {
+        return Ok(());
+    }
+    store.save(result, now).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sync_that_ran_across_a_deletion_keeps_nothing() {
+        let dir = zalo_client::testing::TempDir::new("zalor-sync-deleted");
+        let root = dir.path();
+        let store = HistoryStore::open(HistoryStore::dir_in(root, "me"));
+        let result = SyncResult {
+            conversations: vec![zalo_client::sync2::SyncedConversation {
+                partition: "oneone/G".into(),
+                global_id: "G".into(),
+                group: false,
+                thread_id: Some("u9".into()),
+                last_ts: 1,
+                last_msg_id: "0".into(),
+                responded_by_me: true,
+                messages: Vec::new(),
+            }],
+            ..SyncResult::default()
+        };
+        let since = crate::real::scrub::history_generation(root, "me");
+        crate::real::scrub::history_deleting(root, "me");
+        save_unless_deleted(&store, Some(root), "me", since, &result, 1).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        let since = crate::real::scrub::history_generation(root, "me");
+        save_unless_deleted(&store, Some(root), "me", since, &result, 1).unwrap();
+        assert_eq!(store.list().unwrap().len(), 1);
     }
 }

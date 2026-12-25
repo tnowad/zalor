@@ -141,7 +141,7 @@ fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
 }
 
 /// Every file of account `uid` under the data folder `root` (not the login, not the keys).
-fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
+pub(crate) fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     let index = download_index::index_path(root, uid);
     let files = [
         list_store::path(root, uid),
@@ -173,6 +173,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         paths.push(file);
     }
     paths.extend(index.map(|i| download_index::bad_copy(&i)));
+    paths.extend(crate::storage::pending_history_deletion(root, uid));
     if plain(uid) {
         paths.push(HistoryStore::dir_in(root, uid));
     }

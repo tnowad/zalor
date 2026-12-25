@@ -571,6 +571,9 @@ pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
             };
             ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
         }
+        Some(StorageOutcome::HistoryInUse) => {
+            ui.label(RichText::new(t("storage.history_in_use")).color(p.error));
+        }
         Some(StorageOutcome::Failed { job, detail }) => {
             let key = match job {
                 StorageJobKind::OtherAccounts => "storage.others_failed",

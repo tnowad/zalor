@@ -280,6 +280,8 @@ fn prepare(
     std::thread::Builder::new()
         .name("zalor-export-prepare".into())
         .spawn(move || {
+            let mut loaded = loaded;
+            loaded.history_use = Some(zalor_model::storage::use_history(&loaded.uid));
             let mut wanted = VecDeque::new();
             let mut messages = 0u64;
             {

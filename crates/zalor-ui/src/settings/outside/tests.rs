@@ -250,3 +250,15 @@ fn the_scan_sees_what_it_should() {
     assert_eq!(hosts(&code(text)), ["ws.evil.example"]);
     assert!(listed("chat.zalo.me") && listed("zalo.me") && !listed("evilzalo.me"));
 }
+
+#[test]
+fn pictures_from_other_sites_lead_to_their_switch() {
+    let entry = LIST
+        .iter()
+        .find(|e| e.title == "leaves.pictures")
+        .expect("listed");
+    assert_eq!(
+        entry.setting.map(|(label, _)| label),
+        Some("settings.foreign_pictures")
+    );
+}

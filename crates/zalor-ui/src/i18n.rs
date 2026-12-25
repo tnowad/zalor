@@ -258,6 +258,15 @@ mod tests {
         assert!(missing_en.is_empty(), "missing from en.txt: {missing_en:?}");
     }
 
+    /// Branches written side by side keep bringing the other word back.
+    #[test]
+    fn vietnamese_has_one_word_for_a_chat() {
+        for key in keys(Lang::Vi) {
+            let text = Lang::Vi.table().get(key).copied().unwrap_or_default();
+            assert!(!text.to_lowercase().contains("hội thoại"), "{key}: {text}");
+        }
+    }
+
     #[test]
     fn no_empty_strings_and_placeholders_match() {
         for key in keys(Lang::En) {

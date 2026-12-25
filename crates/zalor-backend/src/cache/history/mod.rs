@@ -680,6 +680,21 @@ impl History {
             .remove(&self.dir)
     }
 
+    /// The bytes of the segments that hold messages: zero once everything was removed.
+    pub(crate) fn messages_size(&self) -> u64 {
+        let mut bytes = 0;
+        let done = self.each_conv(true, &mut no_pause, |open, _| {
+            let held = open.segments.iter().filter(|s| s.info.messages > 0);
+            bytes += held.map(|s| s.info.len).sum::<u64>();
+            Ok(())
+        });
+        if done.is_err() {
+            // In doubt there is something to delete.
+            return self.size();
+        }
+        bytes
+    }
+
     /// The bytes on the disk.
     pub fn size(&self) -> u64 {
         size_of(&self.dir)

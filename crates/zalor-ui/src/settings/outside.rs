@@ -67,7 +67,12 @@ pub(crate) const LIST: &[Outside] = &[
         &[],
         Some(("settings.auto_voice_text", Page::General)),
     ),
-    entry("leaves.pictures", "leaves.pictures_desc", &[], None),
+    entry(
+        "leaves.pictures",
+        "leaves.pictures_desc",
+        &[],
+        Some(("settings.foreign_pictures", Page::General)),
+    ),
     entry("leaves.calls", "leaves.calls_desc", &[], None),
     entry(
         UPDATES,
@@ -78,7 +83,7 @@ pub(crate) const LIST: &[Outside] = &[
     entry(
         "leaves.browser",
         "leaves.browser_desc",
-        &["openstreetmap.org"],
+        &["openstreetmap.org", "www.google.com"],
         None,
     ),
     entry("leaves.reports", "leaves.reports_desc", &[], None),

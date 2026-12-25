@@ -267,6 +267,8 @@ impl BackupRunner {
         let uid = self
             .account()
             .ok_or_else(|| io::Error::other("not signed in"))?;
+        // The history is not deleted by hand while a copy of it is made.
+        let _history = zalor_model::storage::use_history(&uid);
         // Not while a history file is being moved or written.
         let mut files = {
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);

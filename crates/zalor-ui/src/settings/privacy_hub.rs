@@ -259,13 +259,20 @@ pub(crate) fn data(
     card(ui, t("hub.data"), |ui| {
         let report = status.report.as_ref();
         for (kind, bytes) in [
-            (Kind::History, report.map(|r| r.history + r.history_synced)),
+            (
+                Kind::History,
+                report.map(|r| r.history_messages + r.history_synced),
+            ),
             (Kind::Downloads, report.map(|r| r.chat_data)),
             (Kind::Pictures, report.map(|r| r.cache)),
             (Kind::Reports, crate::diagnostics::size()),
         ] {
             let label = t(kind.words().0);
-            let size = bytes.map_or_else(|| t("hub.size_unknown").to_owned(), format_bytes);
+            let size = match bytes {
+                None => t("hub.size_unknown").to_owned(),
+                Some(0) => t("hub.size_empty").to_owned(),
+                Some(n) => format_bytes(n),
+            };
             let free = account && !status.busy && bytes.is_some_and(|b| b > 0);
             section::setting(ui, label, Some(&size), size::BUTTON_MIN_WIDTH, |ui| {
                 let delete = Button::secondary(t("common.delete")).enabled(free);
