@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -21,25 +21,86 @@ use crate::session::{
 /// The list of accounts, in the data directory.
 pub const ACCOUNTS_FILE: &str = "accounts.json";
 
-/// Folders of the data directory with one entry per account: `<uid>`, `<uid>.json` and the like.
-const PER_ACCOUNT: &[&str] = &[
-    "attachments",
-    "chat-cache",
-    "download-index",
-    "drafts",
-    "e2ee",
-    "history",
-    "imported-history",
-    "list-cache",
-    "media",
-    "queues",
-    "recent-search",
-    "search-index",
-    "settings-cache",
-    "sticker-store",
-    "todo",
-    SIGNED_OUT_DIR,
+/// What a folder of the data directory holds of an account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// What is made again from the rest.
+    Cache,
+    /// The account's chats, settings and queues.
+    Data,
+    /// What opens its messages or its login: no removal of "an account's data" takes it.
+    Keys,
+}
+
+/// A folder of the data directory with one entry per account: `<uid>`, `<uid>.json` and the like
+/// ([`account_entries`]).
+#[derive(Clone, Copy, Debug)]
+pub struct AccountDir {
+    pub name: &'static str,
+    pub holds: Holds,
+    /// Signing out removes it. (Removing another account's data takes all but [`Holds::Keys`].)
+    pub sign_out: bool,
+    /// zalor's backup takes its `<uid>.json`.
+    pub backup: bool,
+}
+
+const fn dir(name: &'static str, holds: Holds, sign_out: bool, backup: bool) -> AccountDir {
+    AccountDir {
+        name,
+        holds,
+        sign_out,
+        backup,
+    }
+}
+
+/// The one list of the folders kept by account. Which accounts have had data here, what signing
+/// out and "remove other accounts' data" remove, the sizes shown and what a backup takes all go
+/// by it: **a new folder of an account's files goes here** (a test of `zalor-backend` looks
+/// through the sources for one that is missing).
+pub const PER_ACCOUNT: &[AccountDir] = &[
+    // What to send along with files: a setting.
+    dir("attachments", Holds::Data, false, false),
+    dir("auto-backup", Holds::Data, true, false),
+    dir("chat-cache", Holds::Data, true, true),
+    dir("download-index", Holds::Data, true, false),
+    dir("drafts", Holds::Data, true, true),
+    dir("e2ee", Holds::Keys, false, false),
+    dir("history", Holds::Data, true, false),
+    // The user's own import: signing out keeps it.
+    dir("imported-history", Holds::Data, false, true),
+    dir("list-cache", Holds::Data, true, false),
+    // Signing out keeps the files saved here by the user: it takes `ZaloDownloads` only.
+    dir("media", Holds::Data, false, false),
+    dir("messages", Holds::Data, true, false),
+    dir("outbox", Holds::Data, true, false),
+    dir("queues", Holds::Data, true, false),
+    dir("recent-search", Holds::Data, true, false),
+    dir("search-index", Holds::Cache, true, false),
+    dir("settings-cache", Holds::Data, true, false),
+    dir(SIGNED_OUT_DIR, Holds::Keys, false, false),
+    dir("sticker-store", Holds::Cache, true, false),
+    dir("todo", Holds::Data, true, false),
 ];
+
+/// What `folder` holds of `uid`: `<uid>` and everything named `<uid>.…` (the file, its lock, a
+/// half-written or set-aside copy).
+pub fn account_entries(folder: &Path, uid: &str) -> Vec<PathBuf> {
+    if !is_account_id(uid) {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            name.to_str()
+                .is_some_and(|n| n.split('.').next() == Some(uid))
+        })
+        .map(|e| e.path())
+        .collect()
+}
 
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&peek_private(path)?).ok()
@@ -77,7 +138,7 @@ pub fn remember_accounts<'a>(root: &Path, uids: impl IntoIterator<Item = &'a str
 pub fn known_accounts(root: &Path) -> BTreeSet<String> {
     let mut found = listed(root);
     for dir in PER_ACCOUNT {
-        let Ok(entries) = fs::read_dir(root.join(dir)) else {
+        let Ok(entries) = fs::read_dir(root.join(dir.name)) else {
             continue;
         };
         found.extend(entries.flatten().filter_map(|e| {

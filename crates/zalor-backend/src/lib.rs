@@ -5,6 +5,8 @@
 // `real` was written as an app module: its docs link to its private submodules.
 #![allow(rustdoc::private_intra_doc_links)]
 
+#[cfg(test)]
+mod account_dirs_tests;
 pub mod backend;
 pub mod backup;
 pub mod cache;
