@@ -22,6 +22,13 @@ pub(crate) fn install(app: &AndroidApp, model: &SharedModel, waker: &Waker) {
         // Where the accounts' preferences are (notify.rs).
         config: app.internal_data_path(),
     };
+    // "Move to another device": asks before using a network that may cost money.
+    if let Some(data) = dirs.data.clone() {
+        let folder = Folder(app.clone());
+        let transfer = zalor_backend::transfer::Transfer::new(model.clone(), waker.clone(), data)
+            .metered_by(move || folder.unmetered_wifi() == Some(false));
+        zalor_ui::move_api::set_mover(Arc::new(transfer));
+    }
     let app_hooks = App::of(model.clone(), waker.clone());
     let backups =
         BACKUPS.get_or_init(|| AutoBackup::new(dirs, Arc::new(Folder(app.clone())), app_hooks));

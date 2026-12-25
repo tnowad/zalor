@@ -306,6 +306,8 @@ pub(super) mod tests {
             rig.pump();
             let ctx = egui::Context::default();
             crate::fonts::install(&ctx);
+            // As in the app: the keyboard's plugin also cuts the tree a screen reader gets.
+            crate::focus_keys::install(&ctx);
             let mut screen = Self {
                 rig,
                 ctx,
