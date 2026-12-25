@@ -1,6 +1,7 @@
 use zalor_model::{ClientEvent, ListEvent, MessageBody, MsgId, Timestamp, UserId};
 
 use super::*;
+use crate::responsive_tests::{SYSTEMS, command};
 use crate::ui_tests::perf_tests::{Bench, big_conv, model_with};
 
 fn bench() -> Bench {
@@ -320,31 +321,32 @@ fn what_was_typed_just_before_a_window_closes_is_saved() {
 
 #[test]
 fn ctrl_w_deletes_a_word_while_typing_and_closes_otherwise() {
-    let ctx = egui::Context::default();
-    let modifiers = Modifiers {
-        ctrl: true,
-        command: true,
-        ..Modifiers::NONE
-    };
-    for (typing, closes) in [(true, false), (false, true)] {
-        let input = egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: Key::W,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            }],
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| {
-            ui.input_mut(|i| {
-                assert_eq!(close_key(i, typing), closes);
-                // Left for the input when it does not close.
-                assert_eq!(i.key_pressed(Key::W), !closes);
+    for os in SYSTEMS {
+        let ctx = egui::Context::default();
+        ctx.set_os(os);
+        for typing in [true, false] {
+            // Command+W closes a window on a Mac, typing or not: Control+W deletes the word
+            // there, and is not the command key.
+            let closes = !typing || os.is_mac();
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: Key::W,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: command(os),
+                }],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.input_mut(|i| {
+                    assert_eq!(close_key(i, typing), closes, "{os:?} {typing}");
+                    // Left for the input when it does not close.
+                    assert_eq!(i.key_pressed(Key::W), !closes, "{os:?} {typing}");
+                });
             });
-        });
-        out.textures_delta.clear();
+            out.textures_delta.clear();
+        }
     }
 }
 
