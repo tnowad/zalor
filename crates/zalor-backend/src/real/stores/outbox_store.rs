@@ -339,6 +339,10 @@ pub(in crate::real) fn sweep(root: &Path, uid: &str, items: &[Item]) {
             }
             continue;
         }
+        // A link is not followed: what it points at is not zalor's.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
         let named: Vec<&Path> = items
             .iter()
             .flat_map(|i| i.payload.files())
@@ -385,6 +389,20 @@ mod tests {
         assert!(read(root, "1").is_err());
         assert!(file.with_extension("json.bad").exists() && !file.exists());
         assert!(read(root, "1").unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_does_not_follow_a_link() {
+        let dir = zalo_client::testing::TempDir::new("outbox-link");
+        let root = dir.path();
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("mine.txt"), b"x").unwrap();
+        fs::create_dir_all(files_dir(root, "1").unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, files_dir(root, "1").unwrap().join("1")).unwrap();
+        sweep(root, "1", &[item(1)]);
+        assert!(outside.join("mine.txt").exists());
     }
 
     #[test]
