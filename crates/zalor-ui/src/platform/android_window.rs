@@ -83,7 +83,7 @@ extern "system" fn Java_io_github_tnowad_zalor_SystemUi_nativeResume<'local>(
     _class: JClass<'local>,
 ) -> JString<'local> {
     env.with_env(|env| env.new_string(crate::platform::resume::saved()))
-        .resolve::<jni::errors::LogErrorAndDefault>()
+        .resolve::<crate::jni_policy::Quiet>()
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -97,7 +97,7 @@ extern "system" fn Java_io_github_tnowad_zalor_SystemUi_nativeRestore<'local>(
         crate::platform::resume::restore(place.try_to_string(env)?);
         Ok(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<crate::jni_policy::Quiet>();
 }
 
 /// The pixel a vertical hinge starts at; -1 with none.
