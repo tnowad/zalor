@@ -51,6 +51,12 @@ Offsets are characters into `app/pc-dist/compact-app-pc.6ed8ac72dac5ca3df561.js`
 
 ## Where zalor differs
 
+* The wrong tries are kept on disk, by account, in `app_lock_tries.json` beside the settings, and
+  written before the passcode is compared, so a restart or a killed app gives no new ones. The
+  wait is kept as the time still to run and counts on the monotonic clock only: changing the
+  system time does nothing, and time with zalor closed does not count. Since the count is kept,
+  the wait is capped at 30 minutes; a damaged file costs one 3-minute wait. A correct passcode,
+  removing the passcode or signing out from the lock screen clears it.
 * The credential is a `LockStore` (user id -> salt, iterations, hash) in `settings.json`, which is
   written `0600`. The original encrypts the hash with the OS keyring; zalor does not (a 4-character
   passcode is brute-forceable offline from the hash, as it would be from the original's file if the

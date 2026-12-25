@@ -108,6 +108,8 @@ pub struct Share {
     pub text: Option<String>,
     /// The chat the user picked in the system's share sheet (a direct share target).
     pub target: Option<ConvId>,
+    /// The app the system says the share comes from, when it says.
+    pub from: Option<String>,
 }
 
 zalo_redact::redacted_debug!(

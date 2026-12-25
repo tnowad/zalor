@@ -83,6 +83,9 @@ pub enum WsError {
     Inflate(std::io::Error),
     #[error("inflated payload exceeds {MAX_INFLATED} bytes")]
     InflateTooLarge,
+    /// Reading the frame panicked (an overflow check, for one).
+    #[error("the frame could not be read")]
+    Unreadable,
 }
 
 /// Upper bound on a decompressed websocket payload. Real frames are a few
