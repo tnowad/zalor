@@ -589,8 +589,8 @@ pub(in crate::real) async fn send_voice<T: Transport + 'static>(
         let answer = if token.is_cancelled() {
             Err("cancelled".to_owned())
         } else {
-            let sent = live.api.call(&request, &live.codec).await;
-            sent.map_err(|e| failed(&live, item.local_id, &e))
+            let answered = live.api.call(&request, &live.codec).await;
+            answered.map_err(|e| failed(&live, item.local_id, &e))
         };
         live.attachments.finish(item.local_id);
         let data = answer?;

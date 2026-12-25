@@ -292,10 +292,10 @@ fn acked(h: &mut Harness, conv: &ConvId, n: usize) {
 
 /// A text of `u3`'s that arrives, with or without a time.
 pub(super) fn arrives(h: &mut Harness, conn: &ServerConn, ttl: i64) {
-    let now = super::super::map::now().millis().to_string();
     // A new id each time: the ttl of a message is noted by id for the whole process, so tests
     // running side by side would hand each other's times over.
     static NEXT: AtomicU64 = AtomicU64::new(7_700_000);
+    let now = super::super::map::now().millis().to_string();
     let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
     assert!(conn.push(
         501,
