@@ -7,6 +7,8 @@
 //! The rules for what other apps send in (URIs, names, text) live here too, so that they are
 //! tested on the desktop.
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod a11y_bridge;
 #[cfg(target_os = "android")]
 pub(crate) mod android;
 #[cfg(target_os = "android")]
