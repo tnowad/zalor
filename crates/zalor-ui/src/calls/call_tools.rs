@@ -281,18 +281,12 @@ fn push_to_talk(ctx: &Context, core: &mut ModelCore, call: &Call) {
             } else {
                 t("calltools.hold_to_talk")
             };
-            let fill = if desk.talking {
-                status::ACCEPT
+            let button = if desk.talking {
+                Button::primary(label)
             } else {
-                overlay::STAGE
+                Button::secondary(label)
             };
-            let size = vec2(120.0, input_mode::target(ui.ctx(), 40.0));
-            let button = egui::Button::new(RichText::new(label).color(overlay::FG))
-                .fill(fill)
-                .corner_radius(radius::PILL)
-                .min_size(size)
-                .sense(egui::Sense::click_and_drag());
-            let response = ui.add(button);
+            let response = button.show(ui);
             held_button = response.is_pointer_button_down_on();
         });
     let on = held_key || held_button;

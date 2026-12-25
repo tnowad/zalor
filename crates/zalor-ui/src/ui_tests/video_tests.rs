@@ -141,6 +141,7 @@ fn sent(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
                     | Command::Privacy(_)
                     | Command::LoadLastOnline { .. }
                     | Command::LoadGroupMembers { .. }
+                    | Command::Call(CallCommand::TileWidths(_))
             )
         })
         .collect()
