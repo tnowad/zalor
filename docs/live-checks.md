@@ -256,3 +256,27 @@ Only the accessibility tree and the key events are tested without a desktop; the
 - Typing Vietnamese with Telex and VNI through IBus and through Fcitx: the message box, the
   search and the @ and / lists take the composed text; Tab, Enter and Escape do not cut a word
   that is still being composed, and Escape closes nothing while composing.
+
+## Flatpak permissions
+
+Build and install it (docs/packaging.md, "Flatpak"). Before updating an installed one, note that
+you are signed in, and one chat and one setting. No step needs a second person except the call.
+
+1. **Nothing lost.** Install the new build over the old one and start it. You are still signed in,
+   with no new QR code, and the chat and the setting are as before.
+2. **Permissions.** `flatpak info --show-permissions io.github.tnowad.Zalor` lists only what the
+   table in docs/packaging.md has.
+3. **Downloads.** Save a received file with "Save to Downloads". Quit zalor fully (tray too), then
+   find the file in your Downloads folder with the file manager. Repeat on a system whose folder
+   has another name (a Vietnamese or French desktop): the file is in that folder. If zalor says it
+   cannot save, note the output of
+   `flatpak run --command=cat io.github.tnowad.Zalor ~/.var/app/io.github.tnowad.Zalor/config/user-dirs.dirs`.
+4. **Pick and export.** Attach a file from a folder other than Downloads, export a chat into a
+   folder you pick, and make a backup. Each works through the file chooser.
+5. **Keyring.** Quit, start again: still signed in.
+6. **Tray, notifications, players.** The tray icon shows and its menu works. A message gives a
+   notification whose click opens the chat. Play music, start a voice message: the music pauses
+   and resumes. zalor shows in the desktop's media controls.
+7. **Screen sharing.** In a call, share the screen: the system's chooser appears and the other
+   side sees the picture.
+

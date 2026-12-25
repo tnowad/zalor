@@ -443,44 +443,48 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             let mut want = None::<&'static str>;
 
             // Input: keys, wheel zoom, drag to pan.
+            // Under a dialog the keys are not the picture's; over one they are.
+            let keys_ours = ctx.memory(|m| m.allows_interaction(ui.layer_id()));
             ui.input(|i| {
-                if i.key_pressed(Key::Escape) {
+                if keys_ours && i.key_pressed(Key::Escape) {
                     if v.menu {
                         v.menu = false;
                     } else {
                         closed = true;
                     }
                 }
-                if i.key_pressed(Key::ArrowRight) {
-                    v.step(1);
-                }
-                if i.key_pressed(Key::ArrowLeft) {
-                    v.step(-1);
-                }
-                if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
-                    v.zoom_by(1.25);
-                }
-                if i.key_pressed(Key::Minus) {
-                    v.zoom_by(0.8);
-                }
-                if i.key_pressed(Key::Num0) {
-                    v.zoom = 1.0;
-                    v.pan = Vec2::ZERO;
-                }
-                if i.key_pressed(Key::Num1) {
-                    want = Some("original");
-                }
-                if !i.modifiers.command {
-                    if i.key_pressed(Key::L) {
-                        v.rotate(false);
+                if keys_ours {
+                    if i.key_pressed(Key::ArrowRight) {
+                        v.step(1);
                     }
-                    if i.key_pressed(Key::R) {
-                        v.rotate(true);
+                    if i.key_pressed(Key::ArrowLeft) {
+                        v.step(-1);
                     }
-                } else if i.key_pressed(Key::C) {
-                    want = Some("copy");
-                } else if i.key_pressed(Key::S) {
-                    want = Some("download");
+                    if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
+                        v.zoom_by(1.25);
+                    }
+                    if i.key_pressed(Key::Minus) {
+                        v.zoom_by(0.8);
+                    }
+                    if i.key_pressed(Key::Num0) {
+                        v.zoom = 1.0;
+                        v.pan = Vec2::ZERO;
+                    }
+                    if i.key_pressed(Key::Num1) {
+                        want = Some("original");
+                    }
+                    if !i.modifiers.command {
+                        if i.key_pressed(Key::L) {
+                            v.rotate(false);
+                        }
+                        if i.key_pressed(Key::R) {
+                            v.rotate(true);
+                        }
+                    } else if i.key_pressed(Key::C) {
+                        want = Some("copy");
+                    } else if i.key_pressed(Key::S) {
+                        want = Some("download");
+                    }
                 }
                 if backdrop.hovered() && i.smooth_scroll_delta.y != 0.0 {
                     v.zoom_by((i.smooth_scroll_delta.y * 0.003).exp());

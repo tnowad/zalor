@@ -44,6 +44,8 @@ struct Keyboard {
     windows: HashMap<ViewportId, Window>,
     /// The window of the pass that has just ended.
     drawn: ViewportId,
+    /// What is covered in a window of its own, found before its pass ended.
+    covered: Option<HashMap<NodeId, bool>>,
     /// What a screen reader was last given of each window, and so may act on.
     reachable: HashMap<ViewportId, HashSet<NodeId>>,
 }
@@ -108,8 +110,11 @@ impl Plugin for Keyboard {
 
     fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
         if let Some(update) = &mut output.platform_output.accesskit_update {
-            let viewer = self.windows.get(&self.drawn).and_then(|w| w.viewer);
-            let left = crate::covered::cut_tree(ctx, self.drawn, viewer, update);
+            let covered = self.covered.take().unwrap_or_else(|| {
+                let viewer = self.windows.get(&self.drawn).and_then(|w| w.viewer);
+                crate::covered::covered_widgets(ctx, self.drawn, viewer, true)
+            });
+            let left = crate::covered::cut_tree(covered, update);
             self.reachable.insert(self.drawn, left);
             crate::describe::clean_tree(update);
         }
@@ -186,6 +191,9 @@ impl Plugin for Keyboard {
             .map(|(_, layer)| layer);
         window.viewer = cover;
         self.drawn = viewport;
+        // Once a window other than the root has ended its pass, egui's memory is its parent's.
+        self.covered = (viewport != ViewportId::ROOT)
+            .then(|| crate::covered::covered_widgets(ctx, viewport, cover, false));
         keep_in_front(ctx, window.keys, cover);
         follow_the_cover(ctx, window, cover.is_some());
         follow_the_menu(ctx, window);
@@ -224,8 +232,9 @@ fn keep_in_front(ctx: &Context, keys: bool, cover: Option<LayerId>) {
     let modal = ctx
         .memory(egui::Memory::top_modal_layer)
         .filter(|_| !crate::modal::gave_focus_back(ctx));
-    // A dialog over the viewer is in front of it.
-    let Some(front) = modal.or(cover) else {
+    // A dialog over the viewer is in front of it; one the viewer was opened over is not.
+    let over = cover.filter(|c| ctx.memory(|m| m.allows_interaction(*c)));
+    let Some(front) = over.or(modal) else {
         return;
     };
     let focus = ctx.memory(egui::Memory::focused);
