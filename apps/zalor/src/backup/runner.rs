@@ -201,6 +201,13 @@ impl BackupRunner {
         let Some(file) = account_history_path(data_dir, &uid) else {
             return BackupOutcome::Failed(zalor_ui::i18n::t("err.bad_account").to_owned());
         };
+        // The file itself is held in memory too.
+        let limit = zalo_backup::memory_budget();
+        if let Ok(size) = fs::metadata(path).map(|m| m.len())
+            && size > limit
+        {
+            return BackupOutcome::TooLarge { size, limit };
+        }
         let bytes = match fs::read(path) {
             Ok(b) => b,
             Err(e) => return BackupOutcome::Failed(format!("{}: {e}", path.display())),

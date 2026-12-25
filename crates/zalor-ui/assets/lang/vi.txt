@@ -651,6 +651,7 @@ backup.done_imported = Đã nhập {messages} tin nhắn trong {conversations} c
 backup.with_history = Kèm lịch sử tin nhắn
 backup.with_history_hint = Tệp sẽ lớn hơn nhiều. Nên đặt mật khẩu.
 backup.import_cut = Bản sao lưu nhiều hơn mức zalor đọc từ một bảng (5.000.000 dòng): phần còn lại bị bỏ qua.
+backup.err_memory = Bản sao lưu này giải nén ra {size}, còn zalor hiện chỉ dùng được {limit} bộ nhớ. Hãy đóng bớt chương trình rồi thử lại, hoặc nhập trên máy tính có nhiều bộ nhớ hơn.
 backup.done_exported_recent = Đã xuất. Lịch sử tin nhắn quá lớn: tệp chỉ có các tin nhắn mới nhất.
 backup.done_exported = Đã lưu bản sao lưu.
 backup.done_deleted = Đã xóa.

@@ -926,7 +926,8 @@ impl VideoView {
         };
         let rect = mini_rect(screen, width, picture.map(egui::TextureHandle::size_vec2));
         let (pos, size) = (rect.min, rect.size());
-        ctx.data_mut(|d| d.insert_temp(mini_id(), (ctx.cumulative_pass_nr(), rect)));
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(mini_id(), (pass, rect)));
         egui::Area::new(egui::Id::unique("zalor-video-mini"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -976,8 +977,9 @@ fn mini_rect(screen: Rect, width: f32, picture: Option<egui::Vec2>) -> Rect {
 
 /// Where the minimized call is on screen now, if it is: the video's corner window keeps off it.
 pub fn mini_on_screen(ctx: &egui::Context) -> Option<Rect> {
+    let now = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<(u64, Rect)>(mini_id()))
-        .filter(|(pass, _)| pass + 1 >= ctx.cumulative_pass_nr())
+        .filter(|(pass, _)| pass + 1 >= now)
         .map(|(_, rect)| rect)
 }
 

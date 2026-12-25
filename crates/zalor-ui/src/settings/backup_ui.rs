@@ -76,6 +76,8 @@ pub enum BackupOutcome {
     WrongKeyOrFile,
     /// The backup decrypted but holds no messages zalor can read.
     NothingFound,
+    /// The backup is read in memory and needs `size` bytes, where `limit` can be taken now.
+    TooLarge { size: u64, limit: u64 },
     /// An I/O or format problem, with the technical detail.
     Failed(String),
 }
@@ -101,6 +103,7 @@ zalo_redact::redacted_debug!(
         Restored,
         WrongKeyOrFile,
         NothingFound,
+        TooLarge,
         Failed,
     }
 );
