@@ -546,6 +546,13 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
         }
 
         @Override
+        public AccessibilityNodeInfo findFocus(int focus) {
+            int id = focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY
+                    ? accessibilityFocus : tree.focus();
+            return tree.get(id) == null ? null : createAccessibilityNodeInfo(id);
+        }
+
+        @Override
         public boolean performAction(int id, int action, Bundle arguments) {
             if (layer == null) {
                 return false;

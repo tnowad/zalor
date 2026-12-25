@@ -166,7 +166,7 @@ impl Bridge {
             .filter(|id| walk.seen.contains_key(id))
             .unwrap_or(-1);
         let snapshot = Snapshot {
-            nodes: walk.out,
+            nodes: in_reading_order(walk.out),
             focus,
         };
         self.nodes = walk.seen;
@@ -265,6 +265,66 @@ impl Bridge {
     pub fn forget(&mut self) {
         *self = Self::default();
     }
+}
+
+/// The views at the top level, with what is in them, in the order they are read: column by
+/// column, then from the top, then from the left. egui draws the bars before what is between
+/// them. Views that overlap keep the order they were drawn in, which is what a finger finds.
+fn in_reading_order(nodes: Vec<VNode>) -> Vec<VNode> {
+    let mut groups: Vec<Vec<VNode>> = Vec::new();
+    for node in nodes {
+        match groups.last_mut() {
+            Some(group) if node.parent != -1 => group.push(node),
+            _ => groups.push(vec![node]),
+        }
+    }
+    let boxes: Vec<[i32; 4]> = groups.iter().map(|g| g[0].bounds).collect();
+    let mut order = Vec::with_capacity(groups.len());
+    cut((0..groups.len()).collect(), &boxes, &mut order, 0);
+    order
+        .into_iter()
+        .flat_map(|i| std::mem::take(&mut groups[i]))
+        .collect()
+}
+
+/// Splits `part` where a straight line crosses nothing, and each half again.
+fn cut(part: Vec<usize>, boxes: &[[i32; 4]], out: &mut Vec<usize>, depth: usize) {
+    if part.len() < 2 || depth > MOST_DEPTH {
+        out.extend(part);
+        return;
+    }
+    let height = |part: &[usize]| {
+        let top = part.iter().map(|&i| boxes[i][1]).min().unwrap_or(0);
+        let bottom = part.iter().map(|&i| boxes[i][3]).max().unwrap_or(0);
+        bottom - top
+    };
+    let whole = height(&part);
+    // Panes first: two sides that are both tall. Then rows, then what is side by side.
+    for (axis, tall) in [(0, true), (1, false), (0, false)] {
+        let mut sorted = part.clone();
+        sorted.sort_by_key(|&i| boxes[i][axis]);
+        let mut end = i32::MIN;
+        for at in 0..sorted.len() {
+            let start = boxes[sorted[at]][axis];
+            if at > 0
+                && start >= end
+                && (!tall
+                    || [&sorted[..at], &sorted[at..]]
+                        .iter()
+                        .all(|side| height(side) * 2 > whole))
+            {
+                // Each side again in the order drawn.
+                let (mut first, mut second) = (sorted[..at].to_vec(), sorted[at..].to_vec());
+                first.sort_unstable();
+                second.sort_unstable();
+                cut(first, boxes, out, depth + 1);
+                cut(second, boxes, out, depth + 1);
+                return;
+            }
+            end = end.max(boxes[sorted[at]][axis + 2]);
+        }
+    }
+    out.extend(part);
 }
 
 fn clip(text: &str) -> String {
@@ -371,12 +431,17 @@ impl Walk<'_> {
         {
             name = join(&name, value);
         }
-        if let Some(said) = node.description() {
+        // A tooltip often only repeats the name.
+        if let Some(said) = node.description()
+            && said != name
+        {
             name = join(&name, said);
         }
         let password = node.role() == Role::PasswordInput;
         let clickable = node.supports_action(Action::Click) && role != role::TEXT;
-        if name.is_empty() && role != role::EDIT && !clickable && role != role::CHECKBOX {
+        // Nameless and out of the keyboard's way: a backdrop or a scroll bar.
+        let reached = clickable && node.supports_action(Action::Focus);
+        if name.is_empty() && role != role::EDIT && role != role::CHECKBOX && !reached {
             return None;
         }
         let bounds = transform.transform_rect_bbox(node.bounds()?);

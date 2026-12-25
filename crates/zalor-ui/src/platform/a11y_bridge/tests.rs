@@ -197,3 +197,29 @@ fn nothing_behind_a_modal_can_be_reached() {
     assert!(names.contains(&"yes"), "{names:?}");
     assert!(!names.contains(&"behind"), "{names:?}");
 }
+
+#[test]
+fn panes_are_read_one_after_the_other_and_each_from_the_top() {
+    let view = |id, [l, t, r, b]: [i32; 4]| VNode {
+        id,
+        parent: -1,
+        bounds: [l, t, r, b],
+        ..VNode::default()
+    };
+    // As drawn: a bar at the bottom, the list, the header, the log.
+    let drawn = vec![
+        view(5, [200, 90, 300, 100]),
+        view(1, [0, 0, 100, 10]),
+        view(2, [0, 20, 100, 100]),
+        view(3, [110, 0, 300, 10]),
+        view(4, [110, 20, 250, 80]),
+    ];
+    let mut wide = drawn;
+    wide[0].bounds = [110, 90, 300, 100];
+    let ids: Vec<i32> = in_reading_order(wide).iter().map(|n| n.id).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5]);
+    // What overlaps stays as drawn: the later one is on top.
+    let over = vec![view(1, [0, 0, 100, 100]), view(2, [10, 10, 20, 20])];
+    let ids: Vec<i32> = in_reading_order(over).iter().map(|n| n.id).collect();
+    assert_eq!(ids, [1, 2]);
+}
