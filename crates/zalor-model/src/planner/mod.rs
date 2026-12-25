@@ -237,9 +237,9 @@ impl Seen {
         .map(crate::ids::Timestamp::millis)
     }
 
-    /// The next time zalor is to say it; polls are only listed.
+    /// The next time zalor is to say it; a poll's is its end.
     pub fn pending(&self, zone: Zone<'_>) -> Option<i64> {
-        if self.poll || !self.mine || self.told == 0 {
+        if !self.mine || self.told == 0 {
             return None;
         }
         let next = |after| self.next_after(after, zone);

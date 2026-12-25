@@ -112,7 +112,8 @@ poll ends and birthdays, with the lunar date beside each day. Type something lik
 **New reminder**. Such a reminder stays on this device, can repeat by the lunar calendar, and is
 removed at sign-out. A message that names a time shows **Remind me** above the message box.
 
-zalor has to be running to remind you; in the web browser it does not remind at all. What fell due while it was closed or the computer slept
+On a computer zalor has to be running to remind you; in the web browser it does not remind at
+all. On Android the phone still reminds you when zalor is closed, only without saying of what. What fell due while it was closed or the computer slept
 is said once, and reminders wait until the quiet hours end. **Export .ics** and **Import .ics**
 move reminders to and from a calendar app through files; nothing is sent anywhere. Chat
 reminders and polls appear once zalor has seen them on this device.

@@ -112,7 +112,8 @@ nhắn tạm ẩn, bình chọn sắp kết thúc và sinh nhật, kèm ngày â
 thiết bị này, có thể lặp theo âm lịch và bị xoá khi đăng xuất. Tin nhắn có nhắc đến thời gian
 sẽ hiện nút **Nhắc tôi** phía trên ô soạn tin.
 
-zalor phải đang chạy mới nhắc được; bản chạy trên trình duyệt không nhắc hẹn. Việc đến hạn khi zalor đã đóng hoặc máy đang ngủ được báo
+Trên máy tính, zalor phải đang chạy mới nhắc được; bản chạy trên trình duyệt không nhắc hẹn.
+Trên Android, điện thoại vẫn nhắc khi zalor đã đóng, chỉ là không nói nhắc việc gì. Việc đến hạn khi zalor đã đóng hoặc máy đang ngủ được báo
 một lần, và nhắc hẹn chờ hết giờ yên tĩnh. **Xuất tệp .ics** và **Nhập tệp .ics** chuyển nhắc
 hẹn qua lại với ứng dụng lịch bằng tệp; không gửi gì đi đâu cả. Nhắc hẹn và bình chọn trong trò
 chuyện hiện ra khi zalor đã thấy chúng trên thiết bị này.

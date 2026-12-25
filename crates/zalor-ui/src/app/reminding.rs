@@ -78,7 +78,58 @@ fn plain_notice(conv: ConvId, text: String, at: Timestamp) -> MessageNotice {
     }
 }
 
+/// Most alarms asked of a system.
+const ALARMS: usize = 64;
+
+/// Takes the times at which something is to be said, and whether zalor just said what was due.
+type AlarmSink = Box<dyn FnMut(Vec<i64>, bool) + Send>;
+
+/// The system's alarms, as last asked for.
+#[derive(Default)]
+pub(super) struct Alarms {
+    sink: Option<AlarmSink>,
+    last: Vec<i64>,
+    /// Somebody has been signed in: an empty list now means there is nothing left.
+    seen_account: bool,
+}
+
 impl ModelCore {
+    /// Where the system can wake what is not running, it is given the times still to come,
+    /// with the model locked: the sink only hands them on.
+    pub fn set_alarms(&mut self, sink: impl FnMut(Vec<i64>, bool) + Send + 'static) {
+        self.alarms.sink = Some(Box::new(sink));
+        self.sync_alarms(false);
+    }
+
+    /// Gives the alarms anew when they changed. `said`: what was due has just been said.
+    pub(super) fn sync_alarms(&mut self, said: bool) {
+        if self.alarms.sink.is_none() {
+            return;
+        }
+        let account = self.state.account().is_some();
+        // Before the first sign-in the last run's alarms stay.
+        if !account && !self.alarms.seen_account {
+            return;
+        }
+        self.alarms.seen_account |= account;
+        let now = crate::time_fmt::now();
+        let zone = &crate::time_fmt::offset_at;
+        let mut times: Vec<i64> = self
+            .state
+            .upcoming_alarms(now, zone, ALARMS)
+            .into_iter()
+            .map(|at| after_quiet(self.quiet, Timestamp(at)).millis())
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        if (times != self.alarms.last || said)
+            && let Some(sink) = &mut self.alarms.sink
+        {
+            self.alarms.last.clone_from(&times);
+            sink(times, said);
+        }
+    }
+
     /// The quiet hours of the settings: reminders wait for their end.
     pub fn set_quiet_hours(&mut self, quiet: DoNotDisturb) {
         if self.quiet != quiet {
@@ -106,7 +157,11 @@ impl ModelCore {
         } else {
             due.title.clone()
         };
-        let preview = format!("\u{23f0} {title}");
+        let preview = if due.poll {
+            tf("agenda.poll_ended", &[("question", &title)])
+        } else {
+            format!("\u{23f0} {title}")
+        };
         let conv = due.conv.clone().unwrap_or_else(|| ConvId::new(NO_CHAT));
         let mut notice = plain_notice(conv, preview, due.at);
         if !due.own {
@@ -261,6 +316,7 @@ mod tests {
             msg: None,
             at: Timestamp(0),
             own,
+            poll: false,
         };
         // With no exception a muted chat's reminders stay muted.
         let prefs = crate::app_prefs::AppPrefs::default();
@@ -286,6 +342,7 @@ mod tests {
             msg: None,
             at: Timestamp(0),
             own: true,
+            poll: false,
         });
         let status = crate::shell::ShellStatus {
             visible: true,
@@ -299,5 +356,27 @@ mod tests {
             count: 1,
         };
         assert!(!toast.has_chat() && toast.conv().is_none());
+    }
+
+    #[test]
+    fn the_systems_alarms_follow_the_reminders_and_go_at_sign_out() {
+        let model = crate::snooze::tests::signed_in();
+        let mut core = model.lock();
+        let given = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&given);
+        core.set_alarms(move |times, said| log.lock().unwrap().push((times, said)));
+        let now = crate::time_fmt::now();
+        let at = Timestamp(now.millis() + 3_600_000);
+        add(&mut core, "secret", at, now);
+        core.reschedule();
+        core.reschedule();
+        core.apply(ClientEvent::LoggedOut { reason: None });
+        core.reschedule();
+        let given = given.lock().unwrap();
+        assert_eq!(
+            *given,
+            [(vec![at.millis()], false), (Vec::new(), false)],
+            "once per change, none left"
+        );
     }
 }

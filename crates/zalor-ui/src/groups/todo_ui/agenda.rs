@@ -88,6 +88,17 @@ impl KindFilter {
     }
 }
 
+/// What becomes of reminders while zalor is not running, said plainly.
+fn closed_note() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        t("agenda.web")
+    } else if cfg!(target_os = "android") {
+        t("agenda.closed.android")
+    } else {
+        t("agenda.closed.desktop")
+    }
+}
+
 /// What the agenda asks of the board around it.
 #[derive(Default)]
 pub(super) struct Asked {
@@ -148,9 +159,7 @@ impl AgendaUi {
         let now = time_fmt::now();
         let today = calendar::today();
         self.files.poll(core);
-        if cfg!(target_arch = "wasm32") {
-            note::muted(ui, t("agenda.web"));
-        }
+        note::muted(ui, closed_note());
         self.quick_entry(ui, core, now);
         let spans = [
             (Span::Today, t("agenda.today")),

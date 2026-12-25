@@ -6,6 +6,7 @@
 //! by `build-apk.sh` next to this crate.
 #![cfg(target_os = "android")]
 
+mod alarms;
 mod backups;
 mod diagnostics;
 mod gallery;
@@ -172,6 +173,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .ok()
     });
     backups::install(&app, &model, &waker);
+    alarms::install(&app, &model);
     // A paused app may be ended without another word: save at once.
     notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
     let (desktop, notices) = notify::start(&app, &waker, &model)?;

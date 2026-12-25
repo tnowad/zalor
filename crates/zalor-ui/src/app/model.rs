@@ -122,6 +122,7 @@ pub struct ModelCore {
     /// Reminders wait while these last.
     quiet: crate::app_prefs::DoNotDisturb,
     hold: Option<Box<dyn Fn(i64) -> bool + Send>>,
+    alarms: reminding::Alarms,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -599,6 +600,7 @@ impl ModelCore {
     /// Call after a change that may move the next reminder: tells the reminder thread.
     pub(crate) fn reschedule(&mut self) {
         self.state.planner_stamp(crate::time_fmt::now());
+        self.sync_alarms(false);
         if self.reminders.is_none() {
             return;
         }
@@ -782,6 +784,7 @@ impl SharedModel {
             scheduled: None,
             quiet: crate::app_prefs::DoNotDisturb::default(),
             hold: None,
+            alarms: reminding::Alarms::default(),
             client_gone: false,
             visible: false,
             focused: false,
@@ -867,6 +870,7 @@ fn remind(
         let (due, status) = {
             let mut core = model.lock();
             let due = core.due_notices(now);
+            core.sync_alarms(!due.is_empty());
             next = core.next_reminder(now, crate::extra_notices::today());
             core.scheduled = next;
             (due, core.status())

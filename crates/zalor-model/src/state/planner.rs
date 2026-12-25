@@ -93,6 +93,8 @@ pub struct PlannerDue {
     pub at: Timestamp,
     /// The account's own, not a chat's: it reaches the user from a muted chat too.
     pub own: bool,
+    /// The end of a poll.
+    pub poll: bool,
 }
 
 zalo_redact::redacted_debug!(struct PlannerDue { at });
@@ -422,6 +424,7 @@ impl State {
                         msg: o.msg.clone(),
                         at: Timestamp(at),
                         own: true,
+                        poll: false,
                     });
                 }
             }
@@ -434,6 +437,7 @@ impl State {
                         msg: None,
                         at: Timestamp(at),
                         own: false,
+                        poll: s.poll,
                     });
                 }
             }
@@ -464,6 +468,41 @@ impl State {
             }
             None => true,
         }
+    }
+
+    /// The times still to come at which something of this account is to be said, soonest
+    /// first, at most `most`: for the system's alarms while zalor is not running.
+    pub fn upcoming_alarms(&self, now: Timestamp, zone: Zone<'_>, most: usize) -> Vec<i64> {
+        /// Times of one repeat, so that it goes on although zalor is not opened for days.
+        const EACH: usize = 8;
+        if self.account().is_none() {
+            return Vec::new();
+        }
+        let now = now.millis();
+        let p = self.planner();
+        let own = p.own.iter().filter(|o| !o.done).flat_map(|o| {
+            let after = now.max(o.told);
+            Self::times(after + 1, i64::MAX, EACH, &o.skipped, |a| {
+                o.next_after(a, zone)
+            })
+        });
+        let seen = p.seen.iter().filter(|s| s.mine).flat_map(|s| {
+            let after = now.max(s.told);
+            Self::times(after + 1, i64::MAX, EACH, &s.skipped, |a| {
+                s.next_after(a, zone)
+            })
+        });
+        let others = [self.next_task_reminder(Timestamp(now)), self.next_snooze()];
+        let others = others.into_iter().flatten().map(Timestamp::millis);
+        let mut out: Vec<i64> = own
+            .chain(seen)
+            .chain(others)
+            .filter(|at| *at > now)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out.truncate(most);
+        out
     }
 
     /// The times in `from..to` of a repeat, at most `most`.

@@ -125,13 +125,18 @@ pub fn export(events: &[Event], now: i64, zone: Zone<'_>) -> String {
         if let Some(rule) = rule {
             fold(&mut out, rule);
         }
-        if !e.except.is_empty() && e.every != Every::Once {
+        if e.every != Every::Once {
+            // Times before the first one written say nothing; a line holds a few, as a long
+            // one is cut by readers (this one too).
             let times: Vec<String> = e
                 .except
                 .iter()
+                .filter(|at| **at >= e.at)
                 .map(|at| stamp(super::civil::to_local(*at, zone)))
                 .collect();
-            fold(&mut out, &format!("EXDATE:{}", times.join(",")));
+            for few in times.chunks(50) {
+                fold(&mut out, &format!("EXDATE:{}", few.join(",")));
+            }
         }
         if !e.all_day {
             for line in [
@@ -630,5 +635,13 @@ mod tests {
         assert!(super::super::is_skipped(&base.skipped, next + DAY_MS));
         assert_eq!(got.events[1].title, "moved");
         assert!(got.skipped.is_empty());
+    }
+
+    #[test]
+    fn many_left_out_times_are_read_back() {
+        let mut e = event(Every::Daily, "a");
+        e.except = (1..=400).map(|n| e.at + n * DAY_MS).collect();
+        let back = import(&export(&[e], 0, &VN), 0, &VN).unwrap();
+        assert_eq!(back.events[0].skipped.len(), 400);
     }
 }

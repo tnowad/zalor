@@ -11,7 +11,11 @@
 - A quick entry field that understands "mai 3h chiều" or "tomorrow 5pm"; a message that names a
   time offers a reminder, never on its own.
 - Reminders wait out the quiet hours, are said once after a restart or sleep (several missed
-  ones together) and keep their clock time in another time zone. zalor has to be running.
+  ones together) and keep their clock time in another time zone.
+- The end of a poll is told too.
+- Android: with zalor closed, the system's alarms still remind, without saying of what; they
+  are set again after a restart of the phone and removed at sign-out. On a computer zalor has
+  to be running, and the agenda says so.
 - Import and export as .ics files; nothing is sent anywhere.
 
 ### Privacy

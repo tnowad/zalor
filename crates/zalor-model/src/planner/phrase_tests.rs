@@ -101,6 +101,9 @@ fn a_date_that_does_not_exist_or_a_bare_small_hour_is_not_taken_as_said() {
     let got = quick_entry("tomorrow at 5 call", now()).unwrap();
     assert_eq!(got.doubt, Some(Doubt::HalfOfDay));
     assert!(in_message("tomorrow at 5", now()).is_none());
+    // At 10:00 a bare "at 5" still has this afternoon.
+    let got = quick_entry("at 5 call", now()).unwrap();
+    assert_eq!(got.when, at(2026, 12, 25, 17, 0));
     for text in [
         "tomorrow at 5pm",
         "tomorrow at 17",

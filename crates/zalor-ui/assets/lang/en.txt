@@ -3386,3 +3386,7 @@ agenda.web = In the browser zalor does not remind: use the app for notifications
 agenda.quick.no_date = That date does not exist.
 agenda.quick.half = Morning or afternoon? Choose, or type 5pm or 17h.
 agenda.skipped = Left out, as they could not be read exactly: {n} ({names})
+agenda.poll_ended = 📊 Poll ended: {question}
+agenda.alarm.text = A reminder is due. Open zalor to read it.
+agenda.closed.desktop = zalor reminds only while it is running. It can start with the computer (Settings).
+agenda.closed.android = With zalor closed, the phone still reminds you, without saying of what.

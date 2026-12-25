@@ -411,3 +411,42 @@ fn a_hostile_files_listing_is_bounded() {
     let listed = s.agenda(now(), now() + 31 * DAY, now(), &VN);
     assert_eq!(listed.len(), super::MAX_LINES);
 }
+
+#[test]
+fn a_polls_end_is_said_once() {
+    let mut s = state();
+    let t = Timestamp(now());
+    s.apply(ClientEvent::GroupTools(ToolEvent::PollUpdated(
+        group_tools::Poll {
+            conv: ConvId::new("a"),
+            question: "Ăn gì?".into(),
+            deadline: Some(Timestamp(now() + HOUR)),
+            ..group_tools::Poll::default()
+        },
+    )));
+    s.planner_stamp(t);
+    assert!(take(&mut s, now()).is_empty());
+    let due = s.take_planner_reminders(Timestamp(now() + 2 * HOUR), &VN);
+    assert!(due.len() == 1 && due[0].poll && due[0].title == "Ăn gì?");
+    assert!(take(&mut s, now() + DAY).is_empty());
+}
+
+#[test]
+fn alarms_are_the_times_still_to_come_of_what_is_not_done() {
+    let mut s = state();
+    let t = Timestamp(now());
+    let id = s.add_reminder(own("a", now() + HOUR), t).unwrap();
+    let daily = Own {
+        every: Every::Daily,
+        ..own("b", now() + 2 * HOUR)
+    };
+    let b = s.add_reminder(daily, t).unwrap();
+    s.agenda_done(&AgendaRef::Own(id), now() + HOUR, t).unwrap();
+    s.agenda_done(&AgendaRef::Own(b), now() + 2 * HOUR, t)
+        .unwrap();
+    let times = s.upcoming_alarms(t, &VN, 3);
+    let first = now() + 2 * HOUR;
+    assert_eq!(times, [first + DAY, first + 2 * DAY, first + 3 * DAY]);
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert!(s.upcoming_alarms(t, &VN, 3).is_empty());
+}

@@ -361,7 +361,7 @@ pub(crate) fn start(
     NOTIFY_OFF.store(!stored.notify.enabled, Ordering::SeqCst);
     model
         .lock()
-        .set_reminder_hold(|_| NOTIFY_OFF.load(Ordering::SeqCst));
+        .set_reminder_hold(|_| NOTIFY_OFF.load(Ordering::SeqCst) || crate::alarms::blocked());
     if stored.app_lock != app_lock {
         // The settings' copy was lost or is behind: it is written again at once.
         stored.app_lock = app_lock;

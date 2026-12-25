@@ -3386,3 +3386,7 @@ agenda.web = Trên trình duyệt zalor không nhắc hẹn: hãy dùng ứng d�
 agenda.quick.no_date = Không có ngày này.
 agenda.quick.half = Sáng hay chiều? Hãy chọn, hoặc gõ 5h sáng hoặc 17h.
 agenda.skipped = Bỏ qua vì không đọc chính xác được: {n} ({names})
+agenda.poll_ended = 📊 Bình chọn đã kết thúc: {question}
+agenda.alarm.text = Đến giờ một nhắc hẹn. Mở zalor để xem.
+agenda.closed.desktop = zalor chỉ nhắc khi đang chạy. Có thể cho zalor khởi động cùng máy (Cài đặt).
+agenda.closed.android = Khi zalor đã đóng, điện thoại vẫn nhắc bạn nhưng không nói nội dung.

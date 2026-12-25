@@ -608,11 +608,18 @@ fn read(text: &str, now: Local) -> Option<(Phrase, bool)> {
         // Nothing, or only "3h" (a length of time as often as an hour of the day).
         time?;
     }
-    let (hour, minute) = time.map_or((DEFAULT_HOUR, 0), |t| (t.0, t.1));
+    let (mut hour, minute) = time.map_or((DEFAULT_HOUR, 0), |t| (t.0, t.1));
     let (date, lunar, sure) = if let Some(d) = &day {
         (d.date, d.lunar, d.sure || time.is_some_and(|t| t.2))
     } else {
         // A time alone: today, or tomorrow once it has passed.
+        // "at 5" at 10:00 is this afternoon before it is tomorrow.
+        if r.doubt == Some(Doubt::HalfOfDay)
+            && Local::new(now.date(), hour, minute) <= now
+            && Local::new(now.date(), hour + 12, minute) > now
+        {
+            hour += 12;
+        }
         let today = Local::new(now.date(), hour, minute);
         let date = if today > now {
             now.date()
