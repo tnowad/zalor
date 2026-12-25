@@ -1028,6 +1028,77 @@ fn our_video_is_paced_and_members_video_is_requested() {
 }
 
 #[test]
+fn only_the_pictures_on_screen_are_asked_for_and_the_departed_are_forgotten() {
+    let t0 = Instant::now();
+    let mut s = started(KEY, t0);
+    transmits(&mut s);
+    // `(uid, quality)` of the last `VidQual` request sent.
+    let asked = |s: &mut GroupSession| {
+        transmits(s)
+            .iter()
+            .rfind(|p| p[18] == 32 && p[20] == 13)
+            .map(|p| vid_qual(p))
+    };
+    s.set_view(&[(333, 160), (222, 1280), (444, 160)], t0);
+    let sent = asked(&mut s).expect("asked");
+    assert_eq!(uids(&sent), [333, 222, 444], "the speaker first");
+    assert_ne!(sent[0].1, sent[1].1, "by size");
+    s.set_view(&[(222, 1280)], t0);
+    assert_eq!(uids(&asked(&mut s).unwrap()), [222]);
+    s.set_view(&[(222, 1280)], t0);
+    assert_eq!(asked(&mut s), None, "nothing changed");
+    s.set_view(&[(333, 640), (222, 640)], t0);
+    transmits(&mut s);
+    s.set_weak(true, t0);
+    let weak = asked(&mut s).unwrap();
+    assert_eq!(uids(&weak), [333], "only the speaker on a hopeless link");
+    // People come and go: nothing of the departed is kept, and there is a limit.
+    for uid in 1000..1600 {
+        s.handle_datagram(sfu_addr(), &video_from(uid), t0);
+    }
+    assert!(s.tracked() <= zalo_call::group_media::MAX_MEMBERS);
+    for uid in 1000..1600 {
+        s.handle_datagram(
+            sfu_addr(),
+            &reply(zrtp::command::END_CALL, 0, uid, &5u32.to_le_bytes()),
+            t0,
+        );
+    }
+    assert!(s.tracked() <= 2, "{}", s.tracked());
+}
+
+/// The entries of a `VidQual` request: the u16 string at its end, `count, (uid, id)*`.
+fn vid_qual(p: &[u8]) -> Vec<(u32, u8)> {
+    (0..=64)
+        .find_map(|n: usize| {
+            let at = p.len().checked_sub(1 + 5 * n)?;
+            let len = u16::from_le_bytes([p[at - 2], p[at - 1]]);
+            (usize::from(len) == 1 + 5 * n && usize::from(p[at]) == n).then(|| {
+                p[at + 1..]
+                    .chunks(5)
+                    .map(|e| (u32::from_le_bytes([e[0], e[1], e[2], e[3]]), e[4]))
+                    .collect()
+            })
+        })
+        .expect("a VidQual body")
+}
+
+fn uids(entries: &[(u32, u8)]) -> Vec<u32> {
+    entries.iter().map(|e| e.0).collect()
+}
+
+fn video_from(uid: u32) -> Vec<u8> {
+    let keys = srtp::session_keys(srtp::master_from_sess_id(KEY.as_bytes()).unwrap()).unwrap();
+    let mut h = [0u8; 12];
+    h[0] = 0x80;
+    h[1] = 0x80 | 0x62;
+    h[2..4].copy_from_slice(&7u16.to_be_bytes());
+    h[8..12].copy_from_slice(&uid.to_be_bytes());
+    let rtp = srtp::protect_rtp(&h, &[0, 0, 0, 1, 0x67, 1], &keys, 7, uid, 0, false).unwrap();
+    [&[msg_type::VIDEO_DOWN][..], &rtp].concat()
+}
+
+#[test]
 fn video_plan_and_helpers() {
     let plan = group_video_plan(&setting(KEY).zrtc_config).unwrap();
     assert_eq!(plan.rows.len(), 3);
