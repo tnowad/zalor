@@ -304,6 +304,8 @@ impl Toaster for SystemToaster {
     }
 
     fn update_available(&mut self, version: &str) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        self.forget_if_restarted();
         let mut n = notify_rust::Notification::new();
         n.appname("zalor")
             .summary(&tf("desktop.update_notice_title", &[("v", version)]))
