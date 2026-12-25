@@ -763,24 +763,29 @@ mod tests {
 mod hostile_tests {
     use super::*;
 
+    fn urls(n: &Node, found: &mut Vec<String>) {
+        found.extend(n.light.image.clone());
+        for c in &n.children {
+            if let Child::Node(n) = c {
+                urls(n, found);
+            }
+        }
+    }
+
     /// A card of hundreds of pictures loads a few of them.
     #[test]
     fn a_card_loads_a_bounded_number_of_pictures() {
         let images: String = (0..600)
             .map(|i| {
-                let url = format!("https://w.zadn.vn/one.jpg?{}", i / 2);
-                format!("<img style=\"content:url({url})\">")
+                [
+                    "<img style=\"content:url(https://w.zadn.vn/one.jpg?",
+                    &(i / 2).to_string(),
+                    ")\">",
+                ]
+                .concat()
             })
             .collect();
         let doc = parse(&format!("<body>{images}</body>")).unwrap();
-        fn urls(n: &Node, found: &mut Vec<String>) {
-            found.extend(n.light.image.clone());
-            for c in &n.children {
-                if let Child::Node(n) = c {
-                    urls(n, found);
-                }
-            }
-        }
         let mut found = Vec::new();
         urls(&doc.root, &mut found);
         // Sixteen addresses, each used twice.

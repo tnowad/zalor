@@ -194,7 +194,7 @@ impl<R: Read + Seek> Walk<'_, R> {
 
 /// Refuses a file that the `mp4` crate cannot read safely. `len` is the file's length; the
 /// reader is left anywhere. Returns how many steps reading every sample takes, for who does
-/// that in one go ([`MAX_STEPS_AT_ONCE`]).
+/// that in one go (`MAX_STEPS_AT_ONCE`).
 pub fn check_mp4(file: &mut (impl Read + Seek), len: u64) -> Result<u64, &'static str> {
     let mut walk = Walk {
         file,
@@ -213,12 +213,12 @@ mod tests {
 
     use super::*;
 
-    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    fn boxed(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
         let mut out = u32::try_from(body.len() + 8)
             .unwrap()
             .to_be_bytes()
             .to_vec();
-        out.extend_from_slice(kind);
+        out.extend_from_slice(&kind);
         out.extend_from_slice(body);
         out
     }
@@ -233,10 +233,10 @@ mod tests {
         for _ in 0..samples {
             ctts.extend(words(&[1, 0]));
         }
-        let mut stbl = boxed(b"stsz", &stsz);
-        stbl.extend(boxed(b"ctts", &ctts));
+        let mut stbl = boxed(*b"stsz", &stsz);
+        stbl.extend(boxed(*b"ctts", &ctts));
         for kind in [b"stbl", b"minf", b"mdia", b"trak", b"moov"] {
-            stbl = boxed(kind, &stbl);
+            stbl = boxed(*kind, &stbl);
         }
         stbl
     }

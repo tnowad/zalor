@@ -529,9 +529,11 @@ mod tests {
     #[test]
     fn byte_cap_evicts_least_recently_used_and_frees_textures() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
         // Nothing is from the frame just drawn.
-        cache.frame = 100;
+        let mut cache = Cache {
+            frame: 100,
+            ..Cache::default()
+        };
         let before = ctx.tex_manager().read().num_allocated();
         let (entry, per_texture) = ready(&ctx, "t0", 4, 4, 0);
         cache.insert(("u0".to_owned(), Size::Inline), entry);
@@ -565,9 +567,11 @@ mod tests {
     #[test]
     fn count_cap_and_replacement_keep_accounting_exact() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
         // Nothing is from the frame just drawn.
-        cache.frame = 100;
+        let mut cache = Cache {
+            frame: 100,
+            ..Cache::default()
+        };
         for i in 0..3u64 {
             let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, i);
             cache.insert((format!("u{i}"), Size::Inline), entry);
@@ -587,8 +591,10 @@ mod tests {
     #[test]
     fn pictures_of_the_frame_just_drawn_stay() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
-        cache.frame = 8;
+        let mut cache = Cache {
+            frame: 8,
+            ..Cache::default()
+        };
         for (i, used) in [(0, 1), (1, 7), (2, 7), (3, 8)] {
             let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, used);
             cache.insert((format!("u{i}"), Size::Inline), entry);
@@ -601,9 +607,11 @@ mod tests {
     #[test]
     fn inline_and_full_entries_are_counted_separately() {
         let ctx = Context::default();
-        let mut cache = Cache::default();
         // Nothing is from the frame just drawn.
-        cache.frame = 100;
+        let mut cache = Cache {
+            frame: 100,
+            ..Cache::default()
+        };
         let url = "https://p.test/x.png".to_owned();
         let (inline, inline_bytes) = ready(&ctx, "inline", 4, 4, 0);
         let (full, full_bytes) = ready(&ctx, "full", 8, 8, 1);

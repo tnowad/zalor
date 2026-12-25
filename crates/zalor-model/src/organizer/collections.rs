@@ -69,7 +69,7 @@ impl Collections {
             .checked_add(1)
         {
             Some(id) => id,
-            None => (1..).find(|id| self.get(*id).is_none())?,
+            None => (1..=u64::MAX).find(|id| self.get(*id).is_none())?,
         };
         self.0.push(Collection {
             id,
