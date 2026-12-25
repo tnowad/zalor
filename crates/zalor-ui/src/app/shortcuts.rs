@@ -56,6 +56,8 @@ pub enum Action {
     /// The open conversation in a window of its own.
     OpenWindow,
     FocusSearch,
+    /// The "Catch up" page.
+    CatchUp,
     /// Only the unread chats, or all again.
     FilterUnread,
     /// The chat list's filter menu.
@@ -99,6 +101,7 @@ impl Action {
             Self::CommandPalette => "shortcuts.palette",
             Self::OpenWindow => "shortcuts.open_window",
             Self::FocusSearch => "shortcuts.search",
+            Self::CatchUp => "shortcuts.catch_up",
             Self::FilterUnread => "shortcuts.filter_unread",
             Self::OpenFilters => "shortcuts.filters",
             Self::NewGroup => "shortcuts.new_group",
@@ -182,6 +185,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Action::CommandPalette, CMD, Key::K, Scope::Global),
     bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
     bind(Action::NewGroup, CMD, Key::N, Scope::Global),
+    bind(Action::CatchUp, CMD_SHIFT, Key::A, Scope::Global),
     // Not Ctrl+Shift+U: IBus takes that for typing a character by its number.
     bind(Action::FilterUnread, CMD_SHIFT, Key::M, Scope::Global),
     bind(Action::OpenFilters, CMD_SHIFT, Key::L, Scope::Global),

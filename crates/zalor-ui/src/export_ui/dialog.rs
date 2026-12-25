@@ -246,7 +246,10 @@ fn choose(ctx: &Context, zip: bool, name: String) -> Option<Receiver<Option<Path
 ///
 /// [`Platform::export`]: crate::platform::Platform::export
 #[cfg(target_os = "android")]
-#[expect(clippy::needless_pass_by_value, reason = "as the desktop's")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "as the other platforms' one, which moves it"
+)]
 fn choose(_ctx: &Context, _zip: bool, name: String) -> Option<Receiver<Option<PathBuf>>> {
     clear_temp();
     let dir = temp_dir()?;

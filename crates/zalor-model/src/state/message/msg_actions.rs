@@ -151,6 +151,9 @@ impl State {
         if seen.is_empty() {
             return None;
         }
+        for target in &seen {
+            self.count_use(target, self.clock);
+        }
         let note = note.trim();
         Some(Command::Forward {
             conv: conv.clone(),

@@ -19,6 +19,20 @@
   offers Android's Translate and Define.
 - Settings, Notifications says what runs in the background and what the phone is sparing. The
   app no longer redraws four times a second while idle (Android 11 and later).
+### Catch up
+- A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
+  palette) lists what is new in order of
+  importance, each line saying why: mentions and replies to you, questions, missed calls, tasks
+  and reminders due, polls not voted in, then pinned and frequent chats and busy groups with
+  counts. Mark one or all as read, with Undo. Senders are not told unless you turn that on.
+- "Waiting for my answer" and "Waiting for them", with dismiss (which can be undone) and snooze.
+- A chat opened after many or old unread messages has a "Since you were away" bar with jumps to
+  the first unread, mentions, replies, polls and files, and a summary of who wrote what links.
+- An optional daily summary notification, off by default, with counts only.
+- Forward and new group offer the chats you write to most first; counted on this device only,
+  and can be cleared or switched off.
+- It is all worked out on the device by plain rules (a question is told by how it ends), from
+  the messages loaded here; nothing new is sent anywhere.
 ### Consistency
 - Dialogs: Enter presses the main button from the fields that finish a form (never one that
   deletes), and a dialog opened to fill a field starts in it. The nickname and hidden-chat PIN
