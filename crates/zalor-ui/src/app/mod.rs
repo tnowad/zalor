@@ -830,6 +830,8 @@ impl UiApp {
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            // Text read from a picture is not kept behind the lock.
+            crate::ocr::clear(ui.ctx());
             // Nothing said before the lock is left to be read behind it.
             self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
@@ -865,6 +867,7 @@ impl UiApp {
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
+            crate::ocr::clear(ui.ctx());
             core.set_watched(None);
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(command) = crate::video_viewer::close(ui.ctx(), core.state_mut()) {
@@ -877,6 +880,7 @@ impl UiApp {
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
+        crate::ocr::dialog::show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         {
             let commands = self.file_jobs.poll(ui.ctx(), core.state_mut());

@@ -38,6 +38,7 @@ rustls = { version = "0.23", default-features = false }
 # [patch.crates-io] below.
 zalor-model = { path = "crates/zalor-model" }
 zalor-export = { path = "crates/zalor-export" }
+zalor-ocr = { path = "crates/zalor-ocr" }
 zalor-ui = { path = "crates/zalor-ui" }
 zalor-fake = { path = "crates/zalor-fake" }
 egui = { version = "0.37", default-features = false }

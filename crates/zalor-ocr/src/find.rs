@@ -136,7 +136,9 @@ mod tests {
         ] {
             let _ = numbers(text);
         }
-        let many: String = (0..100).map(|i| (90_000_000 + i).to_string()).fold(String::new(), |all, n| all + "09" + &n + "\n");
+        let many: String = (0..100)
+            .map(|i| (90_000_000 + i).to_string())
+            .fold(String::new(), |all, n| all + "09" + &n + "\n");
         assert_eq!(numbers(&many).phones.len(), MOST);
     }
 }
