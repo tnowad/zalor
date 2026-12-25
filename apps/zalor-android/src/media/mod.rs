@@ -9,6 +9,15 @@ use zalor_audio::MicAccess;
 use zalor_backend::platform_media;
 use zalor_ui::{AndroidApp, CallControls, Capture, set_call_controls};
 
+/// Opens a camera outside a call, for "Check this device": `frame` is told of each picture.
+/// The camera closes when what is returned is dropped.
+pub(crate) fn watch_camera(mut frame: impl FnMut() + Send + 'static) -> Box<dyn Send> {
+    camera::open(
+        Box::new(move |_| frame()),
+        Box::new(|e| log::warn!("device check: camera: {e}")),
+    )
+}
+
 /// Wires the platform's microphone, call audio and camera into the app. Call once, before the backend starts.
 pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
     bridge::init(app).map_err(|e| e.to_string())?;

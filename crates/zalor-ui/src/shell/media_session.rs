@@ -65,7 +65,8 @@ impl MediaSession {
 
         let mut commands = Vec::new();
         for control in hub.take_controls() {
-            if connected {
+            if !connected && !locked && crate::diagnostics::device_check::take_control(&control) {
+            } else if connected {
                 commands.extend(call_control(state, control, locked));
             } else if locked && !matches!(control, MediaControl::Pause | MediaControl::Stop) {
                 // Nothing starts to sound behind the lock.
@@ -73,7 +74,10 @@ impl MediaSession {
                 crate::voice::with_deck(ctx, |d| d.control(control));
             }
         }
-        hub.publish(now_playing(ctx, state, locked));
+        let now = now_playing(ctx, state, locked);
+        #[cfg(any(target_os = "android", test))]
+        let now = check_clip(connected, locked).or(now);
+        hub.publish(now);
         #[cfg(any(target_os = "android", test))]
         offer_voice(ctx, state, locked);
         commands
@@ -82,6 +86,19 @@ impl MediaSession {
 
 #[cfg(any(target_os = "android", test))]
 fn offer_voice(ctx: &Context, state: &State, locked: bool) {
+    if let Some((audio, id)) = crate::diagnostics::device_check::background_clip() {
+        crate::voice_remote::offer(Some(crate::voice_remote::Offered {
+            audio,
+            id,
+            locked,
+            check: true,
+            account: zalor_model::UserId::new(""),
+            conv: zalor_model::ConvId::new(""),
+            message: None,
+            url: String::new(),
+        }));
+        return;
+    }
     let now = crate::voice::with_deck(ctx, |d| {
         let id = d.now_playing()?.id;
         let audio = d.remote()?;
@@ -97,6 +114,7 @@ fn offer_voice(ctx: &Context, state: &State, locked: bool) {
             audio,
             id,
             locked,
+            check: false,
             account: state.account()?.user_id.clone(),
             conv: conv.clone(),
             message,
@@ -104,6 +122,23 @@ fn offer_voice(ctx: &Context, state: &State, locked: bool) {
         })
     });
     crate::voice_remote::offer(now);
+}
+
+/// The device check's clip, shown to the system as a voice message.
+#[cfg(any(target_os = "android", test))]
+fn check_clip(connected: bool, locked: bool) -> Option<NowPlaying> {
+    let (audio, id) =
+        crate::diagnostics::device_check::background_clip().filter(|_| !connected && !locked)?;
+    Some(NowPlaying {
+        kind: MediaKind::Voice,
+        id,
+        title: crate::voice_title(),
+        artist: String::new(),
+        length_ms: audio.duration_ms(),
+        position_ms: audio.position_ms(),
+        playing: audio.is_playing(),
+        can_seek: true,
+    })
 }
 
 /// A media key during a call.

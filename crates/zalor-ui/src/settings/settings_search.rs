@@ -181,6 +181,8 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("diag.last_crash", Page::Help),
     ("diag.log", Page::Help),
     ("diag.vitals", Page::Help),
+    ("devcheck.title", Page::Help),
+    ("devcheck.done", Page::Help),
     ("diag.testers", Page::Help),
     ("live.open", Page::Help),
     ("settings.page_about", Page::About),

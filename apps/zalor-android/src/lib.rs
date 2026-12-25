@@ -8,6 +8,7 @@
 
 mod alarms;
 mod backups;
+mod check;
 mod diagnostics;
 mod gallery;
 mod guard;
@@ -129,6 +130,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
 
     platform::install(&app);
     voice_controls::install(&app);
+    check::install(&app);
     guard::install(&app);
     if !live::DEMO {
         diagnostics::install(&app);

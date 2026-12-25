@@ -316,6 +316,12 @@ pub(crate) fn trim_memory() {
 /// not from the UI's.
 pub fn deliver(incoming: Incoming) {
     match incoming {
+        // The device check's own file, back through the share sheet: for no chat.
+        Incoming::Share(share)
+            if crate::diagnostics::device_check::take_shared(
+                &share.files,
+                share.text.as_deref(),
+            ) => {}
         Incoming::Share(share) => {
             let now = crate::time_fmt::now().millis();
             inbox().shares.push(share, now);

@@ -25,6 +25,7 @@ pub(crate) enum View {
     LiveChecks,
     WhatsNew,
     Features,
+    DeviceCheck,
 }
 
 /// Which view the next frame's Help page opens on.
@@ -41,6 +42,7 @@ fn asked(ctx: &egui::Context) -> Option<View> {
         View::LiveChecks,
         View::WhatsNew,
         View::Features,
+        View::DeviceCheck,
     ]
     .into_iter()
     .find(|v| *v as u8 == n)
@@ -64,6 +66,7 @@ pub(crate) struct HelpState {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     saving: Option<Receiver<Option<bool>>>,
     saved: Option<bool>,
+    device: super::device_check::Run,
 }
 
 impl HelpState {
@@ -139,6 +142,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, page: &mut HelpState) {
         View::LiveChecks => live_checks(ui, page),
         View::WhatsNew => whats_new(ui),
         View::Features => super::features::show(ui, &mut page.query),
+        View::DeviceCheck => device(ui, page),
     }
 }
 
@@ -233,6 +237,15 @@ fn diagnostics(ui: &mut Ui, state: &State, page: &mut HelpState) {
                 ui,
                 &tf("diag.detailed_until", &[("when", &super::stamp(until))]),
             );
+        }
+    });
+    card(ui, t("devcheck.title"), |ui| {
+        note(ui, t("devcheck.intro"));
+        if Button::primary(t("devcheck.start_check"))
+            .show(ui)
+            .clicked()
+        {
+            page.view = View::DeviceCheck;
         }
     });
     report_card(ui, state, page);
@@ -346,6 +359,24 @@ fn save_report(_ctx: &egui::Context, whole: &str, page: &mut HelpState) {
 #[cfg(target_arch = "wasm32")]
 fn save_report(ctx: &egui::Context, whole: &str, _page: &mut HelpState) {
     ctx.copy_text(whole.to_owned());
+}
+
+fn device(ui: &mut Ui, page: &mut HelpState) {
+    if let Some((save, whole)) = super::device_check::show(ui, &mut page.device) {
+        if save {
+            save_report(ui.ctx(), &whole, page);
+        } else {
+            match crate::platform::get() {
+                Some(platform) => platform.copy_text(&whole),
+                None => ui.ctx().copy_text(whole),
+            }
+        }
+    }
+    match page.saved {
+        Some(true) => note(ui, t("diag.saved")),
+        Some(false) => note(ui, t("diag.save_failed")),
+        None => {}
+    }
 }
 
 fn live_checks(ui: &mut Ui, page: &mut HelpState) {

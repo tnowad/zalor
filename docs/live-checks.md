@@ -210,6 +210,71 @@ On a real phone, with a build that already holds a signed-in account from before
       (dark mode and language only while zalor's setting is "System"), and a running call is
       not cut.
 
+## Check this device
+
+Settings, Help, Diagnostics, "Check this device" runs these on a phone without an account.
+Where a step failed, send the report it gives and look here.
+
+### Start time
+
+The first frame should come within a few seconds. If it does not, note which phone, and whether the account has many chats; the diagnostics page lists the other start marks.
+
+### Drawing speed
+
+At least 30 frames a second. Fewer: note the phone, and whether battery saver was on.
+
+### Key storage
+
+The Android Keystore must seal and open. If not, the saved sign-in cannot be kept: see `Vault.java`.
+
+### Sound and microphone
+
+A level of 0% with the permission given means the input stream is silent (`crates/zalor-audio/src/cpal_in.rs`).
+
+### Voice message in the background
+
+The tone goes on and the notification's buttons work (`VoiceControls.java`, `PlaybackService.java`).
+
+### Bluetooth headset
+
+Sound moves to the headset. Also switch it off during a voice message: it goes on from the speaker.
+
+### Notification with buttons and reply
+
+Both arrive (`DeviceCheck.java`; real messages use `Notify.java`).
+
+### Reminder with the app closed
+
+It comes within a few minutes (inexact alarm). Note phones whose makers stop closed apps.
+
+### Keyboard and edges
+
+Nothing is hidden by the keyboard or the system's bars (`SystemUi.java`, `ImeView.java`).
+
+### Back gesture
+
+Back closes one layer at a time and never leaves zalor from inside a chat.
+
+### File and photo picker
+
+The picker opens and the file comes back (`FileActions.java`).
+
+### Camera
+
+Pictures arrive (`CameraFeed.java`); then try a video call with a second account.
+
+### Sharing to zalor
+
+zalor is in the share sheet and takes text and files from other apps.
+
+### Fingerprint
+
+The system's prompt appears and accepts an enrolled finger (`DeviceCheck.java`; the app lock uses `Guard.java`).
+
+### Drag
+
+The dot follows the finger.
+
 ## Separate windows, calls and Media Box
 
 - [ ] Desktop: right-click a chat, "Open in a new window", and have a message sent to it. It
