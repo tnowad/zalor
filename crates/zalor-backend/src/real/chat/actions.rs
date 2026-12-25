@@ -176,6 +176,10 @@ pub(super) async fn forward_each<T: Transport + 'static>(
 }
 
 /// One message to `targets`: where it arrived and where it did not. `noted`: a note follows.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one message to its targets, kind by kind"
+)]
 async fn forward_one<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     conv: &ConvId,

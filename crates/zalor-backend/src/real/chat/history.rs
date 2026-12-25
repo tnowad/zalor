@@ -175,6 +175,10 @@ fn heard_groups<T: Transport + 'static>(
 /// The chat list as the PC client builds it (`compose::ChatList::finish`): conversations with
 /// activity (`get-last-msgs` and the synced store), "My Documents", pins, hidden chats, the
 /// "Other" tab and strangers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one load, from the request to the rows"
+)]
 pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
     let prior = kept_list(&live);
