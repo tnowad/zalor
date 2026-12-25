@@ -372,6 +372,7 @@ impl State {
         self.pending_reactions.clear();
         self.conversations.clear();
         self.order.clear();
+        self.sort_keys.clear();
         self.windows.clear();
         self.segments = crate::segments::SegmentLog::default();
         self.profiles.clear();

@@ -23,6 +23,8 @@
 
 pub mod history;
 mod marks;
+#[cfg(test)]
+mod scale_tests;
 mod sign_ins;
 mod store;
 #[cfg(test)]

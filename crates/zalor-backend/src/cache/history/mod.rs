@@ -14,6 +14,8 @@
 //! or reads holds [`super::files`] (a read repairs what it finds damaged).
 
 mod archive;
+#[cfg(test)]
+mod scale_tests;
 mod segment;
 #[cfg(test)]
 mod tests;

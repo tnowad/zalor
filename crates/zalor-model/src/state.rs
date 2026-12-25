@@ -8,6 +8,7 @@ pub use call_desk::CallDesk;
 mod calls;
 pub mod catchup;
 mod chat;
+mod chat_order;
 mod composer;
 mod conversations;
 mod group;
@@ -19,6 +20,8 @@ mod message;
 mod messaging;
 #[cfg(test)]
 mod order_random_tests;
+#[cfg(test)]
+mod scale_tests;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;
@@ -155,6 +158,8 @@ pub struct State {
     connection_reported: bool,
     conversations: HashMap<ConvId, Conversation>,
     order: Vec<ConvId>,
+    /// What each chat of `order` was placed by ([`chat_order`]).
+    sort_keys: HashMap<ConvId, chat_order::SortKey>,
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
     profiles: HashMap<UserId, Profile>,
     active: Option<ConvId>,

@@ -30,6 +30,8 @@ pub(crate) mod privacy_ui_tests;
 pub(crate) mod responsive_tests;
 pub(crate) mod screen_list;
 #[cfg(test)]
+mod scale_tests;
+#[cfg(test)]
 pub(crate) mod screen_size_tests;
 #[cfg(test)]
 pub(crate) mod signin_message_tests;
