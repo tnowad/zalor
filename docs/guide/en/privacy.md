@@ -25,7 +25,12 @@ The lock hides zalor on screen. It does not encrypt the files on your disk.
 In **Settings** > **Notifications**, turn off **Show message previews**. Use **Do not disturb**
 for quiet hours.
 
-<!-- fix/hostile-input adds two sentences here: pictures from other sites wait for a press, and the switch for it. -->
+## Pictures from other sites
+
+A picture that a message keeps on a site that is not Zalo's shows the site's name and loads only
+when you press it, because loading it tells that site your IP address and when you opened the
+chat. To load them by themselves, turn on **Load pictures from other sites** in **Settings** >
+**General**.
 
 ## Who can reach you
 
