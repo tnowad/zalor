@@ -17,6 +17,72 @@ fn echo(id: LocalId, msg: &str, text: &str) -> Value {
         "idTo": "u3", "msgType": "webchat", "content": text, "ts": "1700000000000"}]})
 }
 
+/// The echo of a message being sent, a message the phone sends at that moment, and only then
+/// the send's answer: the message has its one line at every step, and is told as arrived before
+/// the queue lets go of it.
+#[test]
+fn an_echo_before_the_answer_keeps_one_line_and_is_told_first() {
+    for group in [false, true] {
+        let conv = if group { g1() } else { u3() };
+        let (path, to) = if group {
+            (url::<SendGroupText>(), "g1")
+        } else {
+            (url::<SendText>(), "u3")
+        };
+        let mut h = offline(|_| {}, |_| {});
+        let server = online(&mut h);
+        let answer = h.http.hold(&path);
+        h.http.push_err(&path, TransportError::Timeout);
+        let id = say(&mut h, &conv, "chào");
+        h.requests_to(&path, 1);
+        h.run_until("queued", |s, _| s.outbox().iter().any(|e| e.has(id)));
+        let from = h.seen.len();
+        let push = |msg: &str, client: u64, text: &str| {
+            let message = json!({"msgId": msg, "cliMsgId": client.to_string(), "uidFrom": "0",
+                "idTo": to, "msgType": "webchat", "content": text, "ts": "1700000000000"});
+            let (cmd, list) = if group {
+                (521, "groupMsgs")
+            } else {
+                (501, "msgs")
+            };
+            assert!(server.push(cmd, 0, &json!({ (list): [message] })));
+        };
+        push("951", 5, "từ điện thoại");
+        push("950", id.0, "chào");
+        let lines = |s: &State| {
+            s.messages(&conv)
+                .map_or(0, |w| w.iter().filter(|m| m.local_id == Some(id)).count())
+        };
+        h.run_until("both of them", |s, _| {
+            assert_eq!(lines(s), 1, "{conv}");
+            s.outbox().is_empty()
+                && s.messages(&conv).is_some_and(|w| {
+                    ["950", "951"]
+                        .iter()
+                        .all(|msg| w.by_server_id(&MsgId::new(*msg)).is_some())
+                })
+        });
+        let seen = &h.seen[from..];
+        let told = seen.iter().position(|e| {
+            matches!(e, ClientEvent::MessageReceived { message, .. }
+                if message.local_id == Some(id))
+        });
+        let let_go = seen.iter().position(
+            |e| matches!(e, ClientEvent::Outbox(entries) if !entries.iter().any(|e| e.has(id))),
+        );
+        assert!(told < let_go, "{conv}: told {told:?}, let go {let_go:?}");
+        answer.send(()).unwrap();
+        h.http.push_ok(&path, 200, &ok(&json!({"msgId": "952"})));
+        say(&mut h, &conv, "sau");
+        h.run_until("the next, after the failed answer", |s, _| {
+            assert_eq!(lines(s), 1, "{conv}");
+            s.messages(&conv)
+                .is_some_and(|w| w.by_server_id(&MsgId::new("952")).is_some())
+        });
+        assert_eq!(h.status(&conv, "950"), Some(DeliveryStatus::Sent));
+    }
+}
+
 fn waiting(h: &Harness, what: &str) -> usize {
     h.state
         .outbox()
@@ -46,8 +112,7 @@ fn the_echo_before_the_answer_settles_it_whatever_the_answer_says() {
             .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "951"})));
         say(&mut h, &u3(), "sau");
         h.run_until("the next", |s, _| {
-            // The echo's message is told after the queue lets go of it, so the next one's
-            // answer can be heard first.
+            // The next one's answer can be heard before the echo's message is told.
             s.outbox().is_empty()
                 && s.messages(&u3()).is_some_and(|w| {
                     ["950", "951"]

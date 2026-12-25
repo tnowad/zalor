@@ -173,8 +173,12 @@ pub(super) fn serve_until(
 }
 
 fn source(name: &str, bytes: &[u8]) -> Vec<OutgoingItem> {
+    // A new id each time, as the model gives: the queue keeps its copy of a file by it, and
+    // removes that after the send ends, whatever has taken the id since.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     vec![OutgoingItem {
-        local_id: LocalId(1_800_000_000_900),
+        local_id: LocalId(1_800_000_100_000 + n),
         source: MediaSource::Bytes {
             name: name.into(),
             data: bytes.to_vec().into(),
