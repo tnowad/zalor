@@ -722,8 +722,7 @@ fn quick_contacts_show_above_the_rows_without_hidden_chats() {
 fn says(rig: &mut Rig, key: &'static str) -> bool {
     rig.frame(Vec::new());
     let (out, _) = rig.frame(Vec::new());
-    let said = texts(&out).iter().any(|text| text == crate::i18n::t(key));
-    said
+    texts(&out).iter().any(|text| text == crate::i18n::t(key))
 }
 
 #[test]
