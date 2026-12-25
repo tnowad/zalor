@@ -224,7 +224,7 @@ pub struct AppPrefs {
     pub mute_exceptions: Arc<crate::mute::ExceptionList>,
     /// Conversation ids of people whose calls make no ringtone and no notification.
     pub muted_callers: Arc<std::collections::BTreeSet<String>>,
-    /// The gallery's choices ([`crate::gallery`]).
+    /// The gallery's choices (`crate::gallery`).
     pub gallery: Arc<crate::gallery::GalleryPrefs>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).

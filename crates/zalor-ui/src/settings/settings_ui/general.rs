@@ -313,7 +313,18 @@ fn messages_card(
             ui,
             &mut prefs.chat.spellcheck,
             t("writing.set_spellcheck"),
-            Some(t("writing.set_spellcheck_hint")),
+            Some(t(
+                if cfg!(any(
+                    target_arch = "wasm32",
+                    target_os = "android",
+                    target_os = "windows"
+                )) {
+                    // No system dictionary to read there.
+                    "writing.set_spellcheck_hint_vi"
+                } else {
+                    "writing.set_spellcheck_hint"
+                },
+            )),
             true,
         );
         switch::setting(

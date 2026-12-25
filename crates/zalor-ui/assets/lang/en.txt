@@ -3326,6 +3326,7 @@ writing.set_emoji_suggest = Offer emoji while typing
 writing.set_emoji_suggest_hint = For the word you just typed, in Vietnamese or English
 writing.set_spellcheck = Check spelling
 writing.set_spellcheck_hint = On this device: the system's English dictionary and Vietnamese syllables. No text leaves the device.
+writing.set_spellcheck_hint_vi = On this device: Vietnamese syllables only, no English dictionary here. No text leaves the device.
 writing.spell_off_here = Don't check this chat
 writing.text = Message
 writing.write = Edit

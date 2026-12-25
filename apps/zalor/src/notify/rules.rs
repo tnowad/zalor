@@ -58,7 +58,7 @@ fn rules(settings: &Settings, clock: Clock) -> Rules<'_> {
 
 /// Whether this particular message may notify: its conversation is not muted and it is not in
 /// the do-not-disturb hours or a timed do-not-disturb ([`Rules::notice_allowed`]). Combine with
-/// [`should_notify`].
+/// `should_notify`.
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
     rules(settings, clock).notice_allowed(notice, clock.now_ms, clock.minute_of_day)
 }

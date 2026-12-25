@@ -3326,6 +3326,7 @@ writing.set_emoji_suggest = Gợi ý emoji khi gõ
 writing.set_emoji_suggest_hint = Theo từ bạn vừa gõ, tiếng Việt hoặc tiếng Anh
 writing.set_spellcheck = Kiểm tra chính tả
 writing.set_spellcheck_hint = Ngay trên thiết bị: từ điển tiếng Anh của hệ thống và âm tiết tiếng Việt. Không có chữ nào rời khỏi máy.
+writing.set_spellcheck_hint_vi = Ngay trên thiết bị: chỉ kiểm tra âm tiết tiếng Việt, ở đây không có từ điển tiếng Anh. Không gửi nội dung đi đâu.
 writing.spell_off_here = Không kiểm tra trò chuyện này
 writing.text = Nội dung
 writing.write = Soạn
