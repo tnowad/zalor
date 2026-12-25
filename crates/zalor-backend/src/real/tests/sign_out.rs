@@ -351,6 +351,55 @@ fn start_up_finishes_an_earlier_sign_out() {
     );
 }
 
+/// Asked for at sign-out and not removed then, the imported messages still go at the next
+/// start; without the asking they stay.
+#[test]
+fn imported_messages_that_were_asked_for_go_at_the_next_start() {
+    let device = device();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |dir| {
+            put(
+                dir,
+                &[
+                    "imported-history/222.json".to_owned(),
+                    "imported-history/333.json".to_owned(),
+                    "signed-out/222".to_owned(),
+                    "signed-out/333".to_owned(),
+                ],
+            );
+            std::fs::write(dir.join("signed-out/222"), "imported").unwrap();
+        },
+    );
+    h.run_until("signed in", |s, _| s.account().is_some());
+    let root = h.dir.path();
+    assert!(!root.join("imported-history/222.json").exists());
+    assert!(root.join("imported-history/333.json").exists());
+    assert!(!root.join("signed-out/222").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn imported_messages_that_cannot_be_removed_stay_noted() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    let folder = h.dir.path().join("imported-history");
+    put(h.dir.path(), &[format!("imported-history/{UID}.json")]);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let writable = std::fs::write(folder.join("probe"), b"").is_ok();
+    h.send(Command::DeleteImportedHistory);
+    sign_out(&mut h);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let note = std::fs::read_to_string(h.dir.path().join("signed-out/100"));
+    assert_eq!(note.ok().as_deref(), (!writable).then_some("imported"));
+}
+
 /// A file that cannot be removed does not stop sign-out, and is noted for the next start.
 /// (Not as root, who may remove it anyway.)
 #[cfg(unix)]

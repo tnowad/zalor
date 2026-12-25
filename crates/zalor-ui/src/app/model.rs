@@ -609,12 +609,22 @@ impl ModelCore {
 
     /// The notice of a snooze that is over: the message it was about when that is still here.
     fn snooze_notice(&self, due: &zalor_model::DueSnooze) -> MessageNotice {
-        let text = due.msg.as_ref().and_then(|msg| {
+        let said = due.msg.as_ref().and_then(|msg| {
             let m = self.state.messages(&due.conv)?.by_server_id(msg)?;
-            (!matches!(m.body, zalor_model::MessageBody::Recalled)).then(|| m.body.preview_text())
+            if matches!(m.body, zalor_model::MessageBody::Recalled) {
+                return None;
+            }
+            // Its words go from the notification when the message goes.
+            let ttl = self.state.message_ttl(m);
+            let gone = (ttl > 0).then(|| m.ts.millis().saturating_add(ttl));
+            Some((m.body.preview_text(), msg.clone(), gone))
         });
-        let text = text.unwrap_or_else(|| t("snooze.due_body").to_owned());
+        let (text, msg, expires_ms) = match said {
+            Some((text, msg, gone)) => (text, Some(msg), gone),
+            None => (t("snooze.due_body").to_owned(), None, None),
+        };
         let mut notice = self.reminder_notice(&due.conv, &text, "⏰", due.at);
+        (notice.msg, notice.expires_ms) = (msg, expires_ms);
         t("snooze.notice").clone_into(&mut notice.sender_name);
         if !notice.group {
             notice.sender_name.clone_from(&notice.conv_name);
