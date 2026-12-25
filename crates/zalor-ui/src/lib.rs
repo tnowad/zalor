@@ -172,7 +172,7 @@ pub use shell::{
 };
 pub use speech_ui::Speech;
 pub use storage_job::{
-    CopyGroup, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
+    CopyGroup, LeftFiles, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
 };
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]

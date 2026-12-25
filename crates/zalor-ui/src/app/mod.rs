@@ -157,6 +157,8 @@ pub struct UiApp {
     /// The Gallery section ([`Section::Gallery`]).
     gallery: crate::gallery::Gallery,
     /// Downloads the gallery is to remove, waiting for the storage job to be free.
+    /// The removal the storage job was given last, until it says how it went.
+    gallery_removing: Option<crate::StorageRequest>,
     gallery_removals: Vec<crate::StorageRequest>,
     gallery_tried: i64,
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
@@ -356,6 +358,7 @@ impl UiApp {
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
             gallery: crate::gallery::Gallery::default(),
+            gallery_removing: None,
             gallery_removals: Vec::new(),
             gallery_tried: 0,
             noti: NotiCenter::default(),
@@ -1346,7 +1349,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         // What was shown as deleted goes before the client is told to stop.
-        self.gallery_closing(&egui::Context::default(), &mut core);
+        self.gallery_exit(&egui::Context::default(), &mut core);
         // What a conversation window had typed since its last pause.
         self.popouts.close_all(&mut self.conversation, &mut core);
         self.chat_list.settle_undo(&mut core);

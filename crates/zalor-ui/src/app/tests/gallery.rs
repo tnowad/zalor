@@ -504,8 +504,11 @@ fn hiding_to_the_tray_does_not_leave_the_deletion_for_a_frame() {
 /// A desktop whose storage job can be kept running, with what it was asked.
 #[derive(Default)]
 struct Busy {
-    busy: Rc<Cell<bool>>,
+    running: Rc<Cell<bool>>,
+    /// The job ends after this many looks at it.
+    ends_after: Rc<Cell<usize>>,
     asked: Rc<Cell<usize>>,
+    outcome: Rc<std::cell::RefCell<Option<crate::StorageOutcome>>>,
 }
 
 impl crate::DesktopHooks for Busy {
@@ -513,8 +516,13 @@ impl crate::DesktopHooks for Busy {
         true
     }
     fn storage_status(&mut self) -> crate::StorageStatus {
+        if let Some(left) = self.ends_after.get().checked_sub(1) {
+            self.ends_after.set(left);
+            self.running.set(left > 0);
+        }
         crate::StorageStatus {
-            busy: self.busy.get(),
+            busy: self.running.get(),
+            outcome: self.outcome.borrow().clone(),
             ..crate::StorageStatus::default()
         }
     }
@@ -524,10 +532,74 @@ impl crate::DesktopHooks for Busy {
 }
 
 #[test]
+fn a_removal_that_leaves_files_behind_says_how_many() {
+    let mut s = gallery(1000.0);
+    let hooks = Busy::default();
+    let (busy, outcome) = (hooks.running.clone(), hooks.outcome.clone());
+    let (_shell, requests) = std::sync::mpsc::channel();
+    s.rig.app.desktop = Some(crate::Desktop {
+        hooks: Box::new(hooks),
+        requests,
+    });
+    let urls = vec!["a".to_owned(), "b".to_owned()];
+    let core = s.rig.app.model().clone();
+    let ctx = s.ctx.clone();
+    s.rig
+        .app
+        .remove_files(&ctx, &core.lock(), crate::StorageJob::DeleteItems(urls));
+    busy.set(true);
+    wait(&mut s);
+    assert!(!said(&s).contains("Could not be removed"), "{}", said(&s));
+    *outcome.borrow_mut() = Some(crate::StorageOutcome::Partly {
+        removed: 1,
+        left: crate::LeftFiles(vec!["b".to_owned()]),
+        detail: String::new(),
+    });
+    busy.set(false);
+    wait(&mut s);
+    assert!(
+        said(&s).contains("Removed from this device: 1. Could not be removed"),
+        "{}",
+        said(&s)
+    );
+    s.click("Dismiss");
+    s.settle();
+    assert!(!said(&s).contains("Could not be removed"), "{}", said(&s));
+}
+
+#[test]
+fn quitting_waits_for_the_storage_job_and_then_removes() {
+    let mut s = gallery(1000.0);
+    let hooks = Busy::default();
+    let (busy, ends, asked) = (
+        hooks.running.clone(),
+        hooks.ends_after.clone(),
+        hooks.asked.clone(),
+    );
+    let (_shell, requests) = std::sync::mpsc::channel();
+    s.rig.app.desktop = Some(crate::Desktop {
+        hooks: Box::new(hooks),
+        requests,
+    });
+    busy.set(true);
+    let core = s.rig.app.model().clone();
+    let ctx = s.ctx.clone();
+    s.rig.app.remove_files(
+        &ctx,
+        &core.lock(),
+        crate::StorageJob::DeleteItems(vec!["a".to_owned()]),
+    );
+    assert_eq!(asked.get(), 0);
+    ends.set(3);
+    s.rig.app.gallery_exit(&ctx, &mut core.lock());
+    assert_eq!(asked.get(), 1);
+}
+
+#[test]
 fn a_removal_waits_for_the_storage_job_instead_of_being_dropped() {
     let mut s = gallery(1000.0);
     let hooks = Busy::default();
-    let (busy, asked) = (hooks.busy.clone(), hooks.asked.clone());
+    let (busy, asked) = (hooks.running.clone(), hooks.asked.clone());
     let (_shell, requests) = crate::shell_channel(&crate::Waker::new());
     s.rig.app.desktop = Some(crate::Desktop {
         hooks: Box::new(hooks),
@@ -556,6 +628,61 @@ fn nothing_is_forwarded_or_saved_before_the_blocking_list_is_read() {
     assert!(core.state_mut().gallery_forward(&picks, &to, "").is_none());
     let item = core.state().gallery_shown(0).last().unwrap().clone();
     assert!(!crate::gallery::may_save(core.state(), &item));
+}
+
+/// A list asked for, then something happens before it arrives.
+fn overtaken(happens: impl FnOnce(&Screen)) -> Screen {
+    let mut s = gallery(1000.0);
+    s.rig.app.gallery.hold_lists(true);
+    received(&s, CONV, "p3", EARLIER + 2, photo(3));
+    s.settle();
+    happens(&s);
+    s.settle();
+    s
+}
+
+#[test]
+fn while_a_list_is_made_the_last_one_shows_without_what_has_left() {
+    let mut s = overtaken(|s| {
+        s.rig.events.send(ClientEvent::MessageRecalled {
+            conv: ConvId::new(CONV),
+            msg: MsgId::new("p1"),
+        });
+    });
+    assert_eq!(s.rig.app.gallery.listed(), ["p2", "p1"]);
+    assert!(!said(&s).contains("Nhóm, 25/12/2024"), "{}", said(&s));
+    s.rig.app.gallery.hold_lists(false);
+    s.settle();
+    assert_eq!(s.rig.app.gallery.listed(), ["p3", "p2"]);
+}
+
+#[test]
+fn a_list_that_arrives_after_its_chat_was_hidden_is_thrown_away() {
+    let mut s = overtaken(|s| {
+        s.rig
+            .events
+            .send(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+                "secret",
+            )])));
+    });
+    assert!(!said(&s).contains("Bí mật"), "{}", said(&s));
+    s.rig.app.gallery.hold_lists(false);
+    s.settle();
+    assert_eq!(s.rig.app.gallery.listed(), ["p3", "p1"]);
+}
+
+#[test]
+fn a_list_asked_for_before_the_app_locked_is_thrown_away() {
+    let mut s = overtaken(|_| {});
+    let mut store = LockStore::default();
+    store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+    s.rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(s.rig.app.lock.lock_now("me", &store));
+    wait(&mut s);
+    // The page starts over with a new worker: nothing held is left to arrive.
+    s.rig.app.gallery.hold_lists(false);
+    wait(&mut s);
+    assert_eq!(s.rig.app.gallery.listed(), ["p2", "p1"]);
 }
 
 /// 100 000 made-up items: `cargo test --release -p zalor-ui --lib gallery_perf -- --ignored
@@ -595,19 +722,32 @@ fn gallery_perf() {
         s.frame(Vec::new());
         println!("{what}: {:?}", started.elapsed());
     };
+    let started = std::time::Instant::now();
+    let index = GalleryIndex::from_items(items);
+    println!("index, in the client: {:?}", started.elapsed());
+    s.rig.app.gallery.hold_lists(true);
     s.rig
         .events
         .send(ClientEvent::Gallery(GalleryEvent::Loaded {
-            index: Box::new(GalleryIndex::from_items(items)),
+            index: Box::new(index),
             truncated: false,
         }));
-    time("answer taken in and listed", &mut s);
+    time("frame that takes the answer and asks for a list", &mut s);
+    s.rig.app.gallery.hold_lists(false);
+    time(
+        "frame that makes the list (its own thread in the app)",
+        &mut s,
+    );
     s.settle();
     let started = std::time::Instant::now();
     for _ in 0..100 {
         s.frame(Vec::new());
     }
     println!("idle frame: {:?}", started.elapsed() / 100);
+    let started = std::time::Instant::now();
+    let snapshot = s.rig.app.model().lock().state().gallery_snapshot();
+    println!("snapshot: {:?}", started.elapsed());
+    drop(snapshot);
     let wheel = |delta| {
         vec![
             egui::Event::PointerMoved(egui::pos2(600.0, 400.0)),
@@ -625,8 +765,9 @@ fn gallery_perf() {
         s.frame(wheel(-4_000.0));
     }
     println!("scrolling frame: {:?}", started.elapsed() / 100);
+    s.rig.app.gallery.hold_lists(true);
     received(&s, CONV, "new", 1_800_000_000_000, photo(1));
-    time("one new message", &mut s);
+    time("frame with one new message", &mut s);
 }
 
 /// Where the pictures are drawn, left to right.

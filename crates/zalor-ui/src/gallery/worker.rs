@@ -95,7 +95,7 @@ mod imp {
     use super::Job;
 
     pub(crate) struct Worker<T> {
-        done: Option<T>,
+        job: Option<Job<T>>,
         /// Keeps the result back, as a slow thread would.
         #[cfg(test)]
         pub(crate) held: bool,
@@ -107,7 +107,7 @@ mod imp {
     impl<T> Default for Worker<T> {
         fn default() -> Self {
             Self {
-                done: None,
+                job: None,
                 #[cfg(test)]
                 held: false,
                 #[cfg(test)]
@@ -122,7 +122,7 @@ mod imp {
             {
                 self.sent += 1;
             }
-            self.done = Some(job());
+            self.job = Some(job);
         }
 
         pub(crate) fn poll(&mut self) -> Option<T> {
@@ -130,7 +130,7 @@ mod imp {
             if self.held {
                 return None;
             }
-            self.done.take()
+            self.job.take().map(|job| job())
         }
 
         #[expect(clippy::unused_self, reason = "as the thread's")]

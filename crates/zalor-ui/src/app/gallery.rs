@@ -11,6 +11,10 @@ use crate::model::ModelCore;
 use crate::rail::Section;
 use crate::{image_viewer, time_fmt};
 
+/// How long quitting waits for files that were to be removed.
+#[cfg(not(target_arch = "wasm32"))]
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long before a held-back notification is tried again.
 const RETRY: i64 = 10 * 60_000;
 
@@ -50,6 +54,10 @@ impl UiApp {
     /// What follows every frame, whichever section shows: deletions whose time is up, and the
     /// day's notification.
     pub(super) fn drive_gallery(&mut self, ctx: &Context, core: &mut ModelCore) {
+        // Coming back to the section asks again for a list that could not be read.
+        if self.section != Section::Gallery {
+            self.gallery.sharing_asked = false;
+        }
         let locked = self.lock.is_locked();
         if let Some(action) = self.gallery.drive(ctx, core.state(), locked) {
             self.gallery_action(ctx, core, action);
@@ -109,6 +117,28 @@ impl UiApp {
         self.drive_gallery(ctx, core);
     }
 
+    /// [`Self::gallery_closing`] before the process ends: what was shown as removed from the
+    /// device is removed, waiting for the storage job for a bounded time.
+    pub(super) fn gallery_exit(&mut self, ctx: &Context, core: &mut ModelCore) {
+        self.gallery_closing(ctx, core);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let until = std::time::Instant::now() + EXIT_WAIT;
+            while std::time::Instant::now() < until {
+                let Some(desktop) = &mut self.desktop else {
+                    return;
+                };
+                if desktop.hooks.storage_status().busy {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                } else if self.gallery_removals.is_empty() {
+                    return;
+                } else {
+                    self.drive_removals(ctx, core);
+                }
+            }
+        }
+    }
+
     fn drive_removals(&mut self, ctx: &Context, core: &ModelCore) {
         let account = core.state().account().map(|a| a.user_id.as_str());
         self.gallery_removals
@@ -116,18 +146,25 @@ impl UiApp {
         let Some(desktop) = &mut self.desktop else {
             return;
         };
-        if self.gallery_removals.is_empty() {
+        if self.gallery_removals.is_empty() && self.gallery_removing.is_none() {
             return;
         }
+        let status = desktop.hooks.storage_status();
         // A request made while a job runs is ignored: it waits its turn.
-        if !desktop.hooks.storage_status().busy {
-            let next = self.gallery_removals.remove(0);
-            desktop.hooks.storage_request(next);
+        if !status.busy {
+            if let Some(job) = self.gallery_removing.take() {
+                report_removal(&mut self.gallery, &job, status.outcome);
+            }
+            if !self.gallery_removals.is_empty() {
+                let next = self.gallery_removals.remove(0);
+                self.gallery_removing = Some(next.clone());
+                desktop.hooks.storage_request(next);
+            }
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
     }
 
-    fn remove_files(&mut self, ctx: &Context, core: &ModelCore, job: crate::StorageJob) {
+    pub(super) fn remove_files(&mut self, ctx: &Context, core: &ModelCore, job: crate::StorageJob) {
         let Some(account) = core.state().account() else {
             return;
         };
@@ -196,11 +233,46 @@ impl UiApp {
     }
 }
 
+/// Says what a removal left behind.
+fn report_removal(
+    gallery: &mut crate::gallery::Gallery,
+    job: &crate::StorageRequest,
+    outcome: Option<crate::StorageOutcome>,
+) {
+    let account = zalor_model::UserId::new(job.account.as_str());
+    match outcome {
+        Some(crate::StorageOutcome::Partly { removed, left, .. }) => {
+            gallery.removal_failed(&account, Some(removed), &left.0);
+        }
+        Some(crate::StorageOutcome::Failed { .. }) => {
+            let asked = match &job.job {
+                crate::StorageJob::DeleteItems(urls) => urls.clone(),
+                crate::StorageJob::DeleteCopies(groups) => {
+                    groups.iter().flat_map(|g| g.remove.clone()).collect()
+                }
+                _ => Vec::new(),
+            };
+            gallery.removal_failed(&account, None, &asked);
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 impl UiApp {
     /// Shows the Gallery section, for the screenshots.
     pub(crate) fn show_gallery(&mut self) {
         self.section = Section::Gallery;
+    }
+
+    pub(crate) fn show_gallery_dialog(&mut self, which: &str) {
+        self.gallery.show_dialog(which);
+    }
+
+    /// As after a removal that left a file behind.
+    pub(crate) fn show_gallery_notice(&mut self) {
+        self.gallery
+            .removal_failed(&zalor_model::UserId::new("me"), Some(3), &["u".to_owned()]);
     }
 
     /// Opens the review of look-alike pictures.

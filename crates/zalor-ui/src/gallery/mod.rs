@@ -135,6 +135,8 @@ pub(crate) struct Gallery {
     /// The window is going away: the held deletion is done now.
     flush: bool,
     toast: Toast,
+    /// A removal from the device that did not do all it was asked, and for whom.
+    notice: Option<(UserId, String)>,
     /// [`Cx::notifications`], for the choices dialog.
     notifications: bool,
 }
@@ -166,6 +168,32 @@ impl Gallery {
 
     /// The deletion whose time is up. Taken back, or dropped when the app is locked or another
     /// account is signed in: what was not sent then is never sent later.
+    /// Selects the first two items and opens one of the dialogs, for the screenshots.
+    #[cfg(test)]
+    pub(crate) fn show_dialog(&mut self, which: &str) {
+        self.selecting = true;
+        self.selection = self
+            .view
+            .items
+            .iter()
+            .take(2)
+            .map(|i| view::key(i))
+            .collect();
+        let picks: Vec<_> = self
+            .view
+            .items
+            .iter()
+            .take(2)
+            .map(|i| (i.conv.clone(), i.msg.clone()))
+            .collect();
+        self.dialog = Some(match which {
+            "forward" => dialogs::Dialog::forward(picks),
+            "delete" => dialogs::Dialog::Delete(picks),
+            "remove" => dialogs::Dialog::RemoveCopies(vec!["u".to_owned()]),
+            _ => dialogs::Dialog::Memories,
+        });
+    }
+
     #[cfg(test)]
     pub(crate) fn review_similar(&mut self) {
         self.similar.open();
@@ -175,6 +203,18 @@ impl Gallery {
     /// because the window was closed. Acted on by the next [`Self::drive`].
     pub(crate) fn has_pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// Keeps the next lists from arriving, or lets them.
+    #[cfg(test)]
+    pub(crate) fn hold_lists(&mut self, held: bool) {
+        self.lists.held = held;
+    }
+
+    /// The messages of the list on screen, newest first.
+    #[cfg(test)]
+    pub(crate) fn listed(&self) -> Vec<&str> {
+        self.view.items.iter().map(|i| i.msg.as_str()).collect()
     }
 
     #[cfg(test)]
@@ -414,6 +454,7 @@ impl Gallery {
         egui::Frame::new().fill(p.page_bg).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             if self.similar.open {
+                self.notice_bar(ui, state);
                 self.undo_bar(ui);
                 if let Some(groups) = self.similar.show(ui, state, &self.view, &mut out) {
                     self.dialog = Some(dialogs::Dialog::RemoveLookalikes(groups));
@@ -426,6 +467,7 @@ impl Gallery {
             if self.selecting {
                 self.selection_keys(ui);
             }
+            self.notice_bar(ui, state);
             self.undo_bar(ui);
             grid::show(self, ui, state, prefs, cx, &mut out);
         });
@@ -441,6 +483,42 @@ impl Gallery {
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
             self.selection.clear();
             self.select(ui.ctx(), 0..self.view.items.len());
+        }
+    }
+
+    /// A removal ended without removing all of `left`; `removed` is not known when the whole
+    /// job failed.
+    pub(crate) fn removal_failed(
+        &mut self,
+        account: &UserId,
+        removed: Option<usize>,
+        left: &[String],
+    ) {
+        let words = match removed {
+            Some(removed) => tf(
+                "gal.removed_partly",
+                &[("n", &removed.to_string()), ("m", &left.len().to_string())],
+            ),
+            None => t("gal.remove_failed").to_owned(),
+        };
+        self.similar.restored(left);
+        self.notice = Some((account.clone(), words));
+    }
+
+    fn notice_bar(&mut self, ui: &mut Ui, state: &State) {
+        let account = state.account().map(|a| &a.user_id);
+        let Some((_, words)) = self.notice.as_ref().filter(|n| account == Some(&n.0)) else {
+            return;
+        };
+        let mut dismissed = false;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad::L, 0))
+            .show(ui, |ui| {
+                crate::components::note::error(ui, words.as_str());
+                dismissed = Button::text(t("common.dismiss")).show(ui).clicked();
+            });
+        if dismissed {
+            self.notice = None;
         }
     }
 

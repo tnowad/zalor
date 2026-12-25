@@ -219,7 +219,7 @@ pub(crate) fn tick(ctx: &Context, state: &mut State) -> Option<Command> {
         let done = reading.job.poll(ctx)?;
         match done {
             Ok(pages) => {
-                state.add_photo_text(&reading.conv, &reading.msg, &text_of(&pages), reading.full)
+                state.add_photo_text(&reading.conv, &reading.msg, &text_of(&pages), reading.full);
             }
             Err(_) => {
                 q.tried.insert((reading.conv.clone(), reading.msg.clone()));

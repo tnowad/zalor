@@ -71,6 +71,15 @@ pub struct CopyGroup {
 
 zalo_redact::redacted_debug!(struct CopyGroup { exact });
 
+/// Downloads that were to be removed and are still there, by their URL.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LeftFiles(pub Vec<String>);
+
+// Without the addresses.
+zalo_redact::redacted_debug!(
+    struct LeftFiles {}
+);
+
 /// How a finished clean-up ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageOutcome {
@@ -78,6 +87,12 @@ pub enum StorageOutcome {
     Cleared { job: StorageJobKind, bytes: u64 },
     /// The history stays: an export or a backup is reading it.
     HistoryInUse,
+    /// Some of the named downloads were removed, the others are still on this device.
+    Partly {
+        removed: usize,
+        left: LeftFiles,
+        detail: String,
+    },
     /// Something could not be deleted (`STR_RESMGMT_CLEAN_CACHE_FAIL`).
     Failed { job: StorageJobKind, detail: String },
 }
