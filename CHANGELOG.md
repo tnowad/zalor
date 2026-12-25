@@ -155,6 +155,11 @@
 - With disappearing messages on, only chats that changed are looked through for the next one due.
 - Filtering the chat list by label, the birthday reminder and the Android home widget do less
   work with many chats and friends. Android keeps less picture memory.
+### Fixed
+
+- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
+  focus is being drawn.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

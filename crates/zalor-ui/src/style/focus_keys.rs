@@ -56,8 +56,10 @@ pub(crate) fn install(ctx: &Context) {
 
 /// Whether the keyboard is in use in the window being drawn.
 pub(crate) fn in_use(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp(Id::unique(("zalor-keys", ctx.viewport_id()))))
-        .unwrap_or(false)
+    // Every id is made before the closure: it holds egui's lock, and asking `ctx` for anything
+    // in there hangs the app once another thread waits to write.
+    let id = Id::unique(("zalor-keys", ctx.viewport_id()));
+    ctx.data(|d| d.get_temp(id)).unwrap_or(false)
 }
 
 fn last_id(ctx: &Context) -> Id {
@@ -67,9 +69,10 @@ fn last_id(ctx: &Context) -> Id {
 /// Whether the keyboard has just come to `id`, by Tab or by an arrow. (egui's `gained_focus`
 /// does not see an arrow's move, which happens between passes.)
 pub(crate) fn arrived(ctx: &Context, id: Id) -> bool {
+    let last = last_id(ctx);
     in_use(ctx)
         && ctx.memory(|m| m.has_focus(id))
-        && ctx.data(|d| d.get_temp::<Option<Id>>(last_id(ctx))) != Some(Some(id))
+        && ctx.data(|d| d.get_temp::<Option<Id>>(last)) != Some(Some(id))
 }
 
 fn cover_id(ctx: &Context) -> Id {
@@ -185,8 +188,9 @@ impl Plugin for Keyboard {
         let ctx = ui.ctx();
         let viewport = ctx.viewport_id();
         let window = self.windows.entry(viewport).or_default();
+        let cover_id = cover_id(ctx);
         let cover = ctx
-            .data(|d| d.get_temp::<(u64, LayerId)>(cover_id(ctx)))
+            .data(|d| d.get_temp::<(u64, LayerId)>(cover_id))
             .filter(|(pass, _)| *pass == ctx.cumulative_pass_nr())
             .map(|(_, layer)| layer);
         window.viewer = cover;
@@ -346,4 +350,34 @@ fn ring(ctx: &Context, id: Id) {
     let within = CornerRadius::same(radius::CONTROL.saturating_sub(2));
     let line = Stroke::new(1.0, p.on_primary);
     painter.rect_stroke(rect.shrink(2.0), within, line, StrokeKind::Inside);
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    /// egui's lock lets a waiting writer go first, so reading it inside a read of it hangs as
+    /// soon as another thread (a picture decoder) asks for a repaint in between.
+    #[test]
+    fn what_is_asked_while_drawing_never_waits_on_itself() {
+        let ctx = Context::default();
+        let done = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (ctx, done) = (ctx.clone(), done.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    ctx.request_repaint();
+                }
+            })
+        };
+        for _ in 0..200_000 {
+            let _ = in_use(&ctx);
+            let _ = arrived(&ctx, Id::unique("a"));
+        }
+        done.store(true, Ordering::Relaxed);
+        assert!(writer.join().is_ok());
+    }
 }
