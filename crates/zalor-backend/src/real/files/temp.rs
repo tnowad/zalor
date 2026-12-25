@@ -119,11 +119,13 @@ fn claim(base: &Path) -> io::Result<(PathBuf, File)> {
     for _ in 0..8 {
         let name = unique_name();
         let lock_path = base.join(format!("{name}.lock"));
-        let lock = match File::options()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
+        if lock_path.exists() {
+            continue;
+        }
+        // Locked under a name no sweep looks at, and only then put in place: a sweep that
+        // found it unlocked would take it for abandoned and remove it under the new owner.
+        let new_path = base.join(format!("{name}.lock.new"));
+        let lock = match File::options().write(true).create_new(true).open(&new_path) {
             Ok(lock) => lock,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -134,10 +136,7 @@ fn claim(base: &Path) -> io::Result<(PathBuf, File)> {
         {
             return Err(e);
         }
-        // A sweep can have taken the file before it was locked.
-        if !lock_path.exists() {
-            continue;
-        }
+        fs::rename(&new_path, &lock_path)?;
         let dir = base.join(name);
         private_dir_builder().create(&dir)?;
         return Ok((dir, lock));
@@ -181,6 +180,9 @@ fn sweep_folders(base: &Path, own: &Path) {
                 drop(lock);
                 remove(&path);
             }
+        } else if name.ends_with(".lock.new") && older_than_stale(&path, SystemTime::now()) {
+            // Left by a process that ended before it put its lock in place.
+            remove(&path);
         } else if is_folder_name(&name)
             && path != own
             && !base.join(format!("{name}.lock")).exists()
@@ -256,11 +258,66 @@ mod tests {
         put(&first.join("video/playing.mp4"));
         sweep_folders(&base, &second);
         assert!(first.join("video/playing.mp4").exists(), "in use");
+        // A program being started elsewhere in this process (another test's) holds the same
+        // open file until it execs, so closing ours does not free the lock yet.
+        let starting = first_lock.try_clone().unwrap();
+        first_lock.unlock().unwrap();
         drop(first_lock);
         sweep_folders(&base, &second);
+        drop(starting);
         assert!(!first.exists(), "its process is gone");
         assert!(!first.with_extension("lock").exists());
         assert!(second.exists());
+    }
+
+    /// The lock is opened close-on-exec: a browser or a viewer zalor starts, which may run on
+    /// for hours, does not keep the folder of a zalor that is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_started_program_does_not_keep_the_lock() {
+        let dir = TempDir::new("zalor-temp");
+        let (folder, lock) = claim(&dir.path().join("tmp")).unwrap();
+        let mut program = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        drop(lock);
+        let again = File::options()
+            .write(true)
+            .open(folder.with_extension("lock"))
+            .unwrap();
+        // Waits for whatever still holds it: had the program, this would end after it did.
+        again.lock().unwrap();
+        let running = program.try_wait().unwrap().is_none();
+        program.kill().unwrap();
+        program.wait().unwrap();
+        assert!(running, "the program kept the lock");
+    }
+
+    #[test]
+    fn a_sweep_at_any_moment_leaves_a_new_folder_its_lock() {
+        let dir = TempDir::new("zalor-temp");
+        let base = dir.path().join("tmp");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let lost = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    sweep_folders(&base, &base.join("0-0"));
+                }
+            });
+            let lost = (0..2000).filter(|_| {
+                let (folder, lock) = claim(&base).unwrap();
+                // Given the sweep time to do what it had begun.
+                std::thread::yield_now();
+                let lost = !folder.with_extension("lock").exists() || !folder.exists();
+                lock.unlock().unwrap();
+                lost
+            });
+            let lost = lost.count();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            lost
+        });
+        assert_eq!(lost, 0);
     }
 
     #[test]
