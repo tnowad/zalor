@@ -833,6 +833,8 @@ impl UiApp {
             self.expired_logout = false;
             #[cfg(not(target_arch = "wasm32"))]
             self.export.lock();
+            // The desktop keeps showing what was last published: say it again, without names.
+            self.media_frame(ui.ctx(), &mut core, true);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -882,6 +884,13 @@ impl UiApp {
         self.end_frame(ui, started, lock_wait);
     }
 
+    /// The desktop's media controls: applies their keys and says what is on.
+    fn media_frame(&mut self, ctx: &egui::Context, core: &mut ModelCore, locked: bool) {
+        let pause = self.app_prefs.pause_media_in_calls;
+        let keys = self.media.frame(ctx, core.state_mut(), pause, locked);
+        core.dispatch_all(keys);
+    }
+
     /// What follows a drawn screen: what it asked for, and what it changed.
     fn after_screen(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         self.load_account_settings(core);
@@ -898,10 +907,7 @@ impl UiApp {
             self.app_prefs.sheet_paste = mode;
         }
         crate::composer::set_sheet_paste(ctx, self.app_prefs.sheet_paste);
-        let keys = self
-            .media
-            .frame(ctx, core.state_mut(), self.app_prefs.pause_media_in_calls);
-        core.dispatch_all(keys);
+        self.media_frame(ctx, core, false);
         let widgets = crate::widget_card::revision();
         let fetches = crate::widget_card::after_frame(core.state_mut());
         if widgets != crate::widget_card::revision() {
