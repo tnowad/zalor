@@ -2067,8 +2067,8 @@ fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
         .lock()
         .state_mut()
         .load_photo_texts(vec![entry.clone()]);
-    first.lock().state_mut().forget_photo_texts();
-    first.lock().state_mut().load_photo_texts(vec![entry]);
+    // Loading alone is no change to store.
+    first.lock().state_mut().photo_texts_not_stored();
     writer.tick(&first, d.path());
     let sealed = fs::read(&file).unwrap();
     assert!(!String::from_utf8_lossy(&sealed).contains("made-up"));
@@ -2081,7 +2081,34 @@ fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
     let locked = with_list();
     let mut writer = save_model(&locked, d.path());
     assert!(!locked.lock().state().photo_texts_loaded());
-    locked.lock().state_mut().forget_photo_texts();
     writer.tick(&locked, d.path());
     assert_eq!(fs::read(&file).unwrap(), sealed, "not written over");
+
+    // A message deleted while the list is locked is noted, without words, and the note holds
+    // for a later run.
+    locked.lock().apply(ClientEvent::MessageDeleted {
+        conv: ConvId::new("g:1"),
+        msg: MsgId::new("77"),
+    });
+    writer.tick(&locked, d.path());
+    let note = d.path().join("ocr-index").join("me.gone.json");
+    assert!(!fs::read_to_string(&note).unwrap().contains("made-up"));
+    assert_eq!(fs::read(&file).unwrap(), sealed);
+
+    set_key(d.path(), "me", Some(DataKey::new([7; 32])));
+    let later = with_list();
+    let mut writer = save_model(&later, d.path());
+    later.lock().state_mut().set_photo_search(true);
+    writer.tick(&later, d.path());
+    assert_eq!(later.lock().state().photo_texts().count(), 0);
+    assert!(!note.exists() && !file.exists());
+
+    // Delete history needs no key.
+    fs::write(&file, &sealed).unwrap();
+    set_key(d.path(), "me", None);
+    let locked = with_list();
+    let mut writer = save_model(&locked, d.path());
+    locked.lock().state_mut().forget_photo_texts();
+    writer.tick(&locked, d.path());
+    assert!(!file.exists());
 }

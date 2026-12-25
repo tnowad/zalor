@@ -53,7 +53,9 @@
   the text get buttons. Also in the screenshot tool and the document scanner.
 - Read on the device by the system's own engine; nothing is sent or downloaded. Linux needs
   Tesseract with Vietnamese, macOS uses Apple's, Windows Tesseract or its own (which loses most
-  Vietnamese marks). Not on Android or the web (`docs/ocr.md`).
+  Vietnamese marks). Not on Android or the web (`docs/ocr.md`). The Flatpak brings its own
+  Tesseract with Vietnamese and English (built and tried on GitHub with drawn text, not with real
+  photos).
 - "Find photos by their text" (Settings > General, off by default): search finds photos by their
   words. Photos already on the device are read, mostly while you are away, with a progress line
   and a pause; nothing is downloaded for it. The words are kept on this device (sealed when the

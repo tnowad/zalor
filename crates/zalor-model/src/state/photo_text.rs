@@ -36,15 +36,30 @@ zalo_redact::redacted_debug!(
     struct PhotoText {}
 );
 
-/// A removal that came before the stored list was read.
-#[derive(Clone)]
-enum Gone {
+/// The most removals noted before the list is read. With more, the whole list goes.
+pub const MAX_GONE: usize = 10_000;
+
+/// A removal that came before the stored list was read: a chat and a message, or the time up to
+/// which the chat went. No words. It is stored until the list is read, so that it holds when
+/// the app ends before that.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PhotoGone {
     Message(ConvId, MsgId),
     Chat(ConvId, Timestamp),
 }
 
+zalo_redact::redacted_debug!(
+    enum PhotoGone {
+        Message,
+        Chat,
+    }
+);
+
 #[derive(Clone, Default)]
-#[expect(clippy::struct_excessive_bools, reason = "separate facts, not one state")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "separate facts, not one state"
+)]
 pub(super) struct PhotoTexts {
     /// The setting; `None` until the app said (nothing is erased before that).
     pub(super) on: Option<bool>,
@@ -53,7 +68,9 @@ pub(super) struct PhotoTexts {
     loaded: bool,
     /// The history was deleted: what is still to be read from the disk is not taken.
     forgotten: bool,
-    gone: Vec<Gone>,
+    gone: HashSet<PhotoGone>,
+    /// `gone` has what is not stored yet.
+    unnoted: bool,
     dirty: bool,
     /// The setting is off and the files of every account are still to be removed.
     pub(super) erase: bool,
@@ -65,13 +82,15 @@ pub(super) struct PhotoTexts {
 pub type LocalPhoto = (String, Option<(String, Vec<u8>)>);
 
 impl PhotoTexts {
-    fn remove(&mut self, gone: &Gone) {
+    fn remove(&mut self, gone: &PhotoGone) {
         let before = self.entries.len();
         match gone {
-            Gone::Message(conv, msg) => {
+            PhotoGone::Message(conv, msg) => {
                 self.entries.remove(&(conv.clone(), msg.clone()));
             }
-            Gone::Chat(conv, up_to) => self.entries.retain(|_, e| e.conv != *conv || e.ts > *up_to),
+            PhotoGone::Chat(conv, up_to) => {
+                self.entries.retain(|_, e| e.conv != *conv || e.ts > *up_to);
+            }
         }
         self.dirty |= before != self.entries.len();
     }
@@ -90,17 +109,17 @@ impl PhotoTexts {
     pub(super) fn follow(&mut self, op: &HistoryOp) {
         let gone = match op {
             HistoryOp::Recall { conv, msg } | HistoryOp::Delete { conv, msg } => {
-                Gone::Message(conv.clone(), msg.clone())
+                PhotoGone::Message(conv.clone(), msg.clone())
             }
             HistoryOp::Put { conv, message, .. } if message.body == MessageBody::Recalled => {
-                Gone::Message(conv.clone(), message.server_id.clone())
+                PhotoGone::Message(conv.clone(), message.server_id.clone())
             }
-            HistoryOp::DropChat { conv, up_to } => Gone::Chat(conv.clone(), *up_to),
+            HistoryOp::DropChat { conv, up_to } => PhotoGone::Chat(conv.clone(), *up_to),
             _ => return,
         };
         self.remove(&gone);
         if !self.loaded {
-            self.gone.push(gone);
+            self.unnoted |= self.gone.insert(gone);
         }
     }
 }
@@ -153,6 +172,26 @@ impl State {
             .filter(|e| !self.is_hidden(&e.conv) && !self.sharing_blocked(&e.conv))
     }
 
+    /// The removals to store, when the list is not read yet and there are new ones.
+    pub fn take_photo_gone(&mut self) -> Option<Vec<PhotoGone>> {
+        let p = &mut self.photo_texts;
+        let due = !p.loaded && p.on != Some(false) && std::mem::take(&mut p.unnoted);
+        due.then(|| p.gone.iter().cloned().collect())
+    }
+
+    /// Storing the removals did not work: they are taken again with the next change.
+    pub fn photo_gone_not_stored(&mut self) {
+        self.photo_texts.unnoted = true;
+    }
+
+    /// The removals an earlier run stored, before the list is read.
+    pub fn restore_photo_gone(&mut self, noted: Vec<PhotoGone>) {
+        let p = &mut self.photo_texts;
+        if !p.loaded {
+            p.gone.extend(noted);
+        }
+    }
+
     pub fn photo_texts_loaded(&self) -> bool {
         self.photo_texts.loaded
     }
@@ -171,6 +210,14 @@ impl State {
             p.dirty = true;
             p.gone.clear();
             p.loaded = true;
+            self.mark_changed();
+            return;
+        }
+        // Too many removals to keep track of: nothing stored is taken.
+        if p.gone.len() > MAX_GONE {
+            p.gone.clear();
+            p.loaded = true;
+            p.dirty = true;
             self.mark_changed();
             return;
         }
@@ -488,6 +535,26 @@ mod tests {
         s.load_photo_texts(stored);
         assert!(words(&s).is_empty(), "read late");
         assert_eq!(s.take_photo_texts(None), None);
+    }
+
+    #[test]
+    fn a_removal_noted_by_an_earlier_run_counts_when_the_list_is_read() {
+        let (mut s, conv, msg) = state();
+        s.add_photo_text(&conv, &msg, "x", true);
+        let stored = s.take_photo_texts(None).unwrap();
+        // The list is locked: the removal is stored beside it, and the app ends.
+        let mut s = State::new();
+        s.set_photo_search(true);
+        s.log_history(HistoryOp::Delete { conv, msg });
+        let noted = s.take_photo_gone().unwrap();
+        assert_eq!(s.take_photo_gone(), None, "stored once");
+        let mut s = State::new();
+        s.set_photo_search(true);
+        s.restore_photo_gone(noted);
+        s.load_photo_texts(stored);
+        assert!(words(&s).is_empty());
+        assert_eq!(s.take_photo_gone(), None);
+        assert_eq!(s.take_photo_texts(None), Some(Vec::new()));
     }
 
     #[test]

@@ -183,6 +183,7 @@ Sandbox permissions (`finish-args`), each with what needs it:
 | `--own-name=org.kde.StatusNotifierItem-2-1` | tray |
 | `--talk-name=org.mpris.MediaPlayer2.*` | pausing other players during calls |
 | `--talk-name=org.freedesktop.secrets` | the keyring with the sign-in and keys |
+| `--env=TESSDATA_PREFIX=/app/share/tessdata` | where the bundled Tesseract finds its languages |
 
 zalor's settings, session, history and cache are in `~/.var/app/io.github.tnowad.Zalor`, which
 needs no permission, so changing permissions does not move or lose them. The home folder is not
