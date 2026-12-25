@@ -170,6 +170,9 @@ impl DesktopHooks for DesktopIntegration {
             settings: self.settings.clone(),
         };
         self.tray = tray::start(actions, &self.presence);
+        if self.tray.is_none() {
+            self.presence.set(false);
+        }
         // Also the main thread: hot keys are registered on it.
         self.apply_desktop_prefs();
         // Without a tray there would be no way back to a hidden window.
