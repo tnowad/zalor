@@ -1,7 +1,7 @@
 //! The extensions of files that open without asking (the default of the "open file" check, see
 //! `docs/re/storage-management.md`). PC's list without what runs code or takes over a setting
 //! of this computer when opened: programs (`py`, `tcl`, `lua`), installers and add-ins (`pkg`,
-//! `xll`, `xla`), connection files (`rdp`, `ovpn`) and disk images (`iso`, `img`), which mount
+//! `xll`, `xla`, and Access databases, which carry macros), connection files (`rdp`, `ovpn`) and disk images (`iso`, `img`), which mount
 //! and show programs of their own. Sorted, lower case, so [`is_safe`] binary-searches it.
 
 /// Documents, pictures, audio, video, archives of data and source files: nothing that runs.
@@ -16,8 +16,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "aac",
     "aae",
     "abr",
-    "accdb",
-    "adp",
     "aep",
     "ai",
     "amr",
@@ -233,7 +231,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "mbz",
     "mc9",
     "md5",
-    "mdb",
     "mdc",
     "mdf",
     "mdj",
@@ -462,7 +459,7 @@ mod tests {
     #[test]
     fn files_that_do_more_than_show_their_contents_ask_first() {
         for ext in [
-            "img", "iso", "lua", "ovpn", "pkg", "rdp", "tcl", "xla", "xll", "py",
+            "accdb", "adp", "img", "iso", "lua", "mdb", "ovpn", "pkg", "rdp", "tcl", "xla", "xll", "py",
         ] {
             assert!(!is_safe(ext), "{ext}");
         }
