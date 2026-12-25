@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Security
+### Agenda
+- To-do has an "Agenda": today, seven days or a month of tasks, your own reminders, the chats'
+  reminders and poll ends seen on this device, snoozed chats and messages and birthdays, with
+  filters, jump to the message, done, postpone and edit with Undo.
+- The Vietnamese lunar date beside every day, with the usual holidays, and reminders that repeat
+  every lunar month or year. Your own reminders stay on this device and go at sign-out.
+- A quick entry field that understands "mai 3h chiều" or "tomorrow 5pm"; a message that names a
+  time offers a reminder, never on its own.
+- Reminders wait out the quiet hours, are said once after a restart or sleep (several missed
+  ones together) and keep their clock time in another time zone.
+- The end of a poll is told too.
+- Android: with zalor closed, the system's alarms still remind, without saying of what; they
+  are set again after a restart of the phone, a change of its clock or time zone (a repeat
+  keeps its time of day, a one-off its moment), and removed at sign-out. On a computer zalor
+  has to be running, and the agenda says so.
+- Reminders and polls seen in a group you are no longer in go when zalor next reads the group
+  list.
+- Import and export as .ics files; nothing is sent anywhere.
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
   that stays behind. A bus started earlier and still running is used as before. If your keyring

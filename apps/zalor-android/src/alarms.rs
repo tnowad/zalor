@@ -8,6 +8,7 @@ use std::time::Duration;
 use jni::objects::{JClass, JLongArray, JObject, JValue};
 use jni::refs::Global;
 use jni::{Env, JavaVM, jni_sig, jni_str};
+use zalor_model::planner::Alarm;
 use zalor_ui::i18n::t;
 use zalor_ui::{AndroidApp, SharedModel};
 
@@ -23,7 +24,7 @@ pub(crate) fn blocked() -> bool {
 
 /// Follows `model`'s reminders. Call before the model thread starts.
 pub(crate) fn install(app: &AndroidApp, model: &SharedModel) {
-    let (tx, rx) = mpsc::channel::<(Vec<i64>, bool)>();
+    let (tx, rx) = mpsc::channel::<(Vec<Alarm>, bool)>();
     let app = app.clone();
     // Java is called from here, never with the model locked.
     let spawned = std::thread::Builder::new()
@@ -43,7 +44,7 @@ pub(crate) fn install(app: &AndroidApp, model: &SharedModel) {
 }
 
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-fn run(app: &AndroidApp, rx: &mpsc::Receiver<(Vec<i64>, bool)>) -> jni::errors::Result<()> {
+fn run(app: &AndroidApp, rx: &mpsc::Receiver<(Vec<Alarm>, bool)>) -> jni::errors::Result<()> {
     // SAFETY: the VM pointer is the process's Java VM.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let alarms = vm.attach_current_thread(|env| {
@@ -72,7 +73,7 @@ fn run(app: &AndroidApp, rx: &mpsc::Receiver<(Vec<i64>, bool)>) -> jni::errors::
         let Some(times) = last.as_ref().filter(|_| changed) else {
             continue;
         };
-        let times: &[i64] = if off { &[] } else { times };
+        let times: &[Alarm] = if off { &[] } else { times };
         let given = vm.attach_current_thread(|env| {
             let done = give(env, alarms.as_ref(), times, said);
             if done.is_err() {
@@ -136,11 +137,16 @@ fn create(
 fn give(
     env: &mut Env<'_>,
     alarms: &JObject<'_>,
-    times: &[i64],
+    times: &[Alarm],
     said: bool,
 ) -> jni::errors::Result<()> {
-    let array = JLongArray::new(env, times.len())?;
-    array.set_region(env, 0, times)?;
+    let at: Vec<i64> = times.iter().map(|a| a.at).collect();
+    // `AlarmTimes.MOMENT` for one that is no time of day.
+    let local: Vec<i64> = times.iter().map(|a| a.local.unwrap_or(i64::MIN)).collect();
+    let array = JLongArray::new(env, at.len())?;
+    array.set_region(env, 0, &at)?;
+    let locals = JLongArray::new(env, local.len())?;
+    locals.set_region(env, 0, &local)?;
     // The words are the app's language, and the same for every reminder.
     let title = env.new_string("zalor")?;
     let text = env.new_string(t("agenda.alarm.text"))?;
@@ -148,9 +154,10 @@ fn give(
     env.call_method(
         alarms,
         jni_str!("update"),
-        jni_sig!("([JZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+        jni_sig!("([J[JZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
         &[
             JValue::Object(&array),
+            JValue::Object(&locals),
             JValue::Bool(said),
             JValue::Object(&title),
             JValue::Object(&text),

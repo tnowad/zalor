@@ -244,6 +244,10 @@ pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Ar
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
+    live.emit(group_cache::listed(
+        &list.group_ids,
+        !list.group_list.is_null(),
+    ));
     chat_list::after_load(&live);
     group_avatars::spawn(&live, &list.groups);
     avatar_renew::spawn(&live);

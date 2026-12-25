@@ -108,6 +108,12 @@ pub enum ClientEvent {
         taken: bool,
     },
     ProfilesLoaded(Vec<Profile>),
+    /// Every group the account is in. `fresh`: read from the service just now, not from the
+    /// list kept on this device, which may name groups it has left since.
+    GroupsListed {
+        groups: Vec<ConvId>,
+        fresh: bool,
+    },
     /// The conversation list (or a page of it). Existing conversations are updated in place.
     ConversationsLoaded(Vec<Conversation>),
     /// Conversations found elsewhere (history synced from the phone). Only the ones the list does
@@ -645,6 +651,7 @@ zalo_redact::redacted_debug!(
         LocalIdChanged,
         OutboxNotSaved,
         ProfilesLoaded,
+        GroupsListed,
         ConversationsLoaded,
         ConversationsDiscovered,
         HistoryLoaded,

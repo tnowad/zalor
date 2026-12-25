@@ -53,6 +53,11 @@ impl<P: Platform> Runner<P> {
                     tokio::spawn(load_conversations(live));
                 }
             }
+            Command::CheckGroups => {
+                if let Some(live) = live {
+                    tokio::spawn(async move { group_cache::check_if_not_due(&live).await });
+                }
+            }
             Command::LoadHistory {
                 conv,
                 before,

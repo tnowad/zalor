@@ -3,6 +3,7 @@
 //! ones told of together.
 
 use chrono::Timelike as _;
+use zalor_model::planner::Alarm;
 use zalor_model::{ConvId, PlannerDue, Timestamp};
 
 use super::{MessageNotice, ModelCore, NoticeKind};
@@ -83,13 +84,13 @@ fn plain_notice(conv: ConvId, text: String, at: Timestamp) -> MessageNotice {
 const ALARMS: usize = 64;
 
 /// Takes the times at which something is to be said, and whether zalor just said what was due.
-type AlarmSink = Box<dyn FnMut(Vec<i64>, bool) + Send>;
+type AlarmSink = Box<dyn FnMut(Vec<Alarm>, bool) + Send>;
 
 /// The system's alarms, as last asked for.
 #[derive(Default)]
 pub(super) struct Alarms {
     sink: Option<AlarmSink>,
-    last: Option<Vec<i64>>,
+    last: Option<Vec<Alarm>>,
     /// It is known who is signed in, or that nobody is: an empty list means nothing is left.
     known: bool,
 }
@@ -104,7 +105,7 @@ impl Alarms {
 impl ModelCore {
     /// Where the system can wake what is not running, it is given the times still to come,
     /// with the model locked: the sink only hands them on.
-    pub fn set_alarms(&mut self, sink: impl FnMut(Vec<i64>, bool) + Send + 'static) {
+    pub fn set_alarms(&mut self, sink: impl FnMut(Vec<Alarm>, bool) + Send + 'static) {
         self.alarms.sink = Some(Box::new(sink));
         self.sync_alarms(false);
     }
@@ -122,7 +123,7 @@ impl ModelCore {
         self.alarms.known |= account;
         let now = crate::time_fmt::now();
         let zone = &crate::time_fmt::offset_at;
-        let mut times: Vec<i64> = self
+        let mut times: Vec<Alarm> = self
             .state
             .upcoming_alarms(now, zone, ALARMS, &|conv, at| {
                 let conv = conv.as_str();
@@ -130,9 +131,18 @@ impl ModelCore {
                     && !exceptions_of(&self.mute_exceptions, conv, false).reminders
             })
             .into_iter()
-            .map(|at| after_quiet(self.quiet, Timestamp(at)).millis())
+            .map(|alarm| {
+                let later = after_quiet(self.quiet, Timestamp(alarm.at)).millis();
+                // The end of the quiet hours is a time of day.
+                if later == alarm.at {
+                    alarm
+                } else {
+                    Alarm::wall(later, zone)
+                }
+            })
             .collect();
         times.sort_unstable();
+        // The same instant both ways stays twice: they part when the time zone changes.
         times.dedup();
         if (self.alarms.last.as_ref() != Some(&times) || said)
             && let Some(sink) = &mut self.alarms.sink
@@ -402,11 +412,34 @@ mod tests {
             *given,
             [
                 (Vec::new(), false),
-                (vec![at.millis()], false),
+                (vec![Alarm::moment(at.millis())], false),
                 (Vec::new(), false)
             ],
             "once per change, none left"
         );
+    }
+
+    #[test]
+    fn an_alarm_held_to_the_end_of_the_quiet_hours_is_a_time_of_day() {
+        let model = crate::snooze::tests::signed_in();
+        let mut core = model.lock();
+        let given = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&given);
+        core.set_alarms(move |times, _| *log.lock().unwrap() = times);
+        let now = crate::time_fmt::now();
+        let at = Timestamp(now.millis() + 3_600_000);
+        let minute = minute_of(at);
+        core.set_quiet_hours(DoNotDisturb {
+            enabled: true,
+            start_minute: (minute + 1439) % 1440,
+            end_minute: (minute + 60) % 1440,
+        });
+        add(&mut core, "a", at, now);
+        core.reschedule();
+        let end = after_quiet(core.quiet, at);
+        let zone = &crate::time_fmt::offset_at;
+        assert!(end > at);
+        assert_eq!(*given.lock().unwrap(), [Alarm::wall(end.millis(), zone)]);
     }
 
     #[test]
@@ -424,6 +457,6 @@ mod tests {
         assert!(given.lock().unwrap().is_empty(), "not known yet");
         core.apply(ClientEvent::LoggedOut { reason: None });
         core.reschedule();
-        assert_eq!(*given.lock().unwrap(), [Vec::<i64>::new()]);
+        assert_eq!(*given.lock().unwrap(), [Vec::<Alarm>::new()]);
     }
 }
