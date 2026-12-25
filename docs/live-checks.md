@@ -4,10 +4,10 @@ Nothing on this page has been tried against Zalo's servers. The tests run on a m
 so only you can do these. Use an account you can afford to have trouble with, and send harmless
 text.
 
-Most of the same checks, shorter, are a guided page in the app under Settings, Help, Diagnostics, "Live
-checks". Each step is marked Pass, Fail or Skip with a note, and the results go into the
-diagnostics report. zalor does nothing by itself there. Keep the two in step when you change one
-(`crates/zalor-ui/src/diagnostics/live.rs`).
+The same checks, shorter, are a guided page in the app under Settings, Help, Diagnostics, "Live
+checks": the ten below first and in this order, then finer ones. Each step is marked Pass, Fail or
+Skip with a note, and the results go into the diagnostics report. zalor does nothing by itself
+there. Keep the two in step when you change one (`crates/zalor-ui/src/diagnostics/live.rs`).
 
 ## Start here: ten checks
 
@@ -33,8 +33,7 @@ Help) is made to be shared and holds none of these; read it before you send it.
 | 9 | Call the other account, answer, mute, hang up; then let it call you. | Ringing and sound both ways. | How far it got and the reason shown. | call signalling and media |
 | 10 | Set up encrypted chats (below; it signs out the official Zalo PC) and run "Encrypted chats" and "Turning encryption off" below. | No "Not encrypted" mark; nothing leaves unencrypted. | The `e2ee:` log lines from the table below. | encryption |
 
-The sections after this one have the finer checks. The guided page in the app (Settings, Help,
-Diagnostics, "Live checks") still has its own, longer list.
+The sections after this one have the finer checks.
 
 ## Before you start
 
