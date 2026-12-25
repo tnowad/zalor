@@ -43,6 +43,10 @@ quote breaks it; zalor escapes it. The answer's `data` has `data_list[]` of GIF 
 reads `id`, `normal.url`, `preview.url`, `original.{url,width,height}`, `hd.url` (`Oe`, `Ce`, the
 `MSG_GIF` mapper @2162638). The exact server field set was not captured.
 
+zalor adds two rows PC does not show: "Favourites" (right click or long press on a tile) and
+"Recent" (sent from the picker or `@gif`), both on this device, with a button that pauses
+animations and a line saying that a search goes to Zalo [Z].
+
 ## 2. Sending a picked GIF
 
 `_sendGif` (@5370208): `addGifsToRecent`, `_sendMessage(conv, MSG_GIF, item)`,

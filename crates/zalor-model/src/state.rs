@@ -1,7 +1,12 @@
 //! The app state and its reducer.
 
 mod apply;
+mod arrange;
+pub use arrange::DueSnooze;
+mod call_desk;
+pub use call_desk::CallDesk;
 mod calls;
+pub mod catchup;
 mod chat;
 mod composer;
 mod conversations;
@@ -28,6 +33,7 @@ mod todo;
 #[cfg(test)]
 mod todo_tests;
 pub use guard::Rejected;
+pub use message::live_location::{LiveEnd, fold_live_updates};
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
 pub use snapshot::{
@@ -179,6 +185,10 @@ pub struct State {
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
     pub(crate) call_problem: Option<crate::call::CallProblem>,
+    /// The running call's own switches ([`State::call_desk`]).
+    pub(crate) desk: call_desk::CallDesk,
+    /// What was written down about past calls ([`State::call_notes`]).
+    pub(crate) notes: Vec<crate::call::CallNote>,
     /// The call (by its id) that may not use the microphone ([`State::microphone_off`]).
     pub(crate) microphone_off: Option<u32>,
     media: HashMap<String, Media>,
@@ -208,6 +218,8 @@ pub struct State {
     /// The Media Box settings, collections and notes ([`crate::organizer`]); local only, kept in
     /// the chat cache.
     organizer: crate::organizer::Organizer,
+    /// Folders, the archive and snoozes ([`crate::organizer::arrange`]); local only.
+    arrangement: crate::organizer::arrange::Arrangement,
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
@@ -219,6 +231,8 @@ pub struct State {
     history_queries: history_query::HistoryQueries,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
+    /// Ends of live locations whose message is not here yet, oldest first.
+    live_ends: std::collections::VecDeque<(ConvId, LiveEnd)>,
     composer: ComposerData,
     /// Messages not yet at the server ([`crate::outbox`]).
     pub(crate) outbox: crate::outbox::Outbox,
@@ -329,6 +343,17 @@ impl State {
             Session::SignedIn(account) => Some(account),
             _ => None,
         }
+    }
+
+    /// How many chats are end-to-end encrypted, and in how many of them this device cannot yet
+    /// read or send; hidden chats are not counted. `None` until Zalo has listed both the
+    /// one-to-one chats and the groups: a count before that would be short.
+    pub fn e2ee_summary(&self) -> Option<(usize, usize)> {
+        (self.e2ee_listed == (true, true)).then(|| {
+            let shown = || self.e2ee.iter().filter(|(conv, _)| !self.is_hidden(conv));
+            let waiting = shown().filter(|(_, status)| !status.is_ready()).count();
+            (shown().count(), waiting)
+        })
     }
 
     /// Whether `conv` is end-to-end encrypted, and what this computer can do there.

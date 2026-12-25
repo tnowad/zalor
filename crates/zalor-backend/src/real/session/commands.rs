@@ -2,10 +2,10 @@
 
 use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
-    actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
-    fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
-    link, load_conversations, load_group_history, load_synced_history, local_history, map,
-    mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
+    actions, attach, auto_reply, call, call_note_store, catalog, chat_list, composer, contacts,
+    e2ee, emit_to, fetch_media, files, gif, group_admin, group_cache, group_create, group_invite,
+    group_tools, link, load_conversations, load_group_history, load_synced_history, local_history,
+    map, mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
     translate, vanish, voice_text,
 };
 
@@ -45,6 +45,7 @@ impl<P: Platform> Runner<P> {
                 }
             }
             Command::Logout => self.logout().await,
+            Command::DeleteImportedHistory => self.delete_imported_history().await,
             Command::LogInAgain => self.log_in_again().await,
             Command::LoadConversations => {
                 if let Some(live) = live {
@@ -208,6 +209,11 @@ impl<P: Platform> Runner<P> {
             | Command::SetCallMuted { .. }
             | Command::SetCallCamera { .. }
             | Command::Call(_)) => self.call_command(c),
+            Command::Attach(zalor_model::AttachCommand::Cancel { .. }) if live.is_none() => {
+                self.emit(ClientEvent::Error {
+                    message: t("outbox.signed_out").into(),
+                });
+            }
             Command::Attach(c) => match live {
                 Some(live) => attach::command(&live, c),
                 None => attach::refuse(&self.events, c, "not signed in"),
@@ -323,7 +329,11 @@ impl<P: Platform> Runner<P> {
                 None => self.emit(group_admin::signed_out(&c)),
             },
             Command::List(c) => match live {
-                Some(live) => chat_list::command(&live, c),
+                Some(live) => {
+                    let call = chat_list::command(&live, c);
+                    self.list_calls.retain(|t| !t.is_finished());
+                    self.list_calls.push(call);
+                }
                 None => self.emit(ClientEvent::Error {
                     message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
@@ -363,8 +373,12 @@ impl<P: Platform> Runner<P> {
                     }
                 }
             }
-            // Signed out: there is no queue.
-            Command::Shutdown | Command::Outbox(_) => {}
+            Command::Shutdown | Command::Outbox(zalor_model::outbox::OutboxCommand::Hold) => {}
+            // Signed out: the queue waits on disk. What was asked of it is not done, and the
+            // message stays in view to ask again.
+            Command::Outbox(_) => self.emit(ClientEvent::Error {
+                message: t("outbox.signed_out").into(),
+            }),
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
             | Command::Recall { .. }
@@ -388,6 +402,7 @@ impl<P: Platform> Runner<P> {
             | Command::LoadSuggestKeywords
             | Command::SuggestStickers { .. }
             | Command::LoadQuickMessages
+            | Command::MyStickers(_)
             | Command::SaveQuickMessage { .. }
             | Command::DeleteQuickMessage { .. }) => {
                 composer::command(live, |e| emit_to(&self.events, e), c);
@@ -512,6 +527,32 @@ impl<P: Platform> Runner<P> {
             }
             CallCommand::TestCamera { on } => {
                 self.call_input(call::CallInput::TestCamera(on));
+            }
+            CallCommand::Deafen { on } => {
+                self.call_input(call::CallInput::Deafen(on));
+            }
+            CallCommand::Volume { uid, percent } => {
+                self.call_input(call::CallInput::Volume { uid, percent });
+            }
+            CallCommand::Talk { on } => {
+                self.call_input(call::CallInput::Talk(on));
+            }
+            CallCommand::PauseShare { on } => {
+                self.call_input(call::CallInput::PauseShare(on));
+            }
+            CallCommand::TileWidths(widths) => {
+                self.call_input(call::CallInput::TileWidths(widths));
+            }
+            CallCommand::SaveNotes(notes) => {
+                if let Some(live) = &self.live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    // Written here and now, so that they land in order and before a sign-out.
+                    let uid = live.uid.clone();
+                    let _ = live
+                        .fence
+                        .write(|| call_note_store::save(&root, &uid, &notes));
+                }
             }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));

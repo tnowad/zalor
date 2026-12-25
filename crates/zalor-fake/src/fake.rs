@@ -170,6 +170,8 @@ pub(crate) struct Shared {
     /// History is laid out backwards from this time.
     epoch: i64,
     next_server_id: AtomicU64,
+    /// Own stickers and the like, kept while the demo runs.
+    pub(crate) my: std::sync::Mutex<zalor_model::my_stickers::MyStickers>,
     qr_count: AtomicU64,
     #[cfg(feature = "calls")]
     call_video: Option<CallVideoFactory>,
@@ -209,6 +211,7 @@ impl Backend for FakeBackend {
             video: self.video,
             epoch: now().millis(),
             next_server_id: AtomicU64::new(1),
+            my: std::sync::Mutex::default(),
             qr_count: AtomicU64::new(0),
             #[cfg(feature = "calls")]
             call_video: self.call_video,
@@ -230,6 +233,8 @@ impl Backend for FakeBackend {
                     login = Some(rt::spawn(login_flow(shared.clone())));
                 }
                 Command::CancelQrLogin => abort(&mut login),
+                // Nothing is imported into the demo.
+                Command::DeleteImportedHistory => {}
                 Command::Password(c) => crate::password::command(&shared, c),
                 Command::Logout => {
                     abort(&mut pinger);
@@ -301,6 +306,7 @@ impl Backend for FakeBackend {
                 | Command::LoadSuggestKeywords
                 | Command::SuggestStickers { .. }
                 | Command::LoadQuickMessages
+                | Command::MyStickers(_)
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
                 Command::SaveDraft { .. }

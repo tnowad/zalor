@@ -91,6 +91,7 @@ fn synced_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<IncomingMes
         .map(|m| map::incoming(&to_group_msg(&synced, m, uid), uid))
         .collect();
     messages.sort_by_key(|m| m.ts);
+    zalor_model::fold_live_updates(&mut messages);
     messages
 }
 
@@ -142,6 +143,19 @@ pub fn local_data() -> LocalData {
             zalo_client::session::data_dir()
                 .ok()
                 .map(|dir| dir.join("export-tmp"))
+        },
+        session: |uid| {
+            zalo_client::session::data_dir().map_or(0, |dir| crate::cache::sign_outs(&dir, uid))
+        },
+        watch: |uid, session, stop| {
+            if let Ok(dir) = zalo_client::session::data_dir() {
+                crate::cache::stop_at_sign_out(&dir, uid, session, stop);
+            }
+        },
+        commit: |uid, session, write| {
+            zalo_client::session::data_dir().is_ok_and(|dir| {
+                crate::cache::unless_signed_out(&dir, uid, session, write).is_some()
+            })
         },
     }
 }

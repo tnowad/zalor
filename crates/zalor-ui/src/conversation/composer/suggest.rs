@@ -283,7 +283,7 @@ pub fn popup(
                 ui.set_width(width);
                 ui.label(egui::RichText::new(title).small().color(p.text_secondary));
                 if candidates.is_empty() {
-                    ui.weak(t("common.no_matches"));
+                    crate::components::note::muted(ui, t("common.no_matches"));
                     return;
                 }
                 let scrolled = egui::ScrollArea::vertical()
@@ -292,6 +292,9 @@ pub fn popup(
                         for (i, c) in candidates.iter().enumerate() {
                             let (rect, r) =
                                 ui.allocate_exact_size(vec2(width, row_height), Sense::click());
+                            crate::components::named_choice(&r, i == *selected, || {
+                                format!("{} {}", c.name, c.detail)
+                            });
                             if r.hovered() {
                                 *selected = i;
                             }

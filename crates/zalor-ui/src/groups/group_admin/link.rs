@@ -79,7 +79,9 @@ impl LinkDialog {
             pad(ui, |ui| {
                 let mut shown = url.to_owned();
                 let label = format!("{} {}", glyphs::COPY, t("gadmin.copy_link"));
-                let field = TextField::new("group-link-url", &mut shown).kind(Kind::Code);
+                let field = TextField::new("group-link-url", &mut shown)
+                    .name(t("a11y.group_link"))
+                    .kind(Kind::Code);
                 let copy = field_and_button(ui, field, &label, true);
                 if copy.1 {
                     ui.ctx().copy_text(url.to_owned());
@@ -271,7 +273,7 @@ impl JoinDialog {
         });
         if !self.input.trim().is_empty() && link.is_none() {
             pad(ui, |ui| {
-                ui.label(RichText::new(t("gadmin.err_link")).color(p.error));
+                crate::components::note::error(ui, t("gadmin.err_link"));
             });
         }
         error_line(ui, error);

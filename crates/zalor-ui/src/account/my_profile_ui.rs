@@ -383,10 +383,11 @@ impl EditDialog {
                     return;
                 }
                 if let Some(e) = self.general_error() {
-                    ui.label(RichText::new(e).color(p.error));
+                    crate::components::note::error(ui, e);
                 }
                 label(ui, t("myprofile.display_name"));
                 let response = TextField::new("my-profile-name", &mut self.name)
+                    .submits()
                     .hint(t("myprofile.name_hint"))
                     .style(FieldStyle::Filled)
                     .show(ui);
@@ -396,7 +397,7 @@ impl EditDialog {
                     self.failure = None;
                 }
                 match self.name_error() {
-                    Some(e) => ui.label(RichText::new(e).size(text::CAPTION).color(p.error)),
+                    Some(e) => crate::components::note::error(ui, e),
                     None => ui.label(
                         RichText::new(t("myprofile.name_rules"))
                             .size(text::CAPTION)
@@ -427,7 +428,7 @@ impl EditDialog {
                     }
                 });
                 if let Some(e) = self.gender_error() {
-                    ui.label(RichText::new(e).size(text::CAPTION).color(p.error));
+                    crate::components::note::error(ui, e);
                 }
                 label(ui, t("myprofile.birthday"));
                 if self.date_row(ui) {
@@ -435,7 +436,7 @@ impl EditDialog {
                     self.failure = None;
                 }
                 if let Some(e) = self.birthday_error() {
-                    ui.label(RichText::new(e).size(text::CAPTION).color(p.error));
+                    crate::components::note::error(ui, e);
                 }
             });
     }
@@ -689,13 +690,12 @@ impl AvatarDialog {
     }
 
     fn body(&mut self, ui: &mut Ui) {
-        let p = theme::palette(ui);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad::XL, pad::L))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = space::M;
                 if let Some(e) = &self.error {
-                    ui.label(RichText::new(e).color(p.error));
+                    crate::components::note::error(ui, e);
                 }
                 if let Some((loaded, texture)) = &self.picture {
                     let (w, h) = (loaded.width, loaded.height);
@@ -703,7 +703,7 @@ impl AvatarDialog {
                     let side = CROP_SIDE.min(ui.available_width()).min(half.max(160.0));
                     ui.vertical_centered(|ui| {
                         let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
+                            ui.allocate_exact_size(Vec2::splat(side), Sense::CLICK | Sense::DRAG);
                         let crop = Crop::zoomed(w, h, self.zoom, self.cx, self.cy);
                         if let Some(texture) = texture {
                             paint_crop(ui, rect, texture, crop, (w, h));

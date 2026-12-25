@@ -13,6 +13,8 @@
 pub mod annotate;
 pub mod capture;
 pub(crate) mod dialogs;
+mod reach;
+pub(crate) use reach::input_reaches_chat;
 mod edit_ops;
 mod editing;
 pub mod editor;
@@ -212,6 +214,12 @@ impl AttachUi {
         }
     }
 
+    /// Whether the question before sending files is up.
+    #[cfg(test)]
+    pub(crate) fn asking_to_send(&self) -> bool {
+        self.asked.is_some()
+    }
+
     /// Takes over the account and the saved choices of `other`, the other window's.
     pub(crate) fn adopt(&mut self, other: &Self) {
         if self.account != other.account {
@@ -234,6 +242,13 @@ impl AttachUi {
         self.bank = None;
         self.editing = None;
         self.scanning = None;
+        // Files picked or a screenshot taken after this are not sent by the next account, which
+        // may have a chat of the same id.
+        self.dialogs.clear();
+        self.shot = (None, Shot::Idle);
+        self.contacts = None;
+        self.docs = None;
+        self.asked = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;
@@ -367,8 +382,14 @@ impl AttachUi {
         self.dialogs_ui(&ctx, core);
     }
 
-    /// Dropped files, pasted images and the screenshot shortcuts.
+    /// Dropped and pasted files and the screenshot shortcuts. A pasted picture is the composer's:
+    /// it becomes a chip there.
     fn input(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
+        // The sticker maker takes what is dropped or pasted on it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::sticker_maker::is_open(ctx) {
+            return;
+        }
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || self.editing.is_some()
@@ -376,35 +397,30 @@ impl AttachUi {
             || self.scanning.is_some()
             || self.editing_video()
             || matches!(self.shot.1, Shot::Cropping(_));
+        let reaches = !modal_open && input_reaches_chat(ctx);
+        let in_front = !modal_open && crate::front::pane_has_input(ctx);
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
         let mut copied: Vec<PathBuf> = Vec::new();
-        let (dropped, pasted) = ctx.input_mut(|i| {
-            let dropped: Vec<PathBuf> = i
-                .raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect();
+        let dropped: Vec<PathBuf> = ctx.input_mut(|i| {
             // Files copied in a file manager arrive as a paste of `file://` URIs: attach them
-            // instead of pasting the text.
+            // instead of pasting the text. Elsewhere the text is the field's.
             #[cfg(not(target_arch = "wasm32"))]
             i.events.retain(|e| {
                 let egui::Event::Paste(text) = e else {
                     return true;
                 };
+                if !reaches {
+                    return true;
+                }
                 let files = crate::files::uri::paths_from_paste(text);
                 copied.extend_from_slice(&files);
                 files.is_empty()
             });
-            let pasted: Vec<Arc<egui::ColorImage>> = i
-                .events
+            i.raw
+                .dropped_files
                 .iter()
-                .filter_map(|e| match e {
-                    egui::Event::PasteImage(img) => Some(img.clone()),
-                    _ => None,
-                })
-                .collect();
-            (dropped, pasted)
+                .map(|f| f.path().to_path_buf())
+                .collect()
         });
         // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
         let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
@@ -418,7 +434,7 @@ impl AttachUi {
         } else {
             (dropped, true)
         };
-        if !files.is_empty() {
+        if (reaches || was_dropped && in_front) && !files.is_empty() {
             self.asked = Some(Asked {
                 account: core.state().account().map(|a| a.user_id.clone()),
                 conv: conv.clone(),
@@ -426,30 +442,15 @@ impl AttachUi {
                 dropped: was_dropped,
             });
         }
-        // A paste into the composer becomes its image chip, sent with the draft
-        // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
-        let composer_focused = ctx.memory(|m| m.has_focus(crate::composer::input_id()));
-        for img in pasted.into_iter().filter(|_| !composer_focused) {
-            match pick::color_image_png(&img) {
-                Ok((png, dims)) => {
-                    let photo = pick::photo_from_png("clipboard.png", png, dims);
-                    let hd = self.prefs.hd_photos;
-                    let cmd = core
-                        .state_mut()
-                        .send_photos(conv, vec![photo], hd, time_fmt::now());
-                    core.dispatch_all(cmd);
-                }
-                Err(e) => self.notice = Some(tf("attach.err_paste", &[("e", e.as_str())])),
-            }
-        }
-        if shot {
+        if crate::front::window_covered(ctx) {
+        } else if shot {
             let hide = self.prefs.hide_window_on_capture;
             self.start_capture(ctx, conv, hide);
         } else if shot_hidden {
             self.start_capture(ctx, conv, true);
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if hovering {
+        if in_front && hovering {
             drop_overlay(ctx);
         }
     }
@@ -570,7 +571,7 @@ impl AttachUi {
                 if let Some(n) = &self.notice {
                     let mut dismiss = false;
                     ui.horizontal(|ui| {
-                        ui.colored_label(p.error, n);
+                        crate::components::note::error(ui, n);
                         dismiss = Button::text("OK").show(ui).clicked();
                     });
                     if dismiss {
@@ -662,7 +663,7 @@ impl AttachUi {
             }
             if files.len() > PASTE_LISTED {
                 let more = (files.len() - PASTE_LISTED).to_string();
-                ui.weak(tf("attach.paste_more", &[("n", &more)]));
+                crate::components::note::muted(ui, tf("attach.paste_more", &[("n", &more)]));
             }
         });
         match choice {
@@ -799,6 +800,17 @@ impl AttachUi {
         for file in self.trimmed.take_done(state) {
             video_edit::remove_copy(&file);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_doodle(&mut self, conv: &ConvId) {
+        self.doodle(conv);
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn open_video_editor(&mut self, conv: &ConvId) {
+        let clip = std::env::temp_dir().join("zalor-a11y-walk-no-such-clip.mp4");
+        self.video_edit = Some(video_edit::VideoEdit::new(conv, vec![clip]));
     }
 
     /// The video editor: photos picked with it go first.
@@ -1055,7 +1067,11 @@ mod tests {
         a.prefs.add_account(account("111"));
         a.save_prefs();
         a.bank = Some((ConvId::new("c"), BankDialog::default()));
+        // A file dialog still open: its answer must not be sent by the next account.
+        let (_answer, open) = std::sync::mpsc::channel();
+        a.dialogs.push((ConvId::new("c"), PickKind::Files, open));
         a.set_account(Some("2"));
+        assert!(a.dialogs.is_empty());
         assert!(a.prefs.bank_accounts.is_empty() && a.bank.is_none());
         a.prefs.add_account(account("222"));
         a.save_prefs();

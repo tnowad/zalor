@@ -9,6 +9,7 @@ Nhấn Ctrl+/ trong zalor để xem danh sách. Trên máy Mac, dùng Cmd ở ch
 | Ctrl+K | **Bảng lệnh** |
 | Ctrl+F | **Tìm kiếm trò chuyện** |
 | Ctrl+N | **Tạo nhóm** |
+| Ctrl+Shift+A | **Xem lại** |
 | Ctrl+Shift+O | **Mở trò chuyện trong cửa sổ riêng** |
 | Ctrl+Tab hoặc Ctrl+PageDown | **Trò chuyện kế tiếp** |
 | Ctrl+Shift+Tab hoặc Ctrl+PageUp | **Trò chuyện trước đó** |
@@ -20,6 +21,7 @@ Nhấn Ctrl+/ trong zalor để xem danh sách. Trên máy Mac, dùng Cmd ở ch
 | Ctrl + và Ctrl - | **Phóng to**, **Thu nhỏ** |
 | Ctrl+0 | **Đặt lại mức thu phóng** |
 | Esc | **Đóng hộp thoại hoặc ảnh** |
+| Shift+F10 hoặc phím menu | **Mở menu của mục đang chọn** |
 | Ctrl+Alt+S | **Chụp màn hình** |
 | Ctrl+Alt+A | **Chụp màn hình khi ẩn zalor** |
 
@@ -34,6 +36,8 @@ hoặc Cmd+Option+mũi tên lên, xuống.
 | Shift+Enter | **Xuống dòng** |
 | Ctrl+B, Ctrl+I, Ctrl+U | **In đậm**, **In nghiêng**, **Gạch chân** |
 | Ctrl+Z, Ctrl+Y | **Hoàn tác**, **Làm lại** |
+
+Phím Tab chuyển sang nút kế tiếp; trong danh sách hoặc khi đang mở thanh định dạng thì thụt dòng.
 
 ## Khi xem ảnh và khi tìm trong trò chuyện
 

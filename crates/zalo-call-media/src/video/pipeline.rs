@@ -71,6 +71,8 @@ pub struct VideoSender {
     last_key: Option<Instant>,
     force_key: bool,
     stats: SenderStats,
+    /// Encoding lighter on a computer that cannot keep up.
+    load: LoadGovernor,
 }
 
 impl VideoSender {
@@ -83,6 +85,7 @@ impl VideoSender {
             last_key: None,
             force_key: true,
             stats: SenderStats::default(),
+            load: LoadGovernor::default(),
         }
     }
 
@@ -119,7 +122,8 @@ impl VideoSender {
         self.stats.offered += 1;
         // A schedule, not "at least 1/fps since the last one": a 15 fps camera has frames 55 to
         // 75 ms apart, and a minimum gap let only 9 of every 15 through (zcall).
-        let interval = Duration::from_secs_f64(1.0 / f64::from(self.cfg.fps.max(1)));
+        let cfg = self.load.lighten(self.cfg);
+        let interval = Duration::from_secs_f64(1.0 / f64::from(cfg.fps.max(1)));
         if let Some(due) = self.next_due {
             if now + interval / 2 < due {
                 self.stats.rate_skipped += 1;
@@ -130,14 +134,14 @@ impl VideoSender {
         } else {
             self.next_due = Some(now + interval);
         }
-        let (width, height) = oriented(&self.cfg, frame, cfg!(target_os = "android"));
+        let (width, height) = oriented(&cfg, frame, cfg!(target_os = "android"));
         if self.encoder.is_none() || self.size != (width, height) {
             self.size = (width, height);
             self.encoder = Some(H264Encoder::new(EncoderSettings {
                 width,
                 height,
-                fps: self.cfg.fps,
-                bitrate_bps: self.cfg.bitrate_bps,
+                fps: cfg.fps,
+                bitrate_bps: cfg.bitrate_bps,
             })?);
             self.force_key = true;
         }
@@ -145,9 +149,14 @@ impl VideoSender {
             || self
                 .last_key
                 .is_none_or(|t| now.saturating_duration_since(t) >= self.cfg.key_interval);
+        let started = Instant::now();
         let scaled = frame.scale_cover(width, height);
         let encoder = self.encoder.as_mut().expect("created above");
         let out = encoder.encode(&scaled, key)?;
+        if self.load.observe(started.elapsed(), interval) {
+            // Another size or rate: the next picture starts a new encoder.
+            self.encoder = None;
+        }
         if let Some(e) = &out {
             self.stats.encoded += 1;
             self.stats.bytes += e.data.len() as u64;
@@ -158,6 +167,62 @@ impl VideoSender {
             }
         }
         Ok(out)
+    }
+}
+
+/// The steps down a slow computer takes: (frame rate, side length) as thirds and quarters.
+const LIGHTER: [(u32, u32); 3] = [(3, 4), (2, 4), (2, 3)];
+/// Frames averaged before a step is taken.
+const LOAD_WINDOW: u32 = 45;
+
+/// Watches how long a picture takes to encode against the time there is for one, and asks for
+/// fewer and smaller pictures when the computer cannot keep up, so that the call's sound and
+/// the window stay smooth.
+#[derive(Debug, Default)]
+pub struct LoadGovernor {
+    level: usize,
+    spent: Duration,
+    budget: Duration,
+    frames: u32,
+    calm: u32,
+}
+
+impl LoadGovernor {
+    /// One encoded picture: how long it took and how long there is between two. `true` when the
+    /// level changed.
+    pub fn observe(&mut self, took: Duration, interval: Duration) -> bool {
+        self.spent += took;
+        self.budget += interval;
+        self.frames += 1;
+        if self.frames < LOAD_WINDOW {
+            return false;
+        }
+        let share = self.spent.as_secs_f64() / self.budget.as_secs_f64().max(1e-6);
+        (self.spent, self.budget, self.frames) = (Duration::ZERO, Duration::ZERO, 0);
+        // Over 60 % of the time: a step down. Under 20 % several times: a step back up.
+        if share > 0.6 && self.level < LIGHTER.len() {
+            self.level += 1;
+            self.calm = 0;
+            return true;
+        }
+        self.calm = if share < 0.2 { self.calm + 1 } else { 0 };
+        if self.calm >= 5 && self.level > 0 {
+            self.level -= 1;
+            self.calm = 0;
+            return true;
+        }
+        false
+    }
+
+    /// `cfg` as this computer can encode it.
+    pub fn lighten(&self, mut cfg: SenderConfig) -> SenderConfig {
+        let Some(&(rate, side)) = self.level.checked_sub(1).and_then(|i| LIGHTER.get(i)) else {
+            return cfg;
+        };
+        cfg.fps = (cfg.fps * rate / 4).max(5);
+        cfg.width = (cfg.width * side / 4).max(160) & !1;
+        cfg.height = (cfg.height * side / 4).max(90) & !1;
+        cfg
     }
 }
 
@@ -278,6 +343,28 @@ impl VideoReceiver {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_slow_computer_encodes_less_and_recovers() {
+        use super::{LoadGovernor, SenderConfig};
+        use std::time::Duration;
+        let cfg = SenderConfig {
+            width: 640,
+            height: 360,
+            fps: 20,
+            ..SenderConfig::default()
+        };
+        let ms = Duration::from_millis;
+        let mut g = LoadGovernor::default();
+        let changes = (0..45 * 5).filter(|_| g.observe(ms(45), ms(50))).count();
+        assert_eq!(changes, 3, "three steps and no further");
+        let light = g.lighten(cfg);
+        assert_eq!((light.width, light.height, light.fps), (480, 270, 10));
+        for _ in 0..45 * 15 {
+            g.observe(ms(2), ms(100));
+        }
+        assert_eq!(g.lighten(cfg), cfg);
+    }
+
     use super::*;
 
     #[test]

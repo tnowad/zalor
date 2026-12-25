@@ -13,8 +13,9 @@ use crate::components::button::Button;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::components::switch::Switch;
 use crate::components::text_field::TextField;
-use crate::components::{focus_ring, menu_body};
+use crate::components::{focus_ring, menu, menu_body};
 use crate::i18n::t;
+use crate::icons;
 use crate::mute::{MuteChoice, MuteRequest};
 use crate::row_dialogs::Extra;
 use crate::tokens::{radius, size, space, text};
@@ -46,6 +47,23 @@ pub enum ListIntent {
     RetryHidden,
     /// Show the chats without knowing which are hidden, after that failed.
     ShowAnyway,
+    /// One action on several chats, with "Undo" ([`crate::reversal`]).
+    Bulk(Bulk, Vec<ConvId>),
+}
+
+/// What [`ListIntent::Bulk`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bulk {
+    Read,
+    Label(Option<i64>),
+    /// Into the local archive, or out of it.
+    Archive(bool),
+    /// Into a folder's chosen chats, or out of them.
+    Folder(u32, bool),
+    /// To "Other", or back to "Focused".
+    MoveTab(bool),
+    Unsnooze,
+    Mute(MuteChoice),
 }
 
 zalo_redact::redacted_debug!(
@@ -62,6 +80,7 @@ zalo_redact::redacted_debug!(
         DeleteLabel,
         RetryHidden,
         ShowAnyway,
+        Bulk,
     }
 );
 
@@ -85,6 +104,8 @@ pub fn apply(state: &mut State, intent: ListIntent, now: Timestamp) -> Option<Co
             state.edit_label(id, Some(&text), Some(&color))
         }
         ListIntent::DeleteLabel(id) => state.delete_label(id),
+        // Run by [`crate::reversal::run`], which keeps the way back.
+        ListIntent::Bulk(..) => None,
     }
 }
 
@@ -105,6 +126,10 @@ pub enum MenuItem {
     },
     /// An entry that opens a dialog: nickname, add to group, unfriend, report.
     Extra(Extra),
+    /// Opens the snooze dialog.
+    Snooze(ConvId),
+    /// The user's folders, each ticked while the chat was put there by hand.
+    Folders,
     /// Leave a group: opens the confirmation of `group_admin`.
     LeaveGroup(ConvId),
     Separator,
@@ -112,7 +137,7 @@ pub enum MenuItem {
 
 /// What the menu offers for `conv`, in the official order (`docs/re/chat-list-actions.md` §1):
 /// pin | label, read mark, nickname | add to group, mute, the tab, hide, delete | unfriend or
-/// leave group, report. `muted` is whether `conv` is muted now.
+/// leave group, report. Archive, snooze and folders stand with the tab, apart from the rest. `muted` is whether `conv` is muted now.
 pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     let Some(c) = state.conversation(conv) else {
         return Vec::new();
@@ -152,6 +177,8 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
         items.push(MenuItem::Extra(Extra::AddToGroup));
     }
     items.push(MenuItem::Mute { muted });
+    // Where the chat is listed, apart from the two above and from what takes it away.
+    items.push(MenuItem::Separator);
     if state.privacy().separate_tabs() {
         items.push(match c.tab {
             ChatTab::Focused => action(
@@ -164,6 +191,24 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
             ),
         });
     }
+    if !state.is_hidden(conv) {
+        let archived = state.is_archived(conv);
+        let label = if archived {
+            t("list.unarchive")
+        } else {
+            t("list.archive")
+        };
+        let bulk = |b| ListIntent::Bulk(b, vec![conv.clone()]);
+        items.push(action(label, bulk(Bulk::Archive(!archived))));
+        if state.snoozed_until(conv).is_some() {
+            items.push(action(t("snooze.cancel"), bulk(Bulk::Unsnooze)));
+        }
+        items.push(MenuItem::Snooze(conv.clone()));
+        if !state.arrangement().folders.is_empty() {
+            items.push(MenuItem::Folders);
+        }
+    }
+    items.push(MenuItem::Separator);
     if state.is_hidden(conv) {
         items.push(action(
             t("list.unhide"),
@@ -211,6 +256,19 @@ pub struct MenuOutput {
     pub extra: Option<(Extra, ConvId)>,
 }
 
+/// What stands in front of an [`MenuItem::Action`].
+fn intent_icon(intent: &ListIntent) -> &'static str {
+    match intent {
+        ListIntent::Pin(..) => icons::PUSH_PIN,
+        ListIntent::MarkUnread(_, false) => icons::CHECK,
+        ListIntent::MarkUnread(_, true) => icons::CHAT_CIRCLE_DOTS,
+        ListIntent::Hide(..) => icons::LOCK,
+        ListIntent::Bulk(Bulk::Unsnooze, _) => icons::ALARM,
+        ListIntent::Bulk(Bulk::Archive(_), _) => icons::DOWNLOAD_SIMPLE,
+        _ => icons::SQUARES_FOUR,
+    }
+}
+
 /// Draws the row menu into the context-menu `ui`.
 pub fn show_menu(
     ui: &mut Ui,
@@ -223,7 +281,7 @@ pub fn show_menu(
     // A hidden chat stays behind its PIN, in the main window.
     if cfg!(not(any(target_arch = "wasm32", target_os = "android")))
         && !state.is_hidden(conv)
-        && ui.button(t("list.open_window")).clicked()
+        && menu::entry(ui, icons::ARROW_SQUARE_OUT, t("list.open_window")).clicked()
     {
         out.window = Some(conv.clone());
         ui.close();
@@ -233,11 +291,11 @@ pub fn show_menu(
     } else {
         t("list.favorite_add")
     };
-    if ui.button(label).clicked() {
+    if menu::entry(ui, icons::STAR, label).clicked() {
         out.favorite = Some(conv.clone());
         ui.close();
     }
-    if ui.button(t("select.menu")).clicked() {
+    if menu::entry(ui, icons::CHECKS, t("select.menu")).clicked() {
         out.select = Some(conv.clone());
         ui.close();
     }
@@ -247,36 +305,47 @@ pub fn show_menu(
                 ui.separator();
             }
             MenuItem::Action { label, intent } => {
-                if ui.button(label).clicked() {
+                if menu::entry(ui, intent_icon(&intent), label).clicked() {
                     out.intents.push(intent);
                     ui.close();
                 }
             }
             MenuItem::ConfirmDelete(c) => {
-                let red = theme::palette(ui).error;
-                let label = egui::RichText::new(t("list.delete")).color(red);
-                if ui.button(label).clicked() {
+                if menu::danger(ui, icons::X, t("list.delete")).clicked() {
                     out.confirm_delete = Some(c);
                     ui.close();
                 }
             }
             MenuItem::Extra(extra) => {
-                if ui.button(t(extra.label_key())).clicked() {
+                let label = t(extra.label_key());
+                let clicked = match extra {
+                    Extra::Nickname => menu::entry(ui, icons::PENCIL_SIMPLE, label),
+                    Extra::AddToGroup => menu::entry(ui, icons::USER_PLUS, label),
+                    Extra::Unfriend => menu::danger(ui, icons::USER, label),
+                    Extra::Report => menu::danger(ui, icons::WARNING_CIRCLE, label),
+                }
+                .clicked();
+                if clicked {
                     out.extra = Some((extra, conv.clone()));
                     ui.close();
                 }
             }
             MenuItem::LeaveGroup(c) => {
-                let red = theme::palette(ui).error;
-                let label = egui::RichText::new(t("gadmin.row_leave")).color(red);
-                if ui.button(label).clicked() {
+                if menu::danger(ui, icons::SIGN_OUT, t("gadmin.row_leave")).clicked() {
                     crate::group_admin::request(ui.ctx(), crate::group_admin::Request::Leave(c));
                     ui.close();
                 }
             }
             MenuItem::Labels => label_submenu(ui, state, conv, out),
+            MenuItem::Snooze(c) => {
+                if menu::entry(ui, icons::ALARM, t("snooze.menu")).clicked() {
+                    crate::snooze::request(ui.ctx(), c, None);
+                    ui.close();
+                }
+            }
+            MenuItem::Folders => folder_submenu(ui, state, conv, out),
             MenuItem::Mute { muted: true } => {
-                if ui.button(t("mute.turn_on")).clicked() {
+                if menu::entry(ui, icons::BELL, t("mute.turn_on")).clicked() {
                     out.mutes.push(MuteRequest {
                         conv: conv.as_str().to_owned(),
                         choice: None,
@@ -290,7 +359,7 @@ pub fn show_menu(
                 exception_menu(ui, conv, group, out);
             }
             MenuItem::Mute { muted: false } => {
-                ui.menu_button(t("mute.mute"), |ui| {
+                menu::submenu(ui, icons::BELL_SLASH, t("mute.mute"), |ui| {
                     menu_body(ui, |ui| {
                         if let Some(choice) = mute_choices(ui) {
                             out.mutes.push(MuteRequest {
@@ -309,7 +378,7 @@ pub fn show_menu(
 
 /// "Still notify for": what gets through this muted conversation. A 1-1 chat has no mentions.
 fn exception_menu(ui: &mut Ui, conv: &ConvId, group: bool, out: &mut MenuOutput) {
-    ui.menu_button(t("mute.still_notify"), |ui| {
+    menu::submenu(ui, icons::BELL, t("mute.still_notify"), |ui| {
         ui.set_min_width(220.0);
         menu_body(ui, |ui| {
             let mut wanted = crate::mute::published_exceptions(ui.ctx(), conv.as_str());
@@ -340,7 +409,7 @@ fn exception_menu(ui: &mut Ui, conv: &ConvId, group: bool, out: &mut MenuOutput)
 pub fn mute_choices(ui: &mut Ui) -> Option<MuteChoice> {
     let mut picked = None;
     for choice in MuteChoice::ALL {
-        if ui.button(t(choice.label_key())).clicked() {
+        if menu::entry(ui, icons::CLOCK, t(choice.label_key())).clicked() {
             picked = Some(choice);
         }
     }
@@ -419,9 +488,26 @@ pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -
     response
 }
 
+fn folder_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
+    menu::submenu(ui, icons::FOLDER, t("folders.add_to"), |ui| {
+        ui.set_min_width(170.0);
+        menu_body(ui, |ui| {
+            for f in &state.arrangement().folders {
+                let chosen = f.rules.chats.contains(conv);
+                let icon = if chosen { icons::CHECK } else { icons::FOLDER };
+                if menu::entry(ui, icon, &f.name).clicked() {
+                    let bulk = Bulk::Folder(f.id, !chosen);
+                    out.intents.push(ListIntent::Bulk(bulk, vec![conv.clone()]));
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
 fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
     let current = state.label_of(conv).map(|l| l.id);
-    ui.menu_button(t("list.label"), |ui| {
+    menu::submenu(ui, icons::TAG_SIMPLE, t("list.label"), |ui| {
         ui.set_min_width(170.0);
         menu_body(ui, |ui| {
             for l in state.labels() {
@@ -435,11 +521,11 @@ fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput
             if !state.labels().is_empty() {
                 ui.separator();
             }
-            if current.is_some() && ui.button(t("list.no_label")).clicked() {
+            if current.is_some() && menu::entry(ui, icons::X, t("list.no_label")).clicked() {
                 out.intents.push(ListIntent::Assign(conv.clone(), None));
                 ui.close();
             }
-            if ui.button(t("list.manage_labels")).clicked() {
+            if menu::entry(ui, icons::PENCIL_SIMPLE, t("list.manage_labels")).clicked() {
                 out.manage_labels = true;
                 ui.close();
             }
@@ -506,7 +592,7 @@ impl LabelManager {
             |ui| {
                 dialog::body(ui, |ui| {
                     if state.labels().is_empty() {
-                        ui.weak(t("list.no_labels"));
+                        crate::components::note::muted(ui, t("list.no_labels"));
                     }
                     for l in state.labels() {
                         self.label_row(ui, l, &mut intents);
@@ -535,7 +621,7 @@ impl LabelManager {
                 let edit = TextField::new("chat-label-new", &mut self.new_text)
                     .hint(t("list.new_label"))
                     .show(ui);
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let enter = crate::components::text_field::entered(ui, &edit);
                 if (add || enter) && !self.new_text.trim().is_empty() {
                     intents.push(ListIntent::CreateLabel {
                         text: std::mem::take(&mut self.new_text),
@@ -562,7 +648,9 @@ impl LabelManager {
                         .unwrap_or(0);
                     let mut next = at;
                     color_dot(ui, &l.color, &mut next);
-                    TextField::new("chat-label-edit", draft).show(ui);
+                    TextField::new("chat-label-edit", draft)
+                        .name(t("a11y.label_name"))
+                        .show(ui);
                     if next != at {
                         intents.push(ListIntent::EditLabel {
                             id,
@@ -675,6 +763,8 @@ mod tests {
                 MenuItem::Mute { muted: false } => Some(t("mute.mute")),
                 MenuItem::Mute { muted: true } => Some(t("mute.turn_on")),
                 MenuItem::Extra(extra) => Some(t(extra.label_key())),
+                MenuItem::Snooze(_) => Some(t("snooze.menu")),
+                MenuItem::Folders => Some(t("folders.add_to")),
                 MenuItem::Separator => None,
             })
             .collect()
@@ -694,6 +784,8 @@ mod tests {
                 t("row.add_to_group"),
                 t("mute.mute"),
                 t("list.move_other"),
+                t("list.archive"),
+                t("snooze.menu"),
                 t("list.hide"),
                 t("list.delete"),
                 t("row.unfriend"),
@@ -717,6 +809,8 @@ mod tests {
                 t("row.add_to_group"),
                 t("mute.mute"),
                 t("list.move_other"),
+                t("list.archive"),
+                t("snooze.menu"),
                 t("list.hide"),
                 t("row.unfriend"),
                 t("row.report")
@@ -731,6 +825,8 @@ mod tests {
                 t("list.mark_unread"),
                 t("mute.mute"),
                 t("list.move_other"),
+                t("list.archive"),
+                t("snooze.menu"),
                 t("list.hide"),
                 t("list.delete"),
                 t("gadmin.row_leave"),
@@ -799,5 +895,34 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(manager.is_open() && pending.is_some());
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_a_chat_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut pending = Some(zalor_model::ConvId::new("g:1"));
+        fits_a_finger("chat-delete", |ui| {
+            delete_dialog(ui.ctx(), core.state(), &mut pending);
+        });
+    }
+
+    #[test]
+    fn the_labels_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut manager = LabelManager {
+            open: true,
+            ..LabelManager::default()
+        };
+        fits_a_finger("chat-labels", |ui| {
+            manager.show(ui.ctx(), core.state());
+        });
     }
 }

@@ -2,6 +2,7 @@
 //! wrote to), groups, friend requests, birthdays, blocked, find by phone, the profile dialog and
 //! the strip above a chat.
 
+use crate::test_support::{click, click_at, frames, text_at, texts};
 use std::sync::mpsc;
 
 use egui::{Event, Pos2, vec2};
@@ -16,34 +17,6 @@ use crate::icons;
 use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::rail::Section;
-
-fn texts(output: &egui::FullOutput) -> Vec<String> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for s in &output.shapes {
-        walk(&s.shape, &mut out);
-    }
-    out
-}
-
-fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == want => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
-            _ => None,
-        }
-    }
-    output.shapes.iter().find_map(|s| walk(&s.shape, want))
-}
 
 /// The centre of the last painted text equal to `want`.
 fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
@@ -65,33 +38,6 @@ fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
 
 fn painted(output: &egui::FullOutput, want: &str) -> bool {
     texts(output).iter().any(|t| t == want)
-}
-
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("a frame")
-}
-
-fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![Event::PointerMoved(pos), button(true)]);
-    bench.run(vec![button(false)]);
-    frames(bench, 3)
-}
-
-fn click(bench: &mut Bench, label: &str) -> egui::FullOutput {
-    let output = frames(bench, 1);
-    let pos = text_at(&output, label)
-        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", texts(&output)));
-    click_at(bench, pos)
 }
 
 /// Clicks the last painted `label` (the page's own "Search" button, not the list header's field).

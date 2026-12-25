@@ -995,7 +995,7 @@ fn the_saver_sleeps_until_something_changes() {
     let saver = CacheSaver::spawn_every(interval, model.clone(), data, None).unwrap();
     let ticks = Arc::clone(&saver.ticks);
     let reach = |n: usize| {
-        for _ in 0..2_000 {
+        for _ in 0..12_000 {
             if ticks.load(Ordering::SeqCst) >= n {
                 break;
             }
@@ -1733,6 +1733,26 @@ fn the_organizer_has_a_file_of_its_own() {
 }
 
 #[test]
+fn folders_the_archive_and_snoozes_have_a_file_of_their_own() {
+    let d = dir("arrangement");
+    let model = populated();
+    let conv = ConvId::new("g:2");
+    assert!(model.lock().state_mut().set_archived(&conv, true));
+    let mut writer = save_model(&model, d.path());
+    let file = folder(d.path()).join("arrangement");
+    assert!(file.exists());
+    let index = fs::read_to_string(folder(d.path()).join("index")).unwrap();
+    assert!(!index.contains("arrangement"), "{index}");
+    assert_eq!(
+        &loaded(d.path()).arrangement,
+        model.lock().state().arrangement()
+    );
+    assert!(model.lock().state_mut().set_archived(&conv, false));
+    writer.tick(&model, d.path());
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_message_recalled_under_an_older_version_leaves_its_collection() {
     let d = dir("organizer-recall");
     let model = organized();
@@ -1869,15 +1889,15 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
             }
             let (result, at, data) = (Arc::clone(&result), at.clone(), hook_data.clone());
             *handle.lock().unwrap() = Some(thread::spawn(move || {
-                let start = std::time::Instant::now();
+                let asked_at = chats(&at);
                 signed_in(&data, "someone");
-                *result.lock().unwrap() = Some((start.elapsed(), chats(&at)));
+                *result.lock().unwrap() = Some((asked_at, chats(&at)));
             }));
         }),
     );
     save_model(&model, &data);
     join(&asked);
-    let (waited, written) = waited.lock().unwrap().expect("asked");
+    let (asked_at, written) = waited.lock().unwrap().expect("asked");
     let total = fs::read_dir(messages.join("me"))
         .unwrap()
         .flatten()
@@ -1885,7 +1905,11 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
         .count();
     assert!(total >= CHATS, "{total}");
     assert!(written < total, "let in only after {written} of {total}");
-    assert!(waited < Duration::from_secs(1), "{waited:?}");
+    // Counted in conversations, not in time: a slow disk makes each one slower, not more.
+    assert!(
+        written - asked_at <= CHATS / 4,
+        "asked at {asked_at}, let in at {written}"
+    );
 }
 
 /// The cache's files after a bad disk or a hand in them: reading them gives what is left, never

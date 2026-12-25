@@ -2,7 +2,7 @@
 
 use super::{
     Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ContactCard, Content, GroupMsg,
-    LinkPreview, Location, MessageBody, MsgId, Poll, ReplyQuote, RichText, Sticker, Urgency,
+    LinkPreview, Live, Location, MessageBody, MsgId, Poll, ReplyQuote, RichText, Sticker, Urgency,
     UserId, content, tf, translate,
 };
 
@@ -185,6 +185,12 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             lat: l.lat,
             lng: l.lng,
             label: l.label,
+            address: l.address,
+            thumb_url: opt(l.thumb),
+            live: l.live.then(|| Live {
+                ended_at: None,
+                update_of: l.update_of.map(MsgId::new),
+            }),
         }),
         Content::Call(c) => MessageBody::Call(CallRecord {
             outgoing: mine,

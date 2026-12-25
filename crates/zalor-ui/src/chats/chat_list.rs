@@ -24,7 +24,9 @@ use zalor_model::{
     ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
 };
 
-use crate::chat_list_menu::{self, LabelManager, ListIntent, MenuOutput};
+use zalor_model::organizer::arrange::{ChatKind, Slot};
+
+use crate::chat_list_menu::{self, Bulk, LabelManager, ListIntent, MenuOutput};
 use crate::model::ModelCore;
 use crate::search_panel::{SearchPanel, SearchPick};
 use crate::theme::{self, Palette};
@@ -82,7 +84,10 @@ struct SearchCache {
 #[allow(clippy::struct_excessive_bools, reason = "independent one-frame flags")]
 pub struct ChatList {
     search: String,
-    tab: ChatTab,
+    /// The tab (or side-list entry) chosen, and the one drawn last (to bring it into view).
+    view: Slot,
+    shown_view: Slot,
+    counts: view::Counts,
     /// Showing the conversations behind the "Strangers" or "Media Box" line.
     folder: Option<Folder>,
     /// The "Create group" dialog, while open.
@@ -93,12 +98,13 @@ pub struct ChatList {
     search_filter: zalor_model::search_filter::Filter,
     search_filter_row: crate::search_filter_ui::FilterRow,
     senders: Option<SenderCache>,
-    /// Only the conversations with this label ("Phân loại" filter).
-    filter: Option<i64>,
-    /// Only the unread conversations (the dropdown's "Unread"), on top of the label.
-    unread_only: bool,
-    /// Only the groups that mentioned the account in the last so many days ("Mentions me").
-    mention_days: Option<i64>,
+    filters: Filters,
+    /// Open the filter menu on the next frame.
+    open_filters: bool,
+    /// The folders dialog.
+    folder_dialog: crate::folder_dialog::FolderDialog,
+    /// The last action on several chats, while it can be taken back.
+    undoable: crate::reversal::Undoable,
     /// The delete confirmation, while open.
     delete: Option<ConvId>,
     /// The "you can pin at most N" dialog.
@@ -121,6 +127,8 @@ pub struct ChatList {
     mute_requests: Vec<crate::mute::MuteRequest>,
     /// The add-friend button was clicked; the window takes it and opens the Contacts search.
     add_friend: bool,
+    /// The header's "Catch up" button was pressed.
+    catch_up_open: bool,
     /// The search box had the focus this frame, and the "Message filtering" chips under it are
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
@@ -164,6 +172,7 @@ struct ListOutput {
     /// The Media Box line pinned or unpinned, and the folder switched off.
     media_box_pin: Option<bool>,
     media_box_off: bool,
+    archive_stays: Option<bool>,
     /// A person found by search with no chat yet: their id, name and picture.
     person: Option<(zalor_model::UserId, String, Option<String>)>,
 }
@@ -211,7 +220,7 @@ impl ChatList {
             let spacing = ui.spacing_mut();
             spacing.item_spacing.x = 0.0;
             ui.add_space(inset);
-            let width = (ui.available_width() - inset - space::S - 2.0 * side - 2.0).max(80.0);
+            let width = (ui.available_width() - inset - space::S - 3.0 * side - 4.0).max(80.0);
             ui.allocate_ui(vec2(width, side), |ui| {
                 let field = TextField::search("zalor-chat-search", &mut self.search)
                     .hint(t("chats.search"))
@@ -224,6 +233,13 @@ impl ChatList {
                 }
             });
             ui.add_space(space::S);
+            if IconButton::new(icons::LIGHTNING, t("catchup.title"))
+                .show(ui)
+                .clicked()
+            {
+                self.catch_up_open = true;
+            }
+            ui.add_space(space::XXS);
             // The add-friend flow lives on the Contacts page: the window opens it.
             let add_friend = |p: &egui::Painter, c, color| {
                 crate::widgets::thin_glyph(p, c, icons::USER_PLUS, 20.0, color);
@@ -282,6 +298,36 @@ impl ChatList {
         self.select.active()
     }
 
+    /// Ctrl+Shift+M: only the unread chats, or all again.
+    pub(crate) fn toggle_unread_filter(&mut self) {
+        self.filters.unread = !self.filters.unread;
+    }
+
+    /// Quitting: what waits for "Undo" to pass is sent now.
+    pub(crate) fn settle_undo(&mut self, core: &mut ModelCore) {
+        self.undoable.settle(core);
+    }
+
+    /// Opens the filter menu (from the keyboard).
+    pub(crate) fn open_filters(&mut self) {
+        self.open_filters = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_folders(&mut self) {
+        self.folder_dialog.open();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_archive(&mut self) {
+        self.folder = Some(folder::Folder::Archive);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_snoozed(&mut self) {
+        self.folder = Some(folder::Folder::Snoozed);
+    }
+
     #[cfg(test)]
     pub(crate) fn start_selection(&mut self, conv: ConvId) {
         self.select.start(conv);
@@ -321,94 +367,45 @@ impl ChatList {
         if search_panel_open && has_history {
             return self.show_recent(ui, state);
         }
-        let separate = state.privacy().separate_tabs();
-        if !separate {
-            self.tab = ChatTab::Focused;
-        }
-        let (picked, tab_rect) = tabs(ui, state, self.tab);
-        if let Some(tab) = picked {
-            self.tab = tab;
-            self.folder = None;
-        }
-        match label_filter(
-            ui,
-            state,
-            self.filter,
-            self.unread_only,
-            self.mention_days,
-            tab_rect,
-        ) {
-            Some(FilterPick::All) => {
-                (self.filter, self.unread_only, self.mention_days) = (None, false, None);
-            }
-            Some(FilterPick::Mentions(days)) => self.mention_days = days,
-            Some(FilterPick::Unread) => self.unread_only = !self.unread_only,
-            Some(FilterPick::Label(id)) => self.filter = Some(id),
-            Some(FilterPick::Manage) => self.labels.open(),
-            Some(FilterPick::MarkAllRead) => {
-                for c in state.conversations().filter(|c| c.has_unread()) {
-                    self.out
-                        .intents
-                        .push(ListIntent::MarkUnread(c.id.clone(), false));
-                }
-            }
-            None => {}
-        }
-        self.folder_header(ui, state);
-
-        self.select.bar(ui, state, self.tab, &mut self.out.intents);
-        self.undo.bar(ui);
-
-        let (filter, unread_only) = (self.filter, self.unread_only);
-        let mentions = self.mention_days;
-        let wanted = |c: &Conversation| {
-            passes(state, filter, unread_only, c) && mentioned_in(state, mentions, c)
-        };
-        let fold = filter.is_none() && mentions.is_none() && !unread_only;
-        let rows: Vec<Line<'_>> = if let Some(folder) = self.folder {
-            folder
-                .members(state, self.tab)
-                .filter(|c| wanted(c))
-                .map(Line::Conv)
-                .collect()
+        let tabs = self.tabs_now(state);
+        // Folders stand beside the chats where there is room; the two priority tabs alone
+        // stay above them.
+        let beside = ui.available_width() >= view::SIDE_MIN
+            && tabs
+                .iter()
+                .any(|t| matches!(t.slot, Slot::Folder(_) | Slot::MediaBox));
+        self.tab_row(ui, state, &tabs, beside);
+        let clicked = if beside {
+            let area = ui.available_rect_before_wrap();
+            let rest = self.side_list(ui, &tabs, area);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest));
+            child.shrink_clip_rect(rest);
+            self.chats(&mut child, state, favorite)
         } else {
-            state
-                .chat_list_folding(self.tab, fold)
-                .into_iter()
-                .filter_map(|e| match e {
-                    ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
-                    ListEntry::Strangers { .. } if filter.is_some() || mentions.is_some() => None,
-                    ListEntry::Strangers { unread: 0, .. } if unread_only => None,
-                    ListEntry::Strangers {
-                        count,
-                        unread,
-                        newest,
-                    } => Some(Line::Folder {
-                        folder: Folder::Strangers,
-                        count,
-                        unread,
-                        newest,
-                    }),
-                    ListEntry::MediaBox {
-                        count,
-                        unread,
-                        newest,
-                    } => Some(Line::Folder {
-                        folder: Folder::MediaBox,
-                        count,
-                        unread,
-                        newest,
-                    }),
-                })
-                .collect()
+            self.chats(ui, state, favorite)
         };
+        ui.allocate_space(ui.available_size());
+        clicked
+    }
+
+    /// The bars above the chats, then the chats. `favorite` is the quick contact clicked.
+    #[allow(clippy::too_many_lines, reason = "the rows and their menus")]
+    fn chats(&mut self, ui: &mut Ui, state: &State, favorite: Option<ConvId>) -> Option<ConvId> {
+        self.folder_header(ui, state);
+        if let Some(chip) = self.filters.show_chips(ui, state) {
+            self.filters.remove(chip);
+        }
+        let tab = self.priority_tab();
+        self.select.bar(ui, state, tab, &mut self.out.intents);
+        self.undo.bar(ui);
+        self.undoable.bar(ui);
+
+        let rows = self.lines(state);
         if rows.is_empty() && favorite.is_none() {
-            let (said, next) = if mentions.is_some() {
-                (t("list.no_mention_conversations"), None)
-            } else if unread_only {
-                (t("list.no_unread_conversations"), None)
-            } else if filter.is_some() {
-                (t("list.no_label_conversations"), None)
+            let (said, next) = if !self.filters.is_empty() {
+                (self.filters.nothing_found(), None)
+            } else if matches!(self.view, Slot::Folder(_) | Slot::MediaBox) {
+                (t("folders.empty"), None)
             } else {
                 (
                     t("chats.no_conversations"),
@@ -424,12 +421,16 @@ impl ChatList {
         }
 
         let now = time_fmt::now();
+        let snoozed = self.folder == Some(Folder::Snoozed);
         let mut clicked = favorite;
-        let scrolled = ScrollArea::vertical().auto_shrink(false).show_rows(
-            ui,
-            ROW_HEIGHT,
-            rows.len(),
-            |ui, range| {
+        let scrolled = ScrollArea::vertical()
+            .id_salt((
+                "chat-rows",
+                self.view_key(),
+                self.folder.map(Folder::title_key),
+            ))
+            .auto_shrink(false)
+            .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
                 for line in &rows[range] {
                     match line {
                         Line::Conv(conv) => {
@@ -440,7 +441,23 @@ impl ChatList {
                                 vec2(ui.available_width(), ROW_HEIGHT),
                             );
                             let marked = self.favorites.contains(conv.id.as_str());
-                            let picked = row(ui, state, conv, selected, now, marked, &mut menu);
+                            let note = snoozed
+                                .then(|| state.snoozed_until(&conv.id))
+                                .flatten()
+                                .map(|at| {
+                                    let time = crate::group_tools::time::when(at);
+                                    tf("snooze.until", &[("time", &time)])
+                                });
+                            let picked = row(
+                                ui,
+                                state,
+                                conv,
+                                selected,
+                                now,
+                                marked,
+                                note.as_deref(),
+                                &mut menu,
+                            );
                             if picked && self.select.active() {
                                 self.select.toggle(&conv.id);
                             } else if picked {
@@ -479,10 +496,48 @@ impl ChatList {
                         }
                     }
                 }
-            },
-        );
+            });
         finger_scroll(ui, &scrolled);
         clicked
+    }
+
+    fn view_key(&self) -> (u8, u32) {
+        match self.view {
+            Slot::Focused => (0, 0),
+            Slot::Other => (1, 0),
+            Slot::MediaBox => (2, 0),
+            Slot::Folder(id) => (3, id),
+        }
+    }
+
+    /// What the filter button and the "…" menu asked for.
+    fn picked(&mut self, state: &State, pick: FilterPick) {
+        let f = &mut self.filters;
+        let kind = |now: ChatKind, asked| if now == asked { ChatKind::Any } else { asked };
+        match pick {
+            FilterPick::All => *f = Filters::default(),
+            FilterPick::Mentions(days) => f.mentions = days,
+            FilterPick::Unread => f.unread = !f.unread,
+            FilterPick::Label(id) => f.label = Some(id),
+            FilterPick::Groups => f.kind = kind(f.kind, ChatKind::Groups),
+            FilterPick::People => f.kind = kind(f.kind, ChatKind::People),
+            FilterPick::Unanswered => f.unanswered = !f.unanswered,
+            FilterPick::Waiting => f.waiting = !f.waiting,
+            FilterPick::ManageLabels => self.labels.open(),
+            FilterPick::ManageFolders => self.folder_dialog.open(),
+            FilterPick::Open(folder) => {
+                self.view = Slot::Focused;
+                self.folder = Some(folder);
+            }
+            FilterPick::MarkAllRead => {
+                let unread = state
+                    .conversations()
+                    .filter(|c| c.has_unread() && state.counts_unread(&c.id))
+                    .map(|c| c.id.clone())
+                    .collect();
+                self.out.intents.push(ListIntent::Bulk(Bulk::Read, unread));
+            }
+        }
     }
 
     /// The "Message filtering" chips under the focused, empty search box (the original shows
@@ -588,6 +643,11 @@ impl ChatList {
         }
     }
 
+    /// Whether the "Catch up" button was clicked since the last call.
+    pub(crate) fn take_catch_up_open(&mut self) -> bool {
+        std::mem::take(&mut self.catch_up_open)
+    }
+
     /// Whether the add-friend button was clicked since the last call.
     pub(crate) fn take_add_friend(&mut self) -> bool {
         std::mem::take(&mut self.add_friend)
@@ -629,19 +689,11 @@ impl ChatList {
                 .map(|c| c.id.clone())
                 .collect();
         }
-        if let Some(folder) = self.folder {
-            return self.folder_shown(state, folder);
-        }
-        // As the rows are drawn: a filtered list shows Official Accounts as ordinary rows.
-        let fold = self.filter.is_none() && self.mention_days.is_none() && !self.unread_only;
-        state
-            .chat_list_folding(self.tab, fold)
+        self.lines(state)
             .into_iter()
-            .filter_map(|e| match e {
-                ListEntry::Conversation(c) => (passes(state, self.filter, self.unread_only, c)
-                    && mentioned_in(state, self.mention_days, c))
-                .then(|| c.id.clone()),
-                ListEntry::Strangers { .. } | ListEntry::MediaBox { .. } => None,
+            .filter_map(|line| match line {
+                Line::Conv(c) => Some(c.id.clone()),
+                Line::Folder { .. } => None,
             })
             .collect()
     }
@@ -680,6 +732,7 @@ impl ChatList {
     /// The hidden chats, shown while the search field holds the hidden-chat PIN.
     fn show_hidden(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         use crate::hidden_chats::{HiddenAction, show};
+        crate::calls::call_tools::mark_private(ui.ctx());
         let mut open = None;
         for action in show(ui, state) {
             match action {
@@ -897,12 +950,31 @@ impl ChatList {
         self.out
             .intents
             .extend(self.pin_limit.show(ctx, core.state()));
+        self.folder_dialog.show(ctx, core);
         let now = time_fmt::now();
+        let changes = core.state().changes();
+        if let Some(stays) = self.out.archive_stays.take() {
+            core.state_mut().set_archive_stays(stays);
+        }
+        let account = core.state().account().map(|a| &a.user_id);
+        if let Some((text, arranged)) = crate::snooze::take_done(ctx, account) {
+            let reversal = crate::reversal::Reversal::arrangement(text, arranged);
+            self.undoable.offer(ctx, core, reversal);
+        }
+        let back = self.undoable.drive(ctx, core, &mut self.mute_requests);
+        self.out.intents.extend(back);
         for intent in std::mem::take(&mut self.out.intents) {
+            if let ListIntent::Bulk(bulk, convs) = intent {
+                let mutes = &mut self.mute_requests;
+                if let Some(reversal) = crate::reversal::run(ctx, core, bulk, convs, mutes) {
+                    self.undoable.offer(ctx, core, reversal);
+                }
+                continue;
+            }
             if let ListIntent::DeleteLabel(id) = &intent
-                && self.filter == Some(*id)
+                && self.filters.label == Some(*id)
             {
-                self.filter = None;
+                self.filters.label = None;
             }
             if let ListIntent::Pin(conv, true) = &intent
                 && core.state().pin_blocked(conv).is_some()
@@ -924,6 +996,16 @@ impl ChatList {
             }
         }
         self.undo.drive(ctx, core);
+        wake(ctx, core);
+        if core.state().changes() != changes {
+            core.reschedule();
+        }
+        self.forward(core);
+        self.out.jump.take()
+    }
+
+    /// Passes the rest of what the list asked for on to the model.
+    fn forward(&mut self, core: &mut ModelCore) {
         if let Some(pinned) = self.out.media_box_pin.take() {
             core.state_mut().organize(|o| {
                 o.media_box_pinned = pinned;
@@ -972,7 +1054,13 @@ impl ChatList {
         {
             core.dispatch(c);
         }
-        self.out.jump.take()
+    }
+
+    /// Sends what an "Undo" held back once its time is up, also while the list is not on
+    /// screen.
+    pub(crate) fn settle_held(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        self.undoable.expire(ctx, core);
+        self.undo.drive(ctx, core);
     }
 
     /// "Copy group": the dialog with the members of `conv` picked.
@@ -1004,13 +1092,29 @@ impl ChatList {
     }
 }
 
+/// Keeps the list up with the snoozes: a repaint when the next one is due, and where there is
+/// no reminder thread (no notifications) it brings the chats back itself.
+fn wake(ctx: &egui::Context, core: &mut ModelCore) {
+    let Some(at) = core.state().next_snooze() else {
+        return;
+    };
+    let now = time_fmt::now();
+    if at <= now && !core.reminds() {
+        core.state_mut().take_due_snoozes(now);
+    }
+    let wait = u64::try_from(at.millis() - now.millis()).unwrap_or(0) + 500;
+    ctx.request_repaint_after(std::time::Duration::from_millis(wait.min(60_000)));
+}
+
+mod filters;
+use filters::Filters;
+mod view;
+pub(crate) use view::{FOLDER_ICONS, slot_name};
 mod folder;
 use folder::Folder;
 mod rows;
 pub(crate) use rows::preview_parts;
-use rows::{
-    FilterPick, find_phone_row, label_filter, looks_like_phone, mentioned_in, passes, row, tabs,
-};
+use rows::{FilterPick, find_phone_row, label_filter, looks_like_phone, row};
 #[cfg(test)]
 mod tests;
 
@@ -1021,3 +1125,7 @@ mod list_tests;
 #[cfg(test)]
 #[path = "lists_size_tests.rs"]
 mod size_tests;
+
+#[cfg(test)]
+#[path = "chat_list/organise_tests.rs"]
+mod organise_tests;

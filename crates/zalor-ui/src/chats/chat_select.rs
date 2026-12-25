@@ -7,7 +7,7 @@ use egui::{Align2, Context, Pos2, RichText, Ui, vec2};
 use zalor_model::group_admin::{AdminWhat, Role};
 use zalor_model::{AdminCommand, ChatTab, ConvId, State};
 
-use crate::chat_list_menu::ListIntent;
+use crate::chat_list_menu::{Bulk, ListIntent};
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
@@ -133,11 +133,7 @@ impl Selection {
                         .show(ui)
                         .clicked()
                     {
-                        out.extend(
-                            chosen
-                                .iter()
-                                .map(|c| ListIntent::MarkUnread(c.clone(), false)),
-                        );
+                        out.push(ListIntent::Bulk(Bulk::Read, chosen.clone()));
                         done = true;
                     }
                     if state.privacy().separate_tabs() {
@@ -146,32 +142,37 @@ impl Selection {
                             ChatTab::Other => ("list.move_focused", false),
                         };
                         if Button::secondary(t(label)).enabled(any).show(ui).clicked() {
-                            out.extend(
-                                chosen
-                                    .iter()
-                                    .map(|c| ListIntent::Archive(c.clone(), archive)),
-                            );
+                            out.push(ListIntent::Bulk(Bulk::MoveTab(archive), chosen.clone()));
                             done = true;
                         }
                     }
-                    ui.add_enabled_ui(any, |ui| {
-                        ui.menu_button(t("list.label"), |ui| {
-                            menu_body(ui, |ui| {
-                                let labels = state
-                                    .labels()
-                                    .iter()
-                                    .map(|l| (Some(l.id), l.text.as_str()))
-                                    .chain([(None, t("select.no_label"))]);
-                                for (id, text) in labels {
-                                    if ui.button(text).clicked() {
-                                        out.push(ListIntent::AssignMany(chosen.clone(), id));
-                                        done = true;
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        });
+                    bar_menu(ui, "list.label", any, |ui| {
+                        let labels = state
+                            .labels()
+                            .iter()
+                            .map(|l| (Some(l.id), l.text.as_str()))
+                            .chain([(None, t("select.no_label"))]);
+                        for (id, text) in labels {
+                            if crate::components::menu::entry(ui, crate::icons::TAG_SIMPLE, text)
+                                .clicked()
+                            {
+                                out.push(ListIntent::Bulk(Bulk::Label(id), chosen.clone()));
+                                done = true;
+                                ui.close();
+                            }
+                        }
                     });
+                    let archived = chosen.iter().all(|c| state.is_archived(c)) && any;
+                    let label = if archived {
+                        "list.unarchive"
+                    } else {
+                        "list.archive"
+                    };
+                    if Button::secondary(t(label)).enabled(any).show(ui).clicked() {
+                        out.push(ListIntent::Bulk(Bulk::Archive(!archived), chosen.clone()));
+                        done = true;
+                    }
+                    done |= mute_and_folder_menus(ui, state, &chosen, out);
                     if Button::danger(t("list.delete"))
                         .enabled(any)
                         .show(ui)
@@ -321,5 +322,79 @@ impl Selection {
         if closed {
             self.failed = None;
         }
+    }
+}
+
+/// A button of the selection bar that opens a menu. Not in a `Ui` of its own: in a wrapped row
+/// that takes what is left of the line and squeezes the button into a column of letters.
+fn bar_menu(ui: &mut Ui, key: &'static str, enabled: bool, body: impl FnOnce(&mut Ui)) {
+    let response = Button::secondary(t(key)).enabled(enabled).show(ui);
+    egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(170.0);
+        menu_body(ui, body);
+    });
+}
+
+/// The mute and "add to folder" menus of the selection bar; whether one was used.
+fn mute_and_folder_menus(
+    ui: &mut Ui,
+    state: &State,
+    chosen: &[ConvId],
+    out: &mut Vec<ListIntent>,
+) -> bool {
+    let mut done = false;
+    let any = !chosen.is_empty();
+    bar_menu(ui, "mute.mute", any, |ui| {
+        if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
+            out.push(ListIntent::Bulk(Bulk::Mute(choice), chosen.to_vec()));
+            done = true;
+            ui.close();
+        }
+    });
+    if !state.arrangement().folders.is_empty() {
+        bar_menu(ui, "folders.add_to", any, |ui| {
+            for f in &state.arrangement().folders {
+                if crate::components::menu::entry(ui, crate::icons::FOLDER, &f.name).clicked() {
+                    let bulk = Bulk::Folder(f.id, true);
+                    out.push(ListIntent::Bulk(bulk, chosen.to_vec()));
+                    done = true;
+                    ui.close();
+                }
+            }
+        });
+    }
+    done
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_selection_question_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut selection = Selection {
+            picked: Some(vec![zalor_model::ConvId::new("g:1")]),
+            confirm: Some(Confirm::Leave),
+            ..Selection::default()
+        };
+        fits_a_finger("zalor-select-confirm", |ui| {
+            selection.dialogs(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn a_refused_leave_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut selection = Selection {
+            failed: Some((crate::test_support::LONG.into(), "not allowed".into())),
+            ..Selection::default()
+        };
+        fits_a_finger("zalor-select-failed", |ui| {
+            selection.dialogs(ui.ctx(), core.state());
+        });
     }
 }

@@ -55,6 +55,7 @@ pub struct DesktopIntegration {
     updates: Option<Updates>,
     /// The app lock was on at the last status.
     locked: bool,
+    signed_in: bool,
 }
 
 impl DesktopIntegration {
@@ -82,6 +83,7 @@ impl DesktopIntegration {
             global_keys: None,
             updates: None,
             locked: false,
+            signed_in: false,
         }
     }
 
@@ -193,6 +195,13 @@ impl DesktopHooks for DesktopIntegration {
             notifier.locked();
         }
         self.locked = status.locked;
+        if self.signed_in
+            && !status.signed_in
+            && let Some(notifier) = &self.notifier
+        {
+            notifier.signed_out();
+        }
+        self.signed_in = status.signed_in;
         let attended = status.attended();
         if attended
             && !self.attended
@@ -285,9 +294,9 @@ impl DesktopHooks for DesktopIntegration {
         }
     }
 
-    fn backup_request(&mut self, request: BackupRequest) {
+    fn backup_request(&mut self, request: BackupRequest, account: Option<String>) {
         match &self.backups {
-            Some(backups) => backups.start(request),
+            Some(backups) => backups.start_for(request, account),
             None => log::warn!("no backup runner: {request:?}"),
         }
     }
@@ -396,6 +405,25 @@ mod tests {
         assert_eq!(info.update, None);
     }
 
+    /// Closed, so a burst becomes one notification and one "N new messages".
+    fn assert_coalesces(burst: &[(zalor_ui::MessageNotice, ShellStatus)]) {
+        use std::time::{Duration, Instant};
+
+        use crate::notify::{CoalesceLimits, Coalescer, Toast, should_notify};
+
+        let settings = Settings::default();
+        let mut coalescer = Coalescer::new(CoalesceLimits::default());
+        let t0 = Instant::now();
+        let mut toasts = Vec::new();
+        for (notice, status) in burst {
+            assert!(should_notify(&settings, status, &notice.conv));
+            toasts.extend(coalescer.push(notice.clone(), t0));
+        }
+        toasts.extend(coalescer.poll(t0 + Duration::from_secs(5)));
+        assert_eq!(toasts.len(), 2);
+        assert!(matches!(&toasts[1], Toast::Conversation { count, .. } if *count == 2));
+    }
+
     /// With no UI at all (the window closed to the tray), the model thread applies the fake
     /// backend's group pings: unread counts grow, notices carry resolved names and a status that
     /// says nobody is looking, and a burst becomes coalesced notifications. Pings into the open
@@ -405,13 +433,13 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
 
-        use zalor_model::{Command, ConvId};
+        use std::collections::HashSet;
+        use zalor_model::{Command, ConvId, MsgId};
         use zalor_ui::{
             MessageNotice, ModelOptions, ModelThread, NoticeSink, SharedModel, event_channel,
         };
 
         use crate::backend::ClientThread;
-        use crate::notify::{CoalesceLimits, Coalescer, Toast, should_notify};
         use zalor_fake::{FakeBackend, FakeScript};
 
         type Seen = Arc<Mutex<Vec<(MessageNotice, ShellStatus)>>>;
@@ -421,7 +449,6 @@ mod tests {
                 self.0.lock().unwrap().push((notice, status.clone()));
             }
         }
-        let count = |seen: &Seen| seen.lock().unwrap().len();
 
         let ms = Duration::from_millis;
         let script = FakeScript {
@@ -446,14 +473,14 @@ mod tests {
             Some(Box::new(Record(seen.clone()))),
         )
         .unwrap();
-        let wait_for = |n: usize| {
+        let wait_until = |done: &dyn Fn() -> bool| {
             let deadline = Instant::now() + Duration::from_secs(10);
-            while count(&seen) < n {
+            while !done() {
                 assert!(Instant::now() < deadline, "no pings from the fake backend");
                 std::thread::sleep(ms(5));
             }
         };
-        wait_for(3);
+        wait_until(&|| seen.lock().unwrap().len() >= 3);
 
         {
             let seen = seen.lock().unwrap();
@@ -465,41 +492,46 @@ mod tests {
             assert!(first.preview.starts_with("Tin nhắn mới số 1"));
             assert!(!status.attended());
             // The fake starts with 2 + 5 unread; each ping in the group adds one.
-            assert_eq!(status.unread, 8);
-            assert_eq!(seen[1].1.unread, 9);
+            // A notice's status is that of its batch, which may hold later pings too.
+            assert!(status.unread >= 8);
+            assert!(seen[1].1.unread >= 9);
 
-            // Closed, so the burst becomes one notification and one "N new messages".
-            let settings = Settings::default();
-            let mut coalescer = Coalescer::new(CoalesceLimits::default());
-            let t0 = Instant::now();
-            let mut toasts = Vec::new();
-            for (notice, status) in seen.iter().take(3) {
-                assert!(should_notify(&settings, status, &notice.conv));
-                toasts.extend(coalescer.push(notice.clone(), t0));
-            }
-            toasts.extend(coalescer.poll(t0 + Duration::from_secs(5)));
-            assert_eq!(toasts.len(), 2);
-            assert!(matches!(&toasts[1], Toast::Conversation { count, .. } if *count == 2));
+            assert_coalesces(&seen[..3]);
         }
 
         // The group was open when the window closed: its pings still count and notify.
         let group = ConvId::new("nhom-gia-dinh");
-        {
+        // Opening reads what is there. A notice can reach the sink after its message was
+        // applied, so what came later is told by the messages, not by the number of notices.
+        let read: HashSet<MsgId> = {
             let mut core = model.lock();
             let open = core.state_mut().open_conversation(&group);
             core.dispatch_all(open);
             core.set_presence(false, false);
-        }
-        let before = count(&seen);
-        wait_for(before + 2);
+            let window = core.state().messages(&group).expect("the group's messages");
+            window.iter().filter_map(|m| m.server_id.clone()).collect()
+        };
+        let later = || -> Vec<(MessageNotice, ShellStatus)> {
+            let seen = seen.lock().unwrap();
+            seen.iter()
+                .filter(|(n, _)| {
+                    n.conv == group && n.msg.as_ref().is_some_and(|m| !read.contains(m))
+                })
+                .cloned()
+                .collect()
+        };
+        wait_until(&|| later().len() >= 2);
         {
+            let later = later();
             let core = model.lock();
             assert_eq!(core.state().active(), Some(&group));
-            assert!(core.state().conversation(&group).unwrap().unread >= 2);
-            let seen = seen.lock().unwrap();
-            let (notice, status) = seen.last().unwrap();
-            assert_eq!(notice.conv, group);
-            assert!(!status.attended());
+            let unread = core.state().conversation(&group).unwrap().unread;
+            assert!(
+                unread as usize >= later.len(),
+                "{unread} of {}",
+                later.len()
+            );
+            assert!(later.iter().all(|(_, status)| !status.attended()));
         }
 
         model.lock().dispatch(Command::Shutdown);

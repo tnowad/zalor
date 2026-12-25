@@ -27,12 +27,17 @@ impl State {
     /// (a filtered list shows the ones that pass the filter).
     pub fn chat_list_folding(&self, tab: ChatTab, media_box: bool) -> Vec<ListEntry<'_>> {
         let media_box = media_box && !self.organizer.media_box_off;
+        // As a tab of its own the Media Box is not listed under "Focused" or "Other" at all.
+        let boxed = self.arrangement.media_box_tab && !self.organizer.media_box_off;
         let mut out = Vec::new();
         let (mut strangers, mut official): (Option<usize>, Option<usize>) = (None, None);
         for c in self
             .conversations()
-            .filter(|c| self.in_tab(c, tab) && !self.is_hidden(&c.id))
+            .filter(|c| self.in_tab(c, tab) && !self.is_hidden(&c.id) && !self.is_set_aside(&c.id))
         {
+            if boxed && !c.is_pinned() && is_official(c) {
+                continue;
+            }
             let (slot, line) = if c.is_pinned() {
                 out.push(ListEntry::Conversation(c));
                 continue;
@@ -89,6 +94,7 @@ impl State {
     fn folded(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
         self.conversations()
             .filter(move |c| self.in_tab(c, tab) && !c.is_pinned() && !self.is_hidden(&c.id))
+            .filter(|c| !self.is_set_aside(&c.id))
     }
 
     /// Whether `c` is listed under `tab`. With the tabs switched off, "Focused" is the whole
@@ -103,9 +109,12 @@ impl State {
 
     /// Conversations of `tab` with something unread (for the tab's dot).
     pub fn unread_in(&self, tab: ChatTab) -> usize {
+        // With the Media Box a tab of its own, its chats are counted there and nowhere else.
+        let boxed = self.arrangement.media_box_tab && !self.organizer.media_box_off;
         self.conversations
             .values()
-            .filter(|c| self.in_tab(c, tab) && c.has_unread() && !self.is_hidden(&c.id))
+            .filter(|c| self.in_tab(c, tab) && c.has_unread() && self.counts_unread(&c.id))
+            .filter(|c| !(boxed && !c.is_pinned() && is_official(c)))
             .count()
     }
 
@@ -113,7 +122,7 @@ impl State {
     pub fn total_unread(&self) -> u32 {
         self.conversations
             .values()
-            .filter(|c| !self.is_hidden(&c.id))
+            .filter(|c| self.counts_unread(&c.id))
             .map(|c| c.unread)
             .fold(0, u32::saturating_add)
     }
@@ -176,6 +185,7 @@ impl State {
         {
             return commands;
         }
+        self.see_woken(conv);
         if self.notices.read_conv(conv) {
             self.mark_changed();
         }
@@ -305,6 +315,7 @@ impl State {
         let drafts_at = &self.drafts;
         let drafts = &self.contacts.drafts;
         let lines = &self.list.reaction_lines;
+        let woken = &self.arrangement.woken;
         let listed =
             |id: &ConvId, c: &Conversation| !(c.last_message.is_none() && drafts.contains(id));
         self.order
@@ -325,7 +336,11 @@ impl State {
             // `max(messageTime, draftTime)`).
             let key = |c: &Conversation| {
                 let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
-                c.last_activity.max(drafts_at.sort_time(&c.id)).max(reacted)
+                let woke = woken.get(&c.id).map(|w| w.at).unwrap_or_default();
+                c.last_activity
+                    .max(drafts_at.sort_time(&c.id))
+                    .max(reacted)
+                    .max(woke)
             };
             b.pin_ts
                 .cmp(&a.pin_ts)

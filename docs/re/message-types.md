@@ -42,7 +42,9 @@ into a `zalor_model::MessageBody`. Every message goes through that one path:
 | `chat.recommended` + `action` `recommened.link` (sic) | 6 / 38 | `title`, `description`, `href`, `thumb`, `params{src, mediaTitle, tWidth, tHeight, ...}` | `Link` |
 | … `recommened.user`, `.vip` | 6 / 38 | `params` = the user id (plain string), `title` name, `thumb` avatar, `description` = JSON `{phone, qrCodeUrl}` | `Contact` |
 | … `recommened.calltime`, `.misscall`, `.calling`, `.receivecall`, `.groupcall` | 6 / 38 | `params{duration` s, `calltype` (1 = video), `isCaller`, `reason}` | `Call` (outgoing = sent by us) |
-| `chat.location.new` | 17 / 43 | `params{latitude, longitude}`, `title`, `description`, `href` (map), `thumb` (static map) | `Location` (opens OpenStreetMap) |
+| `chat.location.new` | 17 / 43 | `params{latitude, longitude}`, `title`, `description`, `href` (map), `thumb` (static map) | `Location` (card and dialog; `href` is not opened, `thumb` only from Zalo's hosts). **Unverified** live |
+| `chat.livelocation` | 32 | `params` latitude and longitude as above (**unverified**); duration and sharing id not traced | `Location` with `live` |
+| `chat.msg.update` | 44 | `action` `live.location.end`, `params{globalMsgId, lat, long, ...}` | no message: ends that live location in place (same sender only). Other actions ignored |
 | `group.poll` | 26 / – | `action` `create`, `vote`, `update` or `close`; `params{pollId, question, msg}` | `Poll`: a card for create, a centred line for the other actions |
 | `chat.todo` | 2506 / – | `action` `todo.*`; `params.item.content` | `Todo` |
 | `chat.ecard` | 25 / – | `title`, `description`, `href`, `thumb`, `params{previewTxt}` | `Link` card |

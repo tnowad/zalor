@@ -8,8 +8,10 @@ use zalo_client::accounts::PER_ACCOUNT;
 
 /// Folders that a constant names and that hold nothing by account: pictures, sealed copies of
 /// keys, and `accounts/` of the config folder (handled by name where it is used).
-const NOT_BY_ACCOUNT: [&str; 4] = [
+const NOT_BY_ACCOUNT: [&str; 5] = [
     "accounts",
+    // Notes of backups being written, by the file's name.
+    "backup-parts",
     // The history's name inside a backup, not a folder.
     "message-history",
     "sealed",
@@ -25,7 +27,7 @@ fn sources(dir: &Path, into: &mut Vec<String>) {
                 sources(&path, into);
             }
         } else if path.extension().is_some_and(|e| e == "rs") && !name.ends_with("tests.rs") {
-            let text = fs::read_to_string(path).unwrap();
+            let text = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
             // Without the test module at the end.
             let text = text.split("#[cfg(test)]\nmod ").next().unwrap();
             into.push(text.to_owned());

@@ -92,6 +92,15 @@ pub enum ClientEvent {
         local_id: LocalId,
         removed: bool,
     },
+    /// What the user took back could not be written to disk: it is kept, and held.
+    OutboxNotSaved,
+    /// The queue had another message under the id a new one came with, and gave the new one
+    /// `to`. Told before the queue that lists it.
+    LocalIdChanged {
+        conv: ConvId,
+        from: LocalId,
+        to: LocalId,
+    },
     /// The answer to [`OutboxCommand::Edit`](crate::outbox::OutboxCommand::Edit): whether the
     /// message left the queue. Told before the queue without it.
     OutboxTaken {
@@ -480,6 +489,8 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The GIF tab's lists ([`crate::gif`]).
     Gif(crate::gif::GifEvent),
+    /// The answer to a [`Command::MyStickers`].
+    MyStickersLoaded(Box<crate::my_stickers::MyStickers>),
     /// The account's own product catalogs ([`crate::catalog`]).
     Catalog(crate::catalog::CatalogEvent),
     /// The server's settings for important and urgent messages.
@@ -614,6 +625,8 @@ zalo_redact::redacted_debug!(
         Outbox,
         OutboxTaken,
         OutboxRemoved,
+        LocalIdChanged,
+        OutboxNotSaved,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,
@@ -714,6 +727,7 @@ zalo_redact::redacted_debug!(
         GroupAdmin,
         Link,
         Gif,
+        MyStickersLoaded,
         Catalog,
         Privacy,
         Security,

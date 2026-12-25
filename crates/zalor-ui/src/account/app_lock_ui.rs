@@ -17,11 +17,13 @@ use std::time::Duration;
 use egui::{Align, Context, Id, Key, Layout, RichText, Sense, Ui, vec2};
 use zalor_model::State;
 use zalor_model::app_lock::{
-    LockEntry, LockStore, Lockout, PASSCODE_LEN, SALT_LEN, Verdict, countdown_hms, countdown_ms,
+    LockEntry, LockStore, PASSCODE_LEN, SALT_LEN, Verdict, countdown_hms, countdown_ms,
     is_well_formed, remaining_secs,
 };
 
+use super::app_lock_tries::{self as tries, Tries};
 use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
 use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
@@ -38,7 +40,38 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 /// The app is locked: notifications say only "You have a new message", the tray lists no
 /// conversations and the desktop search finds nothing.
 pub fn is_locked() -> bool {
+    #[cfg(test)]
+    if TEST_LOCKED.get() {
+        return true;
+    }
     LOCKED.load(Ordering::Relaxed)
+}
+
+// Tests share one process: each sees only its own window's lock.
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Where the apps said to keep the wrong tries; every window of the process shares it.
+static TRIES: Mutex<Option<(std::path::PathBuf, tries::Shared)>> = Mutex::new(None);
+
+/// Keeps the count of wrong tries in `dir`, so that a restart gives no new ones. Call it before
+/// the window is made; without it (the web, which keeps no passcode either) it is in memory.
+pub fn keep_tries_in(dir: &std::path::Path) {
+    let path = dir.join(tries::FILE);
+    let mut kept = TRIES.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.as_ref().is_none_or(|(at, _)| *at != path) {
+        let opened = Tries::open(path.clone(), tries::now_ms());
+        *kept = Some((path, Arc::new(Mutex::new(opened))));
+    }
+}
+
+fn kept_tries() -> tries::Shared {
+    let kept = TRIES.lock().unwrap_or_else(PoisonError::into_inner);
+    kept.as_ref()
+        .map(|(_, tries)| Arc::clone(tries))
+        .unwrap_or_default()
 }
 
 /// Counts a stored passcode as locked before there is a window to say so: for a platform whose
@@ -53,14 +86,15 @@ fn publish(locked: bool) {
     #[cfg(not(test))]
     LOCKED.store(locked, Ordering::Relaxed);
     #[cfg(test)]
-    let _ = locked;
+    TEST_LOCKED.set(locked);
 }
 
 /// What the lock screen asks the app for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockAction {
     /// The user confirmed "Log out" (the way out when the passcode is forgotten).
-    Logout,
+    /// `imported`: the imported messages are to go too.
+    Logout { imported: bool },
 }
 
 /// A request from elsewhere in the UI (the Settings row).
@@ -177,9 +211,12 @@ pub struct AppLock {
     /// A passcode was stored when the app started and the account is not known yet.
     awaiting: bool,
     started: Option<f64>,
-    /// Shared with the checking job; the screen keeps its own copy of the end of the lock.
-    lockout: Arc<Mutex<Lockout>>,
+    /// The wrong tries, shared with the checking job; the screen keeps its own copy of the end
+    /// of the wait, on the monotonic clock.
+    tries: tries::Shared,
     locked_out: Option<(i64, u32)>,
+    /// Whose wait `locked_out` is.
+    followed: String,
     input: String,
     /// The red border (`alert` class) and the "wrong passcode" line.
     alert: bool,
@@ -187,6 +224,8 @@ pub struct AppLock {
     check: Option<Receiver<Verdict>>,
     dialog: Option<Dialog>,
     logout_confirm: bool,
+    /// The box of that question: the imported messages go too.
+    logout_imported: bool,
     /// The window just locked: the passcode field takes the keyboard from whatever had it.
     grab_focus: bool,
     toast: Toast,
@@ -201,9 +240,15 @@ pub struct AppLock {
     told_passcode: Option<(String, bool)>,
 }
 
-/// The "Do you want to log out?" question, of the lock screen and the expired-session prompt.
-/// `unsent`: messages still waiting to be sent, which signing out deletes.
-pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str, unsent: usize) -> Option<Choice> {
+/// The "Do you want to log out?" question, of every way of signing out.
+/// `unsent`: messages still waiting to be sent, which signing out deletes. `imported`: whether
+/// the imported messages, which signing out keeps, are to go too.
+pub(crate) fn confirm_logout(
+    ctx: &egui::Context,
+    id: &str,
+    unsent: usize,
+    imported: &mut bool,
+) -> Option<Choice> {
     ConfirmDialog::new(id, t("applock.logout"), t("applock.logout_yes"))
         .cancel_label(t("applock.logout_no"))
         .width(360.0)
@@ -215,6 +260,12 @@ pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str, unsent: usize) -> Op
                     "outbox.logout_unsent",
                     &[("n", &unsent.to_string())],
                 ));
+            }
+            ui.label(t("applock.logout_keeps"));
+            let box_id = egui::Id::unique((id, "imported"));
+            let label = t("applock.logout_imported");
+            if Checkbox::new(box_id, *imported, label).show(ui).clicked() {
+                *imported = !*imported;
             }
         })
         .0
@@ -229,14 +280,16 @@ impl AppLock {
             locked: awaiting,
             awaiting,
             started: None,
-            lockout: Arc::new(Mutex::new(Lockout::default())),
+            tries: kept_tries(),
             locked_out: None,
+            followed: String::new(),
             input: String::new(),
             alert: false,
             wrong: false,
             check: None,
             dialog: None,
             logout_confirm: false,
+            logout_imported: false,
             grab_focus: true,
             toast: Toast::default(),
             device: crate::platform::device::device(),
@@ -303,6 +356,9 @@ impl AppLock {
         match who {
             Who::SignedIn(user) => {
                 let has = store.get(user).is_some();
+                if !has {
+                    tries::locked(&self.tries).clear(user, tries::now_ms());
+                }
                 if self.awaiting {
                     self.awaiting = false;
                     self.set_locked(has);
@@ -361,6 +417,8 @@ impl AppLock {
         };
         let state = device.biometric(user);
         if device.take_unlocked() == Some(self.ticket) && state == Biometric::On {
+            tries::locked(&self.tries).clear(user, tries::now_ms());
+            self.locked_out = None;
             self.set_locked(false);
             return state;
         }
@@ -394,19 +452,33 @@ impl AppLock {
 
     // ---- unlocking ----------------------------------------------------------------------
 
+    /// Takes up the wait of `user`, which an earlier run of the app may have started, and writes
+    /// down how much of it is left.
+    fn follow(&mut self, user: &str) {
+        let now = tries::now_ms();
+        let mut kept = tries::locked(&self.tries);
+        let held = kept.locked_until(user, now);
+        if held.is_some() || self.followed != user {
+            self.locked_out = held;
+            user.clone_into(&mut self.followed);
+        }
+        if held.is_some() && kept.due(now) {
+            drop(kept);
+            let tries = Arc::clone(&self.tries);
+            drop(spawn(move || tries::locked(&tries).keep_wait(now)));
+        }
+    }
+
     /// Starts checking the typed passcode (`_handleOnSubmit`).
-    fn submit(&mut self, entry: &LockEntry) {
+    fn submit(&mut self, user: &str, entry: &LockEntry) {
         if self.check.is_some() || self.locked_out.is_some() || !is_well_formed(&self.input) {
             return;
         }
         let entry = entry.clone();
         let passcode = self.input.clone();
-        let lockout = Arc::clone(&self.lockout);
+        let (tries, user) = (Arc::clone(&self.tries), user.to_owned());
         self.check = Some(spawn(move || {
-            lockout
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .verify(&entry, &passcode, now_ms())
+            tries::verify(&tries, &user, &entry, &passcode)
         }));
     }
 
@@ -459,7 +531,10 @@ impl AppLock {
         state: &State,
         entry: Option<&LockEntry>,
     ) -> Option<LockAction> {
-        let now = now_ms();
+        let now = tries::now_ms();
+        if let Some(account) = state.account() {
+            self.follow(account.user_id.as_str());
+        }
         self.poll_check(now);
         let p = theme::palette(ui);
         let mut action = None;
@@ -516,7 +591,8 @@ impl AppLock {
                                     .color(p.text),
                             );
                             ui.add_space(space::XL);
-                            field = self.input_row(ui, entry, secs.is_some());
+                            let user = account.user_id.as_str();
+                            field = self.input_row(ui, user, entry, secs.is_some());
                             ui.add_space(space::M);
                             self.alert_line(ui, secs, p);
                             if let Some(user) = &signed_in {
@@ -528,21 +604,14 @@ impl AppLock {
                             ui.add_space(gap.max(space::XL));
                             if Button::text(t("applock.logout")).show(ui).clicked() {
                                 self.logout_confirm = true;
+                                self.logout_imported = false;
                             }
                         });
                     });
                 finger_scroll(ui, &scrolled);
             });
         if self.logout_confirm {
-            let unsent = state.outbox().len();
-            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm", unsent) {
-                Some(Choice::Confirm) => {
-                    self.logout_confirm = false;
-                    action = Some(LockAction::Logout);
-                }
-                Some(Choice::Cancel) => self.logout_confirm = false,
-                None => {}
-            }
+            action = self.ask_logout(ui.ctx(), state);
         }
         // The field has the keyboard after locking and whenever no control has it; Tab moves
         // between the lock screen's controls, which are all there is to focus.
@@ -560,9 +629,38 @@ impl AppLock {
         action
     }
 
+    /// The lock screen's "Log out?" question; confirmed, the wrong tries go with the passcode.
+    fn ask_logout(&mut self, ctx: &Context, state: &State) -> Option<LockAction> {
+        let unsent = state.outbox().len();
+        let imported = &mut self.logout_imported;
+        match confirm_logout(ctx, "zalor-lock-logout-confirm", unsent, imported)? {
+            Choice::Confirm => {
+                self.logout_confirm = false;
+                if let Some(account) = state.account() {
+                    let user = account.user_id.as_str();
+                    tries::locked(&self.tries).clear(user, tries::now_ms());
+                    self.locked_out = None;
+                }
+                Some(LockAction::Logout {
+                    imported: self.logout_imported,
+                })
+            }
+            Choice::Cancel => {
+                self.logout_confirm = false;
+                None
+            }
+        }
+    }
+
     /// The passcode field with the "Unlock" button beside it. Returns the field's id while it
     /// takes input.
-    fn input_row(&mut self, ui: &mut Ui, entry: &LockEntry, locked_out: bool) -> Option<Id> {
+    fn input_row(
+        &mut self,
+        ui: &mut Ui,
+        user: &str,
+        entry: &LockEntry,
+        locked_out: bool,
+    ) -> Option<Id> {
         let busy = self.check.is_some();
         let enabled = !locked_out && !busy;
         let mut submit = false;
@@ -602,7 +700,7 @@ impl AppLock {
             },
         );
         if submit {
-            self.submit(entry);
+            self.submit(user, entry);
         }
         id
     }
@@ -610,14 +708,14 @@ impl AppLock {
     /// The line under the field: the lockout and its countdown, or "Wrong passcode".
     fn alert_line(&self, ui: &mut Ui, secs: Option<u64>, p: &theme::Palette) {
         if let Some(secs) = secs {
-            ui.label(RichText::new(t("applock.many_tries")).color(p.error));
+            crate::components::note::error(ui, t("applock.many_tries"));
             ui.label(
                 RichText::new(countdown_hms(secs))
                     .font(theme::semibold(text::LARGE))
                     .color(p.error),
             );
         } else if self.wrong {
-            ui.label(RichText::new(t("applock.wrong")).color(p.error));
+            crate::components::note::error(ui, t("applock.wrong"));
         }
     }
 
@@ -645,7 +743,10 @@ impl AppLock {
     }
 
     fn show_dialog(&mut self, ctx: &Context, user: &str, store: &mut Arc<LockStore>, time: f64) {
-        let now = now_ms();
+        let now = tries::now_ms();
+        if self.dialog.as_ref().is_some_and(|d| d.remove) {
+            self.follow(user);
+        }
         let Some(dialog) = self.dialog.as_mut() else {
             return;
         };
@@ -744,14 +845,9 @@ impl AppLock {
             }
             let entry = entry.clone();
             let passcode = dialog.first.clone();
-            let lockout = Arc::clone(&self.lockout);
+            let (tries, user) = (Arc::clone(&self.tries), user.to_owned());
             dialog.job = Some(spawn(move || {
-                Job::Checked(
-                    lockout
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .verify(&entry, &passcode, now_ms()),
-                )
+                Job::Checked(tries::verify(&tries, &user, &entry, &passcode))
             }));
         } else {
             if !is_well_formed(&dialog.first) || !is_well_formed(&dialog.again) {
@@ -850,21 +946,17 @@ impl Dialog {
                 }
                 ui.add_space(space::S);
                 if let Some(secs) = locked_secs {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {}",
-                            t("applock.many_tries"),
-                            countdown_ms(secs)
-                        ))
-                        .color(p.error),
+                    crate::components::note::error(
+                        ui,
+                        format!("{} {}", t("applock.many_tries"), countdown_ms(secs)),
                     );
                 } else if let Some(alert) = self.alert {
-                    ui.label(
-                        RichText::new(match alert {
+                    crate::components::note::error(
+                        ui,
+                        match alert {
                             Alert::Different => t("applock.different"),
                             Alert::Wrong => t("applock.wrong_dialog"),
-                        })
-                        .color(p.error),
+                        },
                     );
                 }
             });

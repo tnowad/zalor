@@ -30,6 +30,8 @@ pub(crate) enum Rank {
     Drafts,
     /// One snapshot writer, while its file is written.
     Writer,
+    /// The history deletions taken up again since the start, while one is finished.
+    Deletions,
     /// The histories cleaned up since the start.
     Started,
     /// The synced history, while a file of it is read and written again.

@@ -1,4 +1,4 @@
-//! `MessageLog`: the virtualised, bottom-pinned message list (docs/stage2-ui.md §3), laid out
+//! `MessageLog`: the virtualised, bottom-pinned message list laid out
 //! after the official client's message view (docs/ui-message-view.md).
 //!
 //! - Built on `ScrollArea::vertical().stick_to_bottom(true).show_viewport(..)`; only rows that
@@ -66,6 +66,8 @@ use zalor_model::ConvId;
 use zalor_model::LocalId;
 use zalor_model::group_tools::PollId;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use menu::file_icon;
 pub(crate) use metrics::FILE_CARD_WIDTH;
 pub(crate) use text::{find_links, link_url};
 pub(crate) use zalor_model::human_size;
@@ -327,6 +329,13 @@ fn seek_id() -> egui::Id {
 const FLASH_SECS: f64 = 2.0;
 
 impl MessageLog {
+    /// Whether the newest message of `conv` is what the view follows: not scrolled up.
+    pub(crate) fn at_newest(&self, conv: &ConvId) -> bool {
+        self.views
+            .get(conv)
+            .is_none_or(|v| !v.placed || v.at_bottom)
+    }
+
     /// Scrolls to the message with row id `uid` on the next frame and highlights it briefly.
     pub fn jump_to(&mut self, uid: u64) {
         self.jump = Some(uid);

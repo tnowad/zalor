@@ -24,6 +24,8 @@ pub struct Contacts {
     requests_loaded: bool,
     blocked: Vec<BlockedUser>,
     blocked_loaded: bool,
+    blocked_asked: bool,
+    blocked_failed: bool,
     feed_blocked: HashSet<UserId>,
     /// People who are not to see the account's activities once the request to or from them
     /// goes out (the "Allow them to view my activities" box unticked).
@@ -139,6 +141,24 @@ impl Contacts {
 
     pub fn blocked_loaded(&self) -> bool {
         self.blocked_loaded
+    }
+
+    /// Whether the block list could not be read.
+    pub fn blocked_failed(&self) -> bool {
+        self.blocked_failed
+    }
+
+    /// Asks for the block list once: `None` while it is loaded, on its way or failed to.
+    pub(crate) fn request_blocked(&mut self) -> Option<ContactsCommand> {
+        if self.blocked_loaded || self.blocked_asked || self.blocked_failed {
+            return None;
+        }
+        self.blocked_asked = true;
+        Some(ContactsCommand::LoadBlocked)
+    }
+
+    pub(crate) fn retry_blocked(&mut self) {
+        self.blocked_failed = false;
     }
 
     pub fn is_blocked(&self, user: &UserId) -> bool {
@@ -460,6 +480,13 @@ impl Contacts {
             ContactsEvent::BlockedLoaded(list) => {
                 self.blocked = list;
                 self.blocked_loaded = true;
+                self.blocked_asked = false;
+                self.blocked_failed = false;
+                Notice::None
+            }
+            ContactsEvent::BlockedFailed => {
+                self.blocked_asked = false;
+                self.blocked_failed = true;
                 Notice::None
             }
             ContactsEvent::BlockChanged { user, blocked, who } => {

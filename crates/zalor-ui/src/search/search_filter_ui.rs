@@ -115,10 +115,12 @@ impl FilterRow {
                 menu_body(ui, |ui| {
                     ui.label(t("search.from_date"));
                     TextField::new("search-from", &mut self.from_text)
+                        .name(t("search.from_date"))
                         .kind(crate::keyboard::Kind::Date)
                         .show(ui);
                     ui.label(t("search.to_date"));
                     TextField::new("search-to", &mut self.to_text)
+                        .name(t("search.to_date"))
                         .kind(crate::keyboard::Kind::Date)
                         .show(ui);
                     ui.horizontal_wrapped(|ui| {
@@ -132,8 +134,7 @@ impl FilterRow {
                         }
                     });
                     if self.bad_date {
-                        let error = theme::palette(ui).error;
-                        ui.colored_label(error, t("search.bad_date"));
+                        crate::components::note::error(ui, t("search.bad_date"));
                     }
                     ui.horizontal(|ui| {
                         if Button::primary(t("search.apply")).show(ui).clicked() {

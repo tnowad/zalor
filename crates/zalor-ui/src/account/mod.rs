@@ -2,6 +2,7 @@
 
 pub mod account_prefs;
 pub(crate) mod account_security_ui;
+mod app_lock_tries;
 pub mod app_lock_ui;
 pub(crate) mod catalog_ui;
 pub(crate) mod login;

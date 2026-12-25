@@ -1,4 +1,4 @@
-//! The main window's saved placement (docs/stage2-ui.md §5).
+//! The main window's saved placement (docs/architecture.md).
 //!
 //! eframe's own `persist_window` is inert without its `persistence` feature, and it cannot cover
 //! the document viewport the window lives in on Wayland, Windows and macOS. The app stores a

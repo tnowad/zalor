@@ -9,7 +9,6 @@ use crate::components::section::card;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::dialogs::DialogAction;
 use crate::i18n::t;
-use crate::theme;
 
 /// What is waiting for the user's yes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +29,7 @@ pub(crate) struct SecurityView {
 fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) -> egui::Response {
     ui.label(label);
     let mut field = TextField::new(label, text)
+        .name(label)
         .style(FieldStyle::Filled)
         .width(240.0)
         .char_limit(100);
@@ -50,11 +50,10 @@ pub(crate) fn show(
     actions.push(DialogAction::Security(SecurityCommand::Load));
     card(ui, t("security.title"), |ui| {
         if let Some(outcome) = &security.outcome {
-            let p = theme::palette(ui);
             match outcome {
                 SecurityOutcome::PasswordChanged => ui.label(t("security.password_changed")),
                 SecurityOutcome::TwoFactorChanged => ui.label(t("security.two_factor_changed")),
-                SecurityOutcome::Failed(reason) => ui.colored_label(p.error, reason),
+                SecurityOutcome::Failed(reason) => crate::components::note::error(ui, reason),
             };
         }
         let free = !security.busy;
@@ -117,7 +116,7 @@ pub(crate) fn show(
         field(ui, t("security.new_password"), &mut view.new, true);
         field(ui, t("security.repeat_password"), &mut view.again, true);
         if !view.again.is_empty() && view.again != view.new {
-            ui.colored_label(theme::palette(ui).error, t("security.mismatch"));
+            crate::components::note::error(ui, t("security.mismatch"));
         }
         let ready = free
             && !view.new.is_empty()

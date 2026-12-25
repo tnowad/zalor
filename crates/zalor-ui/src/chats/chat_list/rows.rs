@@ -3,18 +3,7 @@
 
 use super::*;
 use crate::tokens::{pad, size, text};
-
-/// Whether the label filter and the unread filter let `conv` through. The open conversation
-/// stays under "Unread", so reading it does not take its row away from under the pointer.
-pub(super) fn passes(
-    state: &State,
-    label: Option<i64>,
-    unread_only: bool,
-    conv: &Conversation,
-) -> bool {
-    label.is_none_or(|id| state.label_of(&conv.id).is_some_and(|l| l.id == id))
-        && (!unread_only || conv.has_unread() || state.active() == Some(&conv.id))
-}
+use zalor_model::organizer::arrange::ChatKind;
 
 /// Whether the search text is a phone number: 9 to 15 digits, with the usual separators.
 pub(super) fn looks_like_phone(query: &str) -> bool {
@@ -36,60 +25,55 @@ pub(super) fn find_phone_row(ui: &mut Ui, phone: &str) -> bool {
         .inner
 }
 
-/// Whether the "Mentions me" filter lets `conv` through; the open conversation stays.
-pub(super) fn mentioned_in(state: &State, days: Option<i64>, conv: &Conversation) -> bool {
-    days.is_none_or(|days| {
-        let since = Timestamp(time_fmt::now().millis() - days * 86_400_000);
-        state.active() == Some(&conv.id) || state.mentioned_since(&conv.id, since)
-    })
-}
-
 /// The look-back choices of "Mentions me", in days; the first one is the default.
 const MENTION_DAYS: [i64; 3] = [7, 1, 30];
 
 /// What the label filter dropdown or the "…" menu picked.
+#[derive(Clone, Copy)]
 pub(super) enum FilterPick {
     All,
     Unread,
     /// "Mentions me" over this many days, or off.
     Mentions(Option<i64>),
     Label(i64),
-    Manage,
+    ManageLabels,
     MarkAllRead,
+    Groups,
+    People,
+    Unanswered,
+    Waiting,
+    /// Open one of the lines' lists (the archive, the snoozed chats).
+    Open(Folder),
+    ManageFolders,
 }
 
-/// The right end of the tab row: the "Labels" dropdown and the "…" menu, as plain text and
-/// icons (no button fill). Labels filters the list; "…" holds "Mark all as read".
+/// The right end of the tab row: the filter dropdown and the "…" menu, as plain text and icons
+/// (no button fill). Returns the pick and where the dropdown begins.
 pub(super) fn label_filter(
     ui: &mut Ui,
     state: &State,
-    current: Option<i64>,
-    unread_only: bool,
-    mention_days: Option<i64>,
+    filters: Filters,
     tab_row: Rect,
-) -> Option<FilterPick> {
+    open: bool,
+) -> (Option<FilterPick>, f32) {
     let p = theme::palette(ui);
     let mut picked = None;
-    let selected = current.and_then(|id| state.labels().iter().find(|l| l.id == id));
-    let title = match selected {
-        Some(l) => l.display_name(),
-        None if unread_only => t("list.filter_unread").to_owned(),
-        None if mention_days.is_some() => t("list.filter_mentions").to_owned(),
-        None => t("list.filter_title").to_owned(),
+    let mut on = filters.chips();
+    let title = match (on.next(), on.count()) {
+        (None, _) => t("list.filter_title").to_owned(),
+        (Some(chip), 0) => filters.name(state, chip),
+        (Some(_), more) => tf("list.filters_n", &[("n", &(more + 1).to_string())]),
     };
     let centre_y = tab_row.center().y - 1.0;
     let response = more_button(ui, tab_row.max.x - HEADER_INSET, centre_y);
     egui::Popup::menu(&response).show(|ui| {
         ui.set_min_width(170.0);
         menu_body(ui, |ui| {
-            if ui.button(t("list.mark_all_read")).clicked() {
-                picked = Some(FilterPick::MarkAllRead);
-                ui.close();
-            }
+            more_menu(ui, state, &mut picked);
         });
     });
 
-    // "Labels" with its caret, left of the dots; a long label name is cut short of the tabs.
+    // The title with its caret, left of the dots; a long label name is cut short of the tabs.
     let right = response.rect.min.x - 10.0;
     let caret = ui.painter().layout_no_wrap(
         icons::CARET_DOWN.to_owned(),
@@ -98,7 +82,12 @@ pub(super) fn label_filter(
     );
     let room = right - tab_row.min.x - space::M - caret.size().x;
     let mut job = LayoutJob::default();
-    job.append(&title, 0.0, format(theme::regular(text::BODY), p.text));
+    let color = if filters.is_empty() {
+        p.text
+    } else {
+        p.primary
+    };
+    job.append(&title, 0.0, format(theme::regular(text::BODY), color));
     let galley = elided(ui, job, room.max(20.0));
     let width = galley.size().x + space::M + caret.size().x;
     let height = input_mode::target(ui.ctx(), 24.0);
@@ -124,13 +113,39 @@ pub(super) fn label_filter(
         caret,
         Color32::PLACEHOLDER,
     );
-    egui::Popup::menu(&response).show(|ui| {
-        ui.set_min_width(170.0);
+    let popup = egui::Popup::menu(&response);
+    if open {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+    }
+    popup.show(|ui| {
+        ui.set_min_width(190.0);
         menu_body(ui, |ui| {
-            filter_menu(ui, state, current, unread_only, mention_days, &mut picked);
+            filter_menu(ui, state, filters, &mut picked);
         });
     });
-    picked
+    (picked, area.min.x)
+}
+
+/// The "…" menu: what is done to the list as a whole, and the lists kept out of it.
+fn more_menu(ui: &mut Ui, state: &State, picked: &mut Option<FilterPick>) {
+    let mut item = |ui: &mut Ui, label: &str, pick: FilterPick| {
+        let icon = match &pick {
+            FilterPick::MarkAllRead => crate::icons::CHECKS,
+            FilterPick::ManageFolders => crate::icons::PENCIL_SIMPLE,
+            _ => crate::icons::FOLDER,
+        };
+        if crate::components::menu::entry(ui, icon, label).clicked() {
+            *picked = Some(pick);
+            ui.close();
+        }
+    };
+    item(ui, t("list.mark_all_read"), FilterPick::MarkAllRead);
+    item(ui, t("folders.manage"), FilterPick::ManageFolders);
+    for folder in [Folder::Archive, Folder::Snoozed] {
+        if folder.members(state, ChatTab::Focused).next().is_some() {
+            item(ui, t(folder.title_key()), FilterPick::Open(folder));
+        }
+    }
 }
 
 /// The "…" button, its right edge at `right`.
@@ -152,63 +167,85 @@ pub(super) fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
     )
 }
 
-/// The entries of the "Labels" dropdown: all, unread, each label, manage.
-fn filter_menu(
-    ui: &mut Ui,
-    state: &State,
-    current: Option<i64>,
-    unread_only: bool,
-    mention_days: Option<i64>,
-    picked: &mut Option<FilterPick>,
-) {
-    ui.set_min_width(170.0);
-    if ui
-        .selectable_label(
-            current.is_none() && !unread_only && mention_days.is_none(),
-            t("list.filter_all"),
-        )
-        .clicked()
-    {
-        *picked = Some(FilterPick::All);
-        ui.close();
-    }
-    if ui
-        .selectable_label(unread_only, t("list.filter_unread"))
-        .clicked()
-    {
-        *picked = Some(FilterPick::Unread);
-        ui.close();
-    }
-    if ui
-        .selectable_label(mention_days.is_some(), t("list.filter_mentions"))
-        .clicked()
-    {
-        *picked = Some(FilterPick::Mentions(
-            mention_days.is_none().then_some(MENTION_DAYS[0]),
-        ));
-        ui.close();
-    }
-    if let Some(current) = mention_days {
+/// The entries of the filter dropdown: all, the filters, each label, manage.
+fn filter_menu(ui: &mut Ui, state: &State, filters: Filters, picked: &mut Option<FilterPick>) {
+    let mut line = |ui: &mut Ui, on: bool, label: &str, pick: FilterPick| {
+        if ui.selectable_label(on, label).clicked() {
+            *picked = Some(pick);
+            ui.close();
+        }
+    };
+    line(
+        ui,
+        filters.is_empty(),
+        t("list.filter_all"),
+        FilterPick::All,
+    );
+    line(
+        ui,
+        filters.unread,
+        t("list.filter_unread"),
+        FilterPick::Unread,
+    );
+    let mentions = filters.mentions;
+    line(
+        ui,
+        mentions.is_some(),
+        t("list.filter_mentions"),
+        FilterPick::Mentions(mentions.is_none().then_some(MENTION_DAYS[0])),
+    );
+    if let Some(current) = mentions {
         ui.horizontal(|ui| {
             for days in MENTION_DAYS {
                 let label = tf("list.mention_days", &[("n", &days.to_string())]);
-                if ui.selectable_label(current == days, label).clicked() {
-                    *picked = Some(FilterPick::Mentions(Some(days)));
-                    ui.close();
-                }
+                line(
+                    ui,
+                    current == days,
+                    &label,
+                    FilterPick::Mentions(Some(days)),
+                );
             }
         });
     }
-    ui.separator();
+    line(
+        ui,
+        filters.kind == ChatKind::Groups,
+        t("list.filter_groups"),
+        FilterPick::Groups,
+    );
+    line(
+        ui,
+        filters.kind == ChatKind::People,
+        t("list.filter_people"),
+        FilterPick::People,
+    );
+    line(
+        ui,
+        filters.unanswered,
+        t("list.filter_theirs"),
+        FilterPick::Unanswered,
+    );
+    line(
+        ui,
+        filters.waiting,
+        t("list.filter_waiting"),
+        FilterPick::Waiting,
+    );
+    // Without labels there is nothing to set apart from "manage".
+    if !state.labels().is_empty() {
+        ui.separator();
+    }
     for l in state.labels() {
-        if chat_list_menu::label_entry(ui, l, current == Some(l.id), false).clicked() {
+        if chat_list_menu::label_entry(ui, l, filters.label == Some(l.id), false).clicked() {
             *picked = Some(FilterPick::Label(l.id));
             ui.close();
         }
     }
     ui.separator();
-    if ui.button(t("list.manage_labels")).clicked() {
-        *picked = Some(FilterPick::Manage);
+    if crate::components::menu::entry(ui, crate::icons::PENCIL_SIMPLE, t("list.manage_labels"))
+        .clicked()
+    {
+        *picked = Some(FilterPick::ManageLabels);
         ui.close();
     }
 }
@@ -226,68 +263,6 @@ fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: Pos2) -> Re
         crate::tokens::overlay::FG,
     );
     rect
-}
-
-/// The "Focused" / "Other" tabs. Returns the tab clicked and the row's rectangle.
-pub(super) fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect) {
-    let p = theme::palette(ui);
-    let height = tab_height(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let mut clicked = None;
-    let mut x = rect.min.x + HEADER_INSET;
-    let mut shown = vec![
-        (ChatTab::Focused, t("chats.focused")),
-        (ChatTab::Other, t("chats.other")),
-    ];
-    // Without the split there is nothing to switch between; the row keeps the label filter.
-    if !state.privacy().separate_tabs() {
-        shown.clear();
-    }
-    for (tab, label) in shown {
-        let active = tab == current;
-        let color = if active { p.primary } else { p.text_secondary };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label.to_owned(), theme::semibold(text::BODY), color);
-        let unread = tab != current && state.unread_in(tab) > 0;
-        let width = galley.size().x + if unread { 10.0 } else { 0.0 };
-        let hit = Rect::from_min_size(Pos2::new(x - 6.0, rect.min.y), vec2(width + 12.0, height));
-        let response = ui
-            .interact(hit, ui.scope_id().with(("chat-tab", label)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, label));
-        focus_ring(ui, &response, hit, radius::SMALL, p.primary);
-        ui.painter().galley(
-            Pos2::new(x, rect.center().y - galley.size().y / 2.0),
-            galley.clone(),
-            Color32::PLACEHOLDER,
-        );
-        if unread {
-            ui.painter().circle_filled(
-                Pos2::new(x + galley.size().x + 6.0, rect.center().y - 5.0),
-                3.5,
-                p.badge,
-            );
-        }
-        if active {
-            let y = rect.max.y - 1.0;
-            ui.painter().line_segment(
-                [Pos2::new(x, y), Pos2::new(x + galley.size().x, y)],
-                egui::Stroke::new(2.0, p.primary),
-            );
-        }
-        if response.clicked() && !active {
-            clicked = Some(tab);
-        }
-        x += width + 12.0;
-    }
-    ui.painter().hline(
-        rect.x_range(),
-        rect.max.y - 0.5,
-        egui::Stroke::new(1.0, p.divider),
-    );
-    // What is left of the row, past the tabs.
-    (clicked, rect.with_min_x(x))
 }
 
 /// One line of text cut with an ellipsis to `max_width`.
@@ -380,6 +355,7 @@ fn is_call_line(text: &str) -> bool {
 
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "one row: its fill, text lines and badges"
 )]
 pub(super) fn row(
@@ -389,19 +365,25 @@ pub(super) fn row(
     selected: bool,
     now: Timestamp,
     favorite: bool,
+    note: Option<&str>,
     menu: &mut MenuOutput,
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return false;
-    }
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::Button, true, &conv.name);
+        let name = row_sentence(state, conv, now, muted);
+        let mut info = WidgetInfo::labeled(Role::Button, true, name);
         info.selected = selected.then_some(true);
         info
     });
+    // Reached with the arrows or Tab at the edge of the list: scrolled to, so the next one shows.
+    if crate::focus_keys::arrived(ui.ctx(), response.id) {
+        crate::components::reveal(ui, &response);
+    }
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
     response.context_menu(|ui| {
         menu_body(ui, |ui| {
             chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);
@@ -505,6 +487,16 @@ pub(super) fn row(
         );
         text_left += 20.0;
     }
+    if state.woken(&conv.id).is_some() {
+        painter.text(
+            Pos2::new(text_left + 7.0, line2),
+            Align2::CENTER_CENTER,
+            icons::ALARM,
+            FontId::proportional(text::BODY),
+            p.primary,
+        );
+        text_left += 20.0;
+    }
     if let Some(label) = state.label_of(&conv.id) {
         chat_list_menu::tag_glyph(
             painter,
@@ -516,7 +508,16 @@ pub(super) fn row(
     }
 
     // Line 2, left: [type icon] sender: preview, or who is typing.
-    if let Some(typing) = crate::presence::list_typing(state, conv, now) {
+    if let Some(note) = note {
+        let mut job = LayoutJob::default();
+        job.append(note, 0.0, format(theme::regular(text::BODY), p.primary));
+        let galley = elided(ui, job, (preview_right - text_left).max(20.0));
+        painter.galley(
+            Pos2::new(text_left, line2 - galley.size().y / 2.0),
+            galley,
+            Color32::PLACEHOLDER,
+        );
+    } else if let Some(typing) = crate::presence::list_typing(state, conv, now) {
         let galley = elided(
             ui,
             crate::presence::text_job(&typing, &format(theme::regular(text::BODY), p.primary)),
@@ -596,6 +597,69 @@ pub(super) fn row(
         crate::emoji_art::paint_galley(painter, at, &galley, color);
     }
     response.clicked()
+}
+
+/// What a chat's row says, as one sentence: what [`row`] shows, in words.
+fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool) -> String {
+    let mut parts = vec![crate::describe::name(&conv.name)];
+    if conv.is_group() {
+        parts.push(t("a11y.group").to_owned());
+    }
+    if conv.unread > 0 {
+        parts.push(tf("a11y.unread", &[("n", &conv.unread.to_string())]));
+    } else if conv.marked_unread {
+        parts.push(t("a11y.marked_unread").to_owned());
+    }
+    if state.has_mention(&conv.id) {
+        parts.push(t("a11y.mentioned").to_owned());
+    }
+    match state.send_state(&conv.id) {
+        Some(SendState::Sending) => parts.push(t("receipt.sending").to_owned()),
+        Some(SendState::Failed) => parts.push(t("receipt.failed").to_owned()),
+        None => {}
+    }
+    let draft = state.draft_preview(&conv.id);
+    if let Some(typing) = crate::presence::list_typing(state, conv, now) {
+        parts.push(typing);
+    } else if let Some(draft) = draft {
+        let text = if draft.is_empty() {
+            t("chats.draft_photo")
+        } else {
+            draft
+        };
+        parts.push(tf("a11y.draft", &[("text", &crate::describe::name(text))]));
+    } else if let Some(line) = state.reaction_line(&conv.id) {
+        let name = crate::describe::name(state.display_name(&line.user));
+        parts.push(tf("list.reacted", &[("name", &name), ("icon", &line.icon)]));
+    } else if let Some(preview) = &conv.last_message {
+        let (_, text) = preview_parts(&preview.text);
+        if state.account().is_some_and(|a| a.user_id == preview.sender) {
+            parts.push(format!("{}: {text}", t("chats.you")));
+        } else if conv.is_group() {
+            let name = crate::describe::name(state.display_name(&preview.sender));
+            parts.push(format!("{name}: {text}"));
+        } else {
+            parts.push(text);
+        }
+    }
+    let ts = conv
+        .last_message
+        .as_ref()
+        .map_or(conv.last_activity, |m| m.ts);
+    if ts.millis() > 0 {
+        parts.push(time_fmt::list_time_relative(ts, now));
+    }
+    if conv.is_pinned() {
+        parts.push(t("a11y.pinned").to_owned());
+    }
+    if muted {
+        parts.push(t("a11y.muted").to_owned());
+    }
+    if let Some(label) = state.label_of(&conv.id) {
+        let label = crate::describe::name(&label.display_name());
+        parts.push(tf("a11y.label", &[("name", &label)]));
+    }
+    crate::describe::plain(&parts.join(", ")).into_owned()
 }
 
 /// Paints the time (and a pin for pinned conversations) right-aligned at `right` on the line

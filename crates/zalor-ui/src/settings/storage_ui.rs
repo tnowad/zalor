@@ -37,7 +37,6 @@ use crate::tokens::{size, space, text};
 /// A clean-up the user is asked to confirm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Confirm {
-    Cache,
     OtherAccounts,
     Conversations,
     Items,
@@ -465,9 +464,8 @@ fn overview(
                 ),
             );
             if disk.is_low() {
-                let p = theme::palette(ui);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(t("storage.disk_low")).color(p.error));
+                    crate::components::note::error(ui, t("storage.disk_low"));
                     if Button::secondary(t("storage.free_up")).show(ui).clicked() {
                         page.cleanup = true;
                     }
@@ -491,14 +489,20 @@ fn overview(
             None,
             || {},
         );
+        // Data is deleted by kind in one place: Settings, Privacy.
+        let mut to_privacy = false;
         row(
             ui,
             t("storage.cache"),
             t("storage.cache_desc"),
             report.cache,
-            Some((t("storage.clear_cache"), !status.busy && report.cache > 0)),
-            || page.confirm = Some(Confirm::Cache),
+            Some((t("storage.delete_in_privacy"), true)),
+            || to_privacy = true,
         );
+        if to_privacy {
+            crate::settings_search::jump(ui.ctx(), t("hub.data"));
+            actions.push(DialogAction::ShowPage(crate::dialogs::Page::Privacy));
+        }
         for (title, desc, bytes) in [
             ("storage.history", "storage.history_desc", report.history),
             ("storage.system", "storage.system_desc", report.system),
@@ -559,7 +563,7 @@ fn clock(at_ms: u64) -> String {
         .map_or_else(String::new, |t| t.format("%H:%M - %d/%m/%Y").to_string())
 }
 
-fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
+pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
     let p = theme::palette(ui);
     match &status.outcome {
         Some(StorageOutcome::Cleared { job, bytes }) => {
@@ -567,16 +571,19 @@ fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
                 StorageJobKind::Cache => "storage.cache_cleared",
                 StorageJobKind::Conversations => "storage.data_deleted",
                 StorageJobKind::OtherAccounts => "storage.others_removed",
+                StorageJobKind::History => "storage.history_deleted",
             };
             ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
+        }
+        Some(StorageOutcome::HistoryInUse) => {
+            crate::components::note::error(ui, t("storage.history_in_use"));
         }
         Some(StorageOutcome::Failed { job, detail }) => {
             let key = match job {
                 StorageJobKind::OtherAccounts => "storage.others_failed",
                 _ => "storage.clear_failed",
             };
-            ui.label(RichText::new(t(key)).color(p.error))
-                .on_hover_text(detail);
+            crate::components::note::error(ui, t(key)).on_hover_text(detail);
         }
         None => {}
     }
@@ -840,7 +847,6 @@ fn confirm_dialog(
         Some(Choice::Confirm) => {
             page.confirm = None;
             let job = match which {
-                Confirm::Cache => StorageJob::ClearCache,
                 Confirm::OtherAccounts => StorageJob::ClearOtherAccounts,
                 Confirm::Conversations => StorageJob::ClearConversations {
                     convs: page.view.selected().to_vec(),
@@ -864,18 +870,6 @@ fn confirm_text(
 ) -> (&'static str, &'static str, Vec<String>) {
     match which {
         Confirm::History { .. } => unreachable!("asked by history_dialog"),
-        Confirm::Cache => (
-            t("storage.clear_cache"),
-            t("storage.clear"),
-            vec![
-                format!(
-                    "{} {}",
-                    format_bytes(report.cache),
-                    t("storage.clear_cache_desc")
-                ),
-                t("storage.clear_cache_ask").to_owned(),
-            ],
-        ),
         Confirm::OtherAccounts => (
             t("storage.others_title"),
             t("storage.remove_data"),
@@ -947,13 +941,21 @@ impl OpenGate {
         &mut self,
         ctx: &egui::Context,
         files: &mut FilePrefs,
+        state: &zalor_model::State,
     ) -> Option<(String, String)> {
         let pending = self.pending.as_mut()?;
+        let sender = sender_of(state, &pending.url);
         let title = t("storage.open_title");
         let (choice, ()) = ConfirmDialog::new("zalor-open-file", title, t("storage.open_btn"))
             .width(413.0)
             .show(ctx, |ui| {
-                ui.label(tf("storage.open_msg", &[("name", &pending.name)]));
+                for line in question(&pending.name, &pending.ext, sender.as_deref()) {
+                    ui.label(line);
+                }
+                // Files without an extension have nothing in common to trust.
+                if pending.ext.is_empty() {
+                    return;
+                }
                 let label = tf("storage.open_always", &[("ext", &pending.ext)]);
                 if Checkbox::new(Id::NULL.with("open-always"), pending.always, &label)
                     .show_row(ui, None)
@@ -983,6 +985,35 @@ impl OpenGate {
             None => None,
         }
     }
+}
+
+/// What the question says: the file's name, what kind its ending makes it, and who sent it
+/// when a loaded message tells.
+fn question(name: &str, ext: &str, sender: Option<&str>) -> Vec<String> {
+    let name = zalor_model::storage::shown_name(name);
+    let mut lines = vec![tf("storage.open_msg", &[("name", &name)])];
+    lines.push(if ext.is_empty() {
+        t("sec_file.no_ext").to_owned()
+    } else {
+        tf("sec_file.ext", &[("ext", ext)])
+    });
+    if let Some(sender) = sender {
+        let sender = zalor_model::storage::shown_name(sender);
+        lines.push(tf("sec_file.from", &[("name", &sender)]));
+    }
+    lines
+}
+
+/// The name of whoever sent the file at `url` into the open chat.
+fn sender_of(state: &zalor_model::State, url: &str) -> Option<String> {
+    let message = state
+        .messages(state.active()?)?
+        .iter()
+        .find(|m| match &m.body {
+            zalor_model::MessageBody::Attachment(a) => a.url.as_deref() == Some(url),
+            _ => false,
+        })?;
+    Some(state.display_name(&message.sender).to_owned())
 }
 
 #[cfg(test)]
@@ -1044,18 +1075,144 @@ mod tests {
     #[test]
     fn confirmations_name_sizes_and_counts() {
         let report = StorageReport {
-            cache: 2048,
             other_accounts: 1024,
             other_account_count: 2,
             ..StorageReport::default()
         };
         let view = CleanupView::default();
-        let (_, _, lines) = confirm_text(Confirm::Cache, &report, &view);
-        assert!(lines[0].starts_with("2.0 KB"), "{lines:?}");
         let (_, _, lines) = confirm_text(Confirm::OtherAccounts, &report, &view);
         assert!(
             lines[0].contains("1.0 KB") && lines[0].contains('2'),
             "{lines:?}"
         );
+    }
+
+    /// The texts one frame of `draw` paints.
+    fn painted(mut draw: impl FnMut(&egui::Context)) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut shown = String::new();
+        // A modal measures itself in its first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx()));
+            output.textures_delta.clear();
+            shown.clear();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    shown.push_str(&text.galley.job.text);
+                    shown.push('\n');
+                }
+            }
+        }
+        shown
+    }
+
+    #[test]
+    fn the_question_names_the_file_its_ending_and_its_sender() {
+        let mut state = zalor_model::State::default();
+        let conv = zalor_model::ConvId::new("u:lan");
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                conv.clone(),
+                zalor_model::ConversationKind::Group { member_count: 3 },
+                "Group",
+            ),
+        ]));
+        let _ = state.open_conversation(&conv);
+        state.apply(zalor_model::ClientEvent::MessageReceived {
+            conv,
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("Lan\u{202e}"),
+                ts: zalor_model::Timestamp(1),
+                body: zalor_model::MessageBody::Attachment(zalor_model::Attachment {
+                    url: Some("https://u/1".to_owned()),
+                    ..Default::default()
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate::default();
+        assert!(!gate.allows(&files, "https://u/1", "a.jpg     .exe"));
+        let shown = painted(|ctx| {
+            let _ = gate.show(ctx, &mut files, &state);
+        });
+        assert!(shown.contains("a.jpg .exe"), "{shown}");
+        assert!(shown.contains("Kind of file: .exe"), "{shown}");
+        assert!(shown.contains("Sent by Lan_"), "{shown}");
+        // Without an extension there is nothing to trust for later.
+        assert!(!gate.allows(&files, "https://u/2", "README"));
+        let shown = painted(|ctx| {
+            let _ = gate.show(ctx, &mut files, &state);
+        });
+        assert!(shown.contains("No extension"), "{shown}");
+        assert!(!shown.contains("Always open"), "{shown}");
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_history_limit_question_fits() {
+        let mut files = FilePrefs::default();
+        let status = StorageStatus::default();
+        let mut page = PageState {
+            confirm: Some(Confirm::History {
+                from: HistoryKeep::default(),
+                to: HistoryKeep::default(),
+            }),
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-history-confirm", |ui| {
+            history_dialog(ui.ctx(), &mut files, &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn the_clean_up_question_fits() {
+        let status = StorageStatus {
+            report: Some(zalor_model::storage::StorageReport::default()),
+            ..StorageStatus::default()
+        };
+        let mut page = PageState {
+            confirm: Some(Confirm::Items),
+            items: vec!["a".into()],
+            items_bytes: 5 * 1024 * 1024,
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-confirm", |ui| {
+            confirm_dialog(ui.ctx(), &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn opening_a_file_fits() {
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate {
+            pending: Some(Pending {
+                url: "https://example.com/a".into(),
+                name: "một-tên-tệp-rất-dài-không-có-dấu-cách-nào-cả.pdf".into(),
+                ext: "pdf".into(),
+                always: false,
+            }),
+        };
+        let state = zalor_model::State::default();
+        fits_a_finger("zalor-open-file", |ui| {
+            gate.show(ui.ctx(), &mut files, &state);
+        });
     }
 }

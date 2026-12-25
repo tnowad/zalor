@@ -69,6 +69,7 @@ pub(super) fn show(ctx: &Context, s: &mut Session) -> bool {
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
             let (rect, drag) = ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
+            crate::components::named(&drag, || crate::i18n::t("a11y.full_player").to_owned());
             if drag.dragged() {
                 s.mini_at = Some(rect.min + drag.drag_delta());
             }

@@ -36,7 +36,7 @@ pub(super) fn star_item(
     } else {
         t("msg.star")
     };
-    if ui.button(format!("{} {label}", icons::STAR)).clicked() {
+    if crate::components::menu::entry(ui, icons::STAR, label).clicked() {
         actions.push(LogAction::SetStarred {
             uid: m.uid,
             star: !starred,
@@ -50,8 +50,7 @@ fn collect_item(ui: &mut Ui, state: &State, m: &Message, actions: &mut Vec<LogAc
     if !zalor_model::starred::starrable(m) || state.message_ttl(m) != 0 {
         return;
     }
-    let label = format!("{} {}", icons::FOLDER, t("collections.add"));
-    if ui.button(label).clicked() {
+    if crate::components::menu::entry(ui, icons::FOLDER, t("collections.add")).clicked() {
         actions.push(LogAction::Collect(m.uid));
         ui.close();
     }
@@ -104,20 +103,11 @@ fn menu_list(
             ui.close();
         }
         ui.separator();
-        let label = if pinned {
-            format!("{} {}", icons::PUSH_PIN, t("msg.unpin"))
-        } else {
-            format!("{} {}", icons::PUSH_PIN, t("msg.pin"))
-        };
+        let label = if pinned { t("msg.unpin") } else { t("msg.pin") };
         // A group may reserve pinning to its owner and admins (`setTopicOnly`).
-        if ui
-            .add_enabled(
-                state.may(conv, zalor_model::group_admin::Action::PinMessage),
-                egui::Button::new(label),
-            )
-            .on_disabled_hover_text(t("gadmin.err_permission"))
-            .clicked()
-        {
+        let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
+        let why = t("gadmin.err_permission");
+        if crate::components::menu::entry_if(ui, may, icons::PUSH_PIN, label, why).clicked() {
             actions.push(LogAction::SetPinned {
                 uid: m.uid,
                 pin: !pinned,
@@ -132,7 +122,13 @@ fn menu_list(
         crate::msg_menu::partial_quote_of(state, conv, m, selected, found.selected_at).is_some()
     });
     if let Some(selected) = part.filter(|_| reactable) {
-        if ui.button(t("msg.quote_selected")).clicked() {
+        if crate::components::menu::entry(
+            ui,
+            crate::icons::ARROW_BEND_UP_LEFT,
+            t("msg.quote_selected"),
+        )
+        .clicked()
+        {
             actions.push(LogAction::ReplyToSelection {
                 uid: m.uid,
                 selected: selected.to_owned(),
@@ -140,25 +136,26 @@ fn menu_list(
             });
             ui.close();
         }
-    } else if reactable && ui.button(t("common.reply")).clicked() {
+    } else if reactable
+        && crate::components::menu::entry(ui, crate::icons::ARROW_BEND_UP_LEFT, t("common.reply"))
+            .clicked()
+    {
         actions.push(LogAction::Reply(m.uid));
         ui.close();
     }
     // Block sharing: forwarding shows disabled; nothing that copies or saves is offered.
     let blocked = state.sharing_blocked(conv);
+    let forward = extras::icons::ARROW_BEND_UP_RIGHT;
     if reactable
         && zalor_model::forwardable(&m.body)
-        && ui
-            .add_enabled(
-                !blocked,
-                egui::Button::new(format!(
-                    "{} {}",
-                    extras::icons::ARROW_BEND_UP_RIGHT,
-                    t("chat.forward")
-                )),
-            )
-            .on_disabled_hover_text(t("sharing.on"))
-            .clicked()
+        && crate::components::menu::entry_if(
+            ui,
+            !blocked,
+            forward,
+            t("chat.forward"),
+            t("sharing.on"),
+        )
+        .clicked()
     {
         actions.push(LogAction::Forward(m.uid));
         ui.close();
@@ -167,24 +164,36 @@ fn menu_list(
         && !blocked
         && zalor_model::forwardable(&m.body)
         && zalor_model::my_docs::cloud_conv(state).is_some_and(|c| c != *conv)
-        && ui.button(t("msg.save_to_my_docs")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::CLOUD, t("msg.save_to_my_docs"))
+            .clicked()
     {
         actions.push(LogAction::SaveToMyDocs(m.uid));
         ui.close();
     }
+    if matches!(m.body, MessageBody::Location(_))
+        && crate::components::menu::entry(ui, crate::icons::MAP_PIN, t("place.view")).clicked()
+    {
+        crate::place_ui::request(ui.ctx(), m.uid);
+        ui.close();
+    }
     if let Some(url) = &found.link {
-        if ui.button(t("msg.open_link")).clicked() {
+        if crate::components::menu::entry(ui, crate::icons::ARROW_SQUARE_OUT, t("msg.open_link"))
+            .clicked()
+        {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();
         }
-        if !blocked && ui.button(t("common.copy_link")).clicked() {
+        if !blocked
+            && crate::components::menu::entry(ui, crate::icons::LINK, t("common.copy_link"))
+                .clicked()
+        {
             ui.ctx().copy_text(url.clone());
             ui.close();
         }
     }
     if let Some(text) = &found.selected
         && !blocked
-        && ui.button(t("msg.copy_selected")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::FILE, t("msg.copy_selected")).clicked()
     {
         ui.ctx().copy_text(text.clone());
         ui.close();
@@ -192,16 +201,20 @@ fn menu_list(
     if let MessageBody::Attachment(a) = &m.body
         && !blocked
         && let Some(caption) = a.caption()
-        && ui.button(t("msg.copy_caption")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::FILE, t("msg.copy_caption")).clicked()
     {
         ui.ctx().copy_text(caption.to_owned());
         ui.close();
     }
     if let Some(text) = m.body.text()
-        && ui
-            .add_enabled(!blocked, egui::Button::new(t("parts.copy_text")))
-            .on_disabled_hover_text(t("sharing.on"))
-            .clicked()
+        && crate::components::menu::entry_if(
+            ui,
+            !blocked,
+            icons::FILE,
+            t("parts.copy_text"),
+            t("sharing.on"),
+        )
+        .clicked()
     {
         ui.ctx().copy_text(text.to_owned());
         ui.close();
@@ -211,7 +224,7 @@ fn menu_list(
         && !blocked
         && m.body.text().is_some()
         && msg_select::touch_input(ui.ctx())
-        && ui.button(t("msg.select_text")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::TEXT_AA, t("msg.select_text")).clicked()
     {
         msg_select::begin_text(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
@@ -222,24 +235,29 @@ fn menu_list(
         && m.body
             .text()
             .is_some_and(|text| zalor_model::translate::detect(text).is_some())
-        && ui.button(t("translate.menu")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::TEXT_AA, t("translate.menu")).clicked()
     {
         actions.push(LogAction::Translate(m.uid));
         ui.close();
     }
     sticker_items(ui, m, actions);
-    if !matches!(m.body, MessageBody::Notice(_)) && ui.button(t("msg.select")).clicked() {
+    if !matches!(m.body, MessageBody::Notice(_))
+        && crate::components::menu::entry(ui, crate::icons::CHECKS, t("msg.select")).clicked()
+    {
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
     }
     attachment_items(ui, m, blocked, actions);
+    #[cfg(not(target_arch = "wasm32"))]
+    make_sticker_item(ui, state, conv, m, actions);
     crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
         // `RecallMessage` (danger) comes before "Delete for me" in the original's menu order
         // (`menu.context.message.recallMessage`, 19357185) and shows while `canRecall` holds.
         if state.can_recall(conv, m.uid, time_fmt::now().millis())
-            && ui.button(t("recall.menu")).clicked()
+            && crate::components::menu::entry(ui, crate::icons::ARROW_CLOCKWISE, t("recall.menu"))
+                .clicked()
         {
             actions.push(LogAction::Recall(vec![m.uid]));
             ui.close();
@@ -253,19 +271,14 @@ fn menu_list(
             actions.push(LogAction::LoadMembers);
         }
         if state.can_delete_for_all(conv, m.uid, time_fmt::now().millis())
-            && ui.button(t("recall.delete_all")).clicked()
+            && crate::components::menu::danger(ui, crate::icons::X, t("recall.delete_all"))
+                .clicked()
         {
             actions.push(LogAction::DeleteForAll(m.uid));
             ui.close();
         }
-        if ui
-            .button(format!(
-                "{} {}",
-                extras::icons::TRASH,
-                t("chat.delete_for_me")
-            ))
-            .clicked()
-        {
+        let trash = extras::icons::TRASH;
+        if crate::components::menu::danger(ui, trash, t("chat.delete_for_me")).clicked() {
             actions.push(LogAction::DeleteForMe(m.uid));
             ui.close();
         }
@@ -276,9 +289,49 @@ fn menu_list(
 pub(super) fn sticker_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     if let MessageBody::Sticker(s) = &m.body
         && s.category != 0
-        && ui.button(t("sticker.view_pack")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::STICKER, t("sticker.view_pack"))
+            .clicked()
     {
         actions.push(LogAction::ShowStickerPack(s.category));
+        ui.close();
+    }
+}
+
+/// The address of `m`'s picture, when a sticker may be made of it. A sticker is kept
+/// unencrypted, sent wherever its owner likes and does not disappear, so not where the chat
+/// blocks sharing, is or may be encrypted, or the message disappears.
+#[cfg(not(target_arch = "wasm32"))]
+fn sticker_source<'a>(state: &State, conv: &ConvId, m: &'a Message) -> Option<&'a str> {
+    let MessageBody::Attachment(a) = &m.body else {
+        return None;
+    };
+    let url = a.viewer_url()?;
+    let refused = !matches!(a.kind, AttachmentKind::Image { .. })
+        || state.sharing_blocked(conv)
+        || !state.may_look_up(conv)
+        || state.message_ttl(m) != 0
+        // A picture sent while the chat was encrypted carries its key in its address.
+        || url.contains("e2esession=");
+    (!refused).then_some(url)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn make_sticker_item(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    actions: &mut Vec<LogAction>,
+) {
+    if let Some(url) = sticker_source(state, conv, m)
+        && crate::components::menu::entry(ui, crate::icons::STICKER, t("sticker.make_from"))
+            .clicked()
+    {
+        actions.push(LogAction::FileAction {
+            url: url.to_owned(),
+            name: "picture".to_owned(),
+            action: crate::files::FileAction::MakeSticker,
+        });
         ui.close();
     }
 }
@@ -314,7 +367,13 @@ pub(super) fn attachment_items(
     if kept {
         return;
     }
-    if ui.button(t("common.save_downloads")).clicked() {
+    if crate::components::menu::entry(
+        ui,
+        crate::icons::DOWNLOAD_SIMPLE,
+        t("common.save_downloads"),
+    )
+    .clicked()
+    {
         actions.push(LogAction::SaveFile {
             url: url.to_owned(),
             name: name.clone(),
@@ -323,11 +382,15 @@ pub(super) fn attachment_items(
     }
     #[cfg(not(target_arch = "wasm32"))]
     file_items(ui, url, &name, a.kind, actions);
-    if ui.button(t("common.open_browser")).clicked() {
+    if crate::components::menu::entry(ui, crate::icons::ARROW_SQUARE_OUT, t("common.open_browser"))
+        .clicked()
+    {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         ui.close();
     }
-    if !blocked && ui.button(t("common.copy_link")).clicked() {
+    if !blocked
+        && crate::components::menu::entry(ui, crate::icons::LINK, t("common.copy_link")).clicked()
+    {
         ui.ctx().copy_text(url.to_owned());
         ui.close();
     }
@@ -359,7 +422,7 @@ pub(super) fn file_items(
     }
     items.push((FileAction::OpenWith, "files.open_with"));
     for (action, key) in items {
-        if ui.button(t(key)).clicked() {
+        if crate::components::menu::entry(ui, file_icon(action), t(key)).clicked() {
             actions.push(LogAction::FileAction {
                 url: url.to_owned(),
                 name: name.to_owned(),
@@ -367,6 +430,20 @@ pub(super) fn file_items(
             });
             ui.close();
         }
+    }
+}
+
+/// What stands in front of an action on a file.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn file_icon(action: crate::files::FileAction) -> &'static str {
+    use crate::files::FileAction;
+    match action {
+        FileAction::SaveAs | FileAction::SaveToGallery => icons::DOWNLOAD_SIMPLE,
+        FileAction::CopyImage => icons::IMAGE,
+        FileAction::ScanQr => icons::MAGNIFYING_GLASS,
+        FileAction::ScanDocument => icons::FILE,
+        FileAction::ShowInFolder => icons::FOLDER,
+        _ => icons::ARROW_SQUARE_OUT,
     }
 }
 
@@ -378,18 +455,76 @@ pub(super) fn video_menu(
     external: bool,
     actions: &mut Vec<LogAction>,
 ) {
-    if ui.button(t("video.play")).clicked() {
+    if crate::components::menu::entry(ui, crate::icons::PLAY, t("video.play")).clicked() {
         actions.push(LogAction::PlayVideo {
             url: url.to_owned(),
             name: name.to_owned(),
         });
         ui.close();
     }
-    if external && ui.button(t("video.open_system")).clicked() {
+    if external
+        && crate::components::menu::entry(
+            ui,
+            crate::icons::ARROW_SQUARE_OUT,
+            t("video.open_system"),
+        )
+        .clicked()
+    {
         actions.push(LogAction::OpenFile {
             url: url.to_owned(),
             name: name.to_owned(),
         });
         ui.close();
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use zalor_model::{Attachment, ClientEvent};
+
+    fn picture(url: &str) -> Message {
+        let mut state = crate::responsive_tests::signed_in_state();
+        let attachment = Attachment {
+            kind: AttachmentKind::Image {
+                width: 10,
+                height: 10,
+            },
+            url: Some(url.into()),
+            ..Attachment::default()
+        };
+        state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("u:2"),
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("2"),
+                ts: zalor_model::Timestamp::from_millis(1),
+                body: MessageBody::Attachment(attachment),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let window = state.messages(&ConvId::new("u:2")).expect("the chat");
+        window.last().expect("the message").clone()
+    }
+
+    #[test]
+    fn a_sticker_is_made_only_of_a_picture_that_may_leave_its_chat() {
+        let conv = ConvId::new("u:2");
+        let plain = picture("https://f.zdn.vn/a.jpg");
+        let mut state = crate::responsive_tests::signed_in_state();
+        assert_eq!(sticker_source(&state, &conv, &plain), None, "not yet known");
+        state.apply(ClientEvent::E2eeListed {
+            peers: true,
+            groups: true,
+        });
+        assert!(sticker_source(&state, &conv, &plain).is_some());
+        let keyed = picture("https://f.zdn.vn/a.jpg?e2esession=k");
+        assert_eq!(sticker_source(&state, &conv, &keyed), None);
+        state.apply(ClientEvent::E2eeStatus {
+            conv: conv.clone(),
+            status: Some(zalor_model::E2eeStatus::Ready),
+        });
+        assert_eq!(sticker_source(&state, &conv, &plain), None, "encrypted");
     }
 }

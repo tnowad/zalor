@@ -24,6 +24,9 @@ pub const MAX_RECENT: usize = 24;
 pub const MAX_SUGGESTED: usize = 4;
 /// The frame interval PC falls back to when a sticker has no `duration` (`t.duration||250`).
 pub const DEFAULT_INTERVAL_MS: u32 = 250;
+/// No animation is drawn faster than this, whatever its `duration` says: each frame of it is
+/// a repaint of the window.
+pub const MIN_INTERVAL_MS: u32 = 40;
 /// Times an animation plays before it rests on its still frame (`interation: 5`).
 pub const LOOPS: u32 = 5;
 
@@ -175,10 +178,9 @@ impl Sprite {
         let frames = s.total_frames;
         (s.sprite_url.is_some() && frames >= 2).then(|| Self {
             frames,
-            interval_ms: if s.interval_ms == 0 {
-                DEFAULT_INTERVAL_MS
-            } else {
-                s.interval_ms
+            interval_ms: match s.interval_ms {
+                0 => DEFAULT_INTERVAL_MS,
+                given => given.max(MIN_INTERVAL_MS),
             },
             rest: s.fkey.min(frames - 1),
         })
@@ -318,6 +320,12 @@ mod tests {
         assert_eq!(s.uv_x(0), (0.0, 0.25));
         assert_eq!(s.uv_x(3), (0.75, 1.0));
         assert_eq!(s.next_change_ms(130), 70);
+    }
+
+    #[test]
+    fn a_sticker_is_not_drawn_faster_than_the_floor() {
+        let s = Sprite::of(&animated(4, 1, 0)).unwrap();
+        assert_eq!(s.interval_ms, MIN_INTERVAL_MS);
     }
 }
 

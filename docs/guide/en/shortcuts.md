@@ -9,6 +9,7 @@ Press Ctrl+/ in zalor to see the list. On a Mac, use Cmd where this says Ctrl.
 | Ctrl+K | **Command palette** |
 | Ctrl+F | **Search conversations** |
 | Ctrl+N | **Create a group** |
+| Ctrl+Shift+A | **Catch up** |
 | Ctrl+Shift+O | **Open the conversation in its own window** |
 | Ctrl+Tab or Ctrl+PageDown | **Next conversation** |
 | Ctrl+Shift+Tab or Ctrl+PageUp | **Previous conversation** |
@@ -20,6 +21,7 @@ Press Ctrl+/ in zalor to see the list. On a Mac, use Cmd where this says Ctrl.
 | Ctrl + and Ctrl - | **Zoom in**, **Zoom out** |
 | Ctrl+0 | **Reset zoom** |
 | Esc | **Close a dialog or picture** |
+| Shift+F10 or the menu key | **Open the menu of what is selected** |
 | Ctrl+Alt+S | **Screenshot** |
 | Ctrl+Alt+A | **Screenshot with zalor hidden** |
 
@@ -34,6 +36,8 @@ Cmd+Option+arrow up and down.
 | Shift+Enter | **New line** |
 | Ctrl+B, Ctrl+I, Ctrl+U | **Bold**, **Italic**, **Underline** |
 | Ctrl+Z, Ctrl+Y | **Undo**, **Redo** |
+
+Tab moves on to the next button; in a list or with the format bar open it indents the line.
 
 ## In pictures and in chat search
 

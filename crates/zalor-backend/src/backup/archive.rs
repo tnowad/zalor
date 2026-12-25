@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zalor_ui::account_prefs::FIELDS;
 
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR};
+use super::{
+    CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR, MY_STICKERS_DIR,
+    OWN_STICKERS_DIR,
+};
 
 const ARCHIVE_FORMAT: &str = "zalor-backup";
 const ARCHIVE_VERSION: u32 = 1;
@@ -56,6 +59,8 @@ pub fn place_of(name: &str) -> Option<Place> {
         .or_else(|| name.strip_prefix(PREFS_DIR))
         .or_else(|| name.strip_prefix(DRAFTS_DIR))
         .or_else(|| name.strip_prefix(HISTORY_DIR))
+        .or_else(|| name.strip_prefix(MY_STICKERS_DIR))
+        .or_else(|| name.strip_prefix(OWN_STICKERS_DIR))
         .or_else(|| name.strip_prefix(MESSAGES_DIR))?
         .strip_prefix('/')?
         .strip_suffix(".json")?;
@@ -150,8 +155,15 @@ impl Dirs {
 }
 
 /// The per-account folders an archive holds, and where each keeps the file of `uid`.
-pub fn account_files(uid: &str) -> [String; 3] {
-    [CACHE_DIR, DRAFTS_DIR, HISTORY_DIR].map(|dir| format!("{dir}/{uid}.json"))
+pub fn account_files(uid: &str) -> [String; 5] {
+    [
+        CACHE_DIR,
+        DRAFTS_DIR,
+        HISTORY_DIR,
+        MY_STICKERS_DIR,
+        OWN_STICKERS_DIR,
+    ]
+    .map(|dir| format!("{dir}/{uid}.json"))
 }
 
 /// The account's own preferences, in the config directory.
@@ -246,7 +258,8 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Writes unpacked archive files into `dirs`.
+/// Writes unpacked archive files into `dirs`. Own stickers and what is kept with them are
+/// added to what is there, never written over it.
 pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
     for (name, data) in files {
         // Not a file there: see [`MESSAGES_DIR`].
@@ -258,6 +271,11 @@ pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
         };
         let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap_or(dir))?;
+        let own = name.starts_with(OWN_STICKERS_DIR);
+        if own || name.starts_with(MY_STICKERS_DIR) {
+            crate::real::restore_stickers(&path, own, data)?;
+            continue;
+        }
         zalo_client::session::write_private_with(&path, data, true).map_err(io::Error::other)?;
     }
     Ok(())

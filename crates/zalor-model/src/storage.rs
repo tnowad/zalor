@@ -6,6 +6,9 @@
 //! every rule with where it was read. Scanning and deleting are the app's (`zalor-backend`, `storage.rs`);
 //! this module has no I/O.
 
+use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -125,6 +128,32 @@ fn capped(name: &str) -> String {
     let stem = stem[..end].trim_end_matches(edge);
     let stem = if stem.is_empty() { "download" } else { stem };
     format!("{stem}{suffix}")
+}
+
+pub use crate::file_types::keeps_name_in_export;
+
+/// `name` as the question before opening a file shows it: the name the file gets on disk, with
+/// characters nobody sees made visible and runs of spaces closed up, so that an ending cannot
+/// be pushed out of sight.
+pub fn shown_name(name: &str) -> String {
+    let unseen = |c: char| {
+        matches!(
+            c,
+            '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180e}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{2800}'
+                | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        )
+    };
+    let mut shown = String::new();
+    for c in disk_name(name).chars() {
+        let c = if unseen(c) { '_' } else { c };
+        if !c.is_whitespace() {
+            shown.push(c);
+        } else if !shown.ends_with(' ') {
+            shown.push(' ');
+        }
+    }
+    shown
 }
 
 /// The lower-case extension of `name` without the dot; empty when there is none.
@@ -247,12 +276,12 @@ impl FilePrefs {
         }
     }
 
-    /// What opening the file `name` should do: no extension, a safe one or a trusted one opens;
-    /// anything else asks.
+    /// What opening the file `name` should do: an extension on the short list or a trusted one
+    /// opens; anything else asks, a name without an extension included.
     pub fn open_check(&self, name: &str) -> OpenCheck {
         // Of the name the file gets on disk, not the one the sender wrote.
         let ext = extension_of(&disk_name(name));
-        if ext.is_empty() || file_types::is_safe(&ext) || self.is_trusted(&ext) {
+        if file_types::is_safe(&ext) || self.is_trusted(&ext) {
             OpenCheck::Open
         } else {
             OpenCheck::Confirm { ext }
@@ -405,6 +434,12 @@ pub struct StorageReport {
     /// The message history on this device (docs/history.md), bounded by its limits.
     pub history: u64,
     pub history_ask: Option<HistoryAsk>,
+    /// The copies of messages beside the long history: synced from the phone, imported, and
+    /// those that could not be applied. No limit removes them.
+    pub history_synced: u64,
+    /// What of [`Self::history`] holds messages: zero once it is empty, although the record of
+    /// what was removed stays.
+    pub history_messages: u64,
     /// Data of other accounts that signed in on this computer.
     pub other_accounts: u64,
     /// How many other accounts.
@@ -608,6 +643,59 @@ pub fn format_bytes(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// The accounts whose stored messages an export or a backup is reading (their number), or that
+/// are being deleted (`-1`).
+static HISTORY_USES: (Mutex<BTreeMap<String, i32>>, Condvar) =
+    (Mutex::new(BTreeMap::new()), Condvar::new());
+
+/// Held while the stored messages of one account are read into a copy, or deleted.
+#[must_use]
+pub struct HistoryUse(String);
+
+fn history_uses() -> MutexGuard<'static, BTreeMap<String, i32>> {
+    HISTORY_USES
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// For an export or a backup of `uid`'s messages. Waits while they are being deleted.
+pub fn use_history(uid: &str) -> HistoryUse {
+    let mut uses = history_uses();
+    while uses.get(uid).is_some_and(|n| *n < 0) {
+        uses = HISTORY_USES
+            .1
+            .wait(uses)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+    *uses.entry(uid.to_owned()).or_default() += 1;
+    HistoryUse(uid.to_owned())
+}
+
+/// For deleting `uid`'s messages: `None` while a copy of them is being made (it would go out
+/// without them), or another deletion runs.
+pub fn delete_history_use(uid: &str) -> Option<HistoryUse> {
+    let mut uses = history_uses();
+    if uses.contains_key(uid) {
+        return None;
+    }
+    uses.insert(uid.to_owned(), -1);
+    Some(HistoryUse(uid.to_owned()))
+}
+
+impl Drop for HistoryUse {
+    fn drop(&mut self) {
+        let mut uses = history_uses();
+        if let Some(n) = uses.get_mut(&self.0) {
+            *n -= 1;
+            if *n <= 0 || *n == -2 {
+                uses.remove(&self.0);
+            }
+        }
+        HISTORY_USES.1.notify_all();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,7 +868,10 @@ mod tests {
     fn opening_asks_for_unknown_extensions_until_trusted() {
         let mut p = FilePrefs::default();
         assert_eq!(p.open_check("a.pdf"), OpenCheck::Open);
-        assert_eq!(p.open_check("README"), OpenCheck::Open);
+        assert_eq!(
+            p.open_check("README"),
+            OpenCheck::Confirm { ext: String::new() }
+        );
         assert_eq!(
             p.open_check("setup.EXE"),
             OpenCheck::Confirm { ext: "exe".into() }
@@ -943,5 +1034,27 @@ mod tests {
             ..StorageReport::default()
         };
         assert_eq!(r.total(), 31);
+    }
+
+    #[test]
+    fn a_name_cannot_hide_its_ending() {
+        let p = FilePrefs::default();
+        for name in [
+            "photo\u{202e}gpj.exe",
+            "photo.jpg.exe",
+            "photo.jpg      .exe",
+            "tool.exe. . .",
+            "tool.exe   ",
+            "photo.jpg\u{200b}",
+            "photo\u{ff0e}jpg",
+            "noextension",
+        ] {
+            assert!(
+                matches!(p.open_check(name), OpenCheck::Confirm { .. }),
+                "{name:?}"
+            );
+        }
+        assert_eq!(shown_name("a.jpg \u{2800}\u{2800}   .exe"), "a.jpg __ .exe");
+        assert_eq!(shown_name("a\u{202e}b.exe"), "a_b.exe");
     }
 }

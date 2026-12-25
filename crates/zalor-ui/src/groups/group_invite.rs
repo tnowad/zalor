@@ -520,7 +520,7 @@ impl PhoneFind {
         }
         if let Some(note) = &self.note {
             pad(ui, |ui| {
-                ui.weak(note);
+                crate::components::note::muted(ui, note);
             });
         }
     }
@@ -721,5 +721,29 @@ mod tests {
             Some(vec![(u("8"), "Tám".into())])
         );
         assert_eq!(find.answer(core.state()), None);
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+    use zalor_model::group_invite::{InviteEvent, Refusal};
+
+    #[test]
+    fn the_invitation_report_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        core.apply(zalor_model::ClientEvent::Invite(InviteEvent::Refused {
+            conv: zalor_model::ConvId::new("g:1"),
+            refused: vec![Refusal {
+                problem: InviteProblem::Stranger,
+                users: vec![zalor_model::UserId::new("2")],
+            }],
+        }));
+        let mut invite = GroupInviteUi::default();
+        fits_a_finger("zalor-invite-report", |ui| {
+            invite.report(ui.ctx(), &mut core);
+        });
     }
 }

@@ -1,4 +1,4 @@
-//! The shared modal frame (docs/ui-reference.md §5 step 11): a centred card with an 8 px radius
+//! The shared modal frame: a centred card with an 8 px radius
 //! and a soft shadow over a dark scrim, a 48 px header with the title and a close button. In a
 //! window narrower than [`crate::layout::PHONE_DIALOG_BELOW`] it is a full-screen sheet.
 //! Some modals (Settings) own their title and only borrow the close button, at the card's
@@ -174,6 +174,7 @@ fn card<T>(
         .backdrop_color(p.scrim)
         .frame(frame)
         .show(ctx, |ui| {
+            name_dialog(ui, title);
             ui.set_width(width);
             // The area offers only what its last size was, so a tall body never got the room it
             // asked for and scrolled inside a short card. Say how much there is.
@@ -235,6 +236,24 @@ fn card<T>(
         });
     let closed = close_button || (closable && response.should_close());
     (response.inner, closed)
+}
+
+/// Tells a screen reader that this is a dialog, what it is called and that what is behind it
+/// is out of reach.
+pub(crate) fn name_dialog(ui: &Ui, title: &str) {
+    let mut frame = Some(ui.stack());
+    let mut dialog = ui.scope_id();
+    while let Some(at) = frame {
+        if at.kind() == Some(egui::UiKind::Modal) {
+            dialog = at.scope_id;
+        }
+        frame = at.parent.as_ref();
+    }
+    ui.ctx().accesskit_node_builder(dialog, |node| {
+        node.set_role(egui::accesskit::Role::Dialog);
+        node.set_label(title);
+        node.set_modal();
+    });
 }
 
 /// The modals drawn in the latest pass.
@@ -310,9 +329,20 @@ pub fn restore_focus(ctx: &Context) {
         closed
     });
     if let Some(focus) = closed {
+        ctx.data_mut(|d| d.insert_temp(given_back_id(), pass));
         ctx.memory_mut(|m| m.request_focus(focus));
         ctx.request_repaint();
     }
+}
+
+fn given_back_id() -> Id {
+    Id::unique("zalor-modals-focus-given-back")
+}
+
+/// Whether [`restore_focus`] gave the focus back in this pass: the dialog it came from is
+/// still noted as on top, though it is gone.
+pub(crate) fn gave_focus_back(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(given_back_id())) == Some(ctx.cumulative_pass_nr())
 }
 
 /// Distance of the × button's centre from the card's top and right edges.

@@ -407,7 +407,8 @@ impl EditorDialog {
         egui::Popup::menu(&filters).show(|ui| {
             menu_body(ui, |ui| {
                 for f in Filter::ALL {
-                    if ui.button(t(f.key())).clicked() {
+                    if crate::components::menu::entry(ui, crate::icons::IMAGE, t(f.key())).clicked()
+                    {
                         self.filter(&ctx, f);
                         ui.close();
                     }
@@ -497,7 +498,7 @@ impl EditorDialog {
         if size.y > max_height {
             size = vec2(max_height / aspect.max(f32::EPSILON), max_height);
         }
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK | Sense::DRAG);
         ui.painter().image(
             texture,
             rect,

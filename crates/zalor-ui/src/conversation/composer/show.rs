@@ -155,6 +155,11 @@ impl Composer {
         let sheet_mode = sheet_paste::mode(&ctx);
         let mut new_caret = self.sheet.show(&ctx, conv, draft, &mut self.next_image);
         let enter_sends = crate::chat_prefs::get(&ctx).enter_sends;
+        // A picture pasted on the sticker maker is for it.
+        #[cfg(not(target_arch = "wasm32"))]
+        let making_sticker = crate::sticker_maker::is_open(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        let making_sticker = false;
         if focused && !composing {
             ui.input_mut(|i| {
                 if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
@@ -238,16 +243,30 @@ impl Composer {
                         draft.indent(&sel, 1);
                     }
                 }
-                for e in &i.events {
-                    if let egui::Event::PasteImage(image) = e {
-                        self.next_image += 1;
-                        draft.attachments.push(PastedImage {
-                            id: self.next_image,
-                            image: Arc::clone(image),
-                        });
-                    }
-                }
             });
+        }
+        // A pasted picture becomes a chip of this chat, with or without the keyboard here, and
+        // leaves only with "Send" or Enter.
+        if !making_sticker && crate::attach::input_reaches_chat(&ctx) {
+            let pictures: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PasteImage(image) => Some(Arc::clone(image)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            if !pictures.is_empty() && !focused {
+                ctx.memory_mut(|m| m.request_focus(super::input_id()));
+            }
+            for image in pictures {
+                self.next_image += 1;
+                draft.attachments.push(PastedImage {
+                    id: self.next_image,
+                    image,
+                });
+            }
         }
         if let (Some(k), Some(t)) = (accept, &trig)
             && let Some(c) = candidates.get(k)
@@ -340,6 +359,15 @@ impl Composer {
 
         // The input row.
         let suggesting = trig.is_some() || cmd.is_some();
+        // Where Tab is not for a suggestion, a sticker or a list's indent, it leaves the box.
+        let takes_tab = suggesting
+            || shown.is_some()
+            || self.format
+            || draft.list_of(&sel).is_some()
+            || draft
+                .line_styles()
+                .get(draft.lines_of(&sel).start)
+                .is_some_and(|l| l.indent > 0);
         let old = draft.text.clone();
         let mut like = false;
         let mut input_rect = ui.available_rect_before_wrap();
@@ -409,7 +437,7 @@ impl Composer {
                         .font(crate::theme::regular(FONT))
                         .desired_rows(1)
                         .event_filter(egui::EventFilter {
-                            tab: true,
+                            tab: takes_tab,
                             horizontal_arrows: true,
                             vertical_arrows: true,
                             // Escape closes the suggestions instead of leaving the input.
@@ -449,13 +477,22 @@ impl Composer {
                     row.max.y - (INPUT_HEIGHT - side) / 2.0,
                 ),
             );
+            // Left to right, so that Tab reaches the "like" button last: an Enter after a
+            // Tab from the empty box opens the emoji picker and sends nothing.
             let mut strip_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(strip)
-                    .layout(egui::Layout::right_to_left(egui::Align::Max)),
+                    .layout(egui::Layout::left_to_right(egui::Align::Max)),
             );
             let ui = &mut strip_ui;
             ui.spacing_mut().item_spacing.x = space::XS;
+            ui.add_space((strip.width() - 2.0 * side - space::XS).max(0.0));
+            let button = IconButton::new(crate::icons::SMILEY, t("composer.emoji"))
+                .thin(25.0)
+                .show(ui);
+            if button.clicked() {
+                self.emoji.tab = crate::emoji_picker::Tab::Emoji;
+            }
             let empty = draft.is_empty();
             let liked = if empty {
                 like_button(ui, t("composer.like"))
@@ -473,12 +510,6 @@ impl Composer {
                     send = true;
                 }
                 output.response.request_focus();
-            }
-            let button = IconButton::new(crate::icons::SMILEY, t("composer.emoji"))
-                .thin(25.0)
-                .show(ui);
-            if button.clicked() {
-                self.emoji.tab = crate::emoji_picker::Tab::Emoji;
             }
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

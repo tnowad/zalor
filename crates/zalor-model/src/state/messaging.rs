@@ -308,6 +308,7 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        self.count_use(conv, now);
         self.stamp_ttl(conv, uid);
         self.prune_window(conv);
         Some(local_id)
@@ -456,6 +457,10 @@ impl State {
 
     fn apply_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
         let mut follow_ups = Vec::new();
+        // An update of a live location is no message: no line, no unread, no placeholder chat.
+        if self.live_update(&conv, &message) {
+            return follow_ups;
+        }
         if let MessageBody::Task(card) = &message.body {
             self.todo_line(&conv, card);
         }
@@ -562,6 +567,10 @@ impl State {
         mut incoming: IncomingMessage,
         live: bool,
     ) -> Ingest {
+        if self.live_update(conv, &incoming) {
+            return Ingest::Duplicate;
+        }
+        self.apply_early_end(conv, &mut incoming);
         // A recall can also come as the message itself, from history: copies of it go.
         if incoming.body == MessageBody::Recalled {
             self.drop_star(conv, &incoming.server_id);

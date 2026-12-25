@@ -471,7 +471,7 @@ impl Preview {
     }
 
     fn picture(&mut self, ui: &mut Ui, size: Vec2) {
-        let (area, tap) = ui.allocate_exact_size(size, Sense::click());
+        let (area, tap) = ui.allocate_exact_size(size, Sense::CLICK);
         if let Some(texture) = &self.texture {
             let size = texture.size_vec2();
             let scale = (area.width() / size.x).min(area.height() / size.y);
@@ -822,5 +822,22 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(edit.preview.as_ref().unwrap().player.is_playing());
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_video_editor_fits() {
+        let mut edit = VideoEdit::new(
+            &zalor_model::ConvId::new("u:2"),
+            vec![std::env::temp_dir().join("zalor-no-such-video.mp4")],
+        );
+        fits_a_finger("zalor-video-editor", |ui| {
+            edit.show(ui.ctx());
+        });
     }
 }

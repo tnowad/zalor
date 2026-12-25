@@ -144,7 +144,7 @@ fn every_page_draws_in_both_languages() {
             "Notify new messages",
             "Báo tin nhắn mới",
         ),
-        (Page::Shortcuts, "Keyboard shortcuts", "Phím tắt"),
+        (Page::Shortcuts, "Change shortcuts", "Đổi phím tắt"),
         (Page::Calls, "Speaker/Headphone", "Loa/Tai nghe"),
         (
             Page::Storage,
@@ -214,7 +214,7 @@ fn the_storage_page_asks_for_a_scan_once() {
 }
 
 #[test]
-fn the_storage_page_shows_the_parts_and_clears_the_cache_after_asking() {
+fn the_storage_page_shows_the_parts_and_sends_deleting_to_privacy() {
     let mut h = Harness::new(Page::Storage);
     h.storage.report = Some(report());
     with_lang(Lang::En, || {
@@ -226,19 +226,10 @@ fn the_storage_page_shows_the_parts_and_clears_the_cache_after_asking() {
             assert!(painted(&shapes, text), "{text}: {:?}", texts(&shapes));
         }
         assert!(storage_jobs(&h).is_empty(), "a report is there: no scan");
-        // The button only asks.
-        let shapes = h.click("Clear cache");
-        assert!(
-            painted(&shapes, "Do you want to clear cache?"),
-            "{:?}",
-            texts(&shapes)
-        );
+        // Deleting is in one place, on the Privacy page.
+        h.click("Delete in Privacy");
         assert!(storage_jobs(&h).is_empty());
-        h.click("Cancel");
-        assert!(storage_jobs(&h).is_empty());
-        h.click("Clear cache");
-        h.click("Clear");
-        assert_eq!(storage_jobs(&h), [crate::StorageJob::ClearCache]);
+        assert_eq!(h.dialog, Some(Dialog::Settings(Page::Privacy)));
     });
 }
 

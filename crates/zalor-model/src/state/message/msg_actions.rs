@@ -25,6 +25,9 @@ pub(in crate::state) struct UnreadMark {
 /// Whether a message with this body can be forwarded (text, pictures, files, voice, stickers,
 /// links, contacts and locations; not calls, polls, cards, notices or recalled messages).
 pub fn forwardable(body: &MessageBody) -> bool {
+    if matches!(body, MessageBody::Location(l) if l.live.is_some()) {
+        return false;
+    }
     matches!(
         body,
         MessageBody::Text(_)
@@ -147,6 +150,9 @@ impl State {
         }
         if seen.is_empty() {
             return None;
+        }
+        for target in &seen {
+            self.count_use(target, self.clock);
         }
         let note = note.trim();
         Some(Command::Forward {

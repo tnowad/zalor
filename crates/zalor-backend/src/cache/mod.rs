@@ -23,6 +23,7 @@
 
 pub mod history;
 mod marks;
+mod sign_ins;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -79,6 +80,11 @@ fn single_path(folder: &Path) -> PathBuf {
     beside(folder, ".json")
 }
 
+/// Where the writer keeps the messages it could not apply.
+pub(crate) fn set_aside_dir(data_dir: &Path, uid: &str) -> Option<PathBuf> {
+    path_for(data_dir, uid).map(|folder| folder.join(store::ASIDE))
+}
+
 /// Everything that can hold chats of `uid`: the folder, the file beside it, and what an
 /// interrupted write or a damaged file left of either.
 pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
@@ -104,10 +110,11 @@ struct Held {
     /// heard of the sign-out must not bring their files back, since the app may end before the
     /// writer looks again.
     signed_out: BTreeSet<PathBuf>,
-    /// How often each was signed out, also when it has signed in again since.
-    sign_outs: BTreeMap<PathBuf, u64>,
     /// How many removals there have been.
     removals: u64,
+    /// By account folder: a note in `signed-out/` that was there at a later sign-in and could
+    /// not be removed. It says nothing of that sign-in.
+    older_notes: BTreeMap<PathBuf, Note>,
 }
 
 struct Lock {
@@ -121,8 +128,8 @@ impl Lock {
         Self {
             held: Mutex::new(Held {
                 signed_out: BTreeSet::new(),
-                sign_outs: BTreeMap::new(),
                 removals: 0,
+                older_notes: BTreeMap::new(),
             }),
             waiting: AtomicUsize::new(0),
         }
@@ -167,21 +174,50 @@ pub(crate) struct Files {
 }
 
 impl Files {
+    /// Whether a note says `uid` was signed out (by this app or by `zalor logout`) since its
+    /// latest sign-in.
+    pub(crate) fn noted(&self, data_dir: &Path, uid: &str) -> bool {
+        path_for(data_dir, uid).is_some_and(|folder| {
+            note(data_dir, uid)
+                .is_some_and(|there| self.held.older_notes.get(&folder) != Some(&there))
+        })
+    }
+
+    /// `uid` signs in: a note that is still there is of an earlier sign-out. Returns whether
+    /// there is none.
+    pub(crate) fn outlive_note(&mut self, data_dir: &Path, uid: &str) -> bool {
+        let Some(folder) = path_for(data_dir, uid) else {
+            return true;
+        };
+        let there = note(data_dir, uid);
+        let none = there.is_none();
+        match there {
+            Some(there) => self.held.older_notes.insert(folder, there),
+            None => self.held.older_notes.remove(&folder),
+        };
+        none
+    }
+
     pub(crate) fn signed_out(&self, folder: &Path) -> bool {
         self.held.signed_out.contains(folder)
     }
 
     fn sign_out(&mut self, data_dir: &Path, uid: &str) {
         if let Some(folder) = path_for(data_dir, uid) {
-            *self.held.sign_outs.entry(folder.clone()).or_default() += 1;
-            self.held.signed_out.insert(folder);
+            self.held.signed_out.insert(folder.clone());
+            sign_ins::signed_out(&folder);
         }
     }
 
-    /// How often this run has signed the account of `folder` out. Work that began under one
-    /// count writes nothing under another.
-    pub(crate) fn sign_outs(&self, folder: &Path) -> u64 {
-        self.held.sign_outs.get(folder).copied().unwrap_or_default()
+    /// Whether the sign-in `session` ([`sign_outs`]) of `uid` still stands: not signed out
+    /// since, not being signed out now, and not signed out by another process (`zalor logout`),
+    /// which leaves the note in `signed-out/`.
+    pub(crate) fn stands(&self, data_dir: &Path, uid: &str, session: u64) -> bool {
+        path_for(data_dir, uid).is_some_and(|folder| {
+            !self.signed_out(&folder)
+                && sign_ins::count(&folder) == session
+                && !self.noted(data_dir, uid)
+        })
     }
 
     /// Says that files are about to be removed: a write that lets go of the lock on its way
@@ -245,23 +281,47 @@ pub(crate) fn signing_out(data_dir: &Path, uid: &str) -> Files {
 }
 
 /// How often this run has signed `uid` out. Long work of an account takes this as it starts
-/// and writes what is the account's only through [`unless_signed_out`] with it.
+/// and writes what is the account's only through [`unless_signed_out`] with it. Takes no lock
+/// that the model's lock must not be held for.
 pub fn sign_outs(data_dir: &Path, uid: &str) -> u64 {
-    path_for(data_dir, uid).map_or(0, |folder| files(data_dir).sign_outs(&folder))
+    path_for(data_dir, uid).map_or(0, |folder| sign_ins::count(&folder))
 }
 
-/// Runs `write` (which blocks, and takes no lock of the account files) if `uid` was not signed
-/// out since [`sign_outs`] gave `session`. A sign-out removes the files before it or after it.
-/// Never called with the model locked.
+/// Sets `stop` at the sign-out that ends the sign-in `session` of `uid`, at once: for a job
+/// that would else notice only at its next step.
+pub fn stop_at_sign_out(data_dir: &Path, uid: &str, session: u64, stop: &Arc<AtomicBool>) {
+    if let Some(folder) = path_for(data_dir, uid) {
+        sign_ins::watch(&folder, session, stop);
+    }
+}
+
+/// `<data dir>/signed-out/<uid>`: there while an account's files are still to be removed.
+pub(crate) fn signed_out_note(data_dir: &Path, uid: &str) -> PathBuf {
+    data_dir
+        .join(zalo_client::session::SIGNED_OUT_DIR)
+        .join(uid)
+}
+
+/// What tells one note from the next: when it was written and what it says.
+type Note = (Option<SystemTime>, Vec<u8>);
+
+fn note(data_dir: &Path, uid: &str) -> Option<Note> {
+    let path = signed_out_note(data_dir, uid);
+    let at = fs::metadata(&path).ok()?.modified().ok();
+    Some((at, fs::read(path).unwrap_or_default()))
+}
+
+/// Runs `write` (which blocks, and takes no lock of the account files) if the sign-in
+/// `session` ([`sign_outs`]) of `uid` still stands. A sign-out removes the files before it or
+/// after it. Never called with the model locked.
 pub fn unless_signed_out<R>(
     data_dir: &Path,
     uid: &str,
     session: u64,
     write: impl FnOnce() -> R,
 ) -> Option<R> {
-    let folder = path_for(data_dir, uid)?;
     let files = files(data_dir);
-    (files.sign_outs(&folder) == session).then(write)
+    files.stands(data_dir, uid, session).then(write)
 }
 
 /// Marks `uid` as signing out, as the removal of its files does, and removes nothing. For
@@ -441,6 +501,9 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
         }
         newer.organizer = organizer;
     }
+    if newer.arrangement.is_empty() {
+        newer.arrangement = older.arrangement.clone();
+    }
     // A star that is there already is not added twice.
     newer.starred.extend(stars);
     newer.vanish.messages.extend(kept_ttls);
@@ -546,12 +609,7 @@ fn startup_account(data_dir: &Path) -> Option<String> {
     let session = zalo_client::session::FileSessionStore::new(
         data_dir.join(zalo_client::session::SESSION_FILE),
     );
-    let signed_out = |uid: &str| {
-        data_dir
-            .join(zalo_client::session::SIGNED_OUT_DIR)
-            .join(uid)
-            .exists()
-    };
+    let signed_out = |uid: &str| signed_out_note(data_dir, uid).exists();
     session
         .stored_uid()
         .filter(|uid| !signed_out(uid))

@@ -2,13 +2,14 @@
 //! `components/` that uses one of egui's controls with a shared replacement fails here, unless
 //! it is listed below with the reason. [`values`] does the same for sizes and colours.
 
+mod keys;
 mod values;
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 /// What a screen should not call: the component for each is in `docs/ui-components.md`.
-const STOCK: [&str; 16] = [
+const STOCK: [&str; 20] = [
     "egui::Button::",
     "ui.button(",
     "small_button(",
@@ -25,6 +26,11 @@ const STOCK: [&str; 16] = [
     "TextEdit::multiline",
     "text_edit_singleline(",
     "text_edit_multiline(",
+    // Grey and red lines are `components::note`, so that every screen words them alike.
+    "ui.weak(",
+    "colored_label(p.error",
+    "colored_label(theme::palette(ui).error",
+    "colored_label(ui.visuals().error_fg_color",
 ];
 
 /// The same controls brought in by name, which would hide them from [`STOCK`].
@@ -35,22 +41,7 @@ const IMPORTS: [&str; 5] = ["Button", "Checkbox", "RadioButton", "ComboBox", "Te
 const DELIBERATE: &[(&str, usize)] = &[
     // The bank list is long and has a search of its own, which `Dropdown` does not.
     ("attach/dialogs.rs", 1),
-    // Context and popup menu items, sized by `menu_body` or `touch_rows`.
-    ("account/catalog_ui.rs", 4),
-    ("attach/editor.rs", 1),
-    ("chats/chat_list/folder.rs", 1),
-    ("chats/chat_list/rows.rs", 6),
-    ("chats/chat_list_menu.rs", 11),
-    ("chats/chat_select.rs", 1),
-    ("conversation/mod.rs", 1),
-    ("groups/group_admin/members.rs", 1),
-    ("groups/group_admin/storage/items.rs", 5),
-    ("messages/message_log/menu.rs", 24),
-    ("messages/msg_menu.rs", 6),
-    ("chats/noti_center.rs", 3),
-    ("conversation/pin_banner.rs", 2),
-    ("messages/speech_ui.rs", 2),
-    ("chats/starred_list.rs", 3),
+    ("chats/chat_list/rows.rs", 1),
     ("chats/rail.rs", 1),
     ("calls/video_view.rs", 1),
     ("calls/video_view/stage.rs", 1),
@@ -59,9 +50,7 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("conversation/composer/mod.rs", 1),
     ("conversation/composer/show.rs", 1),
     ("conversation/composer/quick_manager.rs", 1),
-    ("conversation/composer/toolbar.rs", 6),
-    // The row menu's entries, some in the error colour.
-    ("contacts/mod.rs", 1),
+    ("conversation/composer/toolbar.rs", 1),
     // Removable chips of the picked people, and a card's quick replies.
     ("groups/new_group.rs", 1),
     ("messages/card_actions.rs", 1),

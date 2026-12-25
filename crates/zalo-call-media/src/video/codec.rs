@@ -14,6 +14,7 @@ use openh264::encoder::{
 use openh264::formats::{YUVSlices, YUVSource};
 
 use super::frame::I420Frame;
+use super::limits::stream_allowed;
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum VideoError {
@@ -21,6 +22,9 @@ pub enum VideoError {
     Encoder(String),
     #[error("H.264 decoder: {0}")]
     Decoder(String),
+    /// Over [`super::limits`]; the decoder was not given it.
+    #[error("H.264 decoder: the picture is too large")]
+    TooLarge,
     #[error("picture is {got:?}, the encoder was set up for {want:?}")]
     Size { got: (u32, u32), want: (u32, u32) },
     #[error("camera: {0}")]
@@ -138,7 +142,7 @@ impl H264Encoder {
     }
 }
 
-/// An H.264 decoder.
+/// An H.264 decoder, for streams within [`super::limits`].
 pub struct H264Decoder {
     inner: Decoder,
 }
@@ -158,6 +162,9 @@ impl H264Decoder {
 
     /// Decodes one access unit (Annex-B). `None` when it gave no picture (yet).
     pub fn decode(&mut self, annexb: &[u8]) -> Result<Option<I420Frame>, VideoError> {
+        if !stream_allowed(annexb) {
+            return Err(VideoError::TooLarge);
+        }
         let Some(yuv) = self
             .inner
             .decode(annexb)
@@ -195,5 +202,18 @@ impl H264Decoder {
                 )
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use crate::video::limits::testing::sps_nal;
+
+    #[test]
+    fn the_decoder_is_not_given_a_picture_over_the_limits() {
+        let mut decoder = H264Decoder::new().unwrap();
+        let huge = [&[0, 0, 0, 1][..], &sps_nal(8192, 8192, 1)].concat();
+        assert_eq!(decoder.decode(&huge).err(), Some(VideoError::TooLarge));
     }
 }

@@ -308,7 +308,8 @@ fn the_offer_to_show_chats_anyway_fits_a_finger() {
     assert!(state.hidden_check_failed());
     let mut list = crate::chat_list::ChatList::default();
     fits_a_finger("hidden chats unread", |ui| {
-        list.show(ui, &state);
+        // In a panel, as in the app: the list draws out to the panel's edges.
+        egui::CentralPanel::default().show(ui, |ui| list.show(ui, &state));
     });
 }
 
@@ -333,7 +334,7 @@ fn the_expired_session_prompt_and_its_question_fit_a_finger() {
         crate::dialogs::session_expired(ui.ctx());
     });
     fits_a_finger("log out question", |ui| {
-        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm", 3);
+        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm", 3, &mut false);
     });
 }
 

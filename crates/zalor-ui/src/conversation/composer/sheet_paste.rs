@@ -188,3 +188,32 @@ impl State {
         Some(draft.replace(pending.at, &pending.text))
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn pasting_a_sheet_fits() {
+        let conv = zalor_model::ConvId::new("u:2");
+        let mut paste = State {
+            pending: Some(Pending {
+                conv: conv.clone(),
+                at: 0..0,
+                text: "a\tb".into(),
+                picture: std::sync::Arc::new(egui::ColorImage::filled(
+                    [200, 100],
+                    egui::Color32::WHITE,
+                )),
+                remember: false,
+            }),
+            ..State::default()
+        };
+        let mut draft = Draft::default();
+        let mut next = 0;
+        fits_a_finger("zalor-sheet-paste", |ui| {
+            paste.show(ui.ctx(), &conv, &mut draft, &mut next);
+        });
+    }
+}

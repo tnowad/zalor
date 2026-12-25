@@ -78,6 +78,8 @@ const DATA: &[(&str, usize)] = &[
     // The app's own gradient, and recolouring Zalo's icons.
     ("style/brand.rs", 3),
     ("style/zalo_icons/mod.rs", 1),
+    // The white a sent sticker arrives on (a JPEG has nothing clear).
+    ("stickers/maker/mod.rs", 1),
 ];
 
 /// Struct literals whose fields are gaps or radii.

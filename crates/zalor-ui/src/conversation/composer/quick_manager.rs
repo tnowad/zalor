@@ -357,10 +357,9 @@ impl Manager {
                     );
                     let left = quick::remaining(&form.content);
                     if left <= isize::try_from(WARN_REMAINING).unwrap_or(10) {
-                        ui.label(
-                            RichText::new(tf("qm.chars_left", &[("n", &left.to_string())]))
-                                .small()
-                                .color(p.error),
+                        crate::components::note::error(
+                            ui,
+                            tf("qm.chars_left", &[("n", &left.to_string())]),
                         );
                     }
                     if form.media {
@@ -368,7 +367,7 @@ impl Manager {
                     }
                     if let Some(error) = &form.error {
                         ui.add_space(space::XS);
-                        ui.label(RichText::new(error).small().color(p.error));
+                        crate::components::note::error(ui, error);
                     }
                 });
         };
@@ -503,6 +502,23 @@ mod tests {
             }
             let (line, clip) = seen.expect("the line is drawn");
             assert!(clip.contains_rect(line), "{line:?} in {clip:?}");
+        });
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_a_quick_message_fits() {
+        let mut manager = Manager {
+            confirm: Some(1),
+            ..Manager::default()
+        };
+        fits_a_finger("zalor-quick-delete", |ui| {
+            manager.confirm_dialog(ui.ctx(), &mut Vec::new());
         });
     }
 }

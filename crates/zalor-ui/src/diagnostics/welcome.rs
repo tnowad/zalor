@@ -25,7 +25,7 @@ pub(crate) fn release() -> &'static str {
 
 /// Raised with every change of the notes, so that they are announced once more, also to someone
 /// who updates from one nightly of a release to the next.
-const EDITION: u32 = 2;
+const EDITION: u32 = 3;
 
 /// What is noted as seen: the release and the edition of its notes.
 pub(crate) fn mark() -> String {
@@ -33,12 +33,14 @@ pub(crate) fn mark() -> String {
 }
 
 /// What is new in the release `whatsnew.version` names, in short words for a user.
-const NOTES: [&str; 5] = [
+const NOTES: [&str; 7] = [
+    "whatsnew.note.paste",
+    "whatsnew.note.calls",
+    "whatsnew.note.block",
+    "whatsnew.note.web",
+    "whatsnew.note.catchup",
     "whatsnew.note.offline",
     "whatsnew.note.history",
-    "whatsnew.note.pictures",
-    "whatsnew.note.vanish",
-    "whatsnew.note.export",
 ];
 
 /// The notes about `release`; none when nobody wrote them, and then nothing is said.
@@ -284,4 +286,37 @@ fn welcome_screen(ui: &mut Ui, set_language: &mut Option<Lang>) -> bool {
                 .inner
         })
         .inner
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_crash_offer_fits() {
+        let mut notices = Notices::default();
+        fits_a_finger("zalor-crash-offer", |ui| {
+            notices.offer_crash(ui.ctx());
+        });
+    }
+}
+
+#[cfg(test)]
+mod signed_out_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_diagnostics_before_sign_in_fit() {
+        let mut notices = Notices {
+            dir: Some(std::env::temp_dir().join("zalor-no-such-folder")),
+            help: Some(super::super::page::HelpState::default()),
+            ..Notices::default()
+        };
+        let state = State::new();
+        fits_a_finger("zalor-signed-out-diagnostics", |ui| {
+            notices.signed_out(ui, &state, egui::Color32::BLACK);
+        });
+    }
 }

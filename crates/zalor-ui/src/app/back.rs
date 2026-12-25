@@ -127,7 +127,8 @@ impl UiApp {
         add(self.video.takes_window(state.call()), Layer::CallStage);
         // The list is in the left column, which a wide window may have folded away.
         let folded = self.prefs.sidebar_collapsed && !self.mode.single_pane();
-        let list = self.section == Section::Messages && !self.noti_open && !folded;
+        let list =
+            self.section == Section::Messages && !self.noti_open && !self.catch_up_open && !folded;
         let searching = list && self.chat_list.search_open();
         let selecting = list && self.chat_list.selecting();
         let conversation = in_messages && state.active().is_some();
@@ -155,7 +156,9 @@ impl UiApp {
         add(!beside && searching, Layer::ListSearch);
         add(!beside && selecting, Layer::ListSelect);
         add(
-            self.noti_open && !folded && matches!(self.section, Section::Messages | Section::Todo),
+            (self.noti_open || self.catch_up_open)
+                && !folded
+                && matches!(self.section, Section::Messages | Section::Todo),
             Layer::Notifications,
         );
         add(self.section != Section::Messages, Layer::Section);
@@ -166,6 +169,45 @@ impl UiApp {
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
         u32::try_from(self.layers(ctx).len()).unwrap_or(u32::MAX)
+    }
+
+    /// A press of Escape on the keyboard goes to what is on top and to nothing under it.
+    pub(crate) fn escape(&mut self, ctx: &egui::Context) {
+        if !ctx.input(plain_escape) {
+            return;
+        }
+        let Some(&top) = self.layers(ctx).first() else {
+            return;
+        };
+        match top {
+            // These read the key themselves. Sent on as Back's, so that the modes under
+            // them, which read [`plain_escape`], leave it alone.
+            Layer::Menu | Layer::Dialog | Layer::Viewer | Layer::Picker => ctx.input_mut(|i| {
+                for event in &mut i.events {
+                    if let egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key,
+                        ..
+                    } = event
+                    {
+                        *physical_key = Some(egui::Key::BrowserBack);
+                    }
+                }
+            }),
+            Layer::Details
+            | Layer::SelectText
+            | Layer::MultiSelect
+            | Layer::ChatSearch
+            | Layer::ListSearch
+            | Layer::ListSelect
+            | Layer::CallStage
+            | Layer::Notifications => {
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                self.back(ctx);
+            }
+            // A recording asks its own question; Escape does not leave a chat or a page.
+            Layer::Recording | Layer::Conversation | Layer::Section => {}
+        }
     }
 
     /// Closes the topmost layer.
@@ -186,7 +228,10 @@ impl UiApp {
             Layer::ListSelect => self.chat_list.end_selection(),
             Layer::Recording => self.conversation.composer_mut().ask_discard_recording(),
             Layer::Conversation => self.model.lock().state_mut().close_conversation(),
-            Layer::Notifications => self.noti_open = false,
+            Layer::Notifications => {
+                self.noti_open = false;
+                self.catch_up_open = false;
+            }
             Layer::Section => self.section = Section::Messages,
         }
         ctx.request_repaint();
@@ -213,7 +258,7 @@ pub(super) mod tests {
     pub(in crate::app) struct Screen {
         pub rig: Rig,
         pub ctx: egui::Context,
-        size: egui::Vec2,
+        pub size: egui::Vec2,
         time: f64,
         output: egui::FullOutput,
     }
@@ -282,10 +327,20 @@ pub(super) mod tests {
         }
 
         pub(in crate::app) fn frame(&mut self, events: Vec<egui::Event>) {
+            self.frame_dropping(events, Vec::new());
+        }
+
+        /// A frame with files dropped on the window.
+        pub(in crate::app) fn frame_dropping(
+            &mut self,
+            events: Vec<egui::Event>,
+            dropped_files: Vec<egui::DroppedFileHandle>,
+        ) {
             self.rig.pump();
             self.time += 0.05;
             let input = egui::RawInput {
                 events,
+                dropped_files,
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
                 time: Some(self.time),
                 ..Default::default()
@@ -358,6 +413,25 @@ pub(super) mod tests {
             }
             self.settle();
             back
+        }
+
+        /// What the last frame told screen readers.
+        pub(in crate::app) fn tree(&self) -> egui::accesskit::TreeUpdate {
+            let update = self.output.platform_output.accesskit_update.clone();
+            update.expect("accesskit is on")
+        }
+
+        /// Whether the last frame asked for a site to be opened.
+        pub(in crate::app) fn opened_a_site(&self) -> bool {
+            let commands = &self.output.platform_output.commands;
+            commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+        }
+
+        /// What the last frame painted.
+        pub(in crate::app) fn painted(&self) -> &[egui::epaint::ClippedShape] {
+            &self.output.shapes
         }
 
         pub(in crate::app) fn chat_open(&self) -> bool {

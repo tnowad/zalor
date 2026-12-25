@@ -31,6 +31,11 @@ impl AudioSender {
         self.muted
     }
 
+    /// Bitrate and FEC from the next frame on (the stream goes on).
+    pub fn reconfigure(&mut self, cfg: EncoderConfig) {
+        self.encoder.reconfigure(cfg);
+    }
+
     /// Encode one 20 ms frame; send the result with
     /// `zalo_call::relay::RelaySession::send_audio`.
     pub fn encode(&mut self, pcm: &Frame) -> Result<Vec<u8>, AudioError> {

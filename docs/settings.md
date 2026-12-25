@@ -26,6 +26,7 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Close to the tray | `close_to_tray` | |
 | Keep my sign-in in the system password store | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
+| Show last messages in desktop search | `desktop_search_previews` | Off (default), Linux only. Any program in the session can ask the search. |
 
 ## Damaged files
 
@@ -39,6 +40,10 @@ own file is damaged the copy is used. Damaged settings still count where the loc
 read in full, so that a file that says there is no passcode does not lock zalor. If neither can
 say, zalor stays locked: the lock screen says the file is damaged, and "Log out" is the way
 out. A passcode that an older copy (`.tmp`, `.bad`, `.bad2`) still holds opens its own account.
+
+Wrong passcodes are counted in `app_lock_tries.json` there, so that restarting zalor gives no
+new tries. The wait after six of them (3 minutes, longer each time, at most 30) runs only while
+zalor runs, whatever the system time says.
 
 ## Data & storage
 
@@ -56,6 +61,29 @@ with what Zalo PC does, in [re/storage-management.md](re/storage-management.md).
 The page also measures zalor's data (media messages, saved files, cache, system data, other
 accounts), clears the cache, deletes the downloaded media of chosen conversations and removes other
 accounts' data. None of it is stored in `settings.json`.
+
+## Privacy page
+
+Settings > Privacy, top to bottom: an overview (app lock, encrypted chats, backups, how what is
+kept here is protected), where to see other signed-in devices (on the phone: no call for it is
+known to PC or web), Zalo's own privacy settings, account security, what leaves this device, and
+the data on this device.
+
+"What leaves this device" is `crates/zalor-ui/src/settings/outside.rs`. Its tests fail when the
+code gains an address that no entry covers, or a new file that opens connections: add what it
+sends there, in both languages.
+
+A setting `setting/me` leaves out is shown as "Not known", not as off: the PC client reads it as
+0, but nothing shows what the server does with it.
+
+Delete "Message history" removes the copies synced from the phone (`history/<uid>/`,
+`imported-history/<uid>.json`), the search index made from them and the chat cache's set-aside
+messages, then the long history (`messages/<uid>/`) as a history limit would: removed ids stay
+remembered and nothing that old is stored again. The chat cache's newest messages, stars and
+collections stay. A later phone sync stores its copy again.
+
+Delete "Files from chats" removes only indexed downloads inside `media/<uid>/ZaloDownloads` that
+are still what was downloaded. A file that cannot be removed now stays in the index.
 
 ## Login storage
 
@@ -494,8 +522,8 @@ forgotten. Without one the file is readable by anyone who has it, so keep it som
   Case and Vietnamese diacritics are ignored ("gia dinh" finds "Nhóm Gia Đình"). Better matches
   rank first, then the most recent conversation. Conversations hidden behind the PIN are never
   listed.
-- A result shows the name, the last message (or "Group · N members") and the cached avatar, else
-  the app icon.
+- A result shows the name, "Group · N members" and the cached avatar, else the app icon. With
+  "Show last messages in desktop search" on, the last message is shown too.
 - Activating a result shows and focuses the window on that conversation (the same request a
   notification click sends). A friend with no conversation yet opens an empty one.
 - With zalor not running there is no owner of the name, so the shells show nothing from it.

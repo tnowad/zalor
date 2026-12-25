@@ -31,7 +31,7 @@ pub struct Home {
     /// The session or the hidden chats are not known yet: what was shown before stays. A
     /// sign-out is told apart by the caller, who saw someone signed in before.
     pub pending: bool,
-    /// Unread messages, muted and hidden chats left out.
+    /// Unread messages, muted, hidden, archived and snoozed chats left out.
     pub total: u32,
     pub unread: Vec<HomeChat>,
     pub recent: Vec<HomeChat>,
@@ -76,7 +76,7 @@ pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Hom
             avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
         };
         let quiet = mutes.is_muted(c.id.as_str(), now_ms) && !state.has_mention(&c.id);
-        if c.unread > 0 && !quiet {
+        if c.unread > 0 && !quiet && state.counts_unread(&c.id) {
             home.total = home.total.saturating_add(c.unread);
             unread.push((c.last_activity, chat()));
         }

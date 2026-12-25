@@ -54,7 +54,7 @@ pub fn file_name(item: &Item) -> String {
 
 /// "Delete for me", as the PC's storage view deletes the message behind an item.
 fn delete_entry(ui: &mut Ui, conv: &ConvId, item: &Item, out: &mut Out) {
-    if ui.button(t("gadmin.delete_for_me")).clicked() {
+    if crate::components::menu::danger(ui, crate::icons::X, t("gadmin.delete_for_me")).clicked() {
         out.delete.push((conv.clone(), item.uid));
         ui.close();
     }
@@ -114,6 +114,9 @@ pub fn media_grid(
                     state.display_name(&item.sender),
                     item.name
                 ));
+            crate::components::named(&response, || {
+                format!("{} · {}", state.display_name(&item.sender), item.name)
+            });
             let p = theme::palette(ui);
             focus_ring(ui, &response, tile, radius::CONTROL, p.primary);
             if let Some(selected) = row.selected.as_deref_mut() {
@@ -202,11 +205,23 @@ fn tile_actions(
         }
         response.context_menu(|ui| {
             menu_body(ui, |ui| {
-                if ui.button(t("gadmin.open")).clicked() {
+                if crate::components::menu::entry(
+                    ui,
+                    crate::icons::ARROW_SQUARE_OUT,
+                    t("gadmin.open"),
+                )
+                .clicked()
+                {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     ui.close();
                 }
-                if ui.button(t("gadmin.save")).clicked() {
+                if crate::components::menu::entry(
+                    ui,
+                    crate::icons::DOWNLOAD_SIMPLE,
+                    t("gadmin.save"),
+                )
+                .clicked()
+                {
                     out.raw.push(Command::SaveFile {
                         url: url.clone(),
                         name: file_name(item),
@@ -294,11 +309,16 @@ pub fn link_row(ui: &mut Ui, state: &State, mut row: Row<'_>, item: &Item, out: 
     }
     response.context_menu(|ui| {
         menu_body(ui, |ui| {
-            if ui.button(t("gadmin.open")).clicked() {
+            if crate::components::menu::entry(ui, crate::icons::ARROW_SQUARE_OUT, t("gadmin.open"))
+                .clicked()
+            {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 ui.close();
             }
-            if !state.sharing_blocked(conv) && ui.button(t("gadmin.copy_link")).clicked() {
+            if !state.sharing_blocked(conv)
+                && crate::components::menu::entry(ui, crate::icons::LINK, t("gadmin.copy_link"))
+                    .clicked()
+            {
                 ui.ctx().copy_text(url.clone());
                 ui.close();
             }

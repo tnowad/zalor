@@ -35,6 +35,11 @@ const READ_AGAIN: Duration = Duration::from_millis(10);
 /// The wait when the store is opened: the other process may be asking the keyring.
 pub(in crate::real) const WAIT_OPEN: Duration = Duration::from_secs(10);
 
+/// A test's other process that is to write however slow the machine is: it waits as long as it
+/// takes, where the app gives up after [`WAIT`].
+#[cfg(test)]
+static PATIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The lock file of one store.
 #[derive(Default)]
 pub(super) struct Gate {
@@ -60,6 +65,12 @@ impl Gate {
             }
         };
         let wait = if self.stuck { WAIT_AGAIN } else { wait };
+        #[cfg(test)]
+        let wait = if PATIENT.load(Ordering::SeqCst) {
+            Duration::MAX
+        } else {
+            wait
+        };
         if let Some(since) = self.released.take() {
             std::thread::sleep(GAP.saturating_sub(since.elapsed()));
         }

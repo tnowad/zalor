@@ -516,7 +516,7 @@ fn find_body(
         })
         .inner
     };
-    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let enter = crate::components::text_field::entered(ui, &edit);
     if (pressed || enter) && !phone.trim().is_empty() {
         *greeting = None;
         actions.push(ContactsAction::Find(phone.trim().to_owned()));
@@ -536,12 +536,12 @@ fn find_body(
     ui.add_space(space::L);
     match state.contacts().lookup() {
         Lookup::Idle => {
-            ui.weak(t("contacts.find_hint"));
+            crate::components::note::muted(ui, t("contacts.find_hint"));
         }
         Lookup::Searching { .. } => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.weak(t("contacts.searching"));
+                crate::components::note::muted(ui, t("contacts.searching"));
             });
         }
         Lookup::NotFound { phone } => {
@@ -551,7 +551,7 @@ fn find_body(
             );
         }
         Lookup::Failed { reason, .. } => {
-            ui.label(RichText::new(reason).color(p.error));
+            crate::components::note::error(ui, reason);
         }
         Lookup::Found(found) => {
             let relation = state.contacts().lookup_relation();
@@ -571,18 +571,18 @@ fn my_qr(ui: &mut Ui, state: &State) {
                 let code = egui::Image::new(&texture)
                     .fit_to_exact_size(egui::vec2(SIDE, SIDE))
                     .sense(egui::Sense::click());
-                if ui
+                let code = ui
                     .add(code)
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(t("contacts.qr_open"))
-                    .clicked()
-                {
+                    .on_hover_text(t("contacts.qr_open"));
+                crate::components::named(&code, || t("contacts.qr_open").to_owned());
+                if code.clicked() {
                     crate::profile_media_ui::view(ui.ctx(), url, "zalo-qr.png");
                 }
-                ui.weak(t("contacts.my_qr_hint"));
+                crate::components::note::muted(ui, t("contacts.my_qr_hint"));
             }
             None => {
-                ui.weak(t("contacts.my_qr_unavailable"));
+                crate::components::note::muted(ui, t("contacts.my_qr_unavailable"));
             }
         },
     }
@@ -613,6 +613,7 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
                 for person in online {
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                    crate::components::named(&response, || person.display_name.clone());
                     avatar::show(
                         ui,
                         state,
@@ -709,15 +710,15 @@ fn result_card(
             });
         }
         if is_me {
-            ui.weak(t("contacts.this_is_you"));
+            crate::components::note::muted(ui, t("contacts.this_is_you"));
             return;
         }
         match relation {
             Relation::Friend => {
-                ui.weak(t("contacts.already_friends"));
+                crate::components::note::muted(ui, t("contacts.already_friends"));
             }
             Relation::RequestSent => {
-                ui.weak(t("contacts.request_sent"));
+                crate::components::note::muted(ui, t("contacts.request_sent"));
                 if Button::secondary(t("contacts.cancel_request"))
                     .enabled(!busy)
                     .show(ui)
@@ -751,7 +752,7 @@ fn result_card(
         crate::profile_media_ui::activities_box(ui, state, &user, actions);
     }
     if let Some(code) = state.contacts().request_error(&user) {
-        ui.label(RichText::new(request_error_text(code)).color(p.error));
+        crate::components::note::error(ui, request_error_text(code));
     }
     if relation == Relation::Stranger
         && let Some(text) = greeting

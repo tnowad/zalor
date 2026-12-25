@@ -97,6 +97,10 @@ impl State {
             ClientEvent::OutboxRemoved { local_id, removed } => {
                 self.outbox_removed(local_id, removed);
             }
+            ClientEvent::LocalIdChanged { conv, from, to } => {
+                self.local_id_changed(&conv, from, to);
+            }
+            ClientEvent::OutboxNotSaved => self.outbox_not_saved(),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -253,6 +257,7 @@ impl State {
             | ClientEvent::RecentStickersLoaded(_)
             | ClientEvent::FavoriteStickersLoaded(_)
             | ClientEvent::StickerStoreLoaded(_)
+            | ClientEvent::MyStickersLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
@@ -328,6 +333,7 @@ impl State {
         self.redial = None;
         self.member_outcomes = None;
         self.volume_offer = None;
+        self.desk = super::call_desk::CallDesk::default();
         self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
@@ -349,9 +355,11 @@ impl State {
         self.clear_history_log();
         self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
+        self.live_ends.clear();
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();
+        self.notes.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
         self.outbox = crate::outbox::Outbox::default();
@@ -359,6 +367,7 @@ impl State {
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.organizer = crate::organizer::Organizer::default();
+        self.arrangement = crate::organizer::arrange::Arrangement::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();
@@ -442,6 +451,8 @@ impl State {
                 | ClientEvent::Outbox(_)
                 | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::OutboxRemoved { .. }
+                | ClientEvent::LocalIdChanged { .. }
+                | ClientEvent::OutboxNotSaved
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)

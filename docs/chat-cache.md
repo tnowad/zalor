@@ -66,6 +66,7 @@ keeps a folder written only part of the way harmless.
 
 The Media Box settings, collections and notes are in `organizer`, written after `index`. It is a
 file of its own so that an earlier version, which writes `index` anew, leaves it in place.
+Folders, their order, the archive and snoozes are in `arrangement`, for the same reason.
 
 ## Queue cursors
 

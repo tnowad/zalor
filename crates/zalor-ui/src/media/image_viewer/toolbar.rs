@@ -90,6 +90,7 @@ fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
         .interact(rect, id().with(tool.salt), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tool.hint);
+    crate::components::named_choice(&response, tool.on, || tool.hint.to_owned());
     let fill = match (response.hovered(), tool.on) {
         (true, _) => overlay::FILL_HOVER,
         (false, true) => overlay::FILL_STRONG,
@@ -222,7 +223,7 @@ pub(super) fn menu_panel(
         egui::StrokeKind::Inside,
     );
     // The panel itself takes its clicks, so that they do not reach the picture.
-    ui.interact(panel, id().with("menu-panel"), Sense::click_and_drag());
+    ui.interact(panel, id().with("menu-panel"), Sense::CLICK | Sense::DRAG);
     let inner = panel.shrink(6.0);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     child.shrink_clip_rect(inner);
@@ -238,6 +239,7 @@ pub(super) fn menu_panel(
                 let r = ui
                     .interact(row, id().with(("menu", *salt)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                crate::components::named(&r, || label.to_string());
                 if r.hovered() {
                     ui.painter().rect_filled(
                         row,

@@ -152,6 +152,7 @@ impl SettingsDialog {
         title(ui, t("gadmin.group_name"));
         pad(ui, |ui| {
             TextField::new("group-settings-name", &mut self.name)
+                .name(t("gadmin.group_name"))
                 .enabled(may_info)
                 .show(ui);
         });

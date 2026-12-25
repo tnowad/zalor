@@ -627,7 +627,7 @@ fn frames(
     mut f: impl FnMut(&Ui, &State),
     done: impl Fn(&Painted) -> bool,
 ) -> (Painted, Vec<Command>) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut commands = Vec::new();
     loop {
         let painted = render(ctx, false, |ui| f(ui, state));

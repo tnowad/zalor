@@ -178,19 +178,30 @@ impl<'a> ListRow<'a> {
             Sense::click()
         };
         let mut response = ui.interact(rect, self.id, sense);
-        if !self.passive {
+        let words = || {
+            let mut words = self.title.to_owned();
+            for more in [self.subtitle, self.note].into_iter().flatten() {
+                words = format!("{words}, {more}");
+            }
+            words
+        };
+        if self.passive {
+            response.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, words()));
+        } else {
             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             response.widget_info(|| {
-                let name = match self.subtitle {
-                    Some(subtitle) => format!("{}, {subtitle}", self.title),
-                    None => self.title.to_owned(),
-                };
+                let name = words();
                 let mut info = WidgetInfo::labeled(Role::Button, true, name);
                 info.selected = self.selected.then_some(true);
                 info
             });
         }
         if !ui.is_rect_visible(rect) {
+            // Reached by Tab while out of view: brought into it.
+            crate::components::focus_ring(ui, &response, rect, radius::CARD, p.primary);
+            // The trailing widgets' place among the automatic ids, so that what follows keeps
+            // its own (and the keyboard) as the row scrolls in and out.
+            ui.skip_ahead_auto_ids(1);
             return response;
         }
         // The line the text is on; the whole row unless the trailing widgets are under it.

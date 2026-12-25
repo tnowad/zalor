@@ -192,7 +192,12 @@ fn the_seen_switch_sends_display_seen_status() {
 #[test]
 fn the_friend_sources_toggle_their_own_keys() {
     let mut b = Bench::new();
-    b.load(&[]);
+    b.load(&[
+        (PrivacyKey::AddFriendViaQr, 0),
+        (PrivacyKey::AddFriendViaGroup, 0),
+        (PrivacyKey::AddFriendViaContact, 0),
+        (PrivacyKey::DisplayOnRecommendFriend, 0),
+    ]);
     with_lang(Lang::En, || {
         b.click("My QR code");
         b.click("Mutual groups");
@@ -272,6 +277,28 @@ fn the_block_list_adds_a_friend_by_name_and_a_number_by_lookup() {
                 .contains(&DialogAction::PrivacyBlock(UserId::new("5"))),
             "{:?}",
             b.actions
+        );
+    });
+}
+
+/// A setting `setting/me` left out is shown as unknown, not as off, and can still be chosen.
+#[test]
+fn a_setting_zalo_left_out_is_not_shown_as_off() {
+    with_lang(Lang::En, || {
+        let mut bench = Bench::new();
+        bench.load(&[(PrivacyKey::DisplaySeenStatus, 1)]);
+        let shapes = bench.settle();
+        // Every row but the one Zalo answered for.
+        assert_eq!(
+            centers(&shapes, "Not known").len(),
+            PrivacyKey::ALL.len() - 2
+        );
+        bench.click("Not known");
+        bench.click("Off");
+        assert!(
+            matches!(bench.actions.last(), Some(DialogAction::PrivacySet(_, 0))),
+            "{:?}",
+            bench.actions.last()
         );
     });
 }

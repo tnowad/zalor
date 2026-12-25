@@ -61,6 +61,9 @@ const ACTIONS: &[Action] = &[
     Action::NewGroup,
     Action::OpenWindow,
     Action::FocusSearch,
+    Action::CatchUp,
+    Action::FilterUnread,
+    Action::OpenFilters,
     Action::ToggleSidebar,
     Action::OpenSettings,
     Action::ShowShortcuts,
@@ -234,6 +237,10 @@ impl Palette {
         }
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.query.clear();
@@ -333,6 +340,10 @@ impl Palette {
                 .note(Some(&item.detail))
                 .selected(n == self.selected);
             let response = row.show(ui);
+            // Enter takes the highlighted row: the one the keyboard is on.
+            if response.gained_focus() {
+                self.selected = n;
+            }
             if (up || down) && n == self.selected {
                 response.scroll_to_me(None);
             }
@@ -347,3 +358,20 @@ impl Palette {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_palette_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut palette = Palette::default();
+        palette.toggle();
+        fits_a_finger("zalor-palette", |ui| {
+            palette.show(ui.ctx(), core.state());
+        });
+    }
+}

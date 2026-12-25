@@ -33,6 +33,8 @@ pub enum OutboxState {
     AskTime(i64),
     /// Refused; the text is the reason.
     Failed(String),
+    /// Taken back, and the disk is being told: it is not sent.
+    Deleting,
 }
 
 zalo_redact::redacted_debug!(
@@ -43,13 +45,14 @@ zalo_redact::redacted_debug!(
         Held,
         AskTime,
         Failed,
+        Deleting,
     }
 );
 
 impl OutboxState {
     /// Whether it goes without the user doing anything.
     pub fn is_automatic(&self) -> bool {
-        matches!(self, Self::Waiting | Self::Sending)
+        matches!(self, Self::Waiting | Self::Sending | Self::Deleting)
     }
 
     pub(crate) fn delivery(&self) -> DeliveryStatus {
@@ -57,7 +60,7 @@ impl OutboxState {
             reason: reason.to_owned(),
         };
         match self {
-            Self::Waiting | Self::Sending => DeliveryStatus::Pending,
+            Self::Waiting | Self::Sending | Self::Deleting => DeliveryStatus::Pending,
             Self::Unconfirmed => failed(REASON_UNCONFIRMED),
             Self::Held => failed(REASON_HELD),
             Self::AskTime(_) => failed(REASON_TIME),

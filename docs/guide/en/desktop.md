@@ -12,6 +12,12 @@ Mac and the window title show the unread count.
 - **Settings** > **General**: turn on **Use global shortcuts** to show zalor, or mute a call, from
   another program. Not every system offers this.
 
+## Easier to see and use
+
+**Settings** > **General** > **Accessibility** has **High contrast** and **Reduce motion**. Screen
+readers name the controls and announce new messages without their text; this has not been tried
+with a real screen reader.
+
 ## New versions
 
 **Settings** > **About** > **Check for updates**, or turn on **Check automatically**. zalor only

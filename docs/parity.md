@@ -1,5 +1,9 @@
 # Parity with Zalo PC: feature checklist
 
+The one checklist of what zalor still lacks against the desktop client; [ROADMAP.md](ROADMAP.md)
+gives only the direction. Gaps against the Android app are in
+[android/open-items.md](android/open-items.md).
+
 Written 2026-12-17 against zalor `main` at `393478b`. Research only: nothing here is implemented
 by this document. It lists every user-facing feature found in the official Zalo PC client
 (`~/Projects/zalo-for-linux/app/pc-dist`, version 26.11.20) and says where zalor stands.
@@ -106,6 +110,16 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
+Also beyond the PC client, worked out on the device by plain rules (`zalor-model/src/state/catchup/`,
+`zalor-ui/src/chats/catch_up/`): the "Catch up" page, open questions in both directions, the
+"since you were away" bar, a daily summary notification and chats suggested by own use.
+
+Beyond the PC client, and kept on this device only (nothing is sent to Zalo): filters (unread,
+mentions, groups, people, "their message is last", waiting to be sent) combined with labels, own
+folders, an archive apart from the "Other" tab, snooze for chats and messages, and "Undo" for
+actions on several chats (`chats/chat_list/`, `zalor-model/src/organizer/arrange.rs`). A snooze
+is given while zalor runs, else at its next start; on Android not while it is in the background.
+
 ## 3. Message types (how they are shown)
 
 - [x] Text with links, emoji, line breaks — ✅ — text selection, link opening, copy — — msgType `webchat`
@@ -126,12 +140,12 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
 - [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — "File is expired" / "Voice message expired" without a download button once a download answers 404; "Available on device" on a file saved, opened or fetched ahead, kept across runs; no "Automatically downloading" label; zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
 - [x] Expired photo / video placeholder ("content unavailable on this device") — ✅ — once a fetch answers 404/410: "Photo unavailable" / "Video unavailable on device" with the explanation on hover; known only after the first try (`zalor-model/src/state/media/files.rs`) — — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
-- [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack — — `chat.sticker`; docs/re/sticker.md
+- [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack; paused with "reduce motion" or the pause button — — `chat.sticker`; docs/re/sticker.md
 - [x] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — ✅ — a click on a received sticker or a sticker-set card opens the pack dialog — — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
 - [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card that opens the browser; these sites only play in their own web player (an iframe in the PC), and zalor embeds no browser engine — M — STR_SETTING_MSG_YOUTUBE @8642340
 - [x] Contact (name card) message — ✅ — add friend / chat buttons — — `recommened.user`; STR_CONTACT_CARD_*
-- [x] Location message (map link, static thumb) — ✅ — opens OpenStreetMap — — `chat.location.new`
+- [x] Location message (map link, static thumb) — ✅ — a card (name, address, coordinates) and a dialog that copies them or, on press, opens a map (geo: on Android, OpenStreetMap or Google Maps elsewhere); no third-party map picture, no distance (zalor never reads the position); live locations as a card, ended in place; a chat's places are listed and searched — — `chat.location.new`, `chat.livelocation`, `chat.msg.update`
 - [ ] Bank card message (from the web card) — 🟡 — shown as a card when it arrives as a web card, otherwise as a link — S — STR_BANK_ACCOUNT_*, `chat.webcontent`
 - [x] Call lines (missed, declined, outgoing, incoming, group call) — ✅ — merged with the client's own line — — `recommened.calltime/misscall/calling/receivecall/groupcall`
 - [x] Poll card, vote and change-vote lines, close line — ✅ — — — `group.poll`
@@ -151,7 +165,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 ## 4. Composer and sending
 
-- [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/stage2-ui.md §3.1
+- [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/architecture.md
 - [x] Rich-text formatting bar (bold, italic, underline, strike, size, colour, bullets, numbers, indent, undo/redo, clear) — ✅ — — — STR_FORMAT_*, STR_RTF_*
 - [x] Mentions with suggestions (@ and @All) — ✅ — — — STR_SETTING_SUGGEST_MENTION @8673013
 - [x] Quick messages (type `/keyword`) — ✅ — create, edit, delete — unverified on the wire — — Modal QM_MANAGER @1284006, QM_MODIFIER, QM_DELETION; `/api/quickmessage/create`
@@ -170,7 +184,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Bank account management (edit, delete, default account) — ✅ — on the locally saved accounts (zalor writes none to the server); the default one is preselected and cannot be deleted while there are others — — STR_BANK_ACCOUNT_DELETE_CONFIRM
 - [x] Stickers and sticker suggestions while typing — ✅ — `conversation/composer/sticker_suggest.rs` — — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
 - [x] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — ✅ — `composer/emoji_picker.rs` — — — STR_EMOTICON_TT; Modal EMOJI_SETTING
-- [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor — — `/api/message/giphy/*`; STR_GIF_RECENT
+- [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor; favourites and recents kept on this device — — `/api/message/giphy/*`; STR_GIF_RECENT
+- [x] Own stickers from a picture — ✅ — zalor's own: made, kept and backed up on this device, sent as a picture (no documented sticker form) — — docs/re/sticker.md
 - [ ] AI stickers and personalized sticker pack — 🟡 — the personalized pack list is read and saved by "My stickers"; the AI sticker panel is not built — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
 - [ ] Send a location — ⛔ — Zalo PC cannot share a location either: it only receives and forwards `chat.location.new` — — STR_LOCATION_OF; msgType `chat.location.new`
 - [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`
@@ -299,6 +314,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; zalor's page also checks microphone, speaker and camera before a call, which the PC page does not sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
 - [ ] Hold / resume — 🟡 — Hold button in 1-1 calls (not on a narrow video window); the incoming control's name is assumed and it has never been exercised live — S — `/api/voicecall/holdreq`, `unholdreq`; docs/re/calls.md §10.9
 - [ ] Voice call to video upgrade — ❌ — needs a capture of a phone upgrading: the keys of `requestaudio2video` are not in the PC client, which never sends it — S — `/api/voicecall/requestaudio2video`; docs/re/calls.md §9.7
+- [x] zalor's own in-call tools — plus — volume per person, mute everyone for me, push to talk, "you are muted" warning, connection advice, notes kept here and shown in the call history, screen share paused over private content, device change without a gap, lighter video on a slow computer; unverified live; no blurred background (needs an on-device segmentation model) — — docs/guide/en/calls.md
 - Call history page — ⛔ (PC) — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat. zalor adds its own list (all / missed / one chat, call back) from the loaded chats' call lines — — docs/re/calls.md §11
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
 - [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH
@@ -311,7 +327,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Cloud storage screen (My Documents view: filter, sort, view as list, delete) — 🟡 — the rail tile opens it: usage tiles per kind, sort, list/grid, select, download, jump, delete; lists only the loaded history (no local zCloud store); Media message tab is paid-only and absent — M — STR_MY_CLOUD_FILTER @16438594, STR_MY_CLOUD_SORT_*, STR_ZCLOUD_TOOL_VIEW_AS_LIST
 - [ ] Manage files (all files across chats, recent, folders, search) — ⛔ — dead in the PC bundle: STR_MENU_MANAGE_FILE, STR_FILTER_FILE_TIP, STR_FILE_RECENT exist only in the lang files, no code uses them; the per-chat storage view is the PC's file view — — STR_MENU_MANAGE_FILE
 - [ ] zCloud (paid cloud) storage, plan info, offload, grace period — ⛔ — a paid VNG service with its own API — — Modal ZCLOUD_PACKAGE_INFO, ZCLOUD_MEMBERS; STR_ZCLOUD_*
-- [x] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — 🟡 — Settings > Data & storage: usage in five parts, Refresh, Clear cache (asks first), Review and clean up (filter All / People / Group / Official Account, name search, tick, delete media with messages kept), Remove other accounts' data; a Linux data folder is not moved to another drive (the PC's `STR_MOVE_DRIVE_*` is a Windows drive picker), only the save folder changes; no per-type tabs, hidden (PIN) chats are left out of the list, no disk-full warning — M — `docs/re/storage-management.md`; STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL
+- [x] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — 🟡 — Settings > Data & storage: usage in five parts, Refresh, the cache is deleted under Privacy (linked from here, asks first), Review and clean up (filter All / People / Group / Official Account, name search, tick, delete media with messages kept), Remove other accounts' data; a Linux data folder is not moved to another drive (the PC's `STR_MOVE_DRIVE_*` is a Windows drive picker), only the save folder changes; no per-type tabs, hidden (PIN) chats are left out of the list, no disk-full warning — M — `docs/re/storage-management.md`; STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL
 - [x] Auto-download rules (file types, size under 30 MB, thumbnails) and "save file in folder" — 🟡 — Settings > Data & storage: on by default; a file or voice message that arrives live and is at most 30 MB is fetched ahead (`.zip` never), "Save file in folder" with Change, the "open this file?" question for extensions outside the PC's safe list with "Always open files that have extension" and the list of trusted ones; the thumbnail switch is absent (file cards draw no preview), videos are not prefetched, there is no ask-where-each-time mode (the PC has none) — S — `docs/re/storage-management.md`; STR_FILES_CONF_SEC_AUTO_DOWNLOAD @8642048, STR_SETTINGS_FILE_SAVE @8640507, Modal WHITE_LIST_MODAL @3280711
 - [x] Download progress and cancel (media in chat) — ✅ — files, photos, voice and video show real bytes and a percent (a ring over the tile, "Downloading 45% · 1.20 MB / 2.66 MB" on a file card); a downloading file's button cancels it, as does closing or cancelling the video player; "Cancelled" shows until it is started again. No pause: the PC has none for chat files (pause and resume exist only for the zCloud group download) — — STR_DOWNLOADING, STR_MEDIA_DOWNLOADING, STR_CANCELLED, STR_FILE_CANCEL; docs/re/media-viewer-downloads.md
 - [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — rotate left/right, forward, download, the thumbnail strip with hide/show, original size, sender and time, copy photo, view in folder, jump to message; no OCR ("Extract text"): a pure-Rust route needs a bundled text model, not worth it — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*, STR_OCR; docs/re/media-viewer-downloads.md
@@ -370,6 +386,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Privacy: blocked-messages list and add to block list — ✅ — Settings > Privacy > Block messages; add by a friend's name or by phone number — — STR_PRIVACY_BLOCK_MSG_LIST, Modal ADD_BLOCK_LIST
 - [x] Typing indicator toggle, double-click reply switch, mention suggestions, sticker suggestions — ✅ — Settings > General; link previews have no switch (dismissed per message) — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY, STR_SETTING_SUGGEST_MENTION_TITLE
 - [x] "Separate Focused and Other tabs" setting — ✅ — Settings > General, stored on the account (`archived_chat_status`, unverified) — — STR_SETTING_TITLE_ARCHIVED_CHAT @8639700
+- [x] Privacy overview, what leaves this device, data on this device by kind — ✅ — Settings > Privacy (zalor's own, not in the PC client); the list of destinations is checked against the code (`settings/outside.rs`) — — —
 - [x] App lock / passcode (Zalo Lock, lock screen shortcut) — ✅ — docs/re/app-lock.md — — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
 - [ ] Two-factor authentication on / off (OTP) — ❌ — not done: Zalo PC hides it unless the server config turns it on (`tfa.enable` 0 by default) and the OTP flow needs a live capture — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`
 - [ ] Change or create login password — ❌ — not done: sends the password itself in a signed `/api/update/password` query never seen on the wire; needs a capture before it can be trusted — S — Modal CHANGE_PW @74163; `/api/update/password`
@@ -405,3 +422,17 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md
 - [x] CLI (`zalor`): login, chats, history, sync, send, tail, backup decrypt — ✅ — plus for zalor — — `apps/zalor-cli`
+
+## Open work that is not a feature
+
+- Live checks with a throwaway account: [live-checks.md](live-checks.md), the command line tool
+  included, a 1-1 call and a group call among them. No group call has been placed live; joining
+  one later (`12043 group/join`) and screen sharing on the wire are inferred (docs/re/calls.md).
+- Trusted-device login needs an account whose server turns `qr_format_trust_device` on; then
+  the Sync V2 live matrix S1-S5 (docs/re/sync-v2-flow.md).
+- Captures of 1-1 send, receipts, reactions, recall, image and file upload and calls, to move
+  them out of "unverified" (docs/re/api-verification.md).
+- The Vietnamese input matrix (docs/architecture.md, "Vietnamese input").
+- Packaging: a Windows MSI in the releases, and a signed apt/rpm repository (docs/packaging.md).
+- Dependency advisories ignored in `deny.toml` that need real fixes: `chrono` (move to jiff or
+  time) and `curve25519-dalek` 4 (move `zalo-sync` to curve25519-dalek 5 and x25519-dalek 3).

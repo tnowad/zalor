@@ -236,6 +236,15 @@ impl UiApp {
             effects.extend(more);
             open = conv.or(open);
         }
+        // The daily summary is of no chat: it opens the page.
+        if open
+            .as_ref()
+            .is_some_and(|c| c.as_str() == crate::catch_up_notice::CATCH_UP_NOTICE)
+        {
+            open = None;
+            let model = self.model.clone();
+            self.open_catch_up(&mut model.lock());
+        }
         if let Some(conv) = open {
             self.held_open = Some(HeldOpen {
                 conv,
@@ -506,7 +515,7 @@ pub(super) fn discard_copies(files: &[std::path::PathBuf]) {
 
 /// The unread count the tray and the launcher badge show, and the most recent conversations
 /// behind it. Muted conversations are left out (docs/settings.md) unless they hold a mention.
-pub(super) fn counted_unread(
+pub(crate) fn counted_unread(
     state: &State,
     mutes: &crate::mute::MuteList,
     now_ms: i64,
@@ -522,8 +531,8 @@ pub(super) fn counted_unread_with(
 ) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
     let mut total = 0u32;
     let mut convs = Vec::new();
-    // A hidden chat is neither counted nor named.
-    for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
+    // A hidden, archived or snoozed chat is neither counted nor named.
+    for c in state.conversations().filter(|c| state.counts_unread(&c.id)) {
         if c.unread == 0 && !c.marked_unread {
             continue;
         }

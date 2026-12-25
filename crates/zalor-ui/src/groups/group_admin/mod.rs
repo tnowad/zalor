@@ -175,6 +175,9 @@ fn failure_text(f: &AdminFailure) -> String {
 #[derive(Default)]
 pub struct GroupAdminUi {
     dialog: Option<Dialog>,
+    /// Whether the dialog's chat was already a hidden one when it opened (seen through the
+    /// PIN): one hidden later takes its dialog with it.
+    opened_hidden: bool,
     /// The last failure, shown in the dialog until it closes.
     error: Option<String>,
     /// A photo being picked for the group of the settings dialog.
@@ -236,6 +239,7 @@ impl GroupAdminUi {
             }
             Request::Storage(conv, tab) => Dialog::Storage(storage::StorageView::new(conv, tab)),
         };
+        self.opened_hidden = dialog.conv().is_some_and(|c| core.state().is_hidden(c));
         self.dialog = Some(dialog);
     }
 
@@ -269,9 +273,12 @@ impl GroupAdminUi {
             .dialog
             .as_ref()
             .and_then(Dialog::conv)
-            .is_some_and(|c| core.state().conversation(c).is_none())
+            .is_some_and(|c| {
+                core.state().conversation(c).is_none()
+                    || !self.opened_hidden && core.state().is_hidden(c)
+            })
         {
-            // The group is gone (left, disbanded here): nothing to show.
+            // The group is gone (left, disbanded here) or hidden since: nothing to show.
             self.dialog = None;
         }
         self.take_photo(core);

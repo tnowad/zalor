@@ -177,7 +177,15 @@ impl ProfileDialog {
         let mut view_picture = false;
         ui.add_space(space::XL);
         ui.vertical_centered(|ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::click());
+            let sense = if full.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), sense);
+            if full.is_some() {
+                crate::components::named(&response, || t("myprofile.view_picture").to_owned());
+            }
             if full.is_some() {
                 view_picture = response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -356,7 +364,7 @@ impl ProfileDialog {
                     }
                 });
                 if let Some(code) = contacts.request_error(&user) {
-                    ui.label(RichText::new(request_error_text(code)).color(p.error));
+                    crate::components::note::error(ui, request_error_text(code));
                 }
                 if relation == Relation::Stranger
                     && let Some(text) = &mut self.greeting
@@ -411,7 +419,7 @@ impl ProfileDialog {
                 }
                 if blocked {
                     ui.add_space(space::XS);
-                    ui.weak(t("profile.blocked_note"));
+                    crate::components::note::muted(ui, t("profile.blocked_note"));
                 }
                 ui.add_space(space::L);
                 close
@@ -503,7 +511,7 @@ fn official_body(
     });
     if blocked {
         ui.add_space(space::XS);
-        ui.weak(t("profile.oa_blocked_note"));
+        crate::components::note::muted(ui, t("profile.oa_blocked_note"));
     }
     ui.add_space(space::L);
 }

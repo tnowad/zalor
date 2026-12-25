@@ -1,9 +1,10 @@
 //! Cards and the titles above and inside them.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Ui};
+use egui::{Align, CornerRadius, Frame, Id, Layout, Margin, RichText, Ui};
 
-use crate::theme;
+use crate::components::list_row::ListRow;
 use crate::tokens::{radius, space, text};
+use crate::{icons, theme};
 
 /// A title inside a card or above a list: "Requests received (2)".
 pub fn title(ui: &mut Ui, title: &str) {
@@ -80,7 +81,10 @@ pub fn setting<T>(
 
 /// A surface card of rows with its title above (settings pages). It takes the width that is
 /// left.
-pub fn card<T>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> T) -> T {
+pub fn card<T>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
+    if ui.ctx().data(|d| d.get_temp::<bool>(folding_id())) == Some(true) {
+        return folding_card(ui, title, body);
+    }
     let p = theme::palette(ui);
     let heading = ui.label(
         RichText::new(title)
@@ -89,6 +93,20 @@ pub fn card<T>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> T) -> T {
     );
     crate::settings_search::scroll_here(ui.ctx(), title, &heading);
     ui.add_space(5.0);
+    Some(framed(ui, body))
+}
+
+fn folding_id() -> Id {
+    Id::unique("zalor-fold-cards")
+}
+
+/// While on, every [`card`] shows its title only until it is pressed.
+pub fn fold_cards(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(folding_id(), on));
+}
+
+fn framed<T>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> T) -> T {
+    let p = theme::palette(ui);
     let inner = Frame::new()
         .fill(p.surface)
         .corner_radius(CornerRadius::same(radius::CONTROL))
@@ -100,6 +118,47 @@ pub fn card<T>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> T) -> T {
         .inner;
     ui.add_space(space::M);
     inner
+}
+
+/// A [`card`] that shows its title only until it is pressed: for a long page on a phone. A
+/// setting the search jumps to opens the card it is in.
+fn folding_card<T>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
+    let ctx = ui.ctx().clone();
+    let id = Id::unique(("zalor-fold", title));
+    // Looked for in every card, once: the one that has it stays open and is scrolled to anew,
+    // with the others closed again.
+    let jump = crate::settings_search::pending(&ctx);
+    let searching = crate::settings_search::is_searching(&ctx);
+    if jump == Some(title) {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+    }
+    let open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let caret = if open {
+        icons::CARET_DOWN
+    } else {
+        icons::CARET_RIGHT
+    };
+    let row = ListRow::new(id.with("head"), title)
+        .note(Some(caret))
+        .show(ui);
+    crate::settings_search::scroll_here(&ctx, title, &row);
+    if row.clicked() {
+        ctx.data_mut(|d| d.insert_temp(id, !open));
+        ctx.request_repaint();
+    }
+    let shown = if open || searching {
+        Some(framed(ui, body))
+    } else {
+        ui.add_space(space::M);
+        None
+    };
+    if let Some(label) = jump.filter(|_| searching)
+        && crate::settings_search::pending(&ctx).is_none()
+    {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        crate::settings_search::again(&ctx, label);
+    }
+    shown
 }
 
 /// The card a page's list sits in: fills the room that is left.

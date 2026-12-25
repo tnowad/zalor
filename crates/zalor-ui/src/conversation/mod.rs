@@ -1,5 +1,6 @@
 //! The conversation screen: header, [`MessageLog`] and composer.
 
+pub(crate) mod away_bar;
 pub(crate) mod chat_bg;
 pub(crate) mod composer;
 pub(crate) mod e2ee;
@@ -211,7 +212,24 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 },
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
-            Some(ui.painter().layout_job(job))
+            let mut shown = ui.painter().layout_job(job.clone());
+            // Where the words do not fit, the person and the number say it.
+            if shown.elided {
+                job.text.truncate(crate::icons::USER.len());
+                job.sections.truncate(1);
+                job.append(
+                    &format!(" {member_count}"),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: crate::theme::regular(text::BODY),
+                        color: p.text,
+                        valign: egui::Align::Center,
+                        ..egui::TextFormat::default()
+                    },
+                );
+                shown = ui.painter().layout_job(job);
+            }
+            Some(shown)
         }
         (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
             let mut job = egui::text::LayoutJob::simple_singleline(
@@ -223,6 +241,22 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
             ui.painter().layout_job(job)
         }),
     };
+    let title_at = egui::Rect::from_min_size(
+        egui::pos2(text_left, rect.min.y),
+        egui::vec2(text_width.max(1.0), rect.height()),
+    );
+    crate::components::say(ui, ui.scope_id().with("chat-title"), title_at, || {
+        let name = crate::describe::name(&c.name);
+        match (&subtitle, &c.kind) {
+            // In words, also where only the number fits on screen.
+            (_, ConversationKind::Group { member_count }) if live.is_none() => {
+                let count = tf("conv.members", &[("n", &member_count.to_string())]);
+                format!("{name}, {count}")
+            }
+            (Some(subtitle), _) => format!("{name}, {}", subtitle.text().trim()),
+            (None, _) => name,
+        }
+    });
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
     let mut y = rect.center().y - total / 2.0 + 2.25;
     crate::emoji_art::paint_galley(ui.painter(), egui::pos2(text_left, y), &name, p.text);
@@ -277,15 +311,18 @@ fn avatar_click(
         return None;
     }
     let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
-    ui.interact(
-        hit,
-        ui.scope_id().with("header-avatar"),
-        egui::Sense::click(),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(t("chat.view_profile"))
-    .clicked()
-    .then(|| ConversationAction::Contacts(crate::contacts::ContactsAction::Profile(peer.clone())))
+    let avatar = ui
+        .interact(
+            hit,
+            ui.scope_id().with("header-avatar"),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("chat.view_profile"));
+    crate::components::named(&avatar, || t("chat.view_profile").to_owned());
+    avatar.clicked().then(|| {
+        ConversationAction::Contacts(crate::contacts::ContactsAction::Profile(peer.clone()))
+    })
 }
 
 /// Whether the header offers voice and video calls: in 1-1 chats and groups (a group call goes
@@ -493,9 +530,13 @@ fn header_buttons(
             crate::components::menu_body(ui, |ui| {
                 for &tool in &tools.more {
                     let look = tool_look(tool, state, direct, restricted, chrome);
-                    let entry = egui::Button::new(format!("{}  {}", look.icon, look.label))
-                        .selected(look.active);
-                    if ui.add_enabled(look.enabled, entry).clicked() {
+                    let clicked = ui
+                        .add_enabled_ui(look.enabled, |ui| {
+                            crate::components::menu::toggle(ui, look.active, look.icon, look.label)
+                                .clicked()
+                        })
+                        .inner;
+                    if clicked {
                         actions.push(tool.action());
                         ui.close();
                     }
@@ -511,6 +552,8 @@ pub struct ConversationView {
     log: MessageLog,
     composer: Composer,
     pins: PinBanner,
+    /// "Since you were away" ([`away_bar`]).
+    away: away_bar::AwayBar,
     /// The open "who reacted" dialog.
     who: Option<WhoReacted>,
     /// A pinned message that is not loaded, shown from the pin's own copy.
@@ -526,6 +569,7 @@ pub struct ConversationView {
     seen: Option<SeenDialog>,
     /// "Message detail" or the report of a message.
     msg_dialog: Option<MsgDialog>,
+    place: Option<crate::place_ui::PlaceDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
     sticker_store: Option<crate::sticker_store_dialog::StickerStoreDialog>,
@@ -618,6 +662,9 @@ impl ConversationView {
         }
         self.log.set_highlight(self.search.highlight());
         crate::e2ee::notice(ui, state, conv);
+        if let Some(uid) = self.away.show(ui, state, conv) {
+            self.log.jump_to(uid);
+        }
 
         if PinBanner::has_pins(state, conv) {
             // A white card on the page background: 6 px at the sides, 5 px above and below.
@@ -671,10 +718,10 @@ impl ConversationView {
             egui::Panel::top("zalor-sync-notice").show(ui, |ui| {
                 ui.add_space(space::XS);
                 ui.horizontal_wrapped(|ui| {
-                    ui.weak(t("conv.earlier_on_phone"));
+                    crate::components::note::muted(ui, t("conv.earlier_on_phone"));
                     if running {
                         ui.spinner();
-                        ui.weak(t("conv.syncing"));
+                        crate::components::note::muted(ui, t("conv.syncing"));
                     } else if Button::text(t("conv.sync_phone"))
                         .show(ui)
                         .on_hover_text(t("chat.sync_phone_tip"))
@@ -838,6 +885,11 @@ impl ConversationView {
         &mut self.composer
     }
 
+    /// Whether the open chat's newest message is in view ([`MessageLog::at_newest`]).
+    pub(crate) fn at_newest(&self, conv: &ConvId) -> bool {
+        self.log.at_newest(conv)
+    }
+
     /// Opens or closes the in-chat search bar.
     pub fn toggle_search(&mut self) {
         self.search.toggle();
@@ -955,6 +1007,14 @@ impl ConversationView {
             if done {
                 self.msg_dialog = None;
             }
+        }
+        if let Some(wanted) = crate::place_ui::PlaceDialog::wanted(ctx, state, conv) {
+            self.place = Some(wanted);
+        }
+        if let Some(dialog) = &mut self.place
+            && dialog.show(ctx, state, conv)
+        {
+            self.place = None;
         }
         self.sticker_dialogs(ctx, state, &mut actions);
         if let Some(confirm) = self.confirm.take() {

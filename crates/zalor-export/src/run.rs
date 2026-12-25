@@ -4,7 +4,7 @@
 use std::io::{self, Write as _};
 use std::sync::atomic::Ordering;
 
-use zalor_model::IncomingMessage;
+use zalor_model::{IncomingMessage, MessageBody};
 
 use crate::entry::{Builder, initials, one_line};
 use crate::html::{self, Html};
@@ -37,7 +37,10 @@ pub fn write_json(
     let mut first = true;
     source.messages(&chat.id, &mut |m| {
         let ts = m.ts.millis();
-        if options.from.is_some_and(|f| ts < f) || options.to.is_some_and(|t| ts >= t) {
+        if is_update(m)
+            || options.from.is_some_and(|f| ts < f)
+            || options.to.is_some_and(|t| ts >= t)
+        {
             return Ok(());
         }
         let entry = builder.entry(source, m);
@@ -52,8 +55,16 @@ pub fn write_json(
     json::foot(out)
 }
 
+/// A change to another message, which is no message of its own.
+fn is_update(m: &IncomingMessage) -> bool {
+    matches!(&m.body, MessageBody::Location(l) if l.update_of().is_some())
+}
+
 /// Messages between two progress reports.
 const REPORT_EVERY: u64 = 500;
+
+/// The last step of an export, which gives its files their names.
+pub type Publish<'a> = dyn FnMut() -> io::Result<()> + 'a;
 
 /// Writes `chats` to `target`. A failed or cancelled export ([`crate::is_cancelled`]) leaves
 /// nothing behind.
@@ -65,6 +76,22 @@ pub fn run(
     target: &Target,
     watch: Watch<'_>,
 ) -> io::Result<Summary> {
+    run_committed(source, words, chats, options, target, watch, |publish| {
+        publish()
+    })
+}
+
+/// [`run`] where the export may still be refused at its end: `commit` runs `publish` while it
+/// may, and else says why not (the account signed out). Nothing is left then.
+pub fn run_committed(
+    source: &dyn Source,
+    words: &dyn Words,
+    chats: &[Chat],
+    options: &Options,
+    target: &Target,
+    watch: Watch<'_>,
+    commit: impl FnOnce(&mut Publish<'_>) -> io::Result<()>,
+) -> io::Result<Summary> {
     let mut run = Run {
         source,
         words,
@@ -75,7 +102,10 @@ pub fn run(
         progress: Progress::default(),
         summary: Summary::default(),
     };
-    match run.all(chats) {
+    let done = run
+        .all(chats)
+        .and_then(|()| commit(&mut || run.sink.publish()));
+    match done {
         Ok(()) => Ok(run.summary),
         Err(e) => {
             run.sink.discard();
@@ -190,7 +220,10 @@ impl Run<'_, '_> {
                 return Err(cancelled());
             }
             let ts = m.ts.millis();
-            if options.from.is_some_and(|f| ts < f) || options.to.is_some_and(|t| ts >= t) {
+            if is_update(m)
+                || options.from.is_some_and(|f| ts < f)
+                || options.to.is_some_and(|t| ts >= t)
+            {
                 return Ok(());
             }
             each(sink, builder, source, m)?;
@@ -286,7 +319,7 @@ impl Run<'_, '_> {
     fn media(&mut self, dir: &str, plan: &Plan) -> io::Result<()> {
         for (name, path) in &plan.copy {
             self.check()?;
-            self.sink.start(&format!("{dir}media/{name}"), true)?;
+            self.sink.start_received(&format!("{dir}media/{name}"))?;
             Plan::copy_file(path, &mut self.sink)?;
             self.summary.media += 1;
         }

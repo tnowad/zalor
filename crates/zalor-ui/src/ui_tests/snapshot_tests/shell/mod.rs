@@ -1,4 +1,6 @@
+mod catch_up;
 mod diagnostics_flow;
+mod organise;
 mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
 mod readme;
@@ -294,6 +296,20 @@ impl Shell {
             .state()
             .security_notice(&ConvId::new(conv))
             .cloned()
+    }
+
+    /// Turns the wheel over the lower right of the window, where a page scrolls.
+    pub(super) fn scroll_down(&mut self, by: f32) {
+        let at = Pos2::new(self.size[0] as f32 * 0.7, self.size[1] as f32 * 0.7);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -by),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(at), wheel]);
+        self.frames(20);
     }
 
     pub(super) fn open_privacy_page(&mut self) {

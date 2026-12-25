@@ -194,6 +194,12 @@ pub trait AutoBackup: Send + Sync {
 
 static APP: Mutex<Option<Arc<dyn AutoBackup>>> = Mutex::new(None);
 
+/// What the automatic backup of the signed-in account is set to, where the app makes them.
+pub(crate) fn current() -> Option<View> {
+    let app = APP.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    app.and_then(|app| app.view())
+}
+
 pub fn set_auto_backup(app: Arc<dyn AutoBackup>) {
     *APP.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
 }
@@ -469,7 +475,7 @@ fn status(ui: &mut Ui, view: &View) {
         hint(ui, &tf("autobackup.used", &[("when", &date_time(used.at))]));
         if used.skipped > 0 {
             let n = used.skipped.to_string();
-            ui.colored_label(p.error, tf("autobackup.used_older", &[("n", &n)]));
+            crate::components::note::error(ui, tf("autobackup.used_older", &[("n", &n)]));
         }
     }
     match view.waiting.filter(|_| view.schedule.enabled) {

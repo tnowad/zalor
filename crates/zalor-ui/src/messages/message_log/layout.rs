@@ -300,7 +300,7 @@ pub(super) fn layout_group(
     let m = group[0];
     let painter = ui.painter();
     let p = theme::palette(ui);
-    let scale = crate::chat_prefs::get(ui.ctx()).text_scale();
+    let scale = crate::chat_prefs::message_scale(ui.ctx());
     let max_bubble = max_bubble_width(width);
     let inner_max = max_bubble - 2.0 * spec.density.pad().x;
 
@@ -486,7 +486,8 @@ pub(super) fn layout_group(
         visual = Visual::Card { size: vec2(w, h) };
         None
     } else if let Visual::Card { .. } = visual {
-        let card = parts::card_layout(painter, p, &m.body, inner_max);
+        let sharer = crate::place_ui::sharer(state, m);
+        let card = parts::card_layout(painter, p, &m.body, inner_max, &sharer);
         visual = Visual::Card {
             size: card.as_ref().map_or(Vec2::ZERO, |c| c.size),
         };

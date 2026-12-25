@@ -12,8 +12,8 @@ use wasm_bindgen::prelude::*;
 use zalor_fake::{Backend, FakeBackend, FakeScript};
 use zalor_model::Command;
 use zalor_ui::{
-    CommandSink, LaunchOptions, ModelOptions, SharedModel, Waker, WebBack, event_channel,
-    launch_web,
+    CommandSink, FromPage, LaunchOptions, ModelOptions, SharedModel, SystemAppearance, ToPage,
+    Waker, WebBack, event_channel, launch_web, on_page, send,
 };
 
 #[wasm_bindgen]
@@ -21,6 +21,10 @@ extern "C" {
     /// The page's (index.html) record of how many levels the app can go back.
     #[wasm_bindgen(js_name = zalorBackDepth, catch)]
     fn back_depth(depth: u32) -> Result<(), JsValue>;
+
+    /// What else the app tells the page (web/page.js).
+    #[wasm_bindgen(js_name = zalorPage, catch)]
+    fn page(kind: &str, payload: &str) -> Result<(), JsValue>;
 }
 
 thread_local! {
@@ -35,6 +39,60 @@ pub fn zalor_back() {
             back.request();
         }
     });
+}
+
+// The rest of what the page sends; see `zalor_ui::FromPage`.
+
+#[wasm_bindgen]
+pub fn zalor_emoji(packed: Vec<u8>) {
+    send(FromPage::EmojiFont(packed));
+}
+
+#[wasm_bindgen]
+pub fn zalor_appearance(more_contrast: bool, less_motion: bool) {
+    send(FromPage::Appearance(SystemAppearance {
+        // The colour scheme is eframe's own.
+        dark: None,
+        accent: None,
+        high_contrast: Some(more_contrast),
+        reduced_motion: Some(less_motion),
+    }));
+}
+
+#[wasm_bindgen]
+pub fn zalor_language(code: String) {
+    send(FromPage::Language(code));
+}
+
+#[wasm_bindgen]
+pub fn zalor_picture(bytes: Vec<u8>) {
+    send(FromPage::Picture(bytes));
+}
+
+#[wasm_bindgen]
+pub fn zalor_share(text: String) {
+    send(FromPage::Share(text));
+}
+
+#[wasm_bindgen]
+pub fn zalor_action(node: String, action: String, value: Option<String>) {
+    send(FromPage::Action {
+        node,
+        action,
+        value,
+    });
+}
+
+fn tell_page(message: ToPage<'_>) {
+    let result = match message {
+        ToPage::Tree(json) => page("tree", json),
+        ToPage::Badge(unread) => page("badge", &unread.to_string()),
+        ToPage::Pictures { held, refused } => page("pictures", &format!("{held},{refused}")),
+        ToPage::SignedOut => page("signedOut", ""),
+    };
+    if let Err(e) = result {
+        log::warn!("the page did not take a message: {e:?}");
+    }
 }
 
 /// Forwards UI commands to the fake backend over an unbounded tokio channel (which is
@@ -81,6 +139,7 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     BACK.with(|slot| slot.set(back.clone()).ok());
+    on_page(tell_page);
 
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = launch_web(

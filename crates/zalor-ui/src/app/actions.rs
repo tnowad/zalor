@@ -6,6 +6,14 @@ use crate::calls::pop_out::PopOut;
 use crate::shell::ShellRequest;
 use crate::tokens::pad;
 
+/// Signs out, first removing the imported messages when that was asked for.
+pub(super) fn sign_out(core: &mut ModelCore, imported: bool) {
+    if imported {
+        core.dispatch(Command::DeleteImportedHistory);
+    }
+    core.dispatch(Command::Logout);
+}
+
 impl UiApp {
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
     /// nothing of the account is drawn then (`_closeActivityWhenLock`).
@@ -61,7 +69,7 @@ impl UiApp {
             }
             self.call_action(core, action);
         }
-        if let Some(crate::app_lock_ui::LockAction::Logout) =
+        if let Some(crate::app_lock_ui::LockAction::Logout { imported }) =
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
             if let Some(user) = &user {
@@ -70,7 +78,7 @@ impl UiApp {
                 }
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
-            core.dispatch(Command::Logout);
+            sign_out(core, imported);
         }
     }
 
@@ -247,9 +255,9 @@ impl UiApp {
             }
             // Handled by the caller, which owns the desktop hooks.
             DialogAction::PrivacyLoad => core.state_mut().request_privacy(),
-            DialogAction::PrivacyLoadBlocked => {
-                Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
-            }
+            DialogAction::PrivacyLoadBlocked => core.state_mut().request_blocked(),
+            DialogAction::PrivacyRetry => core.state_mut().retry_privacy(),
+            DialogAction::PrivacyRetryBlocked => core.state_mut().retry_blocked(),
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::MediaBox(on) => {
                 core.state_mut().organize(|o| {
@@ -326,6 +334,10 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::OpenTools {
+            self.open_call_tools = true;
+            return;
+        }
         if action == CallAction::PopOut {
             if let Some(call) = core.state().call() {
                 self.video.pop_out(call);
@@ -356,6 +368,7 @@ impl UiApp {
             CallAction::ShareScreen(source) => state.share_screen(source),
             CallAction::OpenAddMembers
             | CallAction::Snapshot
+            | CallAction::OpenTools
             | CallAction::PopOut
             | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
@@ -371,6 +384,58 @@ impl UiApp {
                 None
             }
         });
+    }
+
+    /// The call's panel, push to talk, warnings, and the pause of a shared screen while
+    /// something private is on screen.
+    pub(super) fn call_tools(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if std::mem::take(&mut self.open_call_tools) {
+            crate::calls::call_tools::request(ctx);
+        }
+        let private = self.lock.is_locked()
+            || crate::app_lock_ui::is_locked()
+            || core
+                .state()
+                .active()
+                .is_some_and(|c| core.state().is_hidden(c))
+            || crate::calls::call_tools::private_drawn(ctx);
+        let private = private && self.video.shares_us();
+        self.protect_window(ctx, core, private);
+        if core.state().call().is_none() {
+            self.video.forget_tile_widths();
+        }
+        self.call_tools.show(ctx, core, time_fmt::now(), private);
+        let widths = self.video.take_tile_widths();
+        if let Some(widths) = widths {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TileWidths(widths)));
+        }
+    }
+
+    /// Where the system can leave our window out of pictures of the screen, ask it to while
+    /// something private is in a shared picture.
+    fn protect_window(&mut self, ctx: &egui::Context, core: &ModelCore, private: bool) {
+        let protect = private && core.state().call().is_some_and(|c| c.sharing);
+        if protect != self.content_protected {
+            self.content_protected = protect;
+            ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(protect));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_call_tools_locked(&mut self, ctx: &egui::Context) {
+        let model = self.model().clone();
+        self.call_tools_locked(ctx, &mut model.lock());
+    }
+
+    /// While the app is locked no call tool is drawn: nobody talks by a held key, and a shared
+    /// screen that shows us is paused.
+    pub(super) fn call_tools_locked(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let private = self.video.shares_us();
+        self.protect_window(ctx, core, private);
+        core.call_intent(|state| state.set_talking(false));
+        if core.state().call().is_some_and(|c| c.sharing) {
+            core.call_intent(|state| state.set_share_paused(private));
+        }
     }
 
     /// The video call's stage over the whole content area. Returns whether it was drawn.
@@ -599,6 +664,20 @@ impl UiApp {
         }
     }
 
+    /// Whether a shortcut pressed now acts: behind a dialog or a viewer only those that leave
+    /// the chat alone do, and the palette's own key, which closes it.
+    pub(super) fn shortcut_is_ours(&self, ctx: &egui::Context, action: Action) -> bool {
+        !crate::front::window_covered(ctx)
+            || matches!(
+                action,
+                Action::ShowShortcuts
+                    | Action::OpenSettings
+                    | Action::LockApp
+                    | Action::ToggleSidebar
+            )
+            || action == Action::CommandPalette && self.palette.is_open()
+    }
+
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
     pub(super) fn run_shortcut(
         &mut self,
@@ -653,15 +732,33 @@ impl UiApp {
                     self.lock.open_dialog(&user, &self.app_prefs.app_lock);
                 }
             }
+            Action::CatchUp => self.open_catch_up(core),
             Action::FocusSearch => {
+                // The search field is under the page.
+                self.catch_up_open = false;
                 if self.mode.single_pane() {
                     // The list is the pane that has the search field.
                     core.state_mut().close_conversation();
                 }
                 self.focus_search();
             }
+            Action::FilterUnread | Action::OpenFilters => {
+                self.section = Section::Messages;
+                (self.noti_open, self.catch_up_open) = (false, false);
+                if self.mode.single_pane() {
+                    core.state_mut().close_conversation();
+                }
+                if action == Action::FilterUnread {
+                    self.chat_list.toggle_unread_filter();
+                } else {
+                    self.chat_list.open_filters();
+                }
+                ctx.request_repaint();
+            }
             Action::NewGroup => {
                 self.section = Section::Messages;
+                // The dialog is drawn with the chat list.
+                (self.noti_open, self.catch_up_open) = (false, false);
                 self.chat_list.open_new_group();
             }
             Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => {

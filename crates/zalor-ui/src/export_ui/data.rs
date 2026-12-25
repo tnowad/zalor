@@ -16,6 +16,8 @@ use super::LocalData;
 #[derive(Default)]
 pub(super) struct Loaded {
     pub uid: String,
+    /// [`LocalData::session`] of the sign-in these were read under.
+    pub session: u64,
     /// Pictures and videos stay out: where sharing is blocked could not be read.
     pub media_held: bool,
     pub names: HashMap<UserId, String>,
@@ -25,6 +27,8 @@ pub(super) struct Loaded {
     vanishing: HashSet<MsgId>,
     /// URL to file, for what was downloaded in this run.
     files: HashMap<String, PathBuf>,
+    /// The history is not deleted by hand until the export is over.
+    pub history_use: Option<zalor_model::storage::HistoryUse>,
 }
 
 fn urls(body: &MessageBody) -> Vec<&str> {

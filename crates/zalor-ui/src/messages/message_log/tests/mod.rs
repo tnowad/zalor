@@ -217,6 +217,7 @@ pub(crate) fn every_body() -> Vec<Message> {
             lat: "21.02".into(),
             lng: "105.85".into(),
             label: "Hồ Gươm".into(),
+            ..Location::default()
         }),
         MessageBody::Poll(Poll {
             question: "Ăn gì?".into(),

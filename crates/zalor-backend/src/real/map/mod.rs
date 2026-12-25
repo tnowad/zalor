@@ -20,7 +20,7 @@ use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
 use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
-    ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
+    ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, Live, LocalId, Location,
     MessageBody, MsgId, PREVIEW_CHARS, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions,
     ReplyQuote, RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
 };
@@ -498,6 +498,20 @@ mod tests {
                 "{preview:?}"
             );
         }
+    }
+
+    /// A message update maps to an update of the message it names, never to a row's text.
+    #[test]
+    fn a_live_location_end_names_its_message() {
+        let msg = from_value_lenient::<GroupMsg>(json!({"msgId": "1", "uidFrom": "42",
+            "msgType": "chat.msg.update", "ts": "1",
+            "content": {"action": "live.location.end",
+                "params": "{\"globalMsgId\":9,\"lat\":21.5,\"long\":105.8}"}}))
+        .unwrap();
+        assert!(matches!(
+            body(&msg, false),
+            MessageBody::Location(l) if l.update_of().is_some_and(|m| m.as_str() == "9")
+        ));
     }
 
     /// Every content type maps to its model body; quotes and spans make rich text, and a call

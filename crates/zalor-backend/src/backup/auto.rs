@@ -20,17 +20,20 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft};
+use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft, Timestamp};
 use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
 use super::archive::{self, Dirs, Key};
-use super::{CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR};
+use super::{
+    CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR,
+};
 use crate::cache::history::History;
 
 mod files;
 mod host;
 mod key;
+mod parts;
 
 pub use host::{FsHost, Host};
 pub use key::forget as forget_key;
@@ -85,6 +88,9 @@ impl App {
                             .apply(ClientEvent::Restored(Box::new(snapshot)));
                         core.dispatch_all(follow_ups);
                     }
+                    core.dispatch(zalor_model::Command::MyStickers(
+                        zalor_model::my_stickers::MyStickersCommand::Load,
+                    ));
                     for (conv, draft) in drafts {
                         let conv = ConvId::new(conv);
                         if core.state().draft(&conv).is_some() {
@@ -242,7 +248,8 @@ impl AutoBackup {
         setup_path(self.0.dirs.data.as_deref()?, uid)
     }
 
-    fn load(&self, uid: &str) -> Setup {
+    /// The stored setup of `uid`, for the sign-in `session` of it.
+    fn load(&self, uid: &str, session: u64) -> Setup {
         let Some(path) = self.path(uid) else {
             return Setup::default();
         };
@@ -262,16 +269,27 @@ impl AutoBackup {
                     self.shared().held.insert(uid.to_owned(), old);
                 }
             }
-            write_setup(&path, &setup);
+            let data = self.0.dirs.data.as_deref();
+            let written = data.and_then(|data| {
+                crate::cache::unless_signed_out(data, uid, session, || write_setup(&path, &setup))
+            });
+            // Signed out meanwhile: the key goes again, as the file does.
+            if written.is_none() {
+                self.drop_key(uid);
+                return Setup::default();
+            }
         }
         setup
     }
 
-    /// Takes the plain keys of an earlier build out of every account's setup, signed in or not.
+    /// What a start does: takes the plain keys of an earlier build out of every account's setup,
+    /// signed in or not, and removes what backups cut short by quitting left.
     pub fn upgrade(&self) {
-        let Some(dir) = self.0.dirs.data.as_deref().map(|d| d.join(DIR)) else {
+        let Some(data) = self.0.dirs.data.as_deref() else {
             return;
         };
+        parts::sweep(data, self.0.host.as_ref());
+        let dir = data.join(DIR);
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -283,7 +301,7 @@ impl AutoBackup {
                 }
                 Some("json") => {
                     if let Some(uid) = path.file_stem().and_then(|s| s.to_str()) {
-                        self.load(uid);
+                        self.load(uid, self.session_of(uid));
                     }
                 }
                 _ => {}
@@ -294,11 +312,17 @@ impl AutoBackup {
     /// How often `uid` has been signed out in this run.
     fn session_of(&self, uid: &str) -> u64 {
         let data = self.0.dirs.data.as_deref();
-        data.and_then(|data| {
-            let folder = crate::cache::path_for(data, uid)?;
-            Some(crate::cache::files(data).sign_outs(&folder))
-        })
-        .unwrap_or_default()
+        data.map_or(0, |data| crate::cache::sign_outs(data, uid))
+    }
+
+    /// Forgets the key of `uid`, in memory and in the secret store.
+    fn drop_key(&self, uid: &str) {
+        self.shared().held.remove(uid);
+        if let Some(secrets) = self.0.host.secrets()
+            && let Err(e) = key::forget(secrets.as_ref(), uid)
+        {
+            log::warn!("the backup key is not removed: {e}");
+        }
     }
 
     /// Whether the sign-in of `uid` that was followed as `session` has ended. The model hears
@@ -316,9 +340,8 @@ impl AutoBackup {
         let data = self.0.dirs.data.as_deref();
         let files = data.map(crate::cache::files);
         let ended = data
-            .and_then(|data| crate::cache::path_for(data, uid))
             .zip(files.as_ref())
-            .is_some_and(|(folder, files)| files.sign_outs(&folder) != session);
+            .is_some_and(|(data, files)| !files.stands(data, uid, session));
         let mut shared = self.shared();
         if ended
             || shared.account.as_deref() != Some(uid)
@@ -345,12 +368,16 @@ impl AutoBackup {
                 return false;
             }
         }
-        let setup = account.as_deref().map(|uid| self.load(uid));
+        let setup = account.as_deref().map(|uid| self.load(uid, session));
         let knows = (
             self.0.host.unmetered_wifi().is_some(),
             self.0.host.charging().is_some(),
         );
         let mut shared = self.shared();
+        // A request may have followed it meanwhile.
+        if shared.account == account && shared.session == session {
+            return false;
+        }
         if let Some(before) = shared.account.take() {
             shared.held.remove(&before);
         }
@@ -459,12 +486,7 @@ impl AutoBackup {
         });
         // Asked after storing: a sign-out from here on removes the key itself.
         if self.gone(uid, session) {
-            self.shared().held.remove(uid);
-            if let Some(secrets) = secrets
-                && let Err(e) = key::forget(secrets.as_ref(), uid)
-            {
-                log::warn!("the backup key is not removed: {e}");
-            }
+            self.drop_key(uid);
         }
     }
 
@@ -569,6 +591,8 @@ impl AutoBackup {
         let Some(key) = self.key_of(uid, setup) else {
             return Outcome::NeedPassphrase;
         };
+        // The history is not deleted by hand while a copy of it is made.
+        let _history = zalor_model::storage::use_history(uid);
         let mut collected = match archive::collect_files(&self.0.dirs, uid) {
             Ok(files) if !files.is_empty() => files,
             Ok(_) => return Outcome::Data,
@@ -604,6 +628,9 @@ impl AutoBackup {
         }
         let host = self.0.host.as_ref();
         let collected = sorted(collected);
+        let temp = files::names(uid, now).1;
+        let data = self.0.dirs.data.as_deref();
+        let _note = data.and_then(|data| parts::Note::new(data, folder, &temp));
         let written = files::write(host, folder, uid, now, &sealed, |back| {
             key.open(back)
                 .and_then(|plain| archive::read_archive(&plain).ok())
@@ -612,8 +639,12 @@ impl AutoBackup {
                 && !self.gone(uid, session)
         });
         match written {
-            // Signed out since: no older backup goes on its account.
-            Ok(_) if self.gone(uid, session) => Outcome::Saved,
+            // Signed out between the check and the file's name: it goes again, and no older
+            // backup goes on its account.
+            Ok(file) if self.gone(uid, session) => {
+                files::discard(host, folder, &file);
+                Outcome::Data
+            }
             Ok(file) => {
                 let keep = usize::from(setup.schedule.keep.max(1));
                 files::prune(host, folder, uid, &file, keep, now.timestamp_millis());
@@ -670,20 +701,40 @@ impl AutoBackup {
         setup: &Setup,
         password: &Password,
     ) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts, messages), used) = match self.open_newest(uid, setup, password) {
-            Ok(opened) => opened,
-            Err(e) => return (e, None),
-        };
+        let ((snapshot, drafts, messages, stickers), used) =
+            match self.open_newest(uid, setup, password) {
+                Ok(opened) => opened,
+                Err(e) => return (e, None),
+            };
         if self.gone(uid, session) {
             return (Outcome::Data, None);
         }
         if let (Some(messages), Some(data)) = (messages, self.0.dirs.data.as_deref()) {
-            if let Err(e) = crate::cache::history::import(data, uid, &messages) {
+            if let Err(e) = crate::cache::history::import(data, uid, session, &messages) {
                 log::warn!("cannot restore the message history: {}", e.kind());
                 return (Outcome::Data, None);
             }
             // The synced copy may hold what was removed since the backup was made.
             crate::real::scrub_restored(data, uid);
+        }
+        if let Some(data) = self.0.dirs.data.as_deref() {
+            let dirs = Dirs {
+                data: Some(data.to_owned()),
+                config: None,
+            };
+            let write = || archive::write_files(&dirs, &stickers);
+            match crate::cache::unless_signed_out(data, uid, session, write) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    log::warn!("cannot restore own stickers: {}", e.kind());
+                    return (Outcome::Data, None);
+                }
+                None => return (Outcome::Data, None),
+            }
+        }
+        // Also when the account signed out and in again while this ran.
+        if self.gone(uid, session) {
+            return (Outcome::Data, None);
         }
         (self.0.app.restore)(uid, snapshot, drafts);
         (Outcome::Restored, Some(used))
@@ -691,8 +742,13 @@ impl AutoBackup {
 }
 
 /// What a restore brings back.
-/// The chat cache, the drafts and the message history of a backup.
-type Contents = (Option<Snapshot>, Drafts, Option<Vec<u8>>);
+/// The chat cache, the drafts, the message history and the files of own stickers of a backup.
+type Contents = (
+    Option<Snapshot>,
+    Drafts,
+    Option<Vec<u8>>,
+    Vec<(String, Vec<u8>)>,
+);
 
 /// The chats cache and drafts of `uid` in an archive's files.
 fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome> {
@@ -707,14 +763,22 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
     let snapshot = match find(&cache) {
         Some((_, data)) => match serde_json::from_slice::<Snapshot>(data) {
             // The name says whose; the cache says it too, and both must.
-            Ok(snapshot) if snapshot.account.user_id.as_str() == uid => Some(snapshot),
+            Ok(mut snapshot) if snapshot.account.user_id.as_str() == uid => {
+                let now = Timestamp(chrono::Utc::now().timestamp_millis());
+                snapshot.arrangement.drop_overdue(now);
+                Some(snapshot)
+            }
             _ => return Err(Outcome::Verify),
         },
         None => None,
     };
     let messages = format!("{MESSAGES_DIR}/{uid}.json");
     let messages = find(&messages).map(|(_, data)| data.clone());
-    Ok((snapshot, drafts, messages))
+    let stickers = [MY_STICKERS_DIR, OWN_STICKERS_DIR]
+        .iter()
+        .filter_map(|dir| find(&format!("{dir}/{uid}.json")).cloned())
+        .collect();
+    Ok((snapshot, drafts, messages, stickers))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.
@@ -771,12 +835,38 @@ impl zalor_ui::auto_backup::AutoBackup for AutoBackup {
 
     fn request(&self, request: Request) {
         // Not under the model's lock: the account is the one last followed.
-        let Some(uid) = self.shared().account.clone() else {
-            return;
+        let followed = {
+            let shared = self.shared();
+            shared.account.clone().map(|uid| (uid, shared.session))
         };
+        match followed {
+            Some((uid, session)) if self.session_of(&uid) == session => self.handle(&uid, request),
+            // Signed in since the last look: look now, on a thread that may ask the model.
+            _ => {
+                let backups = self.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("zalor-autobackup-ask".into())
+                    .spawn(move || {
+                        backups.follow_account();
+                        let uid = backups.shared().account.clone();
+                        if let Some(uid) = uid {
+                            backups.handle(&uid, request);
+                            (backups.0.app.wake)();
+                        }
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("the backup request is not taken: {e}");
+                }
+            }
+        }
+    }
+}
+
+impl AutoBackup {
+    fn handle(&self, uid: &str, request: Request) {
         match request {
-            Request::Schedule(schedule) => self.edit(&uid, move |s| s.schedule = schedule),
-            Request::Folder { path, name } => self.edit(&uid, move |s| {
+            Request::Schedule(schedule) => self.edit(uid, move |s| s.schedule = schedule),
+            Request::Folder { path, name } => self.edit(uid, move |s| {
                 s.folder = Some(path);
                 s.folder_name = name;
                 s.saved_ms = None;
@@ -789,9 +879,7 @@ impl zalor_ui::auto_backup::AutoBackup for AutoBackup {
             Request::Restore(password) => self.start(Job::Restore(password)),
         }
     }
-}
 
-impl AutoBackup {
     /// A change from the UI thread, which may hold the model's lock: it shows at once and is
     /// written on a thread of its own ([`Self::change`] asks the model who is signed in).
     fn edit(&self, uid: &str, edit: impl FnOnce(&mut Setup)) {

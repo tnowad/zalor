@@ -433,7 +433,7 @@ fn an_exported_history_is_restored_without_what_was_removed_since() {
         .unwrap();
     let mut data = b"not a record\n".to_vec();
     data.extend_from_slice(&all.data);
-    assert_eq!(import(to.path(), "me", &data).unwrap(), 3);
+    assert_eq!(import(to.path(), "me", 0, &data).unwrap(), 3);
     let back = there.page(&conv(), None, 10, 0).unwrap().messages;
     let ids: Vec<&str> = back.iter().map(|m| m.server_id.as_str()).collect();
     assert_eq!(ids, ["1", "3"]);
@@ -486,9 +486,24 @@ fn the_not_encrypted_mark_stays_through_changes_and_export() {
     );
     let out = export(d.path(), "me", usize::MAX).unwrap().unwrap();
     let to = tempfile::tempdir().unwrap();
-    import(to.path(), "me", &out.data).unwrap();
+    import(to.path(), "me", 0, &out.data).unwrap();
     let back = open(to.path()).page(&conv(), None, 10, 0).unwrap();
     assert_eq!(back.unencrypted, [id(1)]);
+}
+
+/// A restore of one sign-in that is still importing after the account signed out and in again
+/// brings nothing into the new one.
+#[test]
+fn an_import_of_an_earlier_sign_in_writes_nothing() {
+    let from = tempfile::tempdir().unwrap();
+    open(from.path()).apply(&[put(1, "earlier")]).unwrap();
+    let data = export(from.path(), "me", usize::MAX).unwrap().unwrap().data;
+    let to = tempfile::tempdir().unwrap();
+    let session = crate::cache::sign_outs(to.path(), "me");
+    crate::cache::mark_signed_out(to.path(), "me");
+    crate::cache::signed_in(to.path(), "me");
+    import(to.path(), "me", session, &data).unwrap();
+    assert!(all(&open(to.path())).is_empty());
 }
 
 /// An interruption at every write step, then the retry the writer makes: nothing is missing,
@@ -896,4 +911,48 @@ fn damaged_history_files_do_not_panic() {
         let _ = history.set_limits(HistoryKeep::default());
         let _ = history.page(&conv(), None, 100, i64::MAX);
     }
+}
+
+/// The end of a live location reaches the stored message, and an older copy does not undo it.
+#[test]
+fn a_live_location_that_ended_stays_ended() {
+    use zalor_model::{Live, Location};
+
+    let dir = zalo_client::testing::TempDir::new("zalor-history-live");
+    let history = open(dir.path());
+    let place = |live: Live, id_: u32| {
+        let mut m = msg(id_, 10, "");
+        m.body = MessageBody::Location(Location {
+            lat: "21".into(),
+            lng: "105.8".into(),
+            live: Some(live),
+            ..Location::default()
+        });
+        m
+    };
+    let start = place(Live::default(), 1);
+    history.apply(&[put_in(&conv(), start.clone())]).unwrap();
+    // The end, as the model makes it of an update whose message it does not have loaded.
+    let mut state = zalor_model::State::new();
+    state.keep_history();
+    let mut update = place(
+        Live {
+            ended_at: None,
+            update_of: Some(start.server_id.clone()),
+        },
+        2,
+    );
+    update.sender = start.sender.clone();
+    state.apply(zalor_model::ClientEvent::MessageReceived {
+        conv: conv(),
+        message: update,
+    });
+    let ops = state.take_history_ops();
+    history.apply(&ops).unwrap();
+    history.apply(&[put_in(&conv(), start)]).unwrap();
+    let page = history.page(&conv(), None, 10, 2_000).unwrap();
+    let MessageBody::Location(kept) = &page.messages[0].body else {
+        panic!("a location");
+    };
+    assert!(kept.live.as_ref().unwrap().ended_at.is_some());
 }

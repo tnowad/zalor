@@ -44,6 +44,7 @@ pub(crate) fn paint_cover_picture(ui: &Ui, state: &State, rect: Rect, url: &str)
 pub(crate) fn cover_banner(ui: &mut Ui, state: &State, url: &str) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, width * 0.4), Sense::click());
+    crate::components::named(&response, || t("profile.view_cover").to_owned());
     paint_cover_picture(ui, state, rect, url);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -133,13 +134,19 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
     egui::Frame::new()
         .inner_margin(egui::Margin::same(pad::XL))
         .show(ui, |ui| {
+            // Over the middle of the window, where a wheel or a swipe lands.
+            let tall = (ui.ctx().content_rect().height() * 0.55).max(200.0);
             let scrolled = egui::ScrollArea::vertical()
-                .max_height(320.0)
+                .max_height(tall)
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for old in &history.photos {
                             let (rect, response) =
                                 ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::click());
+                            let chosen = selected.as_deref() == Some(old.id.as_str());
+                            crate::components::named_choice(&response, chosen, || {
+                                t("profile.view_cover").to_owned()
+                            });
                             paint_cover_picture(ui, state, rect, &old.thumb_url);
                             if selected.as_deref() == Some(old.id.as_str()) {
                                 ui.painter().rect_stroke(
@@ -159,12 +166,12 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
             if history.loading {
                 loading::compact(ui, None);
             } else if history.failed {
-                ui.colored_label(p.error, t("myprofile.old_pictures_failed"));
+                crate::components::note::error(ui, t("myprofile.old_pictures_failed"));
                 if Button::secondary(t("common.retry")).show(ui).clicked() {
                     picked = Some(Picked::Retry);
                 }
             } else if history.photos.is_empty() {
-                ui.weak(t("myprofile.no_old_pictures"));
+                crate::components::note::muted(ui, t("myprofile.no_old_pictures"));
             } else if history.next.is_some()
                 && Button::text(t("myprofile.more_pictures"))
                     .show(ui)

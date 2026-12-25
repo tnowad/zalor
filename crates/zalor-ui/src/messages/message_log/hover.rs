@@ -95,6 +95,7 @@ pub(super) fn menu_button(
         .interact(rect, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint);
+    crate::components::named(&response, || hint.to_owned());
     let painter = ui.painter();
     let r = rect.width() / 2.0;
     painter.circle_filled(rect.center(), r + 1.0, p.bubble_halo);

@@ -74,6 +74,31 @@ Bấm chuột phải vào cuộc trò chuyện trong danh sách (trên điện t
 Khi **Hoàn tác xóa trò chuyện** đang bật (**Cài đặt** > **Cài đặt chung**), bạn có 5 giây để bấm
 **Hoàn tác**.
 
+## Sắp xếp trò chuyện
+
+Mọi thứ ở đây chỉ nằm trên máy này: Zalo và điện thoại của bạn không thấy.
+
+- **Phân loại** phía trên danh sách còn dùng để lọc: **Chưa đọc**, **Nhắc đến tôi**, **Nhóm**,
+  **Cá nhân**, **Tin cuối là của họ**, **Đang chờ gửi**.
+- Thư mục: mở **Thư mục…** trong **Thêm** (nút ba chấm phía trên danh sách). Mỗi thư mục là một
+  thẻ riêng, gồm các trò chuyện theo quy tắc của nó hoặc được thêm bằng **Thêm vào thư mục** trong
+  menu của trò chuyện.
+- **Lưu trữ** đưa trò chuyện ra khỏi danh sách và số tin chưa đọc. Nó nằm trong **Đã lưu trữ**, và
+  trở lại khi có tin mới, trừ khi bạn chọn **Vẫn lưu trữ khi có tin mới**.
+- **Nhắc lại sau…** ẩn trò chuyện đến giờ bạn chọn, rồi đưa trở lại kèm thông báo.
+  **Nhắc lại tin nhắn…** nhắc bạn về một tin. zalor phải đang chạy.
+- **Chọn nhiều trò chuyện** để làm một việc với nhiều cuộc cùng lúc, có **Hoàn tác**.
+
+## Xem lại sau khi vắng mặt
+
+Nút tia chớp phía trên danh sách trò chuyện mở "Xem lại": những gì mới, quan trọng nhất trước,
+kèm lý do. Dấu tích đánh dấu đã đọc; "Hoàn tác" còn hiện vài giây. Người gửi không được báo trừ
+khi bạn bật trong "Tùy chọn". "Đang chờ" hiện các câu hỏi chưa được trả lời, của bạn và của họ.
+"Tùy chọn" cũng có tóm tắt hằng ngày (chỉ số lượng) và trò chuyện gợi ý, có thể xóa hoặc tắt.
+
+Trò chuyện có nhiều tin mới hiện thanh "Trong lúc bạn vắng" với nút đến tin chưa đọc đầu tiên,
+lượt nhắc tên, trả lời, bình chọn, tệp, và tóm tắt ai đã nhắn, có liên kết nào.
+
 ## Chỉnh cho dễ dùng
 
 Trong **Cài đặt** > **Cài đặt chung** bạn đổi được **Chủ đề**, **Ngôn ngữ**,

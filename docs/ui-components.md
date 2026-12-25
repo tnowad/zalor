@@ -33,6 +33,9 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `style/tokens
 | One of many choices, or little room | `Dropdown::new(id, name).show(ui, &[(value, label)], &mut current)`; `.width(w)`, `.full_width()` |
 | The padded body of a modal with its own buttons | `dialog::body(ui, ..)` |
 | A setting bound to a `bool` | `switch::setting(ui, &mut value, label, hint, enabled)` |
+| An entry of a popup or context menu | `menu::entry(ui, icon, label)`, `menu::danger` for what takes something away, `menu::submenu` |
+| What went wrong, under the thing it is about | `note::error(ui, words)`: say what failed and what to do next |
+| A remark inside a form or panel | `note::muted(ui, words)` |
 | A settings line with a dropdown or a button | `section::setting(ui, label, hint, control_width, ..)`: the control drops under the words where narrow |
 | "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
 
@@ -45,12 +48,41 @@ value to the caller (flip it when clicked); `radio::show` and `Dropdown` set it 
 Item widgets (`ListRow`, `Switch`, `Checkbox`, `Radio`) take an `egui::Id`, so lists can build one from the item's key;
 screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static `&str`.
 
+## Keyboard in dialogs
+
+Escape, the close button and the scrim cancel. A one-line field marked `.submits()` lets Enter
+press the main button of the `Footer` after it, unless that button is off, busy or `danger()`:
+Enter never removes anything. Mark the fields where the typing ends a form, not one that only
+adds to a list, and none whose footer sends something other than what was typed. `.autofocus()` puts the keyboard in the field a dialog is opened to fill in.
+
+The main button is at the right and Cancel beside it; where they stack, the main one is on top.
+In a menu the entries that take something away come last, after a separator.
+
+## Pictures
+
+`ui_tests/component_gallery.rs` draws every component, checks each at every size, and on request
+saves a picture of each (they are not kept in git):
+
+```sh
+ZALOR_GALLERY_DIR=$PWD/target/gallery cargo test -p zalor-ui component_gallery
+```
+
+## Guards
+
+`cargo test -p zalor-ui guard` fails on egui's own controls, hand-drawn errors and remarks, and
+written font sizes, gaps, radii and colours outside `components/`, and on a language key nothing
+asks for. `fits_a_finger` (most screens and dialogs run it) draws a screen at 277 (360 with large
+text) to 2560 points, light and dark, and fails on words cut off or too faint, controls over one
+another, targets under 44 pt and buttons that cannot be reached.
+
 `Button::text` is only as wide as its words. A `Footer` whose labels do not fit on one line stacks
 them. `ListRow`'s title and subtitle are cut to one line each: for a two-button row, check it at
 320 wide, where the text gets little room.
 
-Every component has an accessible name and shows keyboard focus; a hand-painted control needs
-`response.widget_info` and `components::focus_ring`.
+Every component has an accessible name and shows keyboard focus. A hand-painted control needs
+`components::named` (or `named_choice`, or its own `response.widget_info`) and
+`components::focus_ring`; words painted by hand go to screen readers with `components::say`. A
+`TextField` is named by its hint, or `.name(..)`. See [accessibility.md](accessibility.md).
 
 The `name` of a `TextArea` is read aloud, not painted: draw a heading above it where one is needed.
 The composer and message bubbles have no component.
@@ -71,7 +103,7 @@ The composer and message bubbles have no component.
 - Text needs 4.5:1 against its ground in both themes; `style/theme.rs` tests the palette's pairs.
   High contrast (`style/look.rs`, 7:1) comes through `theme::palette(ui)`: a screen that names
   `theme::LIGHT` or `palette_of` directly does not get it.
-- Every control needs a name a screen reader can read (`ui_tests/a11y_tests.rs`). Nothing moves
+- Every control needs a name a screen reader can read (`app/a11y_walk_tests.rs`). Nothing moves
   on its own when `look::reduced_motion` says so.
   Login stays light on purpose.
 - `ui_guard_tests/values.rs` fails on a font size, gap, radius or colour written in a screen.

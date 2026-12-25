@@ -2,8 +2,8 @@
 //! Zalo helped you to collect:"), shown once the account is no longer busy.
 
 use crate::components::button::Button;
-use crate::tokens::{pad, space, text};
-use egui::{Context, RichText, ScrollArea, Sense};
+use crate::tokens::{pad, space};
+use egui::{Context, RichText, ScrollArea};
 use zalor_model::busy::BusyChat;
 use zalor_model::{ConvId, State};
 
@@ -59,8 +59,7 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                                 continue;
                             };
                             ui.separator();
-                            let name = RichText::new(&c.name).font(theme::semibold(text::BODY));
-                            let head = ui.add(egui::Label::new(name).sense(Sense::click()));
+                            let head = Button::text(&c.name).show(ui);
                             if head.clicked() {
                                 open = Some(conv.clone());
                             }

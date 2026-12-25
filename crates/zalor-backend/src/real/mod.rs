@@ -48,6 +48,7 @@ mod groups;
 mod live;
 mod map;
 mod outbox;
+pub(crate) use outbox::taking_back;
 mod phrases;
 mod platform;
 pub(crate) mod scrub;
@@ -68,6 +69,7 @@ use chat::local_history;
 use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };
+pub(crate) use composer::my_stickers::restore as restore_stickers;
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
@@ -85,7 +87,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use stores::{draft_store, list_store, recent_store, search_index, versions_live};
+use stores::{call_note_store, draft_store, list_store, recent_store, search_index, versions_live};
 use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
@@ -281,10 +283,12 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 4])>,
+    ended: Vec<(files::Fence, [list_store::Writer; 4], String)>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,
+    /// Chat list actions still on their way to Zalo, given a moment when the app quits.
+    list_calls: Vec<JoinHandle<()>>,
     /// Waits for a key store that cannot be used yet (`e2ee::watch`).
     store_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,

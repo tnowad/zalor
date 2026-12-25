@@ -30,8 +30,8 @@ Android equivalents before the items below can be built there.
 - [ ] Round/instant video message (hold to record, hands-free) — ❌ — no send and no display (falls to Unsupported) — L — adapted (webcam) — msgType `chat.video.memo` (type 28, `jog`/`sc`); key:video_memo_release_to_send, hold_to_record_video. Note: receiving done (played as a video when it names a file, else a named line; content keys not traced); sending not built (the desktop client never sends it)
 - [ ] Capture effects: speed, loop, reverse, text/colour status-style cards — ❌ — camera-mode fun effects — L — android-only — key:camera_mode_speed, camera_mode_looping, camera_mode_reverse; layout:camera_video_speed_layout
 - [ ] Voice typing (dictation: speak, send as text) — ❌ — server speech-to-text; endpoint not traced (possibly the voice2text family) — M — yes — key:record_dictation, max_recording_voice_to_text_description_dialog, setting_consent_voice; RECORD_AUDIO. Note: left: endpoint not traced
-- [ ] Send current location / pick a place — ❌ — zalor only shows received locations; desktop would be a map picker (mock-location/ban risk, see flags); Android ACCESS_FINE_LOCATION — M — adapted — key:location_current_location, location_dialog_title, share_location_nearby_places; msgType `chat.location.new`. Note: left: needs user decision (location spoofing risk)
-- [ ] Live location (share for N minutes, map of who is sharing, stop, invite others) — ❌ — not sent, received ones are Unsupported; viewing works on desktop, sharing needs GPS; Android ACCESS_FINE/BACKGROUND_LOCATION, foreground service type location — L — android-only (viewing: yes) — msgType `chat.livelocation` (type 32); key:live_location_*; `location.LiveLocationServiceKt`. Note: receiving done (a location card titled "Live location" at the reported point, unverified live); sharing is android-only
+- [ ] Send current location / pick a place — ❌ — zalor only receives: cards, a place dialog (copy, open a map on press), a list of a chat's places. Design for sending the current position: docs/android/send-location.md; desktop would be a map picker (mock-location/ban risk, see flags); Android ACCESS_FINE_LOCATION — M — adapted — key:location_current_location, location_dialog_title, share_location_nearby_places; msgType `chat.location.new`. Note: left: needs user decision (location spoofing risk)
+- [ ] Live location (share for N minutes, map of who is sharing, stop, invite others) — ❌ — not sent; a received one is a card (who shares, the reported position, "open it on your phone"), ended in place by `live.location.end`; later positions and the end time are not documented (docs/android/send-location.md), sharing needs GPS; Android ACCESS_FINE/BACKGROUND_LOCATION, foreground service type location — L — android-only (viewing: yes) — msgType `chat.livelocation` (type 32); key:live_location_*; `location.LiveLocationServiceKt`. Note: receiving done as far as the notes go (unverified live); sharing is android-only
 - [ ] Suggest newly taken photos to send — ❌ — bar offering recent gallery photos; Android READ_MEDIA_IMAGES — S — android-only — key:setting_suggest_new_photo_title; layout:multi_photo_suggest_layout. Note: left: android-only
 - [ ] Receive shares from other apps (Share sheet into a chat) — ❌ — zalor has Linux "Open with/Send to" only; Android ACTION_SEND/SEND_MULTIPLE intent filters — S — android-only (desktop done) — manifest `ui.TempShareViaActivity`. Note: left: desktop already done, the rest is android-only
 - [ ] "Say hi" / wave sticker suggestions in an empty or new chat — ❌ — tap-to-send greeting stickers — S — yes — key:wave_to_hello, suggest_context_hint_text; layout:say_hi_box_sticker_item. Note: left: the greeting stickers' source was not traced
@@ -442,3 +442,18 @@ Socket (binary, little-endian; int=4, short=2, long=8 bytes (`vl20`); header f=3
 - 1799/1 status story: `short 0, int clientVersion, short 0, content, tags, int, long id, ...` (`elp`, `ql20` helpers)
 - trackingSource = `short id, short len, bytes` (`jl20.b`); exact per-field meanings above are read from code, never captured.
 - Other ids: see the lines above. `[I]` = inferred from caller names only.
+
+## Left over from screen reader, large screens and system integration
+
+- Nothing has run on a device: [device-checks.md](device-checks.md).
+- Foldables: no hinge or posture. Telling where the fold is needs Jetpack WindowManager, which
+  brings the Kotlin runtime into an app that has none. An unfolded screen narrower than 720 dp
+  shows one pane.
+- Dragging pictures or text out of zalor into another app.
+- "Translate" and the other system actions on text selected inside zalor: the selection is
+  egui's, and no system toolbar is shown for it.
+- TalkBack does not scroll a list by swiping past its end (the tree has no scroll containers).
+- Voice message controls work only while zalor is visible: the player lives in the UI's frames.
+  No media notification.
+- Android 16 (targetSdk 36) ignores orientation and size limits on large screens: check before
+  raising it.

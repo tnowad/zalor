@@ -19,6 +19,8 @@ pub const MAX_FILES: usize = 50;
 
 /// How many files the dialog names; the rest are counted.
 const NAMED_FILES: usize = 4;
+/// The most sharing apps named.
+const MAX_SOURCES: usize = 3;
 
 /// The dialog's state while it is open.
 pub struct SendToDialog {
@@ -27,6 +29,10 @@ pub struct SendToDialog {
     text: Option<String>,
     search: String,
     picked: Vec<String>,
+    /// The chat that was ticked before the user chose anything: it is named in the dialog.
+    preselected: Option<String>,
+    /// The apps the system says the shares come from.
+    from: Vec<String>,
 }
 
 /// What a frame of the dialog decided.
@@ -52,6 +58,8 @@ impl SendToDialog {
             text: None,
             search: String::new(),
             picked: Vec::new(),
+            preselected: None,
+            from: Vec::new(),
         })
     }
 
@@ -62,22 +70,29 @@ impl SendToDialog {
             text: None,
             search: String::new(),
             picked: Vec::new(),
+            preselected: None,
+            from: Vec::new(),
         };
+        // The chat the share sheet named, ticked before the user has seen the dialog.
+        dialog.preselected = share.target.as_ref().map(|t| t.as_str().to_owned());
+        dialog.picked.extend(dialog.preselected.clone());
         dialog.add_share(share);
         (!dialog.files.is_empty() || dialog.text.is_some()).then_some(dialog)
     }
 
-    /// Adds another share to the open dialog; its text takes the place of an earlier one.
+    /// Adds another share to the open dialog; its text takes the place of an earlier one. The
+    /// chat it names is not ticked: any app can name one, and the user is choosing by now.
     pub fn add_share(&mut self, share: Share) {
         self.add_files(share.files);
+        if let Some(from) = share.from {
+            // An app chooses its own label.
+            let from = zalor_model::storage::shown_name(&from);
+            if !self.from.contains(&from) && self.from.len() < MAX_SOURCES {
+                self.from.push(from);
+            }
+        }
         if let Some(text) = share.text {
             self.text = Some(text);
-        }
-        if let Some(target) = share.target {
-            let target = target.as_str().to_owned();
-            if !self.picked.contains(&target) {
-                self.picked.push(target);
-            }
         }
     }
 
@@ -145,12 +160,40 @@ impl SendToDialog {
         files.into_iter().chain(text).collect::<Vec<_>>().join("\n")
     }
 
+    /// Who shares and which chat was ticked for the user, a line each. A hidden chat is not
+    /// named, and so not ticked.
+    fn notes(&mut self, state: &State) -> Vec<String> {
+        let mut notes: Vec<String> = self
+            .from
+            .iter()
+            .map(|app| tf("sec_share.from", &[("app", app)]))
+            .collect();
+        if let Some(id) = &self.preselected {
+            let conv = ConvId::new(id);
+            if state.is_hidden(&conv) {
+                self.picked.retain(|p| p != id);
+                self.preselected = None;
+            } else if self.picked.contains(id) {
+                let name = state.conversation(&conv).map_or_else(
+                    || t("sec_share.unknown").to_owned(),
+                    |c| zalor_model::storage::shown_name(&c.name),
+                );
+                notes.push(tf("sec_share.to", &[("name", &name)]));
+            }
+        }
+        notes
+    }
+
     fn body(&mut self, ui: &mut Ui, state: &State) {
         let p = theme::palette(ui);
         ui.add_space(space::L);
+        let notes = self.notes(state);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad::XL, 0))
             .show(ui, |ui| {
+                for note in notes {
+                    ui.add(egui::Label::new(RichText::new(note).color(p.text)).wrap());
+                }
                 let summary = RichText::new(self.summary())
                     .color(p.text_secondary)
                     .italics();
@@ -192,7 +235,7 @@ mod tests {
 
     #[test]
     fn only_existing_files_are_offered() {
-        let dir = std::env::temp_dir().join(format!("zalor-sendto-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zalor-sendto-dialog-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.txt");
         std::fs::write(&file, b"x").unwrap();
@@ -236,5 +279,81 @@ mod tests {
             d.summary().ends_with("\nhello"),
             "the text is shown with the files"
         );
+    }
+
+    #[test]
+    fn a_share_that_arrives_while_the_dialog_is_open_picks_no_chat() {
+        let share = |to: &str| Share {
+            text: Some("hello".to_owned()),
+            target: Some(ConvId::new(to)),
+            ..Share::default()
+        };
+        let mut d = SendToDialog::shared(share("u1")).unwrap();
+        assert_eq!(d.picked, ["u1"]);
+        d.add_share(share("u2"));
+        assert_eq!(d.picked, ["u1"]);
+    }
+
+    /// The texts one frame of `draw` paints.
+    fn painted(mut draw: impl FnMut(&egui::Context)) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut shown = String::new();
+        // A modal measures itself in its first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx()));
+            output.textures_delta.clear();
+            shown.clear();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    shown.push_str(&text.galley.job.text);
+                    shown.push('\n');
+                }
+            }
+        }
+        shown
+    }
+
+    #[test]
+    fn the_dialog_names_the_ticked_chat_and_who_shares() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let mut state = State::default();
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                ConvId::new("u1"),
+                zalor_model::ConversationKind::Group { member_count: 3 },
+                "Lan",
+            ),
+        ]));
+        let mut d = SendToDialog::shared(Share {
+            text: Some("hello".to_owned()),
+            target: Some(ConvId::new("u1")),
+            from: Some("Notes (com.example.notes)".to_owned()),
+            ..Share::default()
+        })
+        .unwrap();
+        let shown = painted(|ctx| {
+            let _ = d.show(ctx, &state);
+        });
+        assert!(
+            shown.contains("Shared by Notes (com.example.notes)"),
+            "{shown}"
+        );
+        assert!(shown.contains("To: Lan"), "{shown}");
+        state.hide_conversation(&ConvId::new("u1"), true);
+        let shown = painted(|ctx| {
+            let _ = d.show(ctx, &state);
+        });
+        assert!(!shown.contains("Lan"), "{shown}");
+        assert!(d.picked.is_empty(), "a hidden chat is not ticked");
     }
 }

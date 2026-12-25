@@ -210,7 +210,7 @@ fn notification_switches(
 ) {
     if state.user_mode().is_busy() {
         // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
-        ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
+        crate::components::note::error(ui, t("myprofile.busy_note"));
     }
     lock_screen_row(ui);
     if Button::secondary(t("autoreply.manage")).show(ui).clicked() {
@@ -292,13 +292,7 @@ fn notification_switches(
         on,
     );
     ui.add_enabled_ui(on && dnd.enabled, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t("settings.dnd_from"));
-            let start = &mut dnd.start_minute;
-            time_field(ui, "dnd-start", &mut page.dnd_start, start);
-            ui.label(t("settings.dnd_to"));
-            time_field(ui, "dnd-end", &mut page.dnd_end, &mut dnd.end_minute);
-        });
+        quiet_hours(ui, dnd, page);
     });
     switch::setting(
         ui,
@@ -323,6 +317,7 @@ fn background_delivery_switch(ui: &mut Ui) {
         true,
     );
     crate::mobile_notify::set_background_delivery(on);
+    crate::battery_ui::show(ui, on);
 }
 
 pub(crate) fn notifications(
@@ -382,14 +377,41 @@ pub(crate) fn mute_until_text(until_ms: i64) -> String {
     tf("mute.until", &[("when", &when)])
 }
 
+/// The quiet hours' two times.
+fn quiet_hours(ui: &mut Ui, dnd: &mut crate::app_prefs::DoNotDisturb, page: &mut SettingsState) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("settings.dnd_from"));
+        let start = &mut dnd.start_minute;
+        time_field(
+            ui,
+            ("dnd-start", "a11y.time_from"),
+            &mut page.dnd_start,
+            start,
+        );
+        ui.label(t("settings.dnd_to"));
+        time_field(
+            ui,
+            ("dnd-end", "a11y.time_to"),
+            &mut page.dnd_end,
+            &mut dnd.end_minute,
+        );
+    });
+}
+
 /// Room for `HH:MM`.
 const TIME_WIDTH: f32 = 72.0;
 
 /// A `HH:MM` text field bound to a minute of the day; a text that does not parse is left alone
 /// until it does.
-fn time_field(ui: &mut Ui, id: &str, text: &mut Option<String>, minute: &mut u16) {
+fn time_field(
+    ui: &mut Ui,
+    (id, name): (&str, &'static str),
+    text: &mut Option<String>,
+    minute: &mut u16,
+) {
     let buffer = text.get_or_insert_with(|| format_minute(*minute));
     let response = TextField::new(id, buffer)
+        .name(t(name))
         .style(FieldStyle::Filled)
         .width(TIME_WIDTH)
         .kind(crate::keyboard::Kind::Time)
@@ -530,7 +552,7 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
             }
         }
         if *taken {
-            ui.colored_label(theme::palette(ui).error, t("settings.shortcut_taken"));
+            crate::components::note::error(ui, t("settings.shortcut_taken"));
         }
         if prefs.screenshot_keys != ShotKeys::default()
             && Button::secondary(t("settings.shortcut_reset"))
@@ -581,7 +603,7 @@ pub(crate) fn backup(
                     );
                 }
                 None => {
-                    ui.weak(t("backup.no_file"));
+                    crate::components::note::muted(ui, t("backup.no_file"));
                 }
             }
         });
@@ -795,6 +817,6 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
 }
 
 mod general;
-pub(crate) use general::general;
+pub(crate) use general::{general, login_status};
 #[cfg(test)]
 mod tests;

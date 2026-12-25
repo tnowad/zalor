@@ -132,8 +132,7 @@ impl AutoReplyUi {
                     .inner_margin(egui::Margin::same(pad::XL))
                     .show(ui, |ui| {
                         if let Some(why) = core.state().auto_replies().error() {
-                            let p = theme::palette(ui);
-                            ui.label(RichText::new(why).small().color(p.error));
+                            crate::components::note::error(ui, why);
                         }
                         if this.editor.is_some() {
                             this.editor_page(ui, core);
@@ -165,7 +164,7 @@ impl AutoReplyUi {
         );
         let replies = core.state().auto_replies();
         if replies.failed() {
-            ui.label(RichText::new(t("autoreply.load_failed")).color(p.error));
+            crate::components::note::error(ui, t("autoreply.load_failed"));
             if Button::secondary(t("common.retry")).show(ui).clicked() {
                 send(core, AutoReplyCommand::Load);
             }
@@ -249,7 +248,6 @@ impl AutoReplyUi {
         let Some(mut ed) = self.editor.take() else {
             return;
         };
-        let p = theme::palette(ui);
         let hint = t("autoreply.placeholder");
         TextArea::new("auto-reply-content", hint, &mut ed.rule.content)
             .hint(hint)
@@ -259,12 +257,16 @@ impl AutoReplyUi {
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
             TextField::new("auto-reply-from", &mut ed.from)
+                .submits()
+                .name(t("a11y.reply_from"))
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
                 .kind(crate::keyboard::Kind::Time)
                 .show(ui);
             ui.label("-");
             TextField::new("auto-reply-to", &mut ed.to)
+                .submits()
+                .name(t("a11y.reply_until"))
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
                 .kind(crate::keyboard::Kind::Time)
@@ -284,7 +286,7 @@ impl AutoReplyUi {
             picker(ui, core.state(), &mut ed.rule.uids);
         }
         if let Some(problem) = ed.problem {
-            ui.label(RichText::new(problem).small().color(p.error));
+            crate::components::note::error(ui, problem);
         }
         self.editor = Some(ed);
     }

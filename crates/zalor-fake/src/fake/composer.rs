@@ -125,6 +125,16 @@ pub(super) fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
                 stickers: vec![],
             });
         }
+        Command::MyStickers(c) => {
+            let mut my = shared
+                .my
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let zalor_model::my_stickers::MyStickersCommand::Edit(change) = c {
+                my.apply(*change);
+            }
+            shared.emit(ClientEvent::MyStickersLoaded(Box::new(my.clone())));
+        }
         Command::LoadQuickMessages => {
             shared.emit(ClientEvent::QuickMessagesLoaded(vec![
                 zalor_model::QuickMessage {

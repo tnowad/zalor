@@ -18,12 +18,15 @@ write fence in the cycle it takes only sign-out to close it, over three or four 
 | 10 | `Versions` | the list versions | `real/stores/versions_live.rs` |
 | 11 | `Drafts` | the drafts | `real/stores/draft_store.rs` |
 | 12 | `Writer` | one snapshot writer, while its file is written | `real/stores/list_store.rs` |
-| 13 | `Started` | the histories cleaned up since the start | `real/scrub.rs` |
-| 14 | `Synced` | the synced history, while a file of it is rewritten | `real/scrub.rs` |
-| 15 | `Files` | the files of the account's data folder | `cache/mod.rs` |
-| 16 | `HistoryFile` | one history's lock file | `cache/history` |
-| 17 | `Downloads` | the index of downloaded files | `real/files/download_index.rs` |
-| 18 | `SignedOut` | `Fence::send`, held while an event is sent | `real/files/tasks.rs` |
+| 13 | `Deletions` | the history deletions taken up again since the start, while one is finished | `storage.rs` |
+| 14 | `Started` | the histories cleaned up since the start | `real/scrub.rs` |
+| 15 | `Synced` | the synced history, while a file of it is rewritten | `real/scrub.rs` |
+| 16 | `Files` | the files of the account's data folder | `cache/mod.rs` |
+| 17 | `HistoryFile` | one history's lock file | `cache/history` |
+| 18 | `Downloads` | the index of downloaded files | `real/files/download_index.rs` |
+| 19 | `SignedOut` | `Fence::send`, held while an event is sent | `real/files/tasks.rs` |
+
+The sign-in counts (`cache/sign_ins.rs`) are a leaf, so they may be read under the model's lock.
 
 A lock that is not listed is a leaf: nothing is locked while it is held. A new lock under which
 another is taken gets a `Rank` in `crates/zalor-backend/src/lock_order.rs` and a row here.
