@@ -478,7 +478,6 @@ impl Composer {
         self.drafts.insert(conv.clone(), draft);
     }
 
-    /// The pictures waiting in `conv`'s box.
     /// Whether a pasted picture can go into `conv`'s box now: not where only admins write, nor
     /// under a recording.
     #[cfg(target_arch = "wasm32")]
@@ -504,6 +503,7 @@ impl Composer {
             });
     }
 
+    /// The pictures waiting in `conv`'s box.
     #[cfg(test)]
     pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
         self.drafts.get(conv).map_or(0, |d| d.attachments.len())

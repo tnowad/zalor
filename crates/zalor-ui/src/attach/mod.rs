@@ -13,6 +13,7 @@
 pub mod annotate;
 pub mod capture;
 pub(crate) mod dialogs;
+#[cfg(not(target_arch = "wasm32"))]
 mod explorer;
 mod reach;
 pub(crate) use reach::input_reaches_chat;
@@ -116,6 +117,7 @@ pub struct AttachUi {
     /// Answers of file dialogs that came while a question was up.
     later: std::collections::VecDeque<Asked>,
     /// The keys of a paste whose press has not been seen: see [`explorer::pasted`].
+    #[cfg(not(target_arch = "wasm32"))]
     paste_keys: explorer::PasteKeys,
     /// Reads the files copied in Explorer; replaced in tests.
     #[cfg(not(target_arch = "wasm32"))]
@@ -186,6 +188,7 @@ impl AttachUi {
             editing: None,
             asked: None,
             later: std::collections::VecDeque::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             paste_keys: explorer::PasteKeys::default(),
             #[cfg(not(target_arch = "wasm32"))]
             files_copied: explorer::files_copied,
@@ -222,6 +225,7 @@ impl AttachUi {
             editing: None,
             asked: None,
             later: std::collections::VecDeque::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             paste_keys: explorer::PasteKeys::default(),
             #[cfg(not(target_arch = "wasm32"))]
             files_copied: explorer::files_copied,
