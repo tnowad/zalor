@@ -1106,3 +1106,31 @@ fn every_dialog_fits_a_finger() {
         crate::responsive_tests::fits_a_finger(what, |ui| admin.show(ui.ctx(), &mut core));
     }
 }
+
+/// The group dialog `request` opens, over a history with pictures, files and links.
+fn dialog_of(request: &Request) -> impl FnMut(&mut egui::Ui) + use<> {
+    let (model, commands) = rig("o");
+    with_history(&model, time_fmt::now().millis());
+    let mut admin = GroupAdminUi::default();
+    admin.open(&mut model.lock(), request.clone());
+    move |ui| {
+        let _kept = &commands;
+        admin.show(ui.ctx(), &mut model.lock());
+    }
+}
+
+#[test]
+fn the_menus_of_the_members_fit() {
+    let menus = crate::menu_check::menus_fit("members", 1, || dialog_of(&Request::Members(conv())));
+    crate::menu_check::assert_opens(&menus, "Remove from group");
+}
+
+#[test]
+fn the_menus_of_the_shared_storage_fit() {
+    for tab in [StorageTab::Media, StorageTab::Files, StorageTab::Links] {
+        let menus = crate::menu_check::menus_fit("storage", 1, || {
+            dialog_of(&Request::Storage(conv(), tab))
+        });
+        crate::menu_check::assert_opens(&menus, "Delete for me");
+    }
+}

@@ -573,7 +573,8 @@ fn out_of_reach(
         if waiting.is_empty() || step == 240 {
             break;
         }
-        let across = [0.5, 0.1, 0.9][step % 3];
+        // The last: a rail or other narrow column at the left edge.
+        let across = [0.5, 0.1, 0.9, 30.0 / size.x.max(300.0)][step % 4];
         for frame in 0..4 {
             let events = (frame == 0).then(|| {
                 [
@@ -605,10 +606,16 @@ fn out_of_reach(
 }
 
 /// Files whose main buttons may be below the fold of their dialog, and why.
-pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
-    "settings/settings_ui.rs",
-    "a section's own button, down a settings page that is read by scrolling",
-)];
+pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[
+    (
+        "settings/settings_ui.rs",
+        "a section's own button, down a settings page that is read by scrolling",
+    ),
+    (
+        "components/gallery.rs",
+        "samples on the developer page, which is read by scrolling",
+    ),
+];
 
 /// Draws `screen` in touch mode at every size and checks it: no words cut off or too faint
 /// ([`crate::painted_checks`]), and of its pressable things that none lies over another, each is at least 44 pt
@@ -683,7 +690,12 @@ fn fits_a_finger_at(
             })
             .filter_map(|(id, ..)| Some(shown_rect(&ctx, id)?.1))
             .collect();
-        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &fields);
+        let strips: Vec<egui::Rect> = ctx
+            .data(|d| d.get_temp(egui::Id::unique(crate::components::tabs::STRIPS)))
+            .unwrap_or_default();
+        let mut scrolled = fields.clone();
+        scrolled.extend(strips.iter().copied());
+        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &scrolled);
         wrong.extend(crate::painted_checks::faint(&shapes));
         wrong.extend(crate::painted_checks::crowded(&shapes, window));
         wrong.extend(crate::painted_checks::past_its_row(
@@ -697,7 +709,10 @@ fn fits_a_finger_at(
             "{what} {width}x{height} {os:?}: {wrong:#?}"
         );
         let mut seen = 0;
-        for (_, node, at) in pressables(&update) {
+        let tabs: std::collections::HashSet<egui::accesskit::NodeId> = ctx
+            .data(|d| d.get_temp(egui::Id::unique(crate::components::tabs::STRIPS)))
+            .unwrap_or_default();
+        for (id, node, at) in pressables(&update) {
             let name = node.label().unwrap_or_default();
             seen += 1;
             let place = format!(
@@ -707,7 +722,12 @@ fn fits_a_finger_at(
             // Narrower than 320 is a phone zoomed by its text size: its points are larger.
             let least = if width < 320.0 { 43.5 / 1.3 } else { 43.5 };
             assert!(at.width() >= least && at.height() >= least, "{place}");
-            assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
+            // Unless it is a tab of a strip that scrolls sideways.
+            let along = tabs.contains(&id);
+            assert!(
+                along || at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5,
+                "{place}"
+            );
         }
         assert!(seen > 0, "{what} {width}x{height}: nothing to press");
         let lost = out_of_reach(&ctx, vec2(width, height), update, screen);
@@ -724,6 +744,22 @@ fn a_button_below_a_window_that_does_not_scroll_is_reported() {
     fits_a_finger("tall column", |ui| {
         ui.add_space(1100.0);
         ui.add_sized(vec2(100.0, 48.0), egui::Button::new("OK"));
+    });
+}
+
+#[test]
+#[should_panic(expected = "Beside")]
+fn a_button_past_the_side_at_the_height_of_a_strip_is_reported() {
+    let mut tab = 0;
+    fits_a_finger("beside a strip", |ui| {
+        let strip = ui.cursor().min;
+        let tabs = [(0, "x", "One", false), (1, "x", "Two", false)];
+        crate::components::tabs::show_scrolling(ui, "strip", &tabs, &mut tab);
+        let past = egui::Rect::from_min_size(
+            Pos2::new(ui.ctx().content_rect().max.x + 10.0, strip.y),
+            vec2(60.0, 48.0),
+        );
+        ui.put(past, egui::Button::new("Beside"));
     });
 }
 
