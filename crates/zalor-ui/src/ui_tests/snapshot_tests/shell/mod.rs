@@ -1,6 +1,7 @@
 mod diagnostics_flow;
 mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
+mod readme;
 mod scenes;
 pub(super) use scenes::{
     SetupView, account, add_members, cloud, contacts, direct, e2ee_setup, emoji, emoji_inline,
