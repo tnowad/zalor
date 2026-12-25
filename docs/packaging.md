@@ -189,6 +189,9 @@ needs no permission, so changing permissions does not move or lose them. The hom
 shared: files to send, export folders and backups are picked in the file chooser portal. Screen
 sharing, screenshots, opening files, global shortcuts and start at login go through portals.
 
+`--filesystem=xdg-download` is the one folder shared. Later, "Save to Downloads" could open the
+file chooser portal's save dialog instead, and the permission could go. Not built.
+
 Not granted, so these do not work in the Flatpak:
 
 - **Camera.** Capture reads `/dev/video*`, which only `--device=all` opens; that would open every
