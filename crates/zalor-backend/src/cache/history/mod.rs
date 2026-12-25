@@ -20,6 +20,7 @@ mod tests;
 
 pub use archive::{Exported, export, import};
 
+use crate::lock_order::{self, Rank};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -676,16 +677,17 @@ impl History {
     }
 
     /// Excludes another process from writing. Held until the file is dropped; never taken twice.
-    fn lock(&self) -> io::Result<fs::File> {
+    fn lock(&self) -> io::Result<(fs::File, lock_order::Held)> {
         private_dir(&self.dir)?;
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(false);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(self.dir.join(LOCK))?;
+        let order = lock_order::enter(Rank::HistoryFile);
         match file.lock() {
             Err(e) if e.kind() != io::ErrorKind::Unsupported => Err(e),
-            _ => Ok(file),
+            _ => Ok((file, order)),
         }
     }
 

@@ -6,9 +6,11 @@
 //! and the file is removed on sign-out (the official client keeps its databases, which stay
 //! readable by anyone with the profile directory).
 
+use crate::lock_order::{self, Rank, Ranked};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -31,7 +33,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> ListCache {
             Err(e) => {
                 log::warn!(
                     "the list cache {} is not valid: {}",
-                    path.display(),
+                    zalo_redact::file_label(&path),
                     zalo_redact::scrub(&e.to_string())
                 );
                 ListCache::new()
@@ -39,7 +41,10 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> ListCache {
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => ListCache::new(),
         Err(e) => {
-            log::warn!("cannot read the list cache {}: {e}", path.display());
+            log::warn!(
+                "cannot read the list cache {}: {e}",
+                zalo_redact::file_label(&path)
+            );
             ListCache::new()
         }
     }
@@ -56,7 +61,10 @@ pub(in crate::real) fn save(root: &Path, uid: &str, cache: &ListCache) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the list cache {}: {e}", path.display());
+        log::warn!(
+            "cannot write the list cache {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 
@@ -82,6 +90,12 @@ struct WriterInner {
 }
 
 impl Writer {
+    fn lock(&self) -> Ranked<MutexGuard<'_, WriterInner>> {
+        lock_order::ranked(Rank::Writer, || {
+            self.0.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        })
+    }
+
     /// A ticket for a snapshot taken now; take it while holding the cache lock.
     pub(in crate::real) fn ticket(&self) -> u64 {
         self.0.next.fetch_add(1, Ordering::SeqCst) + 1
@@ -96,7 +110,7 @@ impl Writer {
     /// written already or the writer is closed. Writes are serialised, so a late one cannot
     /// replace newer data or bring back a file removed at sign-out.
     pub(in crate::real) fn run(&self, ticket: u64, write: impl FnOnce()) {
-        let mut inner = self.0.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = self.lock();
         if inner.closed || ticket <= inner.written {
             return;
         }
@@ -107,19 +121,11 @@ impl Writer {
     /// No write starts after this returns (one in flight has finished): call before removing
     /// the file at sign-out.
     pub(in crate::real) fn close(&self) {
-        self.0
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .closed = true;
+        self.lock().closed = true;
     }
 
     pub(in crate::real) fn is_closed(&self) -> bool {
-        self.0
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .closed
+        self.lock().closed
     }
 }
 

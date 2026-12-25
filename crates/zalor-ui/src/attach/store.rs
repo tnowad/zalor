@@ -125,7 +125,7 @@ fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> 
 
 fn read_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     read(path).unwrap_or_else(|e| {
-        log::warn!("ignoring unreadable {}: {e}", path.display());
+        log::warn!("ignoring unreadable {}: {e}", zalo_redact::file_label(path));
         T::default()
     })
 }

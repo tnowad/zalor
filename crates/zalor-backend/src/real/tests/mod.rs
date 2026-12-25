@@ -674,6 +674,7 @@ fn old_partial_downloads_are_swept_at_sign_in() {
     }
 }
 
+mod all_at_once;
 mod catalog;
 mod chat_list;
 mod delivery;
@@ -701,6 +702,7 @@ mod row_sync;
 mod sign_out;
 mod startup;
 mod sync;
+mod takeback;
 mod todo_board;
 mod ttl_random;
 mod ttl_review;

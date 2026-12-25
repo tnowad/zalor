@@ -25,14 +25,17 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<ConvId> {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
             log::warn!(
                 "the recent searches {} are not valid: {}",
-                path.display(),
+                zalo_redact::file_label(&path),
                 zalo_redact::scrub(&e.to_string())
             );
             Vec::new()
         }),
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
-                log::warn!("cannot read the recent searches {}: {e}", path.display());
+                log::warn!(
+                    "cannot read the recent searches {}: {e}",
+                    zalo_redact::file_label(&path)
+                );
             }
             Vec::new()
         }
@@ -52,7 +55,10 @@ pub(in crate::real) fn save(root: &Path, uid: &str, list: &[ConvId]) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the recent searches {}: {e}", path.display());
+        log::warn!(
+            "cannot write the recent searches {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 
@@ -79,7 +85,10 @@ pub(in crate::real) fn save_words(root: &Path, uid: &str, words: &SearchWords) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the search keywords {}: {e}", path.display());
+        log::warn!(
+            "cannot write the search keywords {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 

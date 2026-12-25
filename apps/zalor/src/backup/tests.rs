@@ -779,3 +779,79 @@ fn the_message_history_is_in_the_archive_only_when_asked() {
     assert!(!data.join("message-history").exists());
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// `request`, overtaken at `step` by a sign-out the model has not heard of yet. Returns the
+/// status it ends with.
+fn overtaken(
+    runner: &BackupRunner,
+    data: &Path,
+    step: (&'static str, f32),
+    request: BackupRequest,
+) -> BackupStatus {
+    let data = data.to_owned();
+    *runner.on_step.lock().unwrap() = Some(Box::new(move |name, at| {
+        if name == step.0 && (at - step.1).abs() < f32::EPSILON {
+            crate::cache::mark_signed_out(&data, "me");
+        }
+    }));
+    runner.start(request);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while runner.status().busy {
+        assert!(Instant::now() < deadline, "the job did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    runner.status()
+}
+
+#[test]
+fn an_export_a_sign_out_overtakes_writes_and_says_nothing() {
+    let root = temp("export-signout");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("out.zalorbackup");
+    let request = BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+        history: false,
+    };
+    let status = overtaken(&runner, &data, ("backup.step_export", 0.8), request);
+    assert_eq!(status.outcome, None);
+    assert!(!file.exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_restore_or_import_a_sign_out_overtakes_brings_nothing_back() {
+    let root = temp("restore-signout");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("mine.zalorbackup");
+    runner.start(BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+        history: false,
+    });
+    assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
+
+    fs::remove_file(&path).unwrap();
+    let request = BackupRequest::Restore {
+        path: file,
+        password: zalor_ui::Password::default(),
+    };
+    let status = overtaken(&runner, &data, ("backup.step_restore", 0.5), request);
+    assert_eq!(status.outcome, None);
+    assert!(!path.exists(), "brought back after the sign-out");
+
+    let zalo = root.join("zalo.zip");
+    fs::write(&zalo, backup_file("k")).unwrap();
+    let request = BackupRequest::ImportZalo {
+        path: zalo,
+        key: "k".into(),
+    };
+    let status = overtaken(&runner, &data, ("backup.step_apply", 0.8), request);
+    assert_eq!(status.outcome, None);
+    assert!(!path.exists(), "imported after the sign-out");
+    let _ = fs::remove_dir_all(&root);
+}

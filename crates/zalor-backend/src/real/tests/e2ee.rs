@@ -24,6 +24,15 @@ pub(super) fn restored_over(
     store: Option<&E2eeStore>,
     more: impl FnOnce(&std::path::Path),
 ) -> (Harness, ServerConn) {
+    restored_after(store, more, Duration::ZERO)
+}
+
+/// [`restored_over`], where signing in first waits about `wait` for the key store.
+pub(super) fn restored_after(
+    store: Option<&E2eeStore>,
+    more: impl FnOnce(&std::path::Path),
+    wait: Duration,
+) -> (Harness, ServerConn) {
     let device = device();
     let session = stored_session(&device);
     let mut h = Harness::start_with(
@@ -44,6 +53,7 @@ pub(super) fn restored_over(
             more(dir);
         },
     );
+    std::thread::sleep(wait);
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
     let conn = h.accept();
     h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
@@ -185,6 +195,228 @@ fn sends_to_an_e2ee_peer_are_encrypted_per_device() {
         )
         .unwrap();
     assert_eq!(plain, "xin chào".as_bytes());
+}
+
+/// The ratchet moved in memory only: what it made must not leave this computer, or the same
+/// key would be used again once the file is taken back.
+#[test]
+fn nothing_encrypted_is_sent_while_the_key_store_cannot_be_written() {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = restored_with(Some(&mine));
+    answer(&h, &mut conn, 563, &list_answer(reg(&phone)));
+    answer(
+        &h,
+        &mut conn,
+        564,
+        &json!({"err": 0, "keyId": reg(&mine), "submitTs": 1}),
+    );
+    h.run_until("ready", |s, _| {
+        s.e2ee(&u3()).is_some_and(E2eeStatus::is_ready)
+    });
+    let lock = store_path(h.dir.path(), UID).with_extension("lock");
+    let held = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .unwrap();
+    held.lock().unwrap();
+    let command = h
+        .state
+        .send_text(&u3(), "xin chào", Timestamp(1_800_000_000_000))
+        .unwrap();
+    let Command::SendText { local_id, .. } = command.clone() else {
+        panic!("{command:?}")
+    };
+    h.send(command);
+    // The reason, not only a failure: a send task that panics (the lock order) fails too.
+    assert_eq!(
+        refused(&mut h, &u3(), local_id),
+        zalor_ui::i18n::t("e2ee.setup_storage")
+    );
+    assert!(h.http.requests_to(&url::<SendE2eeText>()).is_empty());
+    assert!(h.http.requests_to(&url::<SendText>()).is_empty());
+}
+
+pub(super) fn send_now(h: &mut Harness, conv: &ConvId, text: &str) -> zalor_model::LocalId {
+    let command = h
+        .state
+        .send_text(conv, text, Timestamp(1_800_000_000_000))
+        .unwrap();
+    let Command::SendText { local_id, .. } = command.clone() else {
+        panic!("{command:?}")
+    };
+    h.send(command);
+    local_id
+}
+
+pub(super) fn refused(h: &mut Harness, conv: &ConvId, id: zalor_model::LocalId) -> String {
+    h.run_until("the refusal", |s, _| {
+        s.messages(conv)
+            .and_then(|w| w.by_local_id(id))
+            .is_some_and(|m| matches!(&m.status, DeliveryStatus::Failed { .. }))
+    });
+    match &h
+        .state
+        .messages(conv)
+        .unwrap()
+        .by_local_id(id)
+        .unwrap()
+        .status
+    {
+        DeliveryStatus::Failed { reason } => reason.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Another process turns a chat encrypted and then keeps the store: this one's copy still has
+/// the chat as ordinary, and nothing of it may go out in clear. Another ordinary chat sends.
+#[test]
+fn a_chat_another_process_encrypted_never_goes_out_in_clear() {
+    use crate::real::e2ee::shared::tests::Other;
+    use crate::real::e2ee::trust::STATE_UNKNOWN;
+    let (mut h, _conn) = restored_with(Some(&E2eeStore::default()));
+    h.http
+        .push_ok(&url::<SendGroupText>(), 200, &ok(&json!({"msgId": "903"})));
+    let mut other = Other::on_plain(h.dir.path(), UID);
+    assert_eq!(other.ask(&format!("encrypt-and-hold {PEER}")), "held");
+
+    let id = send_now(&mut h, &u3(), "bí mật");
+    assert_eq!(refused(&mut h, &u3(), id), STATE_UNKNOWN);
+    assert!(h.http.requests_to(&url::<SendText>()).is_empty());
+    assert!(h.http.requests_to(&url::<SendE2eeText>()).is_empty());
+
+    let ordinary = send_now(&mut h, &g1(), "chào nhóm");
+    h.run_until("the ordinary chat's ack", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_local_id(ordinary))
+            .is_some_and(|m| m.server_id == Some(MsgId::new("903")))
+    });
+
+    // Nor a file: the upload alone would take it out in clear. (The held text would keep it
+    // waiting behind itself.)
+    h.send(Command::Outbox(
+        zalor_model::outbox::OutboxCommand::Delete { local_id: id },
+    ));
+    let file_id = zalor_model::LocalId(1_800_000_000_900);
+    h.send(Command::Attach(zalor_model::AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![zalor_model::OutgoingItem {
+            local_id: file_id,
+            source: zalor_model::MediaSource::Bytes {
+                name: "note.txt".into(),
+                data: b"secret".to_vec().into(),
+            },
+            size: 6,
+        }],
+    }));
+    h.run_until("the file's refusal", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::SendFailed { local_id, reason, .. }
+                if *local_id == file_id && reason == STATE_UNKNOWN)
+        })
+    });
+
+    // A file that cannot be read says nothing: nothing goes in clear.
+    let path = store_path(h.dir.path(), UID);
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"{").unwrap();
+    let id = send_now(&mut h, &g1(), "nữa");
+    assert_eq!(refused(&mut h, &g1(), id), STATE_UNKNOWN);
+    assert_eq!(h.http.requests_to(&url::<SendGroupText>()).len(), 1);
+    std::fs::write(&path, kept).unwrap();
+    assert_eq!(other.ask(""), "released");
+}
+
+/// Another process keeps the store from before the start and lets go later. An account with
+/// no encrypted chat notices nothing. A message the file cannot vouch for waits, and goes
+/// once the store is open, in order and once, without a restart.
+#[test]
+fn a_store_busy_at_the_start_is_opened_later_and_what_waited_goes() {
+    use crate::real::e2ee::shared::tests::Other;
+    use crate::real::e2ee::trust::STATE_UNKNOWN;
+    let mut other = None;
+    let (mut h, _conn) = restored_after(
+        Some(&E2eeStore::default()),
+        |dir| {
+            let mut holder = Other::on_plain(dir, UID);
+            assert_eq!(holder.ask("encrypt-and-hold 9999"), "held");
+            other = Some(holder);
+        },
+        crate::real::e2ee::shared::WAIT_OPEN,
+    );
+    let mut other = other.unwrap();
+    for id in ["901", "902", "903"] {
+        h.http
+            .push_ok(&url::<SendGroupText>(), 200, &ok(&json!({"msgId": id})));
+    }
+    let server_id = |s: &State, id| {
+        s.messages(&g1())
+            .and_then(|w| w.by_local_id(id))
+            .and_then(|m| m.server_id.clone())
+    };
+
+    let ordinary = send_now(&mut h, &g1(), "một");
+    h.run_until("an ordinary chat's ack", |s, _| {
+        server_id(s, ordinary) == Some(MsgId::new("901"))
+    });
+    assert!(h.state.e2ee(&g1()).is_none());
+    assert!(h.state.security_notice(&g1()).is_none());
+
+    let path = store_path(h.dir.path(), UID);
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"{").unwrap();
+    let first = send_now(&mut h, &g1(), "hai");
+    assert_eq!(refused(&mut h, &g1(), first), STATE_UNKNOWN);
+    let second = send_now(&mut h, &g1(), "ba");
+    assert_eq!(h.http.requests_to(&url::<SendGroupText>()).len(), 1);
+
+    std::fs::write(&path, kept).unwrap();
+    assert_eq!(other.ask(""), "released");
+    h.run_until("both acks", |s, _| {
+        server_id(s, first) == Some(MsgId::new("902"))
+            && server_id(s, second) == Some(MsgId::new("903"))
+    });
+    assert_eq!(h.http.requests_to(&url::<SendGroupText>()).len(), 3);
+}
+
+/// The lock file cannot be opened at all: the store file alone says which chats may be
+/// written to. Once it can, the store is opened.
+#[test]
+fn a_lock_file_that_cannot_be_opened_leaves_the_file_to_decide() {
+    use crate::real::e2ee::trust::STATE_UNKNOWN;
+    let mut file = E2eeStore::default();
+    file.peers
+        .insert(PEER.to_owned(), zalo_e2ee::store::Peer::default());
+    let mut lock = None;
+    let (mut h, _conn) = restored_over(Some(&file), |dir| {
+        let path = store_path(dir, UID).with_extension("lock");
+        std::fs::create_dir_all(&path).unwrap();
+        lock = Some(path);
+    });
+    h.http
+        .push_ok(&url::<SendGroupText>(), 200, &ok(&json!({"msgId": "901"})));
+    let ordinary = send_now(&mut h, &g1(), "một");
+    h.run_until("an ordinary chat's ack", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_local_id(ordinary))
+            .is_some_and(|m| m.server_id.is_some())
+    });
+    let held = send_now(&mut h, &u3(), "bí mật");
+    assert_eq!(refused(&mut h, &u3(), held), STATE_UNKNOWN);
+
+    std::fs::remove_dir(lock.unwrap()).unwrap();
+    // Encrypted, and this computer has no keys: it says so, and still nothing goes in clear.
+    h.run_until("the store opened", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(held))
+            .is_some_and(|m| {
+                matches!(&m.status, DeliveryStatus::Failed { reason } if reason != STATE_UNKNOWN)
+            })
+    });
+    assert!(h.http.requests_to(&url::<SendText>()).is_empty());
 }
 
 #[test]
@@ -711,6 +943,41 @@ fn group_sender_keys_messages_and_sends() {
         .group_decrypt("g1", UID, 2, p["stickerId"].as_str().unwrap())
         .unwrap();
     assert_eq!(zalo_e2ee::content::number_from(&id), Some(46_990));
+}
+
+/// The ratchet and sender keys cannot be kept: neither our sender key (561) nor the message
+/// made with it leaves. Were the key still sent, the send would wait for its answer.
+#[test]
+fn no_sender_key_or_group_message_leaves_while_the_store_cannot_be_written() {
+    use zalo_client::api::GetGroupInfo;
+    let (mut h, mut conn) = locked_group();
+    let lock = store_path(h.dir.path(), UID).with_extension("lock");
+    let held = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .unwrap();
+    held.lock().unwrap();
+    h.http.push_ok(
+        &url::<GetGroupInfo>(),
+        200,
+        &ok(&json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList": [format!("{UID}_0"), "u2_0"]}}})),
+    );
+    let id = send_now(&mut h, &g1(), "nhóm");
+    let member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+    answer(&h, &mut conn, 541, &json!({"err": 0, "keys": []}));
+    answer(
+        &h,
+        &mut conn,
+        541,
+        &json!({"err": 0, "keys": [{"uid": "u2", "err": 0, "keys": [bundle_item(&member)]}]}),
+    );
+    assert_eq!(
+        refused(&mut h, &g1(), id),
+        zalor_ui::i18n::t("e2ee.setup_storage")
+    );
+    let group_url = format!("{}/api/e2ee/pc/group/sms", host(DomainType::ChatE2eeGroup));
+    assert!(h.http.requests_to(&group_url).is_empty());
 }
 
 /// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.

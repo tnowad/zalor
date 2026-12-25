@@ -57,7 +57,8 @@ impl AfterSave for Delivered {
         // in the cache), and the end-to-end state that read them is on it.
         self.forget();
         if self.fence.write_unless_signed_out(|| self.e2ee.flush()) == Some(false) {
-            return false;
+            // With a change dropped, no later try can succeed: given up, never committed.
+            return self.e2ee.lost();
         }
         self.checkpoint.commit();
         true
