@@ -984,6 +984,30 @@ mod finger_tests {
             notifications: true,
             cloud: true,
         };
+        let picks = vec![(ConvId::new("g"), MsgId::new("1"))];
+        for (what, dialog) in [
+            ("gallery forward", dialogs::Dialog::forward(picks.clone())),
+            ("gallery delete", dialogs::Dialog::Delete(picks)),
+            (
+                "gallery copies",
+                dialogs::Dialog::RemoveCopies(vec!["https://file.zdn.vn/1".into()]),
+            ),
+            (
+                "gallery lookalikes",
+                dialogs::Dialog::RemoveLookalikes(Vec::new()),
+            ),
+            ("gallery memories", dialogs::Dialog::Memories),
+        ] {
+            let mut page = Gallery {
+                dialog: Some(dialog),
+                notifications: true,
+                ..Gallery::default()
+            };
+            let mut prefs = GalleryPrefs::default();
+            crate::responsive_tests::fits_a_finger(what, |ui| {
+                page.dialogs(ui.ctx(), core.state(), &mut prefs, &mut Vec::new());
+            });
+        }
         for selecting in [false, true] {
             let mut page = Gallery {
                 selecting,

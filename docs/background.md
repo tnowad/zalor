@@ -68,6 +68,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/attach/video.rs` | 1 | Video poster | Temporary data | Result goes into a refused send | Runtime ends | Same |
 | `crates/zalor-backend/src/real/call/mod.rs` | 1 | Call signalling worker | Call requests | `calls` dropped, which hangs up | Runtime ends | New task per sign-in |
 | `crates/zalor-backend/src/real/call/audio.rs` | 1 | Call audio thread | Microphone and speaker | Ends with the call | Ends with the process | Same |
+| `crates/zalor-backend/src/real/chat/gallery.rs` | 3 | Lists shared items, compares downloaded pictures, forwards and deletes a selection | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/chat/local_history.rs` | 3 | Reads and searches the history | History files (not after sign-out: `Files::signed_out`) | Waits for nothing; writes refused | Runtime ends | Per uid |
 | `crates/zalor-backend/src/real/chat/vanish/times.rs` | 2 | Reads and tells disappearing times | Cache read, requests | Requests refused; events dropped | Runtime ends | Per sign-in |
 | `crates/zalor-backend/src/real/e2ee/attach.rs` | 1 | Attachment encryption | Temporary data | Upload refused | Runtime ends | Same |
@@ -115,6 +116,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/media/mod.rs` | 1 | Pauses other players in calls | Nothing of an account | Ends with the call | - | - |
 | `apps/zalor/src/media/mpris.rs` | 1 | Media keys and now playing | Title of what plays | Follows the status, emptied with the model | Name released | Same |
 | `apps/zalor/src/global_keys/portal.rs` | 1 | Global shortcuts | Requests to the window | Not of an account | - | - |
+| `apps/zalor/src/notify/toaster.rs` | 1 | The gallery's once-a-day note | A fixed sentence, no chat, no picture | Not of an account's content | Ends with the process | - |
 | `apps/zalor/src/tray/linux.rs` | 3 | Tray icon and menu | Unread count | Follows the status | Removed | Same |
 | `apps/zalor/src/notify/dbus.rs` | 4 | Notification clicks, activation tokens, replies and badge | Notifications, badge | `Msg::SignedOut` closes them; badge 0 | Ends with the process | Same |
 | `apps/zalor/src/notify/mod.rs` | 1 | The notifier thread | Notifications, sounds | `Msg::SignedOut` clears what waits and closes what shows | Ends with the process | Same |
@@ -133,6 +135,7 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
+| `apps/zalor-android/src/alarms.rs` | 1 | Hands the reminder times to the system's alarms | Times only, never words | Emptied with the model: the alarms are cancelled | The alarms stay, to remind while closed | Same |
 | `apps/zalor-android/src/backups.rs` | 1 | Folder picked for backups | Setup, through `AutoBackup::request` | Request dropped: nobody is signed in | - | Bound to the followed sign-in |
 | `apps/zalor-android/src/guard.rs` | 2 | App lock changes | Lock state | Not of an account | - | - |
 | `apps/zalor-android/src/notify.rs` | 14 | Notification buttons, replies, network, wake | Requests to the model | Notifications cancelled (`mobile_notify`); a request for a chat the model no longer has does nothing | Service stopped with the process | Same |
@@ -161,6 +164,8 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/attach/video_edit.rs` | 1 | Trims a video | Temporary copy | Editor dropped; temporaries removed | Removed at start | Same |
 | `crates/zalor-ui/src/attach/videos.rs` | 1 | Looks into videos before sending | Memory | Probes dropped | - | Same |
 | `crates/zalor-ui/src/conversation/chat_bg.rs` | 1 | Loads a chat background | Memory | View reset | - | Same |
+| `crates/zalor-ui/src/gallery/worker.rs` | 1 | Makes the gallery's lists | Lists in memory | A list for another account is not shown | Ends with the process | Same |
+| `crates/zalor-ui/src/groups/todo_ui/agenda/files.rs` | 1 | Calendar file save dialog | The user's file | The text was made at the click | - | Same |
 | `crates/zalor-ui/src/media/mod.rs` | 1 | Picture decoders | Textures in memory, by URL | Shown only where the model asks | - | Same |
 | `crates/zalor-ui/src/media/qr_scan.rs` | 1 | Scans a picture or screen for a code | Result to the scanner view | View reset | - | Same |
 | `crates/zalor-ui/src/media/voice.rs` | 1 | Voice recorder | Recording in memory | `drop_recording` | Lost | Same |

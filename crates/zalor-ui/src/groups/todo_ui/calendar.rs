@@ -114,6 +114,25 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
     let width = (available / 7.0).max(finger).floor();
     let left = ((available - 7.0 * width) / 2.0).min(0.0);
     let height = input_mode::target(ui.ctx(), size::TABS).max(44.0);
+    let day_font = crate::theme::regular(text::SMALL);
+    let lunar_font = crate::theme::regular(text::BADGE);
+    let count_font = theme::semibold(text::BADGE);
+    let measure = |ui: &Ui, words: &str, font: &egui::FontId| {
+        let color = egui::Color32::PLACEHOLDER;
+        ui.painter()
+            .layout_no_wrap(words.to_owned(), font.clone(), color)
+            .size()
+    };
+    let day_size = measure(ui, "30", &day_font);
+    let count_size = measure(ui, "9", &count_font);
+    let lunar_height = measure(ui, "1/1", &lunar_font).y;
+    // With large text the count no longer fits beside the day: it gets a line above it.
+    let stacked = day_size.x / 2.0 + count_size.x + space::XS > width / 2.0;
+    let cell_height = if stacked {
+        (count_size.y + day_size.y + lunar_height + space::XS).max(height)
+    } else {
+        height
+    };
     // One row of the parent's width; the cells are placed over it, so that reaching into
     // the margins widens nothing below.
     let row = |ui: &mut Ui, height: f32| {
@@ -136,7 +155,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
     }
     let now = today();
     for week in weeks(*selected) {
-        let cell = row(ui, height);
+        let cell = row(ui, cell_height);
         for (column, day) in week.into_iter().enumerate() {
             let Some(day) = day else { continue };
             let rect = cell(column);
@@ -166,30 +185,42 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                     .rect_filled(rect.shrink(1.0), radius::SMALL, p.row_selected);
             }
             let color = if day == now { p.primary } else { p.text };
+            let number = if stacked {
+                pos2(
+                    rect.center().x,
+                    rect.top() + count_size.y + day_size.y / 2.0,
+                )
+            } else {
+                rect.center() - vec2(0.0, space::M)
+            };
             ui.painter().text(
-                rect.center() - vec2(0.0, space::M),
+                number,
                 Align2::CENTER_CENTER,
                 day.day(),
-                crate::theme::regular(text::SMALL),
+                day_font.clone(),
                 color,
             );
             // Under it the lunar day; the month too where a new one starts.
             if let Some((short, holiday)) = super::agenda::lunar_short(day) {
                 let color = if holiday { p.primary } else { p.text_secondary };
                 ui.painter().text(
-                    rect.center() + vec2(0.0, space::XS),
+                    if stacked {
+                        number + vec2(0.0, (day_size.y + lunar_height) / 2.0)
+                    } else {
+                        rect.center() + vec2(0.0, space::XS)
+                    },
                     Align2::CENTER_CENTER,
                     short,
-                    egui::FontId::proportional(text::BADGE),
+                    lunar_font.clone(),
                     color,
                 );
             }
             if n > 0 {
                 ui.painter().text(
-                    rect.right_top() + vec2(-space::XS, space::XS),
+                    rect.right_top() + vec2(-space::XS, if stacked { 0.0 } else { space::XS }),
                     Align2::RIGHT_TOP,
                     n,
-                    theme::semibold(text::BADGE),
+                    count_font.clone(),
                     p.primary,
                 );
             }
