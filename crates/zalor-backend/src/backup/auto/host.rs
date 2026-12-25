@@ -61,7 +61,11 @@ impl Host for FsHost {
             return Err(io::ErrorKind::NotFound.into());
         }
         zalo_client::session::write_private_with(&Path::new(folder).join(name), bytes, true)
-            .map_err(io::Error::other)
+            // The kind says whether there was no room.
+            .map_err(|e| match e {
+                zalo_client::Error::Io(e) => e,
+                e => io::Error::other(e),
+            })
     }
 
     fn remove(&self, folder: &str, name: &str) -> io::Result<()> {

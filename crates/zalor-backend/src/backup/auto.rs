@@ -10,7 +10,7 @@
 //! The work runs while the app runs: a thread looks every few seconds at who is signed in and
 //! once a minute at what is due.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft, Timestamp};
-use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
+use zalor_ui::auto_backup::{Checked, Look, Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
 use super::archive::{self, Dirs, Key};
@@ -33,6 +33,7 @@ use crate::cache::history::History;
 mod files;
 mod host;
 mod key;
+mod look;
 mod parts;
 
 pub use host::{FsHost, Host};
@@ -53,6 +54,7 @@ const LOOKS_PER_CHECK: u32 = 12;
 pub type Drafts = BTreeMap<String, StoredDraft>;
 
 type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts) + Send + Sync>;
+type Shown = Box<dyn Fn(Vec<ConvId>) -> Option<Vec<ConvId>> + Send + Sync>;
 
 /// The running app, as far as backups need it.
 pub struct App {
@@ -61,6 +63,8 @@ pub struct App {
     /// Puts a restored chat cache and drafts into the running app. Only adds: what the app has
     /// now is newer than any backup.
     pub restore: Restore,
+    /// Those of the chats that are not hidden; `None` while it is not known which are.
+    pub shown: Shown,
     /// Draws a frame: the status changed.
     pub wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -68,7 +72,14 @@ pub struct App {
 impl App {
     pub fn of(model: SharedModel, waker: Waker) -> Self {
         let account_of = model.clone();
+        let listed_in = model.clone();
         Self {
+            shown: Box::new(move |convs| {
+                let core = listed_in.lock();
+                let state = core.state();
+                let listed = |c: &ConvId| !state.is_hidden(c);
+                (!state.hidden_withheld()).then(|| convs.into_iter().filter(listed).collect())
+            }),
             account: Box::new(move || {
                 let core = account_of.lock();
                 core.state()
@@ -133,6 +144,13 @@ struct Setup {
     saved_ms: Option<i64>,
     /// That one has only the newest messages of the history.
     history_cut: bool,
+    /// The last backup that was saved and read back whole, and its file.
+    checked: Option<Checked>,
+    checked_file: String,
+    /// Whether old backups are thinned out; `None` until the user said.
+    thin: Option<bool>,
+    /// What thinning would remove, while the user has not said.
+    to_remove: u32,
 }
 
 impl Setup {
@@ -180,6 +198,15 @@ struct Shared {
     knows_charging: bool,
     /// The message history's size, as last looked: the view is asked for at every frame.
     history_bytes: u64,
+    /// The backup being looked into. Gone with the account.
+    looking: Option<Looking>,
+}
+
+/// The backup being looked into, with what opens it again.
+struct Looking {
+    password: Password,
+    file: String,
+    look: Arc<Look>,
 }
 
 struct Inner {
@@ -197,6 +224,8 @@ enum Job {
     Backup { by_itself: bool },
     Test(Password),
     Restore(Password),
+    RestoreChats(Vec<String>),
+    Thin,
     Passphrase(Password),
 }
 
@@ -386,6 +415,7 @@ impl AutoBackup {
         shared.session = session;
         shared.setup = setup.unwrap_or_default();
         shared.waiting = None;
+        shared.looking = None;
         (shared.knows_wifi, shared.knows_charging) = knows;
         true
     }
@@ -516,7 +546,8 @@ impl AutoBackup {
         match job {
             Job::Passphrase(password) => self.set_passphrase(uid, session, &password),
             Job::Backup { by_itself } => {
-                let (outcome, cut) = self.back_up(uid, session, setup, now);
+                let mut made = Made::default();
+                let outcome = self.write_backup(uid, session, setup, now, &mut made);
                 let size = self.history_size(uid);
                 {
                     let mut shared = self.shared();
@@ -529,7 +560,13 @@ impl AutoBackup {
                     s.used = None;
                     if outcome == Outcome::Saved {
                         s.saved_ms = Some(at);
-                        s.history_cut = cut;
+                        s.history_cut = made.cut;
+                        s.checked = Some(Checked {
+                            at,
+                            messages: made.messages,
+                        });
+                        s.checked_file = made.file;
+                        s.to_remove = made.to_remove;
                     }
                     if outcome == Outcome::NeedPassphrase {
                         s.kept = false;
@@ -544,8 +581,8 @@ impl AutoBackup {
                 log::info!("automatic backup: {outcome:?}");
             }
             Job::Test(password) => {
-                let (outcome, used) = match self.open_newest(uid, setup, &password) {
-                    Ok((_, used)) => (Outcome::Tested, Some(used)),
+                let (outcome, used) = match self.look(uid, session, setup, password) {
+                    Ok(used) => (Outcome::Tested, Some(used)),
                     Err(e) => (e, None),
                 };
                 self.change(uid, session, |s| {
@@ -560,21 +597,24 @@ impl AutoBackup {
                     s.used = used;
                 });
             }
+            Job::RestoreChats(chats) => {
+                let (outcome, used) = self.restore_chats(uid, session, setup, chats);
+                self.change(uid, session, |s| {
+                    s.last = Some((outcome, at));
+                    s.used = used;
+                });
+            }
+            Job::Thin => {
+                if let Some(folder) = setup.folder.as_deref() {
+                    let keep = [setup.checked_file.as_str()];
+                    let host = self.0.host.as_ref();
+                    files::prune(host, folder, uid, &keep, at, true);
+                }
+                self.change(uid, session, |s| s.to_remove = 0);
+            }
         }
         self.shared().busy = false;
         (self.0.app.wake)();
-    }
-
-    fn back_up(
-        &self,
-        uid: &str,
-        session: u64,
-        setup: &Setup,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> (Outcome, bool) {
-        let mut cut = false;
-        let outcome = self.write_backup(uid, session, setup, now, &mut cut);
-        (outcome, cut)
     }
 
     fn write_backup(
@@ -583,7 +623,7 @@ impl AutoBackup {
         session: u64,
         setup: &Setup,
         now: chrono::DateTime<chrono::Utc>,
-        cut: &mut bool,
+        made: &mut Made,
     ) -> Outcome {
         let Some(folder) = setup.folder.as_deref() else {
             return Outcome::Folder;
@@ -606,7 +646,7 @@ impl AutoBackup {
         {
             match crate::cache::history::export(data, uid, HISTORY_BUDGET) {
                 Ok(Some(kept)) => {
-                    *cut = kept.cut;
+                    made.cut = kept.cut;
                     collected.push((format!("{MESSAGES_DIR}/{uid}.json"), kept.data));
                 }
                 Ok(None) => {}
@@ -616,6 +656,13 @@ impl AutoBackup {
                 }
             }
         }
+        let collected = sorted(collected);
+        // Every part must read as a restore would read it.
+        let Ok(chats) = contents(&collected, uid).and_then(|c| look::chats(&collected, &c, uid))
+        else {
+            log::warn!("cannot read back what was collected for the backup");
+            return Outcome::Data;
+        };
         let Some(sealed) = archive::write_archive(&collected, now.timestamp_millis())
             .ok()
             .and_then(|plain| key.seal(&plain))
@@ -627,11 +674,11 @@ impl AutoBackup {
             return Outcome::Data;
         }
         let host = self.0.host.as_ref();
-        let collected = sorted(collected);
         let temp = files::names(uid, now).1;
         let data = self.0.dirs.data.as_deref();
         let _note = data.and_then(|data| parts::Note::new(data, folder, &temp));
         let written = files::write(host, folder, uid, now, &sealed, |back| {
+            // It opens and holds what was put in.
             key.open(back)
                 .and_then(|plain| archive::read_archive(&plain).ok())
                 .is_some_and(|back| back == collected)
@@ -646,11 +693,20 @@ impl AutoBackup {
                 Outcome::Data
             }
             Ok(file) => {
-                let keep = usize::from(setup.schedule.keep.max(1));
-                files::prune(host, folder, uid, &file, keep, now.timestamp_millis());
+                made.messages = (self.0.app.shown)(chats.ids())
+                    .map(|shown| chats.list(&shown).iter().map(|c| c.messages).sum());
+                let thin = setup.thin == Some(true);
+                let keep = [file.as_str()];
+                let at = now.timestamp_millis();
+                made.to_remove = files::prune(host, folder, uid, &keep, at, thin);
+                if setup.thin == Some(false) {
+                    made.to_remove = 0;
+                }
+                made.file = file;
                 Outcome::Saved
             }
             Err(files::Unwritten::Folder) => Outcome::Folder,
+            Err(files::Unwritten::Room) => Outcome::NoRoom,
             Err(files::Unwritten::Verify) => Outcome::Verify,
         }
     }
@@ -662,35 +718,115 @@ impl AutoBackup {
         uid: &str,
         setup: &Setup,
         password: &Password,
-    ) -> Result<(Contents, Used), Outcome> {
+    ) -> Result<Opened, Outcome> {
         let folder = setup.folder.as_deref().ok_or(Outcome::Folder)?;
         let host = self.0.host.as_ref();
         let names = host.list(folder).map_err(|_| Outcome::Folder)?;
         let mut first = None;
         for (skipped, found) in (0..).zip(files::finished(&names, uid).into_iter().take(MAX_TRIES))
         {
-            let opened = host
-                .read(folder, &found.file)
-                .map_err(|_| Outcome::Folder)
-                .and_then(|bytes| {
-                    archive::open(&bytes, &password.0).ok_or(Outcome::WrongPassphrase)
-                })
-                .and_then(|plain| archive::read_archive(&plain).map_err(|_| Outcome::Verify))
-                .and_then(|files| contents(&files, uid));
-            match opened {
-                Ok(contents) => {
-                    return Ok((
+            match self.open_file(uid, folder, &found.file, password) {
+                Ok((contents, chats)) => {
+                    let used = Used {
+                        at: found.at,
+                        skipped,
+                    };
+                    return Ok(Opened {
                         contents,
-                        Used {
-                            at: found.at,
-                            skipped,
-                        },
-                    ));
+                        chats,
+                        used,
+                        file: found.file,
+                    });
                 }
                 Err(e) => first = first.or(Some(e)),
             }
         }
         Err(first.unwrap_or(Outcome::NoBackup))
+    }
+
+    /// Reads one backup of the folder whole, in memory.
+    fn open_file(
+        &self,
+        uid: &str,
+        folder: &str,
+        file: &str,
+        password: &Password,
+    ) -> Result<(Contents, look::Chats), Outcome> {
+        let bytes = self
+            .0
+            .host
+            .read(folder, file)
+            .map_err(|_| Outcome::Folder)?;
+        let plain = archive::open(&bytes, &password.0).ok_or(Outcome::WrongPassphrase)?;
+        let files = archive::read_archive(&plain).map_err(|_| Outcome::Verify)?;
+        let contents = contents(&files, uid)?;
+        let chats = look::chats(&files, &contents, uid)?;
+        Ok((contents, chats))
+    }
+
+    /// Opens the newest good backup and lists what it holds; nothing is changed.
+    fn look(
+        &self,
+        uid: &str,
+        session: u64,
+        setup: &Setup,
+        password: Password,
+    ) -> Result<Used, Outcome> {
+        let opened = self.open_newest(uid, setup, &password)?;
+        let shown = (self.0.app.shown)(opened.chats.ids());
+        let look = Arc::new(Look {
+            at: opened.used.at,
+            withheld: shown.is_none(),
+            chats: opened.chats.list(&shown.unwrap_or_default()),
+        });
+        let mut shared = self.shared();
+        if shared.account.as_deref() == Some(uid) && shared.session == session {
+            shared.looking = Some(Looking {
+                password,
+                file: opened.file,
+                look,
+            });
+        }
+        Ok(opened.used)
+    }
+
+    /// Brings back the chosen chats of the backup that was looked into.
+    fn restore_chats(
+        &self,
+        uid: &str,
+        session: u64,
+        setup: &Setup,
+        chats: Vec<String>,
+    ) -> (Outcome, Option<Used>) {
+        let Some(looking) = self.shared().looking.take() else {
+            return (Outcome::NoBackup, None);
+        };
+        let Some(folder) = setup.folder.as_deref() else {
+            return (Outcome::Folder, None);
+        };
+        // Only what was listed: never a hidden chat's.
+        let listed: HashSet<&str> = looking.look.chats.iter().map(|c| c.conv.as_str()).collect();
+        let picked = chats
+            .into_iter()
+            .filter(|c| listed.contains(c.as_str()))
+            .map(ConvId::new)
+            .collect();
+        // Nor one hidden since.
+        let Some(picked) = (self.0.app.shown)(picked) else {
+            return (Outcome::Data, None);
+        };
+        let picked: HashSet<ConvId> = picked.into_iter().collect();
+        match self.open_file(uid, folder, &looking.file, &looking.password) {
+            Ok((contents, _)) => {
+                let outcome = self.put_back(uid, session, look::only(contents, &picked));
+                let used = Used {
+                    at: looking.look.at,
+                    skipped: 0,
+                };
+                (outcome, Some(used))
+            }
+            Err(e) => (e, None),
+        }
     }
 
     /// Brings back the chats cache and the drafts: only this account's, and only those.
@@ -701,18 +837,27 @@ impl AutoBackup {
         setup: &Setup,
         password: &Password,
     ) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts, messages, stickers), used) =
-            match self.open_newest(uid, setup, password) {
-                Ok(opened) => opened,
-                Err(e) => return (e, None),
-            };
+        let opened = match self.open_newest(uid, setup, password) {
+            Ok(opened) => opened,
+            Err(e) => return (e, None),
+        };
+        let used = opened.used;
+        match self.put_back(uid, session, opened.contents) {
+            Outcome::Restored => (Outcome::Restored, Some(used)),
+            e => (e, None),
+        }
+    }
+
+    /// Adds what was read from a backup to what is here.
+    fn put_back(&self, uid: &str, session: u64, contents: Contents) -> Outcome {
+        let (snapshot, drafts, messages, stickers) = contents;
         if self.gone(uid, session) {
-            return (Outcome::Data, None);
+            return Outcome::Data;
         }
         if let (Some(messages), Some(data)) = (messages, self.0.dirs.data.as_deref()) {
             if let Err(e) = crate::cache::history::import(data, uid, session, &messages) {
                 log::warn!("cannot restore the message history: {}", e.kind());
-                return (Outcome::Data, None);
+                return Outcome::Data;
             }
             // The synced copy may hold what was removed since the backup was made.
             crate::real::scrub_restored(data, uid);
@@ -727,17 +872,17 @@ impl AutoBackup {
                 Some(Ok(())) => {}
                 Some(Err(e)) => {
                     log::warn!("cannot restore own stickers: {}", e.kind());
-                    return (Outcome::Data, None);
+                    return Outcome::Data;
                 }
-                None => return (Outcome::Data, None),
+                None => return Outcome::Data,
             }
         }
         // Also when the account signed out and in again while this ran.
         if self.gone(uid, session) {
-            return (Outcome::Data, None);
+            return Outcome::Data;
         }
         (self.0.app.restore)(uid, snapshot, drafts);
-        (Outcome::Restored, Some(used))
+        Outcome::Restored
     }
 }
 
@@ -749,6 +894,24 @@ type Contents = (
     Option<Vec<u8>>,
     Vec<(String, Vec<u8>)>,
 );
+
+/// A backup read from the folder.
+struct Opened {
+    contents: Contents,
+    chats: look::Chats,
+    used: Used,
+    file: String,
+}
+
+/// What became of a backup that was written.
+#[derive(Default)]
+struct Made {
+    /// Older history did not fit.
+    cut: bool,
+    file: String,
+    messages: Option<u64>,
+    to_remove: u32,
+}
 
 /// The chats cache and drafts of `uid` in an archive's files.
 fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome> {
@@ -830,6 +993,10 @@ impl zalor_ui::auto_backup::AutoBackup for AutoBackup {
             knows_charging: shared.knows_charging,
             history_bytes: shared.history_bytes,
             history_cut: setup.schedule.history && setup.history_cut,
+            checked: setup.checked,
+            look: shared.looking.as_ref().map(|l| Arc::clone(&l.look)),
+            thinning: setup.thin,
+            to_remove: setup.to_remove,
         })
     }
 
@@ -871,12 +1038,23 @@ impl AutoBackup {
                 s.folder_name = name;
                 s.saved_ms = None;
                 s.last = None;
+                // Another folder's backups.
+                s.checked_file.clear();
+                s.to_remove = 0;
             }),
             Request::ChooseFolder => self.0.host.choose_folder(),
             Request::Passphrase(password) => self.start(Job::Passphrase(password)),
             Request::Now => self.start(Job::Backup { by_itself: false }),
             Request::Test(password) => self.start(Job::Test(password)),
             Request::Restore(password) => self.start(Job::Restore(password)),
+            Request::RestoreChats(chats) => self.start(Job::RestoreChats(chats)),
+            Request::CloseLook => self.shared().looking = None,
+            Request::Thin(on) => {
+                self.edit(uid, move |s| s.thin = Some(on));
+                if on {
+                    self.start(Job::Thin);
+                }
+            }
         }
     }
 

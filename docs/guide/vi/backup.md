@@ -25,9 +25,16 @@ Trên máy tính và trên Android, mở **Cài đặt** > **Đồng bộ & sao 
 2. Bấm **Đặt mật khẩu**. Quên thì không mở được các bản sao lưu.
 3. Bật **Tự động sao lưu**.
 
-Thỉnh thoảng hãy bấm **Thử khôi phục**. **Khôi phục** đưa trò chuyện và tin chưa gửi của bản sao
-lưu tốt mới nhất trở về, và giữ nguyên những gì mới hơn trên thiết bị. Bản sao lưu chỉ được tạo
-khi zalor đang chạy. Lịch sử tin nhắn chỉ có trong đó khi bạn bật **Kèm lịch sử tin nhắn**.
+Sau mỗi lần sao lưu, zalor đọc lại bản đó và cho biết bản được kiểm tra gần nhất là lúc nào, có
+bao nhiêu tin nhắn. **Xem bản sao lưu này** liệt kê các cuộc trò chuyện kèm ngày và số tin mà không
+thay đổi gì; đánh dấu rồi bấm **Khôi phục mục đã chọn** để chỉ lấy lại những cuộc đó. **Khôi phục**
+đưa trò chuyện và tin chưa gửi của bản sao lưu tốt mới nhất trở về. Cả hai đều giữ nguyên những gì
+mới hơn trên thiết bị. Bản sao lưu chỉ được tạo khi zalor đang chạy. Lịch sử tin nhắn chỉ có trong
+đó khi bạn bật **Kèm lịch sử tin nhắn**.
+
+Có thể tỉa bớt bản sao lưu cũ: mỗi ngày một bản trong một tuần, rồi mỗi tuần một bản trong một
+tháng, sau đó mỗi tháng một bản. zalor không xóa bản nào khi bạn chưa đồng ý. Khi hết chỗ, không
+thấy thư mục hoặc thiếu mật khẩu, trang này cho biết cần làm gì.
 
 ## Sao lưu thủ công (máy tính)
 

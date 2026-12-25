@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Backups
+- Each automatic backup is read back, and Settings says when the last one was checked and how
+  many messages it holds.
+- "Look into this backup" shows its chats, dates and counts before anything changes, and brings
+  back only the chats you tick.
+- Old backups are thinned out (daily for a week, weekly for a month, then monthly), never the
+  last checked one, and none before you say so. This replaces "Backups to keep".
+- No room, a folder that is not there and a missing password are said, with what to do.
+
 ### Agenda
 - Android: with zalor closed, the system's alarms still remind, without saying of what; they
   are set again after a restart of the phone, a change of its clock or time zone (a repeat

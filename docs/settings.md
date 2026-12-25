@@ -433,8 +433,7 @@ or by egui's focus handling on some setups, which is why `Ctrl+PageDown` is boun
 
 Settings, Sync & backup, "Automatic backup" (`crates/zalor-backend/src/backup/auto.rs`), desktop
 and Android. Choose a folder (Android: the system's folder picker, no storage permission), set a
-passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 days, keeping 3, 5,
-10 or 30. Android can wait for unmetered Wi-Fi and for the charger; Linux for mains power.
+passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 days. Android can wait for unmetered Wi-Fi and for the charger; Linux for mains power.
 
 - The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
   (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
@@ -451,11 +450,21 @@ passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 d
 - A backup is written as `….zalorbak.part`, read back and opened, and then renamed. Where an
   Android folder cannot rename, an empty `….part.ok` beside it marks it as whole instead. An
   interrupted one never counts as a backup, and goes after a day. One that reads back different is
-  removed. Only this account's automatic backups beyond the number kept are deleted.
-- "Restore" and "Test restore" use the newest backup that reads, opens and holds what it should,
+  removed. Every part is also read as a restore would read it, and the card says when the last
+  backup was checked and how many messages it holds (hidden chats' apart).
+- Thinning keeps the newest of each day for a week, of each week up to 31 days, then of each
+  month (UTC), and always the last checked one. Nothing is removed until the user says so on the
+  card; the choice can be changed there. Only this account's automatic backups are deleted.
+- No room (desktop: the system's error; Android: `ENOSPC` or `EDQUOT` from the provider), a folder
+  that cannot be reached and a passphrase that cannot be read each have their own words.
+- "Restore" and "Look into this backup" use the newest backup that reads, opens and holds what it should,
   passing over up to four that do not, and say which one was used.
 - "Restore" adds back the chat cache and drafts of the signed-in account and keeps what is newer
-  here: a chat that has a draft now keeps it. "Test restore" changes nothing.
+  here: a chat that has a draft now keeps it.
+- "Look into this backup" changes nothing: it lists the chats with dates and counts, never a hidden
+  one (none while it is not known which are hidden). "Restore chosen chats" adds the rows,
+  messages, stars and drafts of the ticked ones; settings, stickers, collections and folders stay
+  out.
 - It runs while zalor runs (on Android, while its process does, which background delivery keeps
   alive). A missed backup is made at the next start. A failure is notified once, then retried
   hourly.
