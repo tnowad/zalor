@@ -13,7 +13,9 @@ use zalor_ui::SharedModel;
 use zalor_ui::move_api::{Failure, SendOptions, What};
 
 use super::wire::VERSION;
-use crate::backup::{DRAFTS_DIR, HISTORY_BUDGET, HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR};
+use crate::backup::{
+    DRAFTS_DIR, HISTORY_BUDGET, HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR, WRITING_DIR,
+};
 use crate::real::download_index;
 
 /// The most files of one move.
@@ -38,6 +40,8 @@ pub(super) enum Kind {
     /// Messages imported from a Zalo PC backup.
     Imported,
     Drafts,
+    /// Own quick messages, planned messages and words.
+    Writing,
     OwnStickers,
     MyStickers,
     Prefs,
@@ -374,6 +378,18 @@ pub(super) fn collect(
                 }
                 add(kind, bytes);
             }
+        }
+        // Planned messages of hidden chats are left out like the rest of those chats. Earlier
+        // versions of drafts stay here.
+        if let Some(bytes) = json_file(&of(WRITING_DIR), &hidden)? {
+            let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Damaged)?;
+            if let Some(file) = value.as_object_mut() {
+                file.remove("versions");
+            }
+            add(
+                Kind::Writing,
+                serde_json::to_vec(&value).map_err(|_| Failure::Damaged)?,
+            );
         }
         // Stickers are not about a chat.
         let none = Hidden::new([]);

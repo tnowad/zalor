@@ -42,6 +42,7 @@ fn device(uid: &str) -> Device {
             avatar_url: None,
         }));
         state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        state.apply(ClientEvent::WritingLoaded(Box::default()));
     }
     let mut transfer = Transfer::new(model, Waker::default(), dir.path().to_path_buf());
     transfer.loopback = true;
@@ -259,6 +260,16 @@ fn full_device() -> Device {
     let drafts = std::collections::BTreeMap::from([("u:7", draft("half written"))]);
     let drafts = serde_json::to_vec(&drafts).unwrap();
     std::fs::write(a.dir.path().join("drafts/42.json"), drafts).unwrap();
+    std::fs::create_dir_all(a.dir.path().join("writing")).unwrap();
+    let planned = |id: u64, conv: &str, text: &str| {
+        serde_json::json!({"id": id, "conv": conv, "account": "42", "at": 1,
+            "text": zalor_model::RichText::plain(text), "quote": null,
+            "encrypted": false, "ttl": 0, "state": "Waiting"})
+    };
+    let writing = serde_json::json!({"next_id": 3,
+        "quick": [{"id": 1, "keyword": "hi", "text": "hello there"}],
+        "planned": [planned(2, "u:7", "see you"), planned(3, "u:8", "SECRET")]});
+    std::fs::write(a.dir.path().join("writing/42.json"), writing.to_string()).unwrap();
     // Never moved.
     for secret in ["session.json", "e2ee/42.json", "outbox/42.json"] {
         let path = a.dir.path().join(secret);
@@ -304,6 +315,15 @@ fn a_move_merges_everything_but_the_hidden_chat_after_both_numbers_agree() {
             Some("likes tea")
         );
         assert!(core.state().draft(&ConvId::new("u:7")).is_some());
+        let writing = core.state().writing();
+        assert_eq!(writing.quick.len(), 1);
+        // Only the chat that is not hidden, and switched off.
+        assert_eq!(writing.planned.len(), 1);
+        assert_eq!(writing.planned[0].conv, ConvId::new("u:7"));
+        assert_eq!(
+            writing.planned[0].state,
+            zalor_model::writing::PlanState::Moved
+        );
     }
     assert!(
         b.commands
