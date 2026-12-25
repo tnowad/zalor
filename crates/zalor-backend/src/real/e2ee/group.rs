@@ -184,7 +184,9 @@ async fn send_key<T: Transport + 'static>(
         }
         let dist = store.own_distribution(&mut OsRng, group, &live.uid, device::PC);
         let env = store.encrypt(&Address::new(uid, device), &dist);
-        live.e2ee.save(&store);
+        if !live.e2ee.save(&store) {
+            return false;
+        }
         match env {
             Ok(e) => e.envelope,
             Err(e) => {
@@ -399,7 +401,9 @@ pub(super) async fn send_entry<T: Transport + 'static>(
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
         let mut e = build(&mut enc).map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
         e.set_ttl(live.ttl_of(ThreadKind::Group, group));
-        live.e2ee.save(&store);
+        if !live.e2ee.save(&store) {
+            return Err(unsent(zalor_ui::i18n::t("e2ee.setup_storage").to_owned()));
+        }
         e
     };
     let call = SendE2eeGroup {

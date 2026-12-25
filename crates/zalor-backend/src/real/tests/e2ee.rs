@@ -187,6 +187,49 @@ fn sends_to_an_e2ee_peer_are_encrypted_per_device() {
     assert_eq!(plain, "xin chào".as_bytes());
 }
 
+/// The ratchet moved in memory only: what it made must not leave this computer, or the same
+/// key would be used again once the file is taken back.
+#[test]
+fn nothing_encrypted_is_sent_while_the_key_store_cannot_be_written() {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = restored_with(Some(&mine));
+    answer(&h, &mut conn, 563, &list_answer(reg(&phone)));
+    answer(
+        &h,
+        &mut conn,
+        564,
+        &json!({"err": 0, "keyId": reg(&mine), "submitTs": 1}),
+    );
+    h.run_until("ready", |s, _| {
+        s.e2ee(&u3()).is_some_and(E2eeStatus::is_ready)
+    });
+    let lock = store_path(h.dir.path(), UID).with_extension("lock");
+    let held = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .unwrap();
+    held.lock().unwrap();
+    let command = h
+        .state
+        .send_text(&u3(), "xin chào", Timestamp(1_800_000_000_000))
+        .unwrap();
+    let Command::SendText { local_id, .. } = command.clone() else {
+        panic!("{command:?}")
+    };
+    h.send(command);
+    h.run_until("the failure", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(local_id))
+            .is_some_and(|m| matches!(&m.status, DeliveryStatus::Failed { .. }))
+    });
+    assert!(h.http.requests_to(&url::<SendE2eeText>()).is_empty());
+    assert!(h.http.requests_to(&url::<SendText>()).is_empty());
+}
+
 #[test]
 fn recall_and_delete_in_an_e2ee_chat_use_the_e2ee_endpoints() {
     let (phone, mut mine) = devices();

@@ -504,6 +504,9 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
   wins and an older copy is never written over it. A process that keeps the lock for more than a
   second is taken as stuck: the others go on with their copy, write nothing and acknowledge
   nothing until it lets go; what they changed meanwhile is then dropped for the file's content.
+  So that a dropped change costs nothing, nothing made from a change (a message, a sender key,
+  an init or its answer, new prekeys or a bundle) is sent before the store is written, a full
+  disk included; and a process that dropped one acknowledges nothing until it is restarted.
   A store whose lock cannot be taken within 10 s of opening it shows `e2ee.store_locked` until
   the next start. Where the system has no file locks, only the stamp protects. A version of
   zalor from before the lock does not take it.
@@ -584,6 +587,10 @@ Nothing here was run live. Each step changes account state as noted. Keep
 - The limits on 540 use this computer's clock: setting it forward lifts them.
 - `ZALOR_E2EE=register` registers without asking. It is a development switch.
 - The refusal to register on Android without a sealed store has no test on the host.
+- A process that could not take the lock reads its older copy meanwhile: a chat that another
+  process has just turned encrypted can look plain to it.
+- A new bundle (549 type 2) that Zalo took and the store then could not keep is lost; the 564 of
+  the next connection shows it.
 - A renewal (549 type 2) sent by one process while another sets up new keys leaves the newer
   stored keys; the 564 of the next connection says whether Zalo has them.
 

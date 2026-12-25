@@ -3,6 +3,10 @@
 //! store, and nothing keeps it longer than that; the system drops it when a process dies. The
 //! lock file holds a random stamp, new with every write: a copy in memory whose stamp differs
 //! is read again before it is used, so an older copy is never written over a newer one.
+//!
+//! What this process changed and could not write is dropped when it takes the newer file. So
+//! nothing encrypted may leave the computer before [`E2ee::save`] said it is written, and
+//! after such a drop nothing received is acknowledged until the next start.
 
 use std::cell::Cell;
 use std::fs::{File, TryLockError};
@@ -41,17 +45,15 @@ pub(super) struct Gate {
 impl Gate {
     /// Takes the lock of the store at `path`, waiting at most `wait`. `false`: not taken.
     pub(super) fn lock(&mut self, path: &Path, wait: Duration) -> bool {
-        if self.file.is_none() {
-            match open_lock(&path.with_extension("lock")) {
-                Ok(file) => self.file = Some(file),
-                Err(e) => {
-                    log::warn!("e2ee: cannot open the key store's lock: {}", e.kind());
-                    return false;
-                }
+        // Opened each time: a lock file that was removed must not leave two processes holding
+        // the locks of two different files.
+        self.file = None;
+        let file = match open_lock(&path.with_extension("lock")) {
+            Ok(file) => self.file.insert(file),
+            Err(e) => {
+                log::warn!("e2ee: cannot open the key store's lock: {}", e.kind());
+                return false;
             }
-        }
-        let Some(file) = &self.file else {
-            return false;
         };
         let wait = if self.stuck { WAIT_AGAIN } else { wait };
         if let Some(since) = self.released.take() {
@@ -81,11 +83,22 @@ impl Gate {
             }
         }
         self.stuck = false;
+        // A new lock file gets a stamp nobody has seen, so that the store is read again.
+        if file.metadata().is_ok_and(|m| m.len() < 8) {
+            let mut file: &File = file;
+            let new = OsRng.next_u64().to_le_bytes();
+            if let Err(e) = file
+                .seek(SeekFrom::Start(0))
+                .and_then(|_| file.write_all(&new))
+            {
+                log::warn!("e2ee: cannot write the key store's lock: {}", e.kind());
+            }
+        }
         true
     }
 
     pub(super) fn unlock(&mut self) {
-        if let Some(file) = &self.file {
+        if let Some(file) = self.file.take() {
             let _ = file.unlock();
         }
         if self.wrote.take() {
@@ -157,6 +170,13 @@ pub(in crate::real) struct StoreGuard<'a> {
     current: bool,
 }
 
+impl StoreGuard<'_> {
+    /// Whether this is what the file holds (always so for a store without one).
+    pub(super) fn is_current(&self) -> bool {
+        self.current
+    }
+}
+
 impl Deref for StoreGuard<'_> {
     type Target = E2eeStore;
 
@@ -195,6 +215,7 @@ impl E2ee {
             current: false,
         };
         let Some(path) = self.shared_path() else {
+            guard.current = true;
             return guard;
         };
         guard.locked = guard.kept.gate.lock(path, WAIT);
@@ -230,8 +251,13 @@ impl E2ee {
                     return false;
                 }
             }
-            if self.unwritten.swap(false, Ordering::SeqCst) {
-                log::warn!("e2ee: another process wrote the key store; its copy is taken");
+            self.unwritten.store(false, Ordering::SeqCst);
+            if self.unsaved.swap(false, Ordering::SeqCst) {
+                log::warn!(
+                    "e2ee: another process wrote the key store; its copy is taken, and nothing \
+                     more is acknowledged until the next start"
+                );
+                self.lost.store(true, Ordering::SeqCst);
             }
             self.reread(&kept.store);
         }
@@ -251,23 +277,26 @@ impl E2ee {
         }
     }
 
-    pub(super) fn save(&self, guard: &StoreGuard<'_>) {
+    /// Writes the store. `true`: it is on disk (or the store has no file). After `false`
+    /// nothing made from this change may be sent: the change can still be dropped, and the
+    /// same keys would then be used a second time.
+    pub(super) fn save(&self, guard: &StoreGuard<'_>) -> bool {
         let Some(path) = self.shared_path() else {
-            return;
+            return !matches!(self.vault, Vault::Locked);
         };
-        if !guard.current {
-            self.unwritten.store(true, Ordering::SeqCst);
-            return;
-        }
+        let written = guard.current && self.write(guard, path);
+        self.unwritten.store(!written, Ordering::SeqCst);
+        self.unsaved.store(!written, Ordering::SeqCst);
+        written
+    }
+
+    fn write(&self, guard: &StoreGuard<'_>, path: &Path) -> bool {
         // The stamp first: a process killed between the two leaves the others reading the
         // old file again, never keeping an old copy over a new one.
         let stamp = OsRng.next_u64();
-        let result = guard
-            .kept
-            .gate
-            .set_stamp(stamp)
-            .map_err(|e| e.to_string())
-            .and_then(|()| {
+        let gate = &guard.kept.gate;
+        let result = match gate.set_stamp(stamp) {
+            Ok(()) => {
                 guard.kept.seen.set(stamp);
                 match &self.vault {
                     Vault::Sealed(k) => guard.kept.store.save_sealed(&mut OsRng, path, &k.0),
@@ -275,11 +304,19 @@ impl E2ee {
                     Vault::Locked => Ok(()),
                 }
                 .map_err(|e| e.to_string())
-            });
-        self.unwritten.store(result.is_err(), Ordering::SeqCst);
-        if let Err(e) = result {
+            }
+            Err(e) => {
+                // Half a stamp is this process's own: its copy stays the newer one.
+                if let Ok(left) = gate.stamp() {
+                    guard.kept.seen.set(left);
+                }
+                Err(e.to_string())
+            }
+        };
+        if let Err(e) = &result {
             log::warn!("e2ee: cannot save the key store: {e}");
         }
+        result.is_ok()
     }
 }
 

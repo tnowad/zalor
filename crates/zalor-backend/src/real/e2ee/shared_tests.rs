@@ -247,10 +247,43 @@ fn a_process_that_keeps_the_lock_stops_writes_but_not_the_rest() {
     assert_eq!(other.ask(""), "released");
     assert_eq!(other.ask("add theirs"), "true");
     // Theirs is the newer copy now: it is taken, not written over.
-    assert!(mine.flush());
     assert!(has(&mine, "theirs") && has(&mine, "start"));
     assert!(!has(&mine, "meanwhile"));
+    // What was dropped is never acknowledged, whatever is written afterwards.
+    assert!(!mine.flush());
     add(&mine, "again");
+    assert!(!mine.flush() && mine.lost());
+    let fresh = open(dir.path());
+    assert!(has(&fresh, "theirs") && has(&fresh, "again"));
+}
+
+#[test]
+fn a_removed_lock_file_does_not_split_the_processes() {
+    let dir = TempDir::new("zalor-e2ee-removed");
+    let mine = open(dir.path());
+    add(&mine, "start");
+    let mut other = Other::start(dir.path());
+    std::fs::remove_file(store_path(dir.path(), UID).with_extension("lock")).unwrap();
+    assert_eq!(other.ask("add theirs"), "true");
+    add(&mine, "mine");
     assert!(mine.flush());
-    assert!(has(&open(dir.path()), "theirs"));
+    let fresh = open(dir.path());
+    assert!(has(&fresh, "start") && has(&fresh, "theirs") && has(&fresh, "mine"));
+}
+
+#[test]
+fn sign_out_does_not_count_a_held_store_as_cleaned() {
+    let dir = TempDir::new("zalor-e2ee-held-purge");
+    let mine = open(dir.path());
+    {
+        let mut store = mine.store();
+        store.keep_plaintext("envelope", b"text");
+        mine.save(&store);
+    }
+    let mut other = Other::start(dir.path());
+    assert_eq!(other.ask("hold"), "held");
+    assert!(!super::super::purge_journal(dir.path(), UID, Some(&FixedKey)));
+    assert_eq!(other.ask(""), "released");
+    assert!(super::super::purge_journal(dir.path(), UID, Some(&FixedKey)));
+    assert_eq!(open(dir.path()).store().kept_plaintext("envelope"), None);
 }

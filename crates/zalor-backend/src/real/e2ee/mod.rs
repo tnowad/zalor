@@ -119,6 +119,12 @@ pub(super) struct E2ee {
     /// The store holds something the file does not ([`Self::flush`]). Changed only with the
     /// store locked.
     unwritten: AtomicBool,
+    /// A change could not be written, so another process's write would drop it.
+    unsaved: AtomicBool,
+    /// Such a change was dropped: nothing received is acknowledged any more.
+    lost: AtomicBool,
+    /// Another process kept the store while it was opened.
+    busy: bool,
     /// One session setup or send at a time.
     work: tokio::sync::Mutex<()>,
     /// Global user ids already mapped to this account's ids (`/api/gid/decrypt`).
@@ -150,21 +156,22 @@ pub(super) fn purge_journal(root: &Path, uid: &str, keyring: Option<&dyn SecretB
         if gate.lock(&path, shared::WAIT_OPEN) {
             shared::remove_partial(&path);
             gate.unlock();
+            return true;
         }
-        return true;
+        return false;
     }
     let e2ee = E2ee::open(Some(root), uid, keyring);
+    if e2ee.busy {
+        // Tried again at the next start.
+        return false;
+    }
     if e2ee.blocked() == Some(STORE_LOCKED) {
         // Sealed, and nobody can open it now.
         return true;
     }
-    {
-        let mut store = e2ee.store();
-        if store.clear_plaintexts() {
-            e2ee.save(&store);
-        }
-    }
-    e2ee.flush()
+    let mut store = e2ee.store();
+    // A copy that may be behind the file cannot say there is nothing to remove.
+    store.is_current() && (!store.clear_plaintexts() || e2ee.save(&store))
 }
 
 /// Marks a job that panicked as handled: run again after a restart it would panic again, and
@@ -262,6 +269,9 @@ impl E2ee {
             decrypted: Mutex::default(),
             jobs: Mutex::default(),
             unwritten: AtomicBool::new(false),
+            unsaved: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
+            busy: !mine,
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
@@ -293,14 +303,20 @@ impl E2ee {
     /// state then reach the disk in one write.
     fn once(
         &self,
-        store: &mut E2eeStore,
+        store: &mut shared::StoreGuard<'_>,
         envelope: &str,
         decrypt: impl FnOnce(&mut E2eeStore) -> zalo_e2ee::Result<Vec<u8>>,
     ) -> zalo_e2ee::Result<Vec<u8>> {
         let plain = if let Some(plain) = store.kept_plaintext(envelope) {
             plain
         } else {
-            let plain = decrypt(store)?;
+            let plain = decrypt(store).inspect_err(|_| {
+                // Another process holds the store, and this copy may lack the key: the
+                // message is to come again.
+                if !store.is_current() {
+                    self.lost.store(true, Ordering::SeqCst);
+                }
+            })?;
             store.keep_plaintext(envelope, &plain);
             plain
         };
@@ -344,7 +360,7 @@ impl E2ee {
 
     /// Writes the store when the file is behind it. `false`: it still cannot be written, so
     /// nothing received may be acknowledged yet (the ratchet state would be lost with the
-    /// process).
+    /// process), or a change was dropped ([`Self::lost`]).
     pub(super) fn flush(&self) -> bool {
         if self.unwritten.load(Ordering::SeqCst) {
             let store = self.store();
@@ -353,7 +369,13 @@ impl E2ee {
                 self.save(&store);
             }
         }
-        !self.unwritten.load(Ordering::SeqCst)
+        !self.unwritten.load(Ordering::SeqCst) && !self.lost()
+    }
+
+    /// Something this process read into the store was dropped for another process's file:
+    /// what it covers stays on the server until the next start.
+    pub(super) fn lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
 
     /// Runs `job`, the handling of a session item. Checkpoints made while it runs wait for it,
@@ -804,7 +826,13 @@ async fn reach<T: Transport + 'static>(
             store.peers.entry(uid.to_owned()).or_default().devices =
                 devices.iter().copied().collect();
         }
-        live.e2ee.save(&store);
+        if !live.e2ee.save(&store) && !inits.is_empty() {
+            // Not kept, so not sent: the first message carries the session's start too.
+            return Ok(Reached {
+                devices: devices.into_iter().map(|(d, _)| d).collect(),
+                told: false,
+            });
+        }
     }
     let devices = devices.into_iter().map(|(d, _)| d).collect();
     let mut told = true;

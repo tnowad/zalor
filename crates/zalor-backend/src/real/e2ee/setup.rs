@@ -178,8 +178,7 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
             .retain(|t| now.saturating_sub(*t) < DAY_MS);
         store.setup.attempts.push(now);
         store.setup.pending = Some(local.clone());
-        live.e2ee.save(&store);
-        if live.e2ee.unwritten.load(Ordering::SeqCst) {
+        if !live.e2ee.save(&store) {
             store.setup.pending = None;
             store.setup.attempts.pop();
             return Err(SetupProblem::Storage);
@@ -334,10 +333,9 @@ pub(super) async fn ask_owed<T: Transport + 'static>(live: &Live<T>, rt: &Realti
             return;
         }
         store.setup.ask_owed = false;
-        live.e2ee.save(&store);
-    }
-    if live.e2ee.unwritten.load(Ordering::SeqCst) {
-        return;
+        if !live.e2ee.save(&store) {
+            return;
+        }
     }
     let step = ask_phone(live, rt).await;
     live.e2ee.set_step(step);

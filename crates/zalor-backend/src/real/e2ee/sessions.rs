@@ -100,6 +100,10 @@ pub(super) async fn done<T: Transport + 'static>(live: &Live<T>, item: &SessionI
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };
+    // Not before what it changed is on disk: the server forgets the item.
+    if !live.e2ee.flush() {
+        return log::warn!("e2ee: a session item is not acknowledged: its state is not saved");
+    }
     let body = protocol::done_process_body(std::slice::from_ref(item));
     if let Err(e) = rt.request(cmd::DONE_PROCESS_SESSION, 0, body).await {
         log::info!("e2ee: session done failed: {e}");
@@ -147,7 +151,10 @@ pub(super) async fn request_prekeys<T: Transport + 'static>(
         let action = store.local.as_mut().map_or(PrekeyAction::None, |l| {
             l.on_request(&mut OsRng, PrekeyRequest::from_type(kind), from_offline)
         });
-        live.e2ee.save(&store);
+        // Keys that are not kept are not uploaded: nobody could read what is sent to them.
+        if !live.e2ee.save(&store) {
+            return;
+        }
         action
     };
     apply_prekey_action(&live, action).await;
@@ -194,7 +201,15 @@ pub(super) async fn apply_prekey_action<T: Transport + 'static>(
 /// sent with 540 `delSS` 0. The new keys replace the old ones only once the server took them;
 /// the old ones stay to read messages already sent to them.
 pub(super) async fn renew<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
-    let Some(mut next) = live.e2ee.store().local.clone() else {
+    let next = {
+        let store = live.e2ee.store();
+        // A new bundle is not sent when the store could not keep it afterwards.
+        if !live.e2ee.save(&store) {
+            return;
+        }
+        store.local.clone()
+    };
+    let Some(mut next) = next else {
         return;
     };
     let old = next.registration_id;
@@ -241,8 +256,8 @@ pub(super) fn after_prekey_use<T: Transport + 'static>(live: &Arc<Live<T>>) {
             .local
             .as_mut()
             .map_or(PrekeyAction::None, |l| l.after_use(&mut OsRng));
-        if action != PrekeyAction::None {
-            live.e2ee.save(&store);
+        if action != PrekeyAction::None && !live.e2ee.save(&store) {
+            return;
         }
         action
     };
@@ -345,6 +360,9 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };
+    if !live.e2ee.flush() {
+        return;
+    }
     // An init (543) is acknowledged with 544; an ack (544) is only marked done.
     if item.cmd != i64::from(cmd::ACK_INIT_SESSION) {
         let ack = match &result {
@@ -354,7 +372,9 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
                 let env = store
                     .encrypt(&addr, protocol::init_plaintext(&mine).as_bytes())
                     .map(|e| e.envelope);
-                live.e2ee.save(&store);
+                if !live.e2ee.save(&store) {
+                    return;
+                }
                 env.map_err(|_| store.local.as_ref().map_or(0, |l| l.registration_id))
             }
             Err(e) => {
