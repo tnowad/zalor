@@ -535,7 +535,9 @@ fn tile(
         }
     }
     focus_ring(ui, &response, rect, radius::SMALL, p.primary);
-    crate::components::reveal(ui, &response);
+    if response.gained_focus() {
+        crate::components::reveal(ui, &response);
+    }
     menu(page, state, cx, &item, &response, out);
     if response.clicked() && !std::mem::take(&mut page.grid.swallow) {
         clicked(page, ui, state, at, &item, out);

@@ -137,3 +137,11 @@ impl UiApp {
         }
     }
 }
+
+#[cfg(test)]
+impl UiApp {
+    /// Shows the Gallery section, for the screenshots.
+    pub(crate) fn show_gallery(&mut self) {
+        self.section = Section::Gallery;
+    }
+}

@@ -276,3 +276,72 @@ fn on_this_day_can_leave_a_chat_out() {
     prefs.left_out_people.insert(UserId::new("lan"));
     assert_eq!(crate::gallery::memories(core.state(), &prefs, today), 0);
 }
+
+/// 100 000 made-up items: `cargo test --release -p zalor-ui --lib gallery_perf -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn gallery_perf() {
+    let mut s = Screen::new(1280.0);
+    let conv = ConvId::new(CONV);
+    let kinds = [
+        GalleryKind::Photo,
+        GalleryKind::Photo,
+        GalleryKind::Photo,
+        GalleryKind::Video,
+        GalleryKind::File,
+    ];
+    let items: Vec<GalleryItem> = (0..100_000_i64)
+        .map(|n| GalleryItem {
+            conv: conv.clone(),
+            msg: MsgId::new(format!("{n}")),
+            part: 0,
+            sender: UserId::new(if n % 2 == 0 { "me" } else { "lan" }),
+            ts: Timestamp(1_700_000_000_000 - n * 600_000),
+            kind: kinds[usize::try_from(n % 5).unwrap_or(0)],
+            name: "a.pdf".into(),
+            url: format!("https://photo.zdn.vn/{n}.jpg"),
+            thumb: None,
+            full: None,
+            size: 3,
+            ttl: 0,
+        })
+        .collect();
+    s.rig.app.section = Section::Gallery;
+    s.settle();
+    let time = |what: &str, s: &mut Screen| {
+        let started = std::time::Instant::now();
+        s.frame(Vec::new());
+        println!("{what}: {:?}", started.elapsed());
+    };
+    s.rig.events.send(ClientEvent::Gallery(GalleryEvent::Loaded {
+        items,
+        truncated: false,
+    }));
+    time("answer taken in and listed", &mut s);
+    s.settle();
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        s.frame(Vec::new());
+    }
+    println!("idle frame: {:?}", started.elapsed() / 100);
+    let wheel = |delta| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(600.0, 400.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, delta),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        s.frame(wheel(-4_000.0));
+    }
+    println!("scrolling frame: {:?}", started.elapsed() / 100);
+    received(&s, CONV, "new", 1_800_000_000_000, photo(1));
+    time("one new message", &mut s);
+}
