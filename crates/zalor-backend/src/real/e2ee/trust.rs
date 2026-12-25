@@ -2,8 +2,8 @@
 //! that came in the clear, changed keys and new devices, and encryption turned off, which
 //! holds sends until the user has seen it. Nothing here sends anything to Zalo.
 
-use zalo_e2ee::E2eeStore;
 use std::sync::atomic::Ordering;
+use zalo_e2ee::E2eeStore;
 
 use zalor_model::e2ee::SecurityNotice;
 use zalor_model::{AttachCommand, ClientEvent, Command, ConvId, LocalId, UserId};

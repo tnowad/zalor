@@ -248,7 +248,14 @@ fn refused(h: &mut Harness, conv: &ConvId, id: zalor_model::LocalId) -> String {
             .and_then(|w| w.by_local_id(id))
             .is_some_and(|m| matches!(&m.status, DeliveryStatus::Failed { .. }))
     });
-    match &h.state.messages(conv).unwrap().by_local_id(id).unwrap().status {
+    match &h
+        .state
+        .messages(conv)
+        .unwrap()
+        .by_local_id(id)
+        .unwrap()
+        .status
+    {
         DeliveryStatus::Failed { reason } => reason.clone(),
         other => panic!("{other:?}"),
     }
