@@ -604,7 +604,7 @@ pub(super) fn row(
 
 /// What a chat's row says, as one sentence: what [`row`] shows, in words.
 fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool) -> String {
-    let mut parts = vec![conv.name.clone()];
+    let mut parts = vec![crate::describe::name(&conv.name)];
     if conv.is_group() {
         parts.push(t("a11y.group").to_owned());
     }
@@ -630,16 +630,17 @@ fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool)
         } else {
             draft
         };
-        parts.push(tf("a11y.draft", &[("text", text)]));
+        parts.push(tf("a11y.draft", &[("text", &crate::describe::name(text))]));
     } else if let Some(line) = state.reaction_line(&conv.id) {
-        let name = state.display_name(&line.user);
-        parts.push(tf("list.reacted", &[("name", name), ("icon", &line.icon)]));
+        let name = crate::describe::name(state.display_name(&line.user));
+        parts.push(tf("list.reacted", &[("name", &name), ("icon", &line.icon)]));
     } else if let Some(preview) = &conv.last_message {
         let (_, text) = preview_parts(&preview.text);
         if state.account().is_some_and(|a| a.user_id == preview.sender) {
             parts.push(format!("{}: {text}", t("chats.you")));
         } else if conv.is_group() {
-            parts.push(format!("{}: {text}", state.display_name(&preview.sender)));
+            let name = crate::describe::name(state.display_name(&preview.sender));
+            parts.push(format!("{name}: {text}"));
         } else {
             parts.push(text);
         }
@@ -658,9 +659,10 @@ fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool)
         parts.push(t("a11y.muted").to_owned());
     }
     if let Some(label) = state.label_of(&conv.id) {
-        parts.push(tf("a11y.label", &[("name", &label.display_name())]));
+        let label = crate::describe::name(&label.display_name());
+        parts.push(tf("a11y.label", &[("name", &label)]));
     }
-    parts.join(", ")
+    crate::describe::plain(&parts.join(", ")).into_owned()
 }
 
 /// Paints the time (and a pin for pinned conversations) right-aligned at `right` on the line

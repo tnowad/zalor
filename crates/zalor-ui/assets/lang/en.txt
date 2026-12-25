@@ -2949,6 +2949,11 @@ a11y.link = Link
 a11y.photos = {n} photos
 a11y.reply_to = replying to: {text}
 a11y.reactions = {n} reactions
+a11y.reaction = {n} reaction
+a11y.second = {n} second
+a11y.seconds = {n} seconds
+a11y.minute = {n} minute
+a11y.minutes = {n} minutes
 
 settings.accessibility = Accessibility
 

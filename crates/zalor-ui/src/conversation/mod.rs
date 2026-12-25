@@ -245,14 +245,15 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         egui::vec2(text_width.max(1.0), rect.height()),
     );
     crate::components::say(ui, ui.scope_id().with("chat-title"), title_at, || {
+        let name = crate::describe::name(&c.name);
         match (&subtitle, &c.kind) {
             // In words, also where only the number fits on screen.
             (_, ConversationKind::Group { member_count }) if live.is_none() => {
                 let count = tf("conv.members", &[("n", &member_count.to_string())]);
-                format!("{}, {count}", c.name)
+                format!("{name}, {count}")
             }
-            (Some(subtitle), _) => format!("{}, {}", c.name, subtitle.text().trim()),
-            (None, _) => c.name.clone(),
+            (Some(subtitle), _) => format!("{name}, {}", subtitle.text().trim()),
+            (None, _) => name,
         }
     });
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);

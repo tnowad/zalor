@@ -595,7 +595,7 @@ pub fn paint_chip(
         .interact(target, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     crate::components::named(&response, || {
-        crate::i18n::tf("a11y.reactions", &[("n", &r.total().to_string())])
+        crate::describe::reactions(u64::from(r.total()))
     });
     let radius = CornerRadius::from(height / 2.0);
     painter.rect_filled(

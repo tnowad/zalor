@@ -2,13 +2,13 @@
 //! an error. Said through two live regions no one sees.
 
 use egui::accesskit::Live;
-use egui::{Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
 use crate::i18n::tf;
 use crate::model::ModelCore;
 use crate::mute::MuteList;
 use crate::rail::Section;
-use zalor_model::ConvId;
+use zalor_model::{ConvId, Message, MessageBody, Timestamp};
 
 /// New messages are spoken of this far apart at least: a busy group must not talk without end.
 const GAP_MS: i64 = 10_000;
@@ -20,6 +20,11 @@ struct Open {
     conv: ConvId,
     /// The newest message's row id.
     newest: u64,
+    /// The time of the newest message of another that has been in the window. What is older
+    /// is history being read, not news.
+    latest: Timestamp,
+    /// The message whose words are being said: its row id and what it was.
+    words: Option<(u64, MessageBody)>,
     /// New ones not said yet.
     waiting: u64,
     said_ms: Option<i64>,
@@ -35,6 +40,9 @@ pub(crate) struct Announcer {
     /// When the last one was, and of which chat.
     said: Option<(i64, ConvId)>,
     message: String,
+    /// Which of the two regions holds `message`: the same sentence twice in a row is two
+    /// messages, and a region that does not change says nothing.
+    second: bool,
     error: String,
     open: Option<Open>,
 }
@@ -61,6 +69,10 @@ impl Announcer {
         {
             self.waiting = Some(conv.clone());
         }
+        // Opened meanwhile: there to be read.
+        if on_screen.is_some() && self.waiting.as_ref() == on_screen {
+            self.waiting = None;
+        }
         // A chat hidden since is not named any longer.
         if self
             .said
@@ -76,10 +88,15 @@ impl Announcer {
             && let Some(c) = core.state().conversation(&conv)
         {
             // The count makes two in a row from one chat two different things to say.
-            self.message = tf(
+            let name = crate::describe::name(&c.name);
+            let count = c.unread.max(1).to_string();
+            self.say(tf(
                 "a11y.new_message",
-                &[("name", &c.name), ("count", &c.unread.max(1).to_string())],
-            );
+                &[("name", &name), ("count", &count)],
+            ));
+            if let Some(open) = &mut self.open {
+                open.words = None;
+            }
             self.said = Some((now_ms, conv));
         }
         match core.state().last_error() {
@@ -90,6 +107,11 @@ impl Announcer {
         let open_due = self.look_open(core, on_screen.filter(|c| speaks(c)), now_ms);
         let due = self.waiting.is_some().then_some(due.max(0));
         [due, open_due].into_iter().flatten().min()
+    }
+
+    fn say(&mut self, message: String) {
+        self.message = message;
+        self.second = !self.second;
     }
 
     /// New messages of the chat on screen: the first at once, what follows soon after in one
@@ -106,28 +128,40 @@ impl Announcer {
             }
             return None;
         };
+        let new = |m: &&Message| !m.outgoing && !m.body.is_notice();
         if self.open.as_ref().is_none_or(|o| o.conv != *conv) {
             // Opening a chat says nothing: what is there is there to be read.
             if self.open.is_some() {
                 self.message.clear();
             }
+            let latest = window.iter().rev().find(new).map_or(Timestamp(0), |m| m.ts);
             self.open = Some(Open {
                 conv: conv.clone(),
                 newest,
+                latest,
+                words: None,
                 waiting: 0,
                 said_ms: None,
             });
             return None;
         }
         let open = self.open.as_mut()?;
-        let new = |m: &&zalor_model::Message| !m.outgoing && !m.body.is_notice();
+        // Recalled, deleted or gone with its time since: its words go too.
+        if let Some((uid, body)) = &open.words
+            && window.by_uid(*uid).is_none_or(|m| m.body != *body)
+        {
+            open.words = None;
+            self.message.clear();
+        }
         if open.newest != newest {
-            let after = window.iter().rev().take_while(|m| m.uid != open.newest);
-            let count = after.filter(new).count();
-            // A window that was replaced (a jump to older messages) has nothing new in it.
-            if window.by_uid(open.newest).is_some() {
-                open.waiting += count as u64;
+            // Older pages, and a jump back and forth, bring nothing newer than what was seen.
+            let after = window.iter().rev().take_while(|m| m.ts > open.latest);
+            let mut latest = open.latest;
+            for m in after.filter(new) {
+                open.waiting += 1;
+                latest = latest.max(m.ts);
             }
+            open.latest = latest;
             open.newest = newest;
         }
         if open.waiting == 0 {
@@ -137,19 +171,21 @@ impl Announcer {
         if due > 0 {
             return Some(due);
         }
+        let waiting = std::mem::take(&mut open.waiting);
         if let Some(last) = window.iter().rev().find(new) {
-            let name = core.state().display_name(&last.sender);
+            let name = crate::describe::name(core.state().display_name(&last.sender));
             let text = crate::describe::body(&last.body);
-            self.message = if open.waiting > 1 {
-                let count = open.waiting.to_string();
-                let args = [("count", &*count), ("name", name), ("text", &text)];
+            let message = if waiting > 1 {
+                let count = waiting.to_string();
+                let args = [("count", &*count), ("name", &*name), ("text", &*text)];
                 tf("a11y.open_messages", &args)
             } else {
-                tf("a11y.open_message", &[("name", name), ("text", &text)])
+                tf("a11y.open_message", &[("name", &name), ("text", &text)])
             };
+            open.words = Some((last.uid, last.body.clone()));
             open.said_ms = Some(now_ms);
+            self.say(message);
         }
-        open.waiting = 0;
         None
     }
 
@@ -167,8 +203,19 @@ impl Announcer {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(wait));
         }
-        region(ui, "zalor-say-message", Live::Polite, &self.message);
-        region(ui, "zalor-say-error", Live::Assertive, &self.error);
+        // Not parts of the window's content: they speak also while that is covered.
+        let mut apart = ui.new_child(
+            UiBuilder::new()
+                .id_salt("zalor-say")
+                .accessibility_parent(egui::accesskit_root_id()),
+        );
+        let message = if self.second {
+            "zalor-say-message-2"
+        } else {
+            "zalor-say-message"
+        };
+        region(&mut apart, message, Live::Polite, &self.message);
+        region(&mut apart, "zalor-say-error", Live::Assertive, &self.error);
     }
 
     /// Forgets what was said (the app locked, the account changed).
@@ -186,14 +233,36 @@ impl crate::app::UiApp {
             Section::Messages | Section::Starred | Section::Todo
         );
         let covered = self.dialog.is_some()
+            || self.info_drawer
             || !crate::modal::drawn(ctx).is_empty()
-            || crate::image_viewer::is_open(ctx)
+            || viewer_open(ctx)
             || self.video.takes_window(core.state().call());
-        #[cfg(not(target_arch = "wasm32"))]
-        let covered = covered || crate::video_viewer::is_open();
         (messages && !covered)
             .then(|| core.state().active().cloned())
             .flatten()
+    }
+}
+
+/// The picture or video viewer is over the window.
+fn viewer_open(ctx: &egui::Context) -> bool {
+    let open = crate::image_viewer::is_open(ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    let open = open || crate::video_viewer::is_open();
+    open
+}
+
+/// A screen reader, and any other program that reads the tree, gets only what can be seen: the
+/// window's content leaves the tree while a viewer, or a page as large as the window, is over
+/// it. `root` is the node of the content.
+pub(super) fn hide_covered(ctx: &egui::Context, root: Id) {
+    let window = ctx.content_rect();
+    let page_over = ctx.memory(|m| {
+        let top = m.top_modal_layer()?;
+        m.area_rect(top.id)
+    });
+    let page_over = page_over.is_some_and(|r| r.expand(1.0).contains_rect(window));
+    if viewer_open(ctx) || page_over {
+        ctx.accesskit_node_builder(root, egui::accesskit::Node::set_hidden);
     }
 }
 
@@ -361,5 +430,58 @@ mod tests {
         core.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])));
         announcer.look(&core, &none, on, 400);
         assert!(announcer.message.is_empty(), "{}", announcer.message);
+    }
+
+    /// The region keeps no words the screen no longer shows, and says nothing about history
+    /// that is only being read.
+    #[test]
+    fn recalled_words_go_and_old_messages_are_not_news() {
+        let (model, _commands) = model_with(20);
+        let mut core = model.lock();
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let conv = big_conv();
+        let on = Some(&conv);
+        let mutes = MuteList::default();
+        let mut announcer = Announcer::default();
+        with_lang(Lang::En, || {
+            announcer.look(&core, &mutes, on, 0);
+            text(&mut core, 1, "số thẻ");
+            announcer.look(&core, &mutes, on, 100);
+            assert!(announcer.message.contains("số thẻ"));
+            core.apply(ClientEvent::MessageRecalled {
+                conv: conv.clone(),
+                msg: MsgId::new("open1"),
+            });
+            announcer.look(&core, &mutes, on, 200);
+            assert!(announcer.message.is_empty(), "{}", announcer.message);
+            // The newest goes, so an older one is newest again, then it is followed by one of
+            // a time already heard of: what a jump back and forth looks like.
+            core.apply(ClientEvent::MessageRecalled {
+                conv: conv.clone(),
+                msg: MsgId::new("open1"),
+            });
+            text(&mut core, 0, "cũ");
+            announcer.look(&core, &mutes, on, 4_000);
+            assert!(announcer.message.is_empty(), "{}", announcer.message);
+        });
+    }
+
+    #[test]
+    fn the_same_words_twice_are_said_twice() {
+        let (model, _commands) = model_with(20);
+        let mut core = model.lock();
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let conv = big_conv();
+        let on = Some(&conv);
+        let mutes = MuteList::default();
+        let mut announcer = Announcer::default();
+        announcer.look(&core, &mutes, on, 0);
+        text(&mut core, 1, "ok");
+        announcer.look(&core, &mutes, on, 100);
+        let first = (announcer.message.clone(), announcer.second);
+        text(&mut core, 2, "ok");
+        announcer.look(&core, &mutes, on, 4_000);
+        assert_eq!(announcer.message, first.0);
+        assert_ne!(announcer.second, first.1, "in the other region");
     }
 }

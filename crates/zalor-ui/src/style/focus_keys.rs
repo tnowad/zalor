@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use egui::{
-    Context, CornerRadius, Event, Id, Key, LayerId, Modifiers, Order, Plugin, PointerButton, Popup,
-    RawInput, Stroke, StrokeKind, Ui, ViewportId,
+    Context, CornerRadius, Event, FullOutput, Id, Key, LayerId, Modifiers, Order, Plugin,
+    PointerButton, Popup, RawInput, Stroke, StrokeKind, Ui, ViewportId,
 };
 
 use crate::shortcuts::Action;
@@ -32,6 +32,8 @@ struct Window {
     cover: Option<Opener>,
     /// Last pass's.
     focus: Option<Id>,
+    /// Tab was pressed with this text field focused, so many passes ago.
+    tab_from: Option<(Id, u8)>,
 }
 
 #[derive(Default)]
@@ -97,14 +99,17 @@ impl Plugin for Keyboard {
         "zalor-keyboard"
     }
 
+    fn output_hook(&mut self, _ctx: &Context, output: &mut FullOutput) {
+        if let Some(update) = &mut output.platform_output.accesskit_update {
+            crate::describe::clean_tree(update);
+        }
+    }
+
     fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
         let window = self.windows.entry(input.viewport_id).or_default();
         let focus = ctx.memory(egui::Memory::focused);
-        let menu_keys: Vec<_> = crate::keymap::live(ctx)
-            .into_iter()
-            .filter(|b| b.action == Action::ContextMenu)
-            .map(|b| b.shortcut)
-            .collect();
+        // Asked for at the first key only: most passes have none.
+        let mut menu_keys = None;
         let mut open_menu = false;
         for event in &input.events {
             match event {
@@ -119,18 +124,28 @@ impl Plugin for Keyboard {
                         Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
                     );
                     // Arrows in a text field move its caret, not the keyboard.
-                    if *key == Key::Tab && !modifiers.ctrl && !modifiers.command
-                        || arrow && focus.is_some_and(|f| !is_text(ctx, f))
-                    {
-                        window.keys = true;
+                    // Alt+Tab is the system's.
+                    let tab =
+                        *key == Key::Tab && !modifiers.ctrl && !modifiers.command && !modifiers.alt;
+                    match focus.filter(|f| is_text(ctx, *f)) {
+                        // In a text field Tab may be the field's own (a suggestion taken, a
+                        // list indented): the keyboard is in use once it has left.
+                        Some(field) if tab => window.tab_from = Some((field, 0)),
+                        None if tab => window.keys = true,
+                        None if arrow && focus.is_some() => window.keys = true,
+                        _ => {}
                     }
+                    let menu_keys = menu_keys.get_or_insert_with(|| crate::keymap::live(ctx));
                     open_menu |= *key == Key::Menu
-                        || menu_keys
-                            .iter()
-                            .any(|s| s.logical_key == *key && modifiers.matches_exact(s.modifiers));
+                        || menu_keys.iter().any(|b| {
+                            b.action == Action::ContextMenu
+                                && b.shortcut.logical_key == *key
+                                && modifiers.matches_exact(b.shortcut.modifiers)
+                        });
                 }
                 Event::PointerButton { pressed: true, .. } | Event::Touch { .. } => {
                     window.keys = false;
+                    window.tab_from = None;
                 }
                 _ => {}
             }
@@ -156,6 +171,19 @@ impl Plugin for Keyboard {
         follow_the_cover(ctx, window, cover.is_some());
         follow_the_menu(ctx, window);
         let focus = ctx.memory(egui::Memory::focused);
+        if let Some((field, passes)) = window.tab_from {
+            if focus != Some(field) {
+                window.keys = true;
+                window.tab_from = None;
+                ctx.request_repaint();
+            } else {
+                // Shift+Tab moves a pass later.
+                window.tab_from = (passes < 2).then_some((field, passes + 1));
+                if passes < 2 {
+                    ctx.request_repaint();
+                }
+            }
+        }
         if window.keys && window.focus != focus {
             // Drawn where it now is: the ring of the widget it left goes.
             ctx.request_repaint();

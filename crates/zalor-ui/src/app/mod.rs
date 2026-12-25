@@ -881,6 +881,7 @@ impl UiApp {
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
+        announce::hide_covered(ui.ctx(), ui.unique_id());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }

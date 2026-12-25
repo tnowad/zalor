@@ -2949,6 +2949,11 @@ a11y.link = Liên kết
 a11y.photos = {n} ảnh
 a11y.reply_to = trả lời: {text}
 a11y.reactions = {n} cảm xúc
+a11y.reaction = {n} cảm xúc
+a11y.second = {n} giây
+a11y.seconds = {n} giây
+a11y.minute = {n} phút
+a11y.minutes = {n} phút
 
 settings.accessibility = Trợ năng
 

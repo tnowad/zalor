@@ -310,3 +310,113 @@ fn arrows_go_up_the_messages_and_the_log_follows() {
         last = now;
     }
 }
+
+fn click_at(s: &mut Screen, at: egui::Pos2) {
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    s.frame(vec![Event::PointerMoved(at), button(true)]);
+    s.frame(vec![button(false)]);
+    s.settle();
+}
+
+/// Whether any of the last frames of a key press asked for a site to be opened.
+fn opens(s: &mut Screen, which: Key) -> bool {
+    let mut opened = false;
+    for pressed in [true, false, false] {
+        let event = Event::Key {
+            key: which,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        s.frame(if pressed { vec![event] } else { Vec::new() });
+        opened |= s.opened_a_site();
+    }
+    opened
+}
+
+fn with_link(os: OperatingSystem) -> Screen {
+    let mut s = screen(os, 1000.0);
+    s.open_chat();
+    s.rig.events.send(zalor_model::ClientEvent::HistoryLoaded {
+        conv: zalor_model::ConvId::new(CONV),
+        messages: vec![zalor_model::IncomingMessage {
+            server_id: zalor_model::MsgId::new("link"),
+            local_id: None,
+            sender: zalor_model::UserId::new("lan"),
+            ts: zalor_model::Timestamp(1_700_000_100_000),
+            body: zalor_model::MessageBody::Text("xem https://example.test/b nhé".into()),
+            reactions: zalor_model::Reactions::default(),
+        }],
+        has_older: false,
+    });
+    s.settle();
+    s
+}
+
+/// A click on a message does not leave the keyboard on it: an Enter meant for something else
+/// must not open the site the message names.
+#[test]
+fn enter_after_a_click_on_a_message_opens_no_site() {
+    for os in SYSTEMS {
+        let mut s = with_link(os);
+        let tree = s.tree();
+        let bubble = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == egui::accesskit::Role::ListItem
+                    && n.label().is_some_and(|l| l.contains("example.test"))
+            })
+            .and_then(|(_, n)| n.bounds())
+            .expect("the message");
+        // Its right end, past the words: a click on the link itself opens it anyway.
+        let at = egui::pos2(bubble.x1 as f32 - 3.0, bubble.y0 as f32 + 3.0);
+        click_at(&mut s, at);
+        for which in [Key::Enter, Key::Space] {
+            assert!(!opens(&mut s, which), "{os:?} {which:?}");
+        }
+        // From the keyboard it does.
+        tab_to(&mut s, |at| {
+            at.starts_with("lan, ") && at.contains("example.test")
+        });
+        assert!(opens(&mut s, Key::Enter), "{os:?}");
+        // And no longer after a click somewhere else.
+        click_at(&mut s, egui::pos2(990.0, 300.0));
+        assert!(!opens(&mut s, Key::Enter), "{os:?}");
+    }
+}
+
+/// Tab that the message box takes for itself (a list's indent) draws no ring, and neither
+/// does Alt+Tab; Tab that leaves does.
+#[test]
+fn no_ring_until_tab_leaves_the_message_box() {
+    for os in SYSTEMS {
+        let mut s = screen(os, 1000.0);
+        s.open_chat();
+        s.type_message("- một");
+        assert!(!crate::focus_keys::in_use(&s.ctx), "{os:?}");
+        key(&mut s, Key::Tab, Modifiers::ALT);
+        assert!(!crate::focus_keys::in_use(&s.ctx), "{os:?}: Alt+Tab");
+        s.type_message("- hai");
+        let field = focused(&s);
+        tap(&mut s, Key::Tab);
+        if focused(&s) == field {
+            assert!(!crate::focus_keys::in_use(&s.ctx), "{os:?}: an indent");
+        } else {
+            assert!(crate::focus_keys::in_use(&s.ctx), "{os:?}");
+        }
+        let mut s = screen(os, 1000.0);
+        s.open_chat();
+        s.type_message("hai");
+        let field = focused(&s);
+        tap(&mut s, Key::Tab);
+        assert_ne!(focused(&s), field, "{os:?}");
+        assert!(ringed(&s), "{os:?}");
+    }
+}

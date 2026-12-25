@@ -405,6 +405,14 @@ pub(super) mod tests {
             update.expect("accesskit is on")
         }
 
+        /// Whether the last frame asked for a site to be opened.
+        pub(in crate::app) fn opened_a_site(&self) -> bool {
+            let commands = &self.output.platform_output.commands;
+            commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+        }
+
         /// What the last frame painted.
         pub(in crate::app) fn painted(&self) -> &[egui::epaint::ClippedShape] {
             &self.output.shapes

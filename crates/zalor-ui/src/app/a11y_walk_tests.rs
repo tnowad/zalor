@@ -254,7 +254,7 @@ fn chat_rows_and_messages_read_as_sentences() {
         has(&["Sticker"]);
         has(&["Location, Chợ Bến Thành"]);
         has(&["Contact card, Minh"]);
-        has(&["Xin chào cả nhà", "1 reactions"]);
+        has(&["Xin chào cả nhà", "1 reaction"]);
     });
 }
 
@@ -340,5 +340,88 @@ fn the_largest_text_fits_the_smallest_window() {
             }
             assert!(found.is_empty(), "{found:#?}");
         });
+    }
+}
+
+/// What a screen reader is given: every node but those under a hidden one.
+fn exposed(update: &TreeUpdate) -> Vec<String> {
+    let nodes: std::collections::HashMap<_, _> =
+        update.nodes.iter().map(|(i, n)| (*i, n)).collect();
+    let mut todo = vec![update.tree.as_ref().expect("a tree").root];
+    let mut out = Vec::new();
+    while let Some(id) = todo.pop() {
+        let Some(node) = nodes.get(&id) else { continue };
+        if node.is_hidden() {
+            continue;
+        }
+        out.extend(node.label().or_else(|| node.value()).map(str::to_owned));
+        todo.extend(node.children());
+    }
+    out
+}
+
+#[test]
+fn what_a_picture_covers_leaves_the_tree() {
+    for size in SIZES {
+        let mut s = mixed(size);
+        s.open_chat();
+        let secret = "xem https://example.test/b";
+        let shown = |s: &Screen| exposed(&s.tree()).iter().any(|l| l.contains(secret));
+        assert!(shown(&s), "{size:?}");
+        let item = crate::image_viewer::ViewerItem {
+            url: "https://p.test/a.png".into(),
+            name: "a.png".into(),
+            thumb_url: String::new(),
+            origin: None,
+        };
+        crate::image_viewer::open(&s.ctx, vec![item], 0);
+        s.settle();
+        assert!(!shown(&s), "{size:?}: under the picture");
+        assert!(
+            !exposed(&s.tree()).iter().any(|l| l.contains("Nhóm")),
+            "{size:?}"
+        );
+        // The viewer's own controls stay.
+        assert!(!exposed(&s.tree()).is_empty(), "{size:?}");
+    }
+}
+
+/// An announcement still reaches the reader while the window's content is covered.
+#[test]
+fn announcements_are_not_part_of_the_covered_content() {
+    let mut s = mixed((1280.0, 800.0));
+    s.rig.events.send(ClientEvent::Error {
+        message: "Lỗi thử".into(),
+    });
+    let item = crate::image_viewer::ViewerItem {
+        url: "https://p.test/a.png".into(),
+        name: "a.png".into(),
+        thumb_url: String::new(),
+        origin: None,
+    };
+    crate::image_viewer::open(&s.ctx, vec![item], 0);
+    s.settle();
+    let said = exposed(&s.tree());
+    assert!(said.iter().any(|l| l.contains("Lỗi thử")), "{said:#?}");
+}
+
+/// Names others chose reach the tree without what cannot be seen in them.
+#[test]
+fn a_hostile_name_is_cleaned_in_the_tree() {
+    let mut s = mixed((1280.0, 800.0));
+    let name = format!("Lan\u{202e}\u{7}{}", "x".repeat(3000));
+    s.rig.events.send(ClientEvent::ConversationsLoaded(vec![
+        zalor_model::Conversation::new(
+            ConvId::new("u9"),
+            zalor_model::ConversationKind::Direct {
+                peer: UserId::new("u9"),
+            },
+            name,
+        ),
+    ]));
+    s.settle();
+    for label in exposed(&s.tree()) {
+        assert!(!label.contains(['\u{202e}', '\u{7}']), "{label:?}");
+        assert!(label.chars().count() < 1200, "{}", label.len());
     }
 }

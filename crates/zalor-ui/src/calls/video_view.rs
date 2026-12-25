@@ -1015,10 +1015,11 @@ fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Cal
 /// A member's tile in words: the name, and what the tile's icons and colour say.
 fn member_words(m: &CallMember, silenced: bool) -> String {
     let name = if m.name.is_empty() {
-        t("group_call.member")
+        t("group_call.member").to_owned()
     } else {
-        &m.name
+        crate::describe::name(&m.name)
     };
+    let name = name.as_str();
     let mut words = match m.state {
         CallMemberState::Calling => tf("group_call.member_calling", &[("name", name)]),
         CallMemberState::Ringing => tf("group_call.member_ringing", &[("name", name)]),
