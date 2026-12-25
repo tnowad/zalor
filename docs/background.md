@@ -137,7 +137,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor-android/src/guard.rs` | 2 | App lock changes | Lock state | Not of an account | - | - |
 | `apps/zalor-android/src/notify.rs` | 14 | Notification buttons, replies, network, wake | Requests to the model | Notifications cancelled (`mobile_notify`); a request for a chat the model no longer has does nothing | Service stopped with the process | Same |
 | `apps/zalor-android/src/platform.rs` | 8 | Power watcher; picked, shared, pasted and dropped files | Copies in the app cache | Held shares dropped (`follow_account`); copies removed | Copies removed at start | Dropped with the account |
-| `apps/zalor-android/src/voice_controls.rs` | 1 | Media controls of a playing voice message | Play, pause and seek in the player | The player goes with the view | Ends with the process | Same |
+| `apps/zalor-android/src/voice_controls.rs` | 1 | Media controls of a playing voice message | Play, pause and seek in the player | Playback is stopped when the account leaves (`UiApp`) | Ends with the process | Same |
 | `apps/zalor-android/src/media/audio.rs` | 3 | Call audio frames | To the call | Ends with the call | - | - |
 | `apps/zalor-android/src/media/camera.rs` | 2 | Camera frames | To the call or scanner | Ends with the view | - | - |
 
