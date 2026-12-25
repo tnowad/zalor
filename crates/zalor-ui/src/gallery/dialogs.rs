@@ -50,7 +50,7 @@ impl Gallery {
         ctx: &Context,
         state: &State,
         picks: &[(ConvId, MsgId)],
-        able: Option<Vec<(ConvId, MsgId)>>,
+        able: Option<&[(ConvId, MsgId)]>,
         mut form: Form<'_>,
         out: &mut Vec<Action>,
     ) -> bool {
@@ -63,7 +63,7 @@ impl Gallery {
             &mut form,
             |ui, (search, targets, note)| {
                 ui.add_space(space::L);
-                limits(ui, picks.len(), able.as_deref(), "gal.cannot_forward");
+                limits(ui, picks.len(), able, "gal.cannot_forward");
                 picker::search_field(ui, search, t("chat.forward_search"));
                 ui.add_space(space::S);
                 let rows = crate::forward_dialog::candidates(state, search);
@@ -88,7 +88,7 @@ impl Gallery {
         );
         if let Some((targets, note)) = send {
             out.push(Action::Forward {
-                picks: able.clone().unwrap_or_default(),
+                picks: able.map(<[_]>::to_vec).unwrap_or_default(),
                 targets: targets.iter().map(ConvId::new).collect(),
                 note,
             });
@@ -160,7 +160,14 @@ impl Gallery {
                 note,
             } => {
                 let able = able(state, picks, false);
-                self.forward(ctx, state, picks, able, (search, targets, note), out)
+                self.forward(
+                    ctx,
+                    state,
+                    picks,
+                    able.as_deref(),
+                    (search, targets, note),
+                    out,
+                )
             }
             Dialog::Delete(picks) => self.delete(ctx, state, picks, out),
             Dialog::RemoveCopies(urls) => {
@@ -257,7 +264,6 @@ fn memories_body(
         super::view::by_name(&view.chats, |c| chat_name(state, c))
             .into_iter()
             .filter(|(c, _)| state.gallery_chat_shown(c))
-            .into_iter()
             .filter(|(c, _)| !prefs.left_out_chats.contains(c))
             .map(|(c, n)| (Some(c), n)),
     );

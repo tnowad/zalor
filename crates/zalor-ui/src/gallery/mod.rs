@@ -284,7 +284,7 @@ impl Gallery {
                 ..old.clone()
             } == *want
         };
-        if self.asked.as_ref().is_some_and(&only_more) {
+        if self.asked.as_ref().is_some_and(only_more) {
             return;
         }
         // A burst of new messages in a very long gallery is listed once a second.

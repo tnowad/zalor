@@ -101,8 +101,10 @@ pub fn tone_allowed(settings: &Settings, tone: &CallTone, clock: Clock) -> Optio
 mod tests {
     #[test]
     fn the_daily_note_waits_for_the_day_and_for_quiet_to_end() {
-        let mut settings = Settings::default();
-        settings.notifications = true;
+        let mut settings = Settings {
+            notifications: true,
+            ..Settings::default()
+        };
         settings.dnd.enabled = false;
         let noon = Clock {
             now_ms: 1_000,
