@@ -203,7 +203,10 @@ impl Outbox {
                 check.insert(id, check_at);
             }
         }
-        if readable && let Some(root) = &root {
+        if readable
+            && let Some(root) = &root
+            && !store::unread(root, uid)
+        {
             store::sweep(root, uid, &items);
             // A queue still plain does not wait for its next change to be sealed.
             if zalo_client::at_rest::key(root, uid).is_some()

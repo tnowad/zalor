@@ -10,7 +10,7 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
-use zalo_client::at_rest::kept::{self, Kept, Sealed};
+use zalo_client::at_rest::kept::{self, Sealed};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{
@@ -242,54 +242,72 @@ pub(in crate::real) struct Item {
 /// The stored queue; empty when there is none. A file that cannot be read is an error: what
 /// it holds must then be neither overwritten nor cleaned up after. One that is not valid is set
 /// aside as `<uid>.json.bad`.
+///
+/// A sealed queue whose key is not at hand stays where it is ([`unread`]) and what is queued
+/// meanwhile is kept plain beside it, so that it survives a restart. Once both can be read they
+/// are one queue, in which what waited sealed is held for the user to send.
 pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
     let Some(path) = path(root, uid) else {
         return Ok(Vec::new());
     };
-    let stored = kept::load(root, uid, CONTEXT, &path).and_then(|kept| match kept {
-        // Not to be opened now: nothing of the queue is sent or written.
-        Kept {
-            sealed: Sealed::Unreadable,
-            ..
-        } => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-        Kept {
-            plain: Some(bytes),
-            sealed,
-        } => {
-            // Written without the key, or by an older zalor, over a queue it could not see:
-            // that one is not sent behind the user's back, and not thrown away either.
-            if matches!(sealed, Sealed::Content(s) if s != bytes) {
-                set_aside(&kept::sealed_path(&path));
+    let mut behind = None;
+    let stored =
+        kept::load(root, uid, CONTEXT, &path).map(|kept| match (kept.plain, kept.sealed) {
+            (Some(bytes), Sealed::Content(sealed)) => {
+                behind = (sealed != bytes).then_some(sealed);
+                Some(bytes)
             }
-            Ok(Some(bytes))
-        }
-        Kept {
-            sealed: Sealed::Content(bytes),
-            ..
-        } => Ok(Some(bytes)),
-        Kept { .. } => Ok(None),
-    });
+            (Some(bytes), _) | (None, Sealed::Content(bytes)) => Some(bytes),
+            (None, _) => None,
+        });
     match stored {
         Ok(None) => Ok(Vec::new()),
-        Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|e| {
-            log::warn!(
-                "the outbox {} is not valid: {}",
-                zalo_redact::file_label(&path),
-                zalo_redact::scrub(&e.to_string())
-            );
-            if path.exists() {
-                if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
-                    log::warn!("cannot set the outbox aside: {}", e.kind());
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes)
+            .map(|items| join(items, behind.as_deref()))
+            .map_err(|e| {
+                log::warn!(
+                    "the outbox {} is not valid: {}",
+                    zalo_redact::file_label(&path),
+                    zalo_redact::scrub(&e.to_string())
+                );
+                if path.exists() {
+                    if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
+                        log::warn!("cannot set the outbox aside: {}", e.kind());
+                    }
+                } else {
+                    set_aside(&kept::sealed_path(&path));
                 }
-            } else {
-                set_aside(&kept::sealed_path(&path));
-            }
-        }),
+            }),
         Err(e) => {
             log::warn!("cannot read the outbox: {}", e.kind());
             Err(())
         }
     }
+}
+
+/// `items` and what only the sealed queue `behind` them holds: nothing of that is sent
+/// without the user, since it has waited since before the key went.
+fn join(mut items: Vec<Item>, behind: Option<&[u8]>) -> Vec<Item> {
+    let behind: Vec<Item> = behind
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_default();
+    for mut item in behind {
+        if items.iter().all(|i| i.ids != item.ids) {
+            if item.state == Saved::Waiting {
+                item.state = Saved::Held;
+            }
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// Whether a sealed queue is there that cannot be opened now: its copies are not swept.
+pub(in crate::real) fn unread(root: &Path, uid: &str) -> bool {
+    path(root, uid).is_some_and(|path| {
+        kept::load(root, uid, CONTEXT, &path)
+            .map_or(true, |kept| matches!(kept.sealed, Sealed::Unreadable))
+    })
 }
 
 /// [`read`], with nothing for a queue that cannot be read.

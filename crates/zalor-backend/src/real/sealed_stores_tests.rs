@@ -75,9 +75,25 @@ fn the_queue_changes_over_and_is_left_alone_without_the_key() {
     assert!(!text_on_disk(d.path(), "secret"));
     assert_eq!(outbox_store::read(d.path(), "7").unwrap().len(), 1);
 
+    // Locked: what waits sealed is not seen; what is queued meanwhile survives a restart.
+    let sealed = fs::read(sealed_path(&path)).unwrap();
     lock_with(d.path(), None);
-    assert!(outbox_store::read(d.path(), "7").is_err());
-    assert!(sealed_path(&path).exists());
+    assert!(outbox_store::unread(d.path(), "7"));
+    assert!(outbox_store::read(d.path(), "7").unwrap().is_empty());
+    let mut later = items.clone();
+    later[0].ids = vec![99];
+    outbox_store::save_ok(d.path(), "7", &later);
+    assert_eq!(outbox_store::read(d.path(), "7").unwrap()[0].ids, [99]);
+    // Emptying it does not touch the sealed queue.
+    outbox_store::save_ok(d.path(), "7", &[]);
+    assert_eq!(fs::read(sealed_path(&path)).unwrap(), sealed);
+    outbox_store::save_ok(d.path(), "7", &later);
+
+    // With the key they are one, and what waited is for the user to send.
+    lock_with(d.path(), Some(1));
+    let both = outbox_store::read(d.path(), "7").unwrap();
+    assert_eq!(both.len(), 2);
+    assert!(both[1].state == outbox_store::Saved::Held);
 
     // Emptied with the key: nothing of it is left to be sent again.
     lock_with(d.path(), Some(1));
