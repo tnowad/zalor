@@ -4,6 +4,7 @@
 //! cards. Video calls use the test-pattern camera, so the "peer" picture is our own camera after
 //! the real encoder, relay session, decoder and feed.
 
+mod bad_link;
 mod group;
 mod video;
 use std::net::SocketAddr;
@@ -359,7 +360,11 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        let relay = fake_relay().await;
+        Self::over(fake_relay().await).await
+    }
+
+    /// The same, with `relay` as the address of the 1-1 relay.
+    async fn over(relay: SocketAddr) -> Self {
         let sfu = FakeSfu::start().await;
         let (sink, events) = zalor_ui::event_channel();
         let (inputs, rx) = mpsc::unbounded_channel();
