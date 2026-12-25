@@ -168,7 +168,18 @@ pub(crate) fn compose(
     }
     out.push_str("\n== log ==\n");
     for line in lines {
-        let _ = writeln!(out, "{}", codes.recode(line));
+        let _ = writeln!(out, "{}", codes.recode(&stored(line, &codes)));
     }
     out
+}
+
+/// `line` as the report may hold it. What [`ring`] wrote is reduced already; a line in another
+/// logger's form (the terminal's or the journal's, as builds without the ring wrote), or one with
+/// the whole settings in it (`settings saved: Settings {..}`), is reduced here.
+fn stored<'a>(line: &'a str, codes: &Codes) -> std::borrow::Cow<'a, str> {
+    if line.starts_with(['[', '<']) || line.contains("Settings {") {
+        zalo_redact::report::reduce(line, codes).into()
+    } else {
+        line.into()
+    }
 }

@@ -31,7 +31,7 @@ pub fn load<T: Serialize + DeserializeOwned + Default>(path: &Path) -> T {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
         Err(e) => {
-            log::warn!("cannot read {}: {e}", path.display());
+            log::warn!("cannot read {}: {e}", zalo_redact::file_label(path));
             return replace(path, T::default());
         }
     };
@@ -39,13 +39,16 @@ pub fn load<T: Serialize + DeserializeOwned + Default>(path: &Path) -> T {
         return value;
     }
     let Ok(file) = serde_json::from_slice::<Map<String, Value>>(&bytes) else {
-        log::warn!("{} is damaged: using the defaults", path.display());
+        log::warn!(
+            "{} is damaged: using the defaults",
+            zalo_redact::file_label(path)
+        );
         return replace(path, T::default());
     };
     let (value, lost) = readable(file);
     log::warn!(
         "{}: these cannot be read and take their defaults: {}",
-        path.display(),
+        zalo_redact::file_label(path),
         lost.join(", ")
     );
     replace(path, value)
@@ -53,7 +56,7 @@ pub fn load<T: Serialize + DeserializeOwned + Default>(path: &Path) -> T {
 
 fn replace<T: Serialize + DeserializeOwned>(path: &Path, value: T) -> T {
     if let Err(e) = save(path, &value) {
-        log::warn!("cannot replace {}: {e}", path.display());
+        log::warn!("cannot replace {}: {e}", zalo_redact::file_label(path));
     }
     value
 }

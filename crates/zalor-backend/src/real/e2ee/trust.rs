@@ -3,6 +3,7 @@
 //! holds sends until the user has seen it. Nothing here sends anything to Zalo.
 
 use std::sync::atomic::Ordering;
+use zalo_e2ee::E2eeStore;
 
 use zalor_model::e2ee::SecurityNotice;
 use zalor_model::{AttachCommand, ClientEvent, Command, ConvId, LocalId, UserId};
@@ -14,6 +15,9 @@ pub(in crate::real) const OFF_UNCONFIRMED: &str = "e2ee.off_unconfirmed";
 /// Why a send waits: the key store cannot be opened, so which chats are encrypted is only
 /// known once the server's list has arrived.
 pub(in crate::real) const NOT_LISTED_YET: &str = "e2ee.not_listed_yet";
+/// Another process holds the key store, and its file says the chat is encrypted, or cannot
+/// be read.
+pub(in crate::real) const STATE_UNKNOWN: &str = "e2ee.state_unknown";
 
 fn event<T: Transport + 'static>(live: &Live<T>, chat: &str) {
     let notice = live.e2ee.store().trust.notice(chat);
@@ -56,7 +60,7 @@ fn listed<T: Transport + 'static>(live: &Live<T>) {
     // A computer with keys, or with a store it cannot read, goes by the server's list of
     // groups. Any other does not ask for it: there a group is encrypted when stored state or
     // something received from it has said so.
-    let by_list = super::registered(live) || matches!(live.e2ee.vault, super::Vault::Locked);
+    let by_list = super::registered(live) || matches!(live.e2ee.vault(), super::Vault::Locked);
     live.emit(ClientEvent::E2eeListed {
         peers: live.e2ee.listed.load(Relaxed),
         groups: !by_list || live.e2ee.groups_listed.load(Relaxed),
@@ -139,18 +143,42 @@ pub(in crate::real) fn held<T: Transport + 'static>(
     if live.e2ee.store().trust.is_off(chat.as_str()) {
         return Some(OFF_UNCONFIRMED);
     }
-    (matches!(live.e2ee.vault, Vault::Locked) && !live.e2ee.listed.load(Ordering::Relaxed))
-        .then_some(NOT_LISTED_YET)
+    // While another process keeps the store, the file itself answers ([`plain_refusal`]).
+    (matches!(live.e2ee.vault(), Vault::Locked)
+        && !live.e2ee.busy()
+        && !live.e2ee.listed.load(Ordering::Relaxed))
+    .then_some(NOT_LISTED_YET)
 }
 
 /// Why `chat` may not be written to without encryption now. Asked right before every such
-/// send: the chat may have changed since the command was given.
+/// send or upload: the chat may have changed since the command was given.
 pub(in crate::real) fn plain_refusal<T: Transport + 'static>(
     live: &Live<T>,
     chat: &ConvId,
 ) -> Option<&'static str> {
-    if super::is_e2ee_chat(live, chat) {
-        return Some(super::attach::TURNED_ON);
+    let parsed = map::parse_conv(chat);
+    let encrypted = |store: &E2eeStore| {
+        parsed.is_some_and(|(kind, id)| match kind {
+            ThreadKind::User => store.is_peer(id),
+            ThreadKind::Group => store.is_group(id),
+        })
+    };
+    {
+        // One look: a second one could take a newer file in between.
+        let store = live.e2ee.store();
+        if encrypted(&store) {
+            return Some(super::attach::TURNED_ON);
+        }
+        if store.trust.is_off(chat.as_str()) {
+            return Some(OFF_UNCONFIRMED);
+        }
+        if !store.is_current()
+            && live
+                .e2ee
+                .file_forbids(|file| encrypted(file) || file.trust.is_off(chat.as_str()))
+        {
+            return Some(STATE_UNKNOWN);
+        }
     }
     held(live, chat)
 }

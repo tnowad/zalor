@@ -167,12 +167,18 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let id = u64::try_from(client_id).unwrap_or_default();
     let _work = live.e2ee.work.lock().await;
+    if live.e2ee.busy() {
+        live.outbox.note_unsent(id);
+        return Err(super::trust::STATE_UNKNOWN.to_owned());
+    }
     let prepared = prepare_peer(live, peer).await;
     super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
     if prepared.is_err() {
         live.outbox.note_unsent(id);
     }
     prepared?;
+    // Asked before the store is taken: the times' lock comes before it (`lock_order`).
+    let ttl = live.ttl_of(ThreadKind::User, peer);
     let list = {
         let mut store = live.e2ee.store();
         let ours = store.local.as_ref().map(|l| l.registration_id);
@@ -189,7 +195,6 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
         );
         targets.retain(|a| store.has_session(a));
         let mut entries = Vec::new();
-        let ttl = live.ttl_of(ThreadKind::User, peer);
         for addr in &targets {
             let remote = store.remote_registration_id(addr).unwrap_or(0);
             let ext = protocol::E2eeExt {
@@ -206,7 +211,13 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
                 Err(e) => log::warn!("e2ee: cannot encrypt for a device: {e}"),
             }
         }
-        live.e2ee.save(&store);
+        let saved = live.e2ee.save(&store);
+        // Before the queue is told anything: its lock is never taken with the store held.
+        drop(store);
+        if !saved {
+            live.outbox.note_unsent(id);
+            return Err(zalor_ui::i18n::t("e2ee.setup_storage").to_owned());
+        }
         if !entries
             .iter()
             .any(|e| e.get("toId").and_then(Value::as_str) == Some(peer))

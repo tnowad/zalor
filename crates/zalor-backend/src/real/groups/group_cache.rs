@@ -55,11 +55,16 @@ pub(in crate::real) async fn refetch_now<T: Transport + 'static>(
                 return;
             }
         };
+    // The names before the cache is taken: the name table's lock comes first (`lock_order`).
+    for id in &done.fetched {
+        if let Some(info) = scratch.groups.get(id) {
+            live.names().insert_group(id, &info.name);
+        }
+    }
     {
         let mut cache = live.list_cache();
         for id in &done.fetched {
             if let Some(info) = scratch.groups.remove(id) {
-                live.names().insert_group(id, &info.name);
                 cache.store_refetched(id, info, now_ms());
             }
         }

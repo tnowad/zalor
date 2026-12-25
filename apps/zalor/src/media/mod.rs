@@ -53,7 +53,7 @@ fn pause_thread() -> Option<(Sender<()>, JoinHandle<()>)> {
             };
             let paused = pause_others(&players, &crate::media::mpris::own_name());
             if !paused.is_empty() {
-                log::info!("call: paused other media players: {paused:?}");
+                log::info!("call: paused other media players");
             }
             // Until the call's media stops (the sender is dropped).
             let _ = wait.recv();
