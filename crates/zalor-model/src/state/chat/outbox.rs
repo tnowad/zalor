@@ -112,14 +112,35 @@ impl State {
         ))
     }
 
-    /// Takes a queued message out of the queue and its conversation. Not while it is being sent.
-    pub fn delete_queued(&mut self, local_id: LocalId) -> Option<Command> {
+    /// Asks to take a queued message out of the queue and its conversation. It stays in view
+    /// until the client answers: nothing is shown as deleted that may still be sent.
+    pub fn delete_queued(&self, local_id: LocalId) -> Option<Command> {
         let entry = self.outbox_entry(local_id)?;
         if entry.state == OutboxState::Sending {
             return None;
         }
-        let id = self.drop_queued(local_id)?;
-        Some(Command::Outbox(OutboxCommand::Delete { local_id: id }))
+        let local_id = entry.id()?;
+        Some(Command::Outbox(OutboxCommand::Delete { local_id }))
+    }
+
+    /// The answer to [`Self::delete_queued`], or word that what was taken back had left.
+    pub(crate) fn outbox_removed(&mut self, local_id: LocalId, removed: bool) {
+        if removed {
+            self.drop_queued(local_id);
+            return;
+        }
+        // Nothing to say of one that is not there at all (deleted a moment ago).
+        let shown = self
+            .windows
+            .values()
+            .any(|w| w.uid_for_local(local_id).is_some());
+        if shown || self.outbox_entry(local_id).is_some() {
+            self.set_info(encode(
+                "It was already being sent, so it may still arrive. Recall it once it has.",
+                "outbox.already_sending",
+                &[],
+            ));
+        }
     }
 
     /// Asks for a queued text back, to edit it. It stays where it is until the client answers

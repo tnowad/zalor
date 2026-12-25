@@ -88,6 +88,7 @@ pub(super) fn item(conv: &str, id: u64, text: &str, state: Saved) -> Item {
         backlog: false,
         chosen: None,
         state,
+        or_else: None,
         payload: Payload::Text(text.into()),
     }
 }
@@ -229,7 +230,7 @@ fn upload() -> String {
     format!("{}/api/message/asyncfile/upload", host(DomainType::File))
 }
 
-fn wait_until(what: &str, done: impl Fn() -> bool) {
+pub(super) fn wait_until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !done() {
         assert!(Instant::now() < deadline, "{what}");

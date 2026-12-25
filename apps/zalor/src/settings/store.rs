@@ -47,7 +47,10 @@ pub fn load(dir: &Path) -> Settings {
         // The settings' copy was lost or is behind: it is written again at once.
         settings.app_lock = app_lock;
         if let Err(e) = stored::save(&path, &settings) {
-            log::warn!("cannot save settings to {}: {e}", dir.display());
+            log::warn!(
+                "cannot save settings to {}: {e}",
+                zalo_redact::file_label(dir)
+            );
         }
     }
     (settings.accounts, settings.unowned) = zalor_ui::account_prefs::load(dir);
@@ -110,9 +113,12 @@ impl SharedSettings {
             let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
             // Read again: a later change may already be in, and must not be written over.
             if let Err(e) = save(dir, &self.get()) {
-                log::warn!("cannot save settings to {}: {e}", dir.display());
+                log::warn!(
+                    "cannot save settings to {}: {e}",
+                    zalo_redact::file_label(dir)
+                );
             } else {
-                log::info!("settings saved: {now:?}");
+                log::info!("settings saved");
             }
         }
         now
@@ -140,6 +146,15 @@ mod tests {
         prefs.switch_account(Some(uid));
         settings.set_app_prefs(&prefs);
         settings
+    }
+
+    /// Whatever logs the settings shows none of what they hold.
+    #[test]
+    fn the_settings_print_nothing_of_the_user() {
+        let mut settings = Settings::default();
+        settings.sync_handled.insert("123456789012345".to_owned());
+        let printed = format!("{settings:?}");
+        assert_eq!(printed, "Settings { .. }");
     }
 
     #[test]

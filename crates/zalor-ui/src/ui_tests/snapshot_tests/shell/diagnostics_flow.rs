@@ -76,10 +76,20 @@ fn whats_new_is_said_once_after_an_update() {
     assert!(shell.text_at(t("whatsnew.text")).is_none());
     assert_eq!(
         read_in(&folder.0, welcome::SEEN_VERSION).as_deref(),
-        Some(welcome::release())
+        Some(welcome::mark().as_str())
     );
     let shell = folder.start(signed_in());
     assert!(shell.text_at(t("whatsnew.text")).is_none());
+}
+
+#[test]
+fn whats_new_is_said_again_when_the_notes_changed_within_a_release() {
+    let folder = Folder::new("whats-new-nightly");
+    save_in(&folder.0, welcome::WELCOMED, "1");
+    // What an earlier build of the same release noted: the release alone.
+    save_in(&folder.0, welcome::SEEN_VERSION, welcome::release());
+    let shell = folder.start(signed_in());
+    assert!(shell.text_at(t("whatsnew.text")).is_some());
 }
 
 #[test]
@@ -98,7 +108,7 @@ fn someone_signed_in_already_is_not_welcomed_later() {
 fn a_crash_is_offered_once_and_a_normal_end_is_not_one() {
     let folder = Folder::new("crash");
     save_in(&folder.0, welcome::WELCOMED, "1");
-    save_in(&folder.0, welcome::SEEN_VERSION, welcome::release());
+    save_in(&folder.0, welcome::SEEN_VERSION, &welcome::mark());
     // Killed, updated or shut down: nothing was recorded.
     let shell = folder.start(signed_in());
     assert!(shell.text_at(t("crash.title")).is_none());

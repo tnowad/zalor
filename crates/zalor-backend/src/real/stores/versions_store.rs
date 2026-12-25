@@ -29,7 +29,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> VersionCache {
             Err(e) => {
                 log::warn!(
                     "the settings cache {} is not valid: {}",
-                    path.display(),
+                    zalo_redact::file_label(&path),
                     zalo_redact::scrub(&e.to_string())
                 );
                 VersionCache::new()
@@ -37,7 +37,10 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> VersionCache {
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => VersionCache::new(),
         Err(e) => {
-            log::warn!("cannot read the settings cache {}: {e}", path.display());
+            log::warn!(
+                "cannot read the settings cache {}: {e}",
+                zalo_redact::file_label(&path)
+            );
             VersionCache::new()
         }
     }
@@ -54,7 +57,10 @@ pub(in crate::real) fn save(root: &Path, uid: &str, cache: &VersionCache) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the settings cache {}: {e}", path.display());
+        log::warn!(
+            "cannot write the settings cache {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 

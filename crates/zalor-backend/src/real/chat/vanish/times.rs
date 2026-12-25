@@ -233,12 +233,16 @@ impl Ttls {
         self.changed.subscribe()
     }
 
-    fn lock(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Known>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::VanishTimes, || {
+            self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
-    pub(super) fn ordered(&self) -> MutexGuard<'_, ()> {
-        self.order.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(super) fn ordered(&self) -> crate::lock_order::Ranked<MutexGuard<'_, ()>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::VanishOrder, || {
+            self.order.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     /// A time told on its own (our change, or a control).
