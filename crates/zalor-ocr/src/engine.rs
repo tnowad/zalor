@@ -255,7 +255,7 @@ mod tests {
         let (release, held) = std::sync::mpsc::channel::<()>();
         let soon = Instant::now() + Duration::from_millis(50);
         let got = run_apart(&go, soon, move || {
-            drop(held.recv());
+            let _ = held.recv();
             Ok(Page::default())
         });
         assert_eq!(got, Err(Error::TimedOut));
