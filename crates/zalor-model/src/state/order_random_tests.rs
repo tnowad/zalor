@@ -67,6 +67,19 @@ fn full_sort(s: &State) -> Vec<&str> {
     all.into_iter().map(|c| c.id.as_str()).collect()
 }
 
+fn next_vanish_plain(s: &State) -> Option<i64> {
+    use crate::domain::DeliveryStatus as D;
+    s.windows
+        .values()
+        .flat_map(crate::window::MessageWindow::iter)
+        .filter(|m| !matches!(m.status, D::Pending | D::Failed { .. }))
+        .filter_map(|m| {
+            let ttl = s.message_ttl(m);
+            (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+        })
+        .min()
+}
+
 fn account(id: &str) -> Account {
     Account {
         user_id: UserId::new(id),
@@ -356,6 +369,12 @@ fn any_change_leaves_the_order_of_a_full_sort() {
             done[kind] += 1;
             let order: Vec<&str> = s.conversations().map(|c| c.id.as_str()).collect();
             assert_eq!(order, full_sort(&s), "seed {seed}, step {n}, change {kind}");
+            // What is remembered of each window, against every message of all of them.
+            assert_eq!(
+                s.next_vanish_ms(),
+                next_vanish_plain(&s),
+                "seed {seed}, step {n}, change {kind}"
+            );
         }
     }
     assert!(done.iter().all(|&n| n > 0), "{done:?}");

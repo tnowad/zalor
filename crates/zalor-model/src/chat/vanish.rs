@@ -197,6 +197,44 @@ pub struct Vanish {
     /// A change succeeded and the one-time introduction has not been seen yet.
     intro: bool,
     intro_seen: bool,
+    /// When the next message of a window disappears.
+    due: DueCache,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Windows looked through message by message on this thread.
+    pub(crate) static SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The earliest end of life in each window, by [`crate::MessageWindow::stamp`]: finding it looks
+/// at every message, and the model is asked after every batch of events.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DueCache(std::cell::RefCell<HashMap<u64, Option<i64>>>);
+
+impl DueCache {
+    /// What `find` said the last time for these messages, or says now.
+    pub(crate) fn of(&self, stamp: u64, find: impl FnOnce() -> Option<i64>) -> Option<i64> {
+        *self.0.borrow_mut().entry(stamp).or_insert_with(|| {
+            #[cfg(test)]
+            SCANNED.with(|n| n.set(n.get() + 1));
+            find()
+        })
+    }
+
+    /// Drops the answers for windows that are not there any more, once they are the most.
+    pub(crate) fn keep(&self, stamps: impl ExactSizeIterator<Item = u64>) {
+        let mut all = self.0.borrow_mut();
+        if all.len() > 2 * stamps.len() + 16 {
+            let stamps: std::collections::HashSet<u64> = stamps.collect();
+            all.retain(|stamp, _| stamps.contains(stamp));
+        }
+    }
+
+    /// A time to live was set or taken: nothing known holds.
+    fn forget(&mut self) {
+        self.0.get_mut().clear();
+    }
 }
 
 /// The stored part ([`crate::Snapshot`]): conversation ttls and the ttl of messages by id, so a
@@ -262,17 +300,20 @@ impl Vanish {
 
     pub(crate) fn set_by_uid(&mut self, uid: u64, ttl_ms: i64) {
         if ttl_ms > 0 {
+            self.due.forget();
             self.by_uid.insert(uid, ttl_ms);
         }
     }
 
     pub(crate) fn set_by_server(&mut self, id: MsgId, ttl_ms: i64) {
         if ttl_ms > 0 {
+            self.due.forget();
             self.by_server.insert(id, ttl_ms);
         }
     }
 
     pub(crate) fn forget(&mut self, uid: u64, server_id: Option<&MsgId>) {
+        self.due.forget();
         self.by_uid.remove(&uid);
         if let Some(id) = server_id {
             self.by_server.remove(id);
@@ -301,7 +342,12 @@ impl Vanish {
         }
     }
 
+    pub(crate) fn due(&self) -> &DueCache {
+        &self.due
+    }
+
     pub(crate) fn restore(&mut self, snapshot: VanishSnapshot) {
+        self.due.forget();
         for (conv, ttl) in snapshot.conversations {
             self.conv.entry(conv).or_insert(ttl);
         }

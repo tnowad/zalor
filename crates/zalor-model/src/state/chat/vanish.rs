@@ -3,6 +3,7 @@
 //!
 //! Block sharing on [`State`] ([`crate::sharing`]).
 
+use crate::window::MessageWindow;
 use super::State;
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview};
 use crate::event::Command;
@@ -198,20 +199,32 @@ impl State {
         if !self.vanish.any_message() {
             return None;
         }
+        self.vanish
+            .due()
+            .keep(self.windows.values().map(MessageWindow::stamp));
         self.windows
             .values()
-            .flat_map(crate::window::MessageWindow::iter)
-            .filter(|m| {
-                !matches!(
-                    m.status,
-                    DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
-                )
-            })
-            .filter_map(|m| {
-                let ttl = self.message_ttl(m);
-                (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
-            })
+            .filter_map(|w| self.window_due(w))
             .min()
+    }
+
+    /// When the first message of `window` disappears.
+    fn window_due(&self, window: &MessageWindow) -> Option<i64> {
+        self.vanish.due().of(window.stamp(), || {
+            window
+                .iter()
+                .filter(|m| {
+                    !matches!(
+                        m.status,
+                        DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
+                    )
+                })
+                .filter_map(|m| {
+                    let ttl = self.message_ttl(m);
+                    (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+                })
+                .min()
+        })
     }
 
     /// Deletes the messages whose time is up, from the log, the chat list's line and the stars,
@@ -224,6 +237,9 @@ impl State {
         }
         let mut gone: Vec<(ConvId, Vec<Dead>)> = Vec::new();
         for (conv, window) in &self.windows {
+            if self.window_due(window).is_none_or(|at| at > now_ms) {
+                continue;
+            }
             let dead: Vec<Dead> = window
                 .iter()
                 .filter(|m| {

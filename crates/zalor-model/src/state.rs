@@ -17,6 +17,8 @@ mod message;
 mod messaging;
 #[cfg(test)]
 mod order_random_tests;
+#[cfg(test)]
+mod scale_tests;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;

@@ -135,6 +135,15 @@ fn main() {
         }
     });
     let snapshot: Snapshot = timed("snapshot", || s.snapshot(zalor_model::CACHED_MESSAGES).unwrap());
+    s.apply(ClientEvent::Vanish(zalor_model::vanish::VanishEvent::MessageTtls(vec![(
+        MsgId::new("1000000"),
+        3_600_000,
+    )])));
+    timed("disappearing: next due and sweep, x100", || {
+        for _ in 0..100 {
+            std::hint::black_box((s.next_vanish_ms(), s.sweep_vanished(0).len()));
+        }
+    });
     let mut cold = signed_in();
     timed("restore a snapshot (cold start)", || {
         cold.apply(ClientEvent::Restored(Box::new(snapshot)));
