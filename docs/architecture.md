@@ -18,6 +18,9 @@ protocol is in [re/](re/README.md).
 | `crates/zalor-model` | App state, `ClientEvent`, `Command` and the reducer. No egui, no tokio |
 | `crates/zalor-ui` | Screens and widgets. The only crate that uses egui |
 | `crates/zalor-backend`, `zalor-fake` | The live client behind the model (the command and event table is in `src/real/mod.rs`); the scripted one behind `--fake` or `ZALOR_FAKE=1` |
+| `crates/zalor-export`, `zalo-redact` | Writing exported chats; keeping secrets and content out of `Debug` output |
+| `tools/capture` | Desktop and web capture, redaction, `to_fixtures` |
+| `apps/zalor-cli` | The `zalor` command line tool |
 | `apps/zalor`, `zalor-android`, `zalor-web` | The apps: desktop bootstrap, Android, web build |
 
 Only `zalor-ui` depends on egui, eframe or winit, and `zalor-model` builds and tests without a
