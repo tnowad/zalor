@@ -1,0 +1,77 @@
+# Experiment, never merged: installs the packages of one release run on real distributions.
+# Start it by pushing an experiment/install-check* branch. What to check is in
+# .github/install-check/: "env" (the release run and version) and "SHA256SUMS" (the draft's own,
+# so that the files installed here are shown to be the draft's).
+name: install check
+
+on:
+  push:
+    branches: ["experiment/install-check**"]
+
+permissions: {}
+
+jobs:
+  install:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    permissions:
+      contents: read
+      # A read-only token cannot see a draft release, so the files come from the release run.
+      actions: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64, image: "ubuntu:24.04", kind: deb }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, image: "ubuntu:24.04", kind: deb }
+          - { runner: ubuntu-24.04, arch: x86_64, image: "debian:trixie", kind: deb }
+          - { runner: ubuntu-24.04, arch: x86_64, image: "fedora:latest", kind: rpm }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, image: "fedora:latest", kind: rpm }
+          - { runner: ubuntu-24.04, arch: x86_64, image: "archlinux:latest", kind: arch }
+          - { runner: ubuntu-24.04, arch: x86_64, image: "flatpak", kind: flatpak }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      KIND: ${{ matrix.kind }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Take the packages of the release run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . .github/install-check/env
+          case $KIND in
+            arch) pattern='arch-*' ;;
+            flatpak) pattern='zalor-*.flatpak' ;;
+            *) pattern="linux-$ARCH" ;;
+          esac
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -p "$pattern" -D dl
+          mkdir pkg && find dl -type f -exec cp {} pkg/ \;
+          echo "VERSION=$VERSION" >>"$GITHUB_ENV"
+      - name: They are the draft's files
+        run: |
+          cd pkg
+          for f in *; do
+            sum=$(sha256sum "$f" | cut -c1-64)
+            grep -q "^$sum " ../.github/install-check/SHA256SUMS || { echo "NOT in the draft's SHA256SUMS: $f"; exit 1; }
+            echo "in the draft: $f"
+          done
+      - name: Install and start
+        if: matrix.kind != 'flatpak'
+        run: |
+          docker run --rm -e VERSION -e KIND -v "$PWD/pkg:/pkg:ro" -v "$PWD/.github/install-check:/check:ro" \
+            "$IMAGE" bash /check/install.sh
+      - name: Install and start the Flatpak
+        if: matrix.kind == 'flatpak'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq flatpak
+          # The runner's AppArmor keeps bubblewrap from making its sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive pkg/*.flatpak
+          out=$(flatpak run --command=zalor io.github.tnowad.Zalor --version)
+          echo "$out"
+          [ "$out" = "zalor $VERSION" ]
