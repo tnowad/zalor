@@ -179,7 +179,8 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
             if live.outbox.cancel_waiting(live, local_id) {
                 return None;
             }
-            live.outbox.note_cancel(local_id.0);
+            live.outbox
+                .note_cancel(local_id.0, &live.events, &live.fence);
         }
         // What waits for a chat that is deleted or whose person is blocked stays, unsent; what
         // is already being sent does not stay unsaid.
@@ -473,7 +474,7 @@ fn await_time<T: Transport + 'static>(live: Arc<Live<T>>, key: u64, conv: ConvId
 }
 
 #[allow(clippy::too_many_lines)] // one pass over the queue
-fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
+fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Arc<Outbox>) -> Step {
     let now = Instant::now();
     let wall = map::now().millis();
     let mut inner = outbox.lock();
@@ -486,6 +487,9 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
     let mut wake = inner.check.values().min().copied();
     let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |w| w.min(at)));
 
+    if let Some(at) = outbox.try_write_again(&mut inner, &live.events, &live.fence) {
+        sooner(at);
+    }
     let max_wait = i64::try_from(outbox.limits.max_wait.as_millis()).unwrap_or(i64::MAX);
     let mut blocked: Vec<String> = Vec::new();
     let mut changed = false;
@@ -497,6 +501,13 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
             continue;
         };
         let (conv, backlog) = (item.conv.clone(), item.backlog);
+        if inner.is_leaving(item) {
+            // Gone altogether it holds nothing up; a batch losing a file waits a moment.
+            if !inner.is_gone(item) {
+                blocked.push(conv);
+            }
+            continue;
+        }
         match item.state {
             Saved::Held | Saved::Sending => {
                 blocked.push(conv);
