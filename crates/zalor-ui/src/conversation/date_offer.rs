@@ -11,7 +11,7 @@ use crate::components::icon_button::IconButton;
 use crate::components::touch_rows;
 use crate::group_tools::time::when;
 use crate::i18n::{t, tf};
-use crate::tokens::size;
+use crate::tokens::{size, text};
 use crate::{icons, theme, time_fmt};
 
 /// How many of the newest messages are looked at, and how old one may be.
@@ -82,7 +82,7 @@ pub(crate) fn show(ui: &mut Ui, conv: &ConvId, offer: Offer) -> Pressed {
         touch_rows(ui);
         let color = theme::palette(ui).text_secondary;
         let words = tf("agenda.offer", &[("when", &when(Timestamp(offer.at)))]);
-        ui.label(RichText::new(words).small().color(color));
+        ui.label(RichText::new(words).size(text::SMALL).color(color));
         if Button::text(t("agenda.offer.keep")).show(ui).clicked() {
             pressed = Pressed::Keep(offer);
         }

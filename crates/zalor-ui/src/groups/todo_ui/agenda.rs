@@ -196,7 +196,7 @@ impl AgendaUi {
             }
         }
         if let Some((item, act)) = act {
-            self.act(ui, core, &item, act, &mut asked);
+            self.act(ui, core, &item, &act, &mut asked);
         }
         ui.add_space(space::M);
         asked.catch_up = Button::text(t("catchup.title")).show(ui).clicked();
@@ -443,11 +443,11 @@ impl AgendaUi {
         ui: &Ui,
         core: &mut ModelCore,
         item: &AgendaItem,
-        act: Act,
+        act: &Act,
         asked: &mut Asked,
     ) {
         let now = time_fmt::now();
-        let done = match act {
+        let done = match *act {
             Act::Done => core
                 .state_mut()
                 .agenda_done(&item.what, item.at, now)

@@ -81,7 +81,7 @@ impl Form {
     }
 
     /// Saves, or says what is missing.
-    fn save(&mut self, core: &mut ModelCore) -> Option<Option<AgendaUndo>> {
+    fn save(&mut self, core: &mut ModelCore) -> Option<Outcome> {
         let now = time_fmt::now();
         if self.title.trim().is_empty() {
             self.error = Some(t("agenda.need_title"));
@@ -101,20 +101,18 @@ impl Form {
             .filter(|_| unchanged.is_some())
             .map_or_else(|| time_fmt::offset_at(at), |o| o.offset);
         let state = core.state_mut();
-        let saved = match self.id {
-            Some(id) => state
-                .edit_reminder(id, &self.title, at, offset, self.every, now)
-                .map(Some),
-            None => {
-                let own = Own {
-                    title: self.title.clone(),
-                    at,
-                    offset,
-                    every: self.every,
-                    ..Own::default()
-                };
-                state.add_reminder(own, now).map(|_| None)
-            }
+        let saved = if let Some(id) = self.id {
+            let undo = state.edit_reminder(id, &self.title, at, offset, self.every, now);
+            undo.map(|u| Outcome::Saved(Some(u)))
+        } else {
+            let own = Own {
+                title: self.title.clone(),
+                at,
+                offset,
+                every: self.every,
+                ..Own::default()
+            };
+            state.add_reminder(own, now).map(|_| Outcome::Saved(None))
         };
         core.reschedule();
         saved
@@ -133,11 +131,11 @@ impl Form {
             440.0,
             true,
             self,
-            |ui, form| Self::body(ui, form),
+            Self::body,
             |ui, _| Footer::new(t("common.save")).show(ui),
         );
         match pressed {
-            Some(Choice::Confirm) => self.save(core).map_or(Outcome::Open, Outcome::Saved),
+            Some(Choice::Confirm) => self.save(core).unwrap_or(Outcome::Open),
             Some(Choice::Cancel) => Outcome::Closed,
             None if closed => Outcome::Closed,
             None => Outcome::Open,

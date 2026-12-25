@@ -79,6 +79,7 @@ fn weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
 
 /// The month of `selected` with the number of tasks on each day. Changes `selected` when a day
 /// is picked or the month is turned.
+#[expect(clippy::too_many_lines, reason = "the grid and its cells")]
 pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDate) -> usize) {
     let p = theme::palette(ui);
     ui.horizontal(|ui| {

@@ -278,21 +278,23 @@ fn dated(day: u32, month: u32, year: Option<i32>, today: Date, is_lunar: bool) -
             valid(date).then_some(date)
         }
     };
-    match year {
-        Some(year) => make(year),
-        None => {
-            let from = if is_lunar {
-                lunar::to_lunar(today)?.year
-            } else {
-                today.year
-            };
-            (from..from + 5)
-                .filter_map(make)
-                .find(|d| day_number(*d) >= day_number(today))
-        }
+    if let Some(year) = year {
+        return make(year);
     }
+    let from = if is_lunar {
+        lunar::to_lunar(today)?.year
+    } else {
+        today.year
+    };
+    (from..from + 5)
+        .filter_map(make)
+        .find(|d| day_number(*d) >= day_number(today))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one way of naming a day after another"
+)]
 fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
     let today = now.day();
     let day = |n: i64| Some(Day::sure(date_of(today + n)));
@@ -413,9 +415,7 @@ fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
         let this = i64::from(weekday(today));
         let next_week = r.eat(NEXT_WEEK);
         let mut ahead = wanted - this;
-        if next_week {
-            ahead += 7;
-        } else if ahead <= 0 {
+        if next_week || ahead <= 0 {
             ahead += 7;
         }
         let english_next = i > 0 && r.word(i - 1) == "next";
@@ -579,18 +579,17 @@ fn read(text: &str, now: Local) -> Option<(Phrase, bool)> {
         time?;
     }
     let (hour, minute) = time.map_or((DEFAULT_HOUR, 0), |t| (t.0, t.1));
-    let (date, lunar, sure) = match &day {
-        Some(d) => (d.date, d.lunar, d.sure || time.is_some_and(|t| t.2)),
-        None => {
-            // A time alone: today, or tomorrow once it has passed.
-            let today = Local::new(now.date(), hour, minute);
-            let date = if today > now {
-                now.date()
-            } else {
-                date_of(now.day() + 1)
-            };
-            (date, false, time.is_some_and(|t| t.2))
-        }
+    let (date, lunar, sure) = if let Some(d) = &day {
+        (d.date, d.lunar, d.sure || time.is_some_and(|t| t.2))
+    } else {
+        // A time alone: today, or tomorrow once it has passed.
+        let today = Local::new(now.date(), hour, minute);
+        let date = if today > now {
+            now.date()
+        } else {
+            date_of(now.day() + 1)
+        };
+        (date, false, time.is_some_and(|t| t.2))
     };
     let rest = words
         .iter()

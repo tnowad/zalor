@@ -5,6 +5,7 @@ use super::*;
 /// the days from 1 January to Tết (bits 17 up), the leap month's length (bit 16: 30 days), the
 /// twelve ordinary months' lengths (bits 15 to 4, month 1 first) and the leap month (bits 0 to 3).
 #[rustfmt::skip]
+#[allow(clippy::unreadable_literal, reason = "as published")]
 const TABLE: [u32; 201] = [
     0x3c4bd8, 0x624ae0, 0x4ca570, 0x3854d5, 0x5cd260, 0x44d950, 0x315554, 0x5656a0,
     0x409ad0, 0x2a55d2, 0x504ae0, 0x3aa5b6, 0x60a4d0, 0x48d250, 0x33d255, 0x58b540,

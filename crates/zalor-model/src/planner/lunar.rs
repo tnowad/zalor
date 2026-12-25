@@ -109,6 +109,7 @@ const PRINTED: [(i64, i64); 6] = [
 
 /// The day (at [`zone`]'s meridian) of the `k`th new moon since January 2000.
 #[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[expect(clippy::many_single_char_names, reason = "the names of the formula")]
 fn new_moon(k: i64) -> i64 {
     let k = k as f64;
     let t = k / 1236.85;
@@ -157,7 +158,7 @@ fn sun_sector(jd: i64) -> i64 {
     ((mean + centre + nutation).rem_euclid(360.0) / 30.0).floor() as i64
 }
 
-#[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[expect(clippy::cast_possible_truncation)]
 fn lunations(jd: f64) -> i64 {
     ((jd - FIRST_MOON) / LUNATION).floor() as i64
 }

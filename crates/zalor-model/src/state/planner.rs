@@ -452,6 +452,10 @@ impl State {
 
     /// Everything dated between `from` and `to` (Unix milliseconds), soonest first. What is
     /// overdue and not done is listed too when the span reaches `now`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one kind of dated thing after another"
+    )]
     pub fn agenda(&self, from: i64, to: i64, now: i64, zone: Zone<'_>) -> Vec<AgendaItem> {
         let Some(me) = self.account().map(|a| a.user_id.clone()) else {
             return Vec::new();
