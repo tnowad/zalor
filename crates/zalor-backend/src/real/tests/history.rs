@@ -205,12 +205,20 @@ fn many_unknown_senders_are_looked_up_together() {
     h.run_until("the last message", |s, _| {
         s.messages(&ConvId::new("u:u349")).is_some()
     });
-    let asked = h.requests_to(&url::<GetMiniProfiles>(), 3);
-    let uids: usize = asked
-        .iter()
-        .filter_map(|r| params(r)["friend_ids"].as_array().map(Vec::len))
-        .filter(|n| *n > 1)
-        .sum();
+    // The last batches may still be going out.
+    let together = |r: &zalo_client::http::HttpRequest| {
+        let n = params(r)["friend_ids"].as_array().map_or(0, Vec::len);
+        if n > 1 { n } else { 0 }
+    };
+    let deadline = std::time::Instant::now() + super::WAIT;
+    let (asked, uids) = loop {
+        let asked = h.http.requests_to(&url::<GetMiniProfiles>());
+        let uids: usize = asked.iter().map(together).sum();
+        if uids >= 250 || std::time::Instant::now() >= deadline {
+            break (asked, uids);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     assert!(
         asked.len() <= 8 && uids >= 250,
         "{} requests, {uids}",

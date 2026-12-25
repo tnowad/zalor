@@ -182,7 +182,10 @@ impl State {
             .find(|m| m.server_id.as_ref() == Some(&before));
         if let Some(down_to) = window.trimmed_to
             && oldest.is_some_and(|m| m.ts > down_to)
-            && self.conversations.get(conv).is_some_and(|c| c.is_group())
+            && self
+                .conversations
+                .get(conv)
+                .is_some_and(crate::Conversation::is_group)
         {
             self.windows.get_mut(conv)?.loading_older = true;
             return Some(Command::LoadTrimmedHistory {
