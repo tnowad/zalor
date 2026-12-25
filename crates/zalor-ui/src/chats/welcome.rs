@@ -121,14 +121,20 @@ fn carousel(ui: &mut Ui, area: Rect) {
         page: 0,
         since: now,
     });
-    if now - turn.since >= TURN_AFTER {
-        turn = Turn {
-            page: (turn.page + 1) % PAGES.len(),
-            since: now,
-        };
+    // It turns only for somebody to see it: behind another window it rests, and asks for no
+    // frames.
+    let watched = crate::gif_anim::window_shown(ui.ctx())
+        && ui.input(|i| i.viewport().focused) != Some(false);
+    if watched {
+        if now - turn.since >= TURN_AFTER {
+            turn = Turn {
+                page: (turn.page + 1) % PAGES.len(),
+                since: now,
+            };
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(TURN_AFTER));
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs_f64(TURN_AFTER));
     // Under the buttons, so they keep their clicks.
     let swipe = ui.interact(area, id.with("swipe"), Sense::DRAG);
     let mut next = swiped(ui, &swipe, id).map(|step| (turn.page + step) % PAGES.len());

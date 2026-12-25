@@ -5,8 +5,8 @@
 //!   ([`SystemWatch::appearance`]). The window applies them when the theme setting is "System".
 //! - The desktop's Do Not Disturb ([`dnd_active`]): GNOME's `show-banners` (read through the same
 //!   portal), KDE's `org.freedesktop.Notifications` `Inhibited` property, and for mako (which has
-//!   no standard property) `makoctl mode` containing `do-not-disturb`. Checked every few seconds
-//!   while the "Follow system Do Not Disturb" setting is on.
+//!   no standard property) `makoctl mode` containing `do-not-disturb`. Asked when there is something
+//!   to notify, so nothing wakes up for it otherwise.
 //!
 //! Everything here is read-only and off the UI thread. Without D-Bus (or off Linux) nothing is
 //! known and nothing is suppressed.
@@ -15,16 +15,30 @@ pub mod network;
 pub mod session;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use zalor_ui::SystemAppearance;
 
 /// Whether the desktop's Do Not Disturb was on at the last check.
 static SYSTEM_DND: AtomicBool = AtomicBool::new(false);
 
-/// The desktop's Do Not Disturb, as of the last check. Always `false` while the setting that
-/// follows it is off.
+/// How to ask the thread that knows.
+static DND_ASK: OnceLock<Sender<Sender<bool>>> = OnceLock::new();
+/// How long a notification waits for the desktop's answer before it takes the last one.
+const DND_PATIENCE: Duration = Duration::from_millis(500);
+
+/// The desktop's Do Not Disturb, asked now: nothing watches it while nothing is to be said.
 pub fn dnd_active() -> bool {
+    if let Some(ask) = DND_ASK.get() {
+        let (reply, answer) = mpsc::channel();
+        if ask.send(reply).is_ok()
+            && let Ok(active) = answer.recv_timeout(DND_PATIENCE)
+        {
+            return active;
+        }
+    }
     SYSTEM_DND.load(Ordering::Relaxed)
 }
 
@@ -113,12 +127,12 @@ impl SystemWatch {
 }
 
 /// Starts watching the desktop. `waker` is rung when the look changes.
-pub fn spawn(waker: &zalor_ui::Waker, settings: &crate::settings::SharedSettings) -> SystemWatch {
+pub fn spawn(waker: &zalor_ui::Waker) -> SystemWatch {
     let watch = SystemWatch::default();
     #[cfg(target_os = "linux")]
-    linux::spawn(&watch, waker, settings);
+    linux::spawn(&watch, waker);
     #[cfg(not(target_os = "linux"))]
-    let _ = (waker, settings);
+    let _ = waker;
     watch
 }
 
@@ -126,20 +140,21 @@ pub fn spawn(waker: &zalor_ui::Waker, settings: &crate::settings::SharedSettings
 mod linux {
     use std::process::Command;
     use std::sync::atomic::Ordering;
+    use std::sync::mpsc::{self, Receiver, Sender};
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use zbus::blocking::Connection;
     use zbus::zvariant::{OwnedValue, Value};
 
-    use super::{SYSTEM_DND, SystemWatch, accent_rgb, asks, mako_mode_is_dnd, scheme_is_dark};
-    use crate::settings::SharedSettings;
+    use super::{DND_ASK, SYSTEM_DND, SystemWatch, accent_rgb, asks, mako_mode_is_dnd, scheme_is_dark};
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
     const SETTINGS: &str = "org.freedesktop.portal.Settings";
     const APPEARANCE: &str = "org.freedesktop.appearance";
-    const DND_POLL: Duration = Duration::from_secs(5);
+    /// An answer this fresh is given again: a burst of messages asks once.
+    const DND_FRESH: Duration = Duration::from_secs(1);
 
     /// Strips the variant layers `Read` (and some portals) wrap values in.
     fn unwrap(value: &Value<'_>) -> Value<'static> {
@@ -196,7 +211,7 @@ mod linux {
         accent_rgb(rgb)
     }
 
-    pub(super) fn spawn(watch: &SystemWatch, waker: &zalor_ui::Waker, settings: &SharedSettings) {
+    pub(super) fn spawn(watch: &SystemWatch, waker: &zalor_ui::Waker) {
         let (watch, waker) = (watch.clone(), waker.clone());
         let started = thread::Builder::new()
             .name("zalor-portal".into())
@@ -208,10 +223,11 @@ mod linux {
         if let Err(e) = started {
             log::debug!("cannot start the appearance watcher: {e}");
         }
-        let settings = settings.clone();
+        let (ask, asked) = mpsc::channel();
+        DND_ASK.set(ask).ok();
         let started = thread::Builder::new()
             .name("zalor-dnd".into())
-            .spawn(move || dnd_loop(&settings));
+            .spawn(move || dnd_loop(&asked));
         if let Err(e) = started {
             log::debug!("cannot start the Do Not Disturb watcher: {e}");
         }
@@ -284,15 +300,16 @@ mod linux {
         }
     }
 
-    fn dnd_loop(settings: &SharedSettings) {
+    fn dnd_loop(asked: &Receiver<Sender<bool>>) {
         let Ok(conn) = Connection::session() else {
             return;
         };
         let mako = notify_rust::get_server_information()
             .is_ok_and(|i| i.name.to_lowercase().contains("mako"));
         let (mut gnome, mut kde) = (Source::default(), Source::default());
-        loop {
-            let active = if settings.get().follow_system_dnd {
+        let mut checked: Option<Instant> = None;
+        for reply in asked {
+            if checked.is_none_or(|at| at.elapsed() >= DND_FRESH) {
                 // `show-banners` off is GNOME's Do Not Disturb.
                 let gnome_dnd = gnome.check(|| {
                     match read(&conn, "org.gnome.desktop.notifications", "show-banners") {
@@ -301,17 +318,16 @@ mod linux {
                     }
                 });
                 let kde_dnd = kde.check(|| kde_inhibited(&conn));
-                gnome_dnd || kde_dnd || (mako && mako_dnd())
-            } else {
-                false
-            };
-            if SYSTEM_DND.swap(active, Ordering::Relaxed) != active {
-                log::info!(
-                    "system Do Not Disturb is now {}",
-                    if active { "on" } else { "off" }
-                );
+                let active = gnome_dnd || kde_dnd || (mako && mako_dnd());
+                if SYSTEM_DND.swap(active, Ordering::Relaxed) != active {
+                    log::info!(
+                        "system Do Not Disturb is now {}",
+                        if active { "on" } else { "off" }
+                    );
+                }
+                checked = Some(Instant::now());
             }
-            thread::sleep(DND_POLL);
+            reply.send(SYSTEM_DND.load(Ordering::Relaxed)).ok();
         }
     }
 

@@ -1,15 +1,28 @@
 //! Whether the system asks to save power or data, so videos do not play by themselves then:
-//! `NetworkManager`'s metered flag and the power profile, asked every half minute on a thread.
+//! `NetworkManager`'s metered flag and the power profile, asked on a thread when the answer is
+//! wanted and the last one is half a minute old. Nothing wakes while no video is shown.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use zbus::blocking::{Connection, Proxy};
 
 static RESTRICTED: AtomicBool = AtomicBool::new(false);
 const EVERY: Duration = Duration::from_secs(30);
+/// Who to poke, and when it was last done.
+static ASKED: Mutex<Option<(Sender<()>, Instant)>> = Mutex::new(None);
 
+/// The last answer; an old one is asked for again, without waiting for it.
 fn restricted() -> bool {
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((poke, at)) = asked.as_mut()
+        && at.elapsed() >= EVERY
+    {
+        *at = Instant::now();
+        poke.send(()).ok();
+    }
     RESTRICTED.load(Ordering::Relaxed)
 }
 
@@ -43,13 +56,17 @@ fn ask(bus: &Connection) -> bool {
 /// Starts asking, and tells the UI where to read the answer.
 pub(crate) fn watch() {
     zalor_ui::set_autoplay_restriction(restricted);
-    let poll = || {
+    let (poke, pokes) = mpsc::channel();
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some((poke, Instant::now()));
+    let poll = move || {
         let Ok(bus) = Connection::system() else {
             return;
         };
         loop {
             RESTRICTED.store(ask(&bus), Ordering::Relaxed);
-            std::thread::sleep(EVERY);
+            if pokes.recv().is_err() {
+                return;
+            }
         }
     };
     if let Err(e) = std::thread::Builder::new()
