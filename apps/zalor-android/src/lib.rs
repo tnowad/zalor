@@ -16,6 +16,7 @@ mod media;
 mod notify;
 mod platform;
 mod vault;
+mod voice_controls;
 
 use std::time::Duration;
 
@@ -124,6 +125,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     platform::install(&app);
+    voice_controls::install(&app);
     guard::install(&app);
     if !live::DEMO {
         diagnostics::install(&app);
@@ -131,6 +133,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     // Trimmed videos go where the other passing copies go.
     zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
     platform::watch_saving();
+    platform::watch_power();
     zalor_ui::export_ui::set_local_data(zalor_backend::real::local_data());
     notify::install_call_hook();
     if !live::DEMO {

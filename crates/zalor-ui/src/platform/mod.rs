@@ -7,16 +7,26 @@
 //! The rules for what other apps send in (URIs, names, text) live here too, so that they are
 //! tested on the desktop.
 
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod a11y_bridge;
 #[cfg(target_os = "android")]
 pub(crate) mod android;
 #[cfg(target_os = "android")]
+pub(crate) mod android_a11y;
+#[cfg(target_os = "android")]
 pub(crate) mod android_ime;
+#[cfg(target_os = "android")]
+pub(crate) mod android_window;
 pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod pointer;
 pub(crate) mod private_file;
 pub mod stored;
 pub mod system_config;
@@ -262,6 +272,14 @@ pub(crate) fn set_waker(ctx: Context) {
 pub fn wake() {
     if let Some(ctx) = WAKER.get() {
         ctx.request_repaint();
+    }
+}
+
+/// Gives back the pictures not on screen.
+#[cfg(target_os = "android")]
+pub(crate) fn trim_memory() {
+    if let Some(ctx) = WAKER.get() {
+        crate::media::trim(ctx);
     }
 }
 

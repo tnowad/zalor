@@ -166,6 +166,21 @@ pub(crate) fn set_system_scale(ctx: &Context, scale: f32) {
     ctx.data_mut(|d| d.insert_temp(system_scale_id(), scale));
 }
 
+fn text_rest_id() -> egui::Id {
+    egui::Id::unique("zalor-system-text-rest")
+}
+
+/// What message text is enlarged by on top of the zoom, for a system font size the window has no
+/// room to zoom to; 1 elsewhere.
+pub(crate) fn system_text_rest(ctx: &Context) -> f32 {
+    ctx.data(|d| d.get_temp(text_rest_id())).unwrap_or(1.0)
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_system_text_rest(ctx: &Context, rest: f32) {
+    ctx.data_mut(|d| d.insert_temp(text_rest_id(), rest));
+}
+
 /// The zoom the user chose, which is what is shown, stepped and saved.
 pub(crate) fn user_zoom(ctx: &Context) -> f32 {
     (ctx.zoom_factor() / system_scale(ctx) * 1000.0).round() / 1000.0

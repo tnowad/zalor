@@ -102,6 +102,16 @@ final class ImeView extends View {
         updateSelection();
     }
 
+    /** A screen reader moved the caret or selected: the field follows as from a keyboard. */
+    boolean selectFromReader(int start, int end) {
+        int length = editable.length();
+        if (connection == null || start < 0 || end < 0 || start > length || end > length) {
+            return false;
+        }
+        connection.setSelection(start, end);
+        return true;
+    }
+
     void show() {
         requestFocus();
         imm.showSoftInput(this, 0);

@@ -300,7 +300,7 @@ pub(super) fn layout_group(
     let m = group[0];
     let painter = ui.painter();
     let p = theme::palette(ui);
-    let scale = crate::chat_prefs::get(ui.ctx()).text_scale();
+    let scale = crate::chat_prefs::message_scale(ui.ctx());
     let max_bubble = max_bubble_width(width);
     let inner_max = max_bubble - 2.0 * spec.density.pad().x;
 

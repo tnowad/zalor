@@ -78,6 +78,12 @@ pub(crate) fn set(ctx: &Context, prefs: ChatPrefs) {
     ctx.data_mut(|d| d.insert_temp(id(), prefs));
 }
 
+/// How large message text is drawn against its normal size: the user's choice, and what a
+/// phone's font size asks beyond the zoom (`platform::system_config`).
+pub(crate) fn message_scale(ctx: &egui::Context) -> f32 {
+    get(ctx).text_scale() * crate::layout::system_text_rest(ctx)
+}
+
 pub(crate) fn get(ctx: &Context) -> ChatPrefs {
     ctx.data(|d| d.get_temp(id())).unwrap_or_default()
 }

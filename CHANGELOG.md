@@ -23,6 +23,16 @@
 - The chat list's row menu has icons; unfriend and report are in the error colour like delete.
 - Error messages say what failed and what to do; errors and remarks look alike everywhere.
 - Button labels are centred. The to-do month view fits a phone with large text.
+### Android, more like an Android app (not tried on a real phone)
+- TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
+  for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.
+- A mouse highlights, right-clicks and scrolls.
+- The window reaches the screen's edges (Android 11 and later); Back from the chat list
+  keeps messages arriving, however zalor was opened.
+- Message text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
+  on selected text in other apps, headset buttons for a playing voice message.
+- Settings, Notifications says what runs in the background and what the phone is sparing. The
+  app no longer redraws four times a second while idle (Android 11 and later).
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;

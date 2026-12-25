@@ -13,7 +13,7 @@ android {
     defaultConfig {
         applicationId = "io.github.tnowad.zalor"
         minSdk = 26
-        // 35, not 36: the edge-to-edge opt-out in the theme stops working at 36.
+        // 36 needs a look at the large-screen rules first (orientation and size limits ignored).
         targetSdk = 35
         // From build-apk.sh: minutes since the epoch of the commit built, so it only goes up.
         versionCode = providers.gradleProperty("zalorVersionCode").getOrElse("1").toInt()

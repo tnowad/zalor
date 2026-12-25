@@ -95,22 +95,24 @@ use messages::{
     msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
     send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
 };
+#[cfg(any(target_os = "android", test))]
+use platform::a11y_bridge;
 #[cfg(not(target_arch = "wasm32"))]
 use platform::files;
-#[cfg(target_os = "android")]
-use platform::ime_bridge;
 use platform::keyboard;
 use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
 #[cfg(target_os = "android")]
-use platform::{android, android_ime};
+use platform::{android, android_a11y, android_ime, android_window};
+#[cfg(target_os = "android")]
+use platform::{ime_bridge, pointer};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
-    maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search, settings_ui,
-    storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
+    e2ee_setup_ui, maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search,
+    settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, catch_up_notice, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
@@ -141,6 +143,7 @@ pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use settings::auto_backup;
+pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,

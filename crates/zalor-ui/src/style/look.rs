@@ -186,7 +186,7 @@ pub fn of(ctx: &Context, dark: bool) -> Look {
         accent: c.accent,
         high_contrast: c.high_contrast,
         reduce_motion: c.reduce_motion,
-        text_scale: crate::chat_prefs::get(ctx).text_scale(),
+        text_scale: crate::chat_prefs::message_scale(ctx),
     }
 }
 
