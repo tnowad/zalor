@@ -9,6 +9,7 @@ use super::*;
 fn a_lost_key_has_its_files_set_aside_whole_and_a_new_one_is_made() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
+    account::turn_sealing_on(root);
     let store = MemorySecrets::default();
     account::open(root, "7", Some(&store)).unwrap();
     let sealed = at_rest::seal_blob(root, "7", "t", b"words").unwrap();
@@ -48,6 +49,7 @@ fn a_lost_key_has_its_files_set_aside_whole_and_a_new_one_is_made() {
 fn a_store_that_does_not_answer_changes_nothing() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
+    account::turn_sealing_on(root);
     account::open(root, "7", Some(&MemorySecrets::default())).unwrap();
     let file = root.join("drafts/7.json.s");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
