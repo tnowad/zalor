@@ -361,6 +361,30 @@ vendors kill foreground services anyway), battery use in the background (includi
 suspended UI does not spin), reconnecting on a Wi-Fi to mobile switch, inline reply on the lock
 screen, the permission prompt, and Back leaving the app running.
 
+### Screen reader, mouse, edges and Back
+
+- **TalkBack** (`InputLayer.java`, `A11yTree.java`; `zalor_ui`'s `a11y_bridge`). NativeActivity
+  hands the window's input queue to native code, and winit there takes every motion event, hover
+  included, and knows touches only. So while a screen reader or a mouse is there, an unseen
+  window of the app's own lies over the activity. It offers egui's accessibility tree as virtual
+  views and turns what is asked of them into egui input. Behind a modal nothing is offered,
+  password fields are bullets, and on Android 14 only declared accessibility tools may read it
+  (`setAccessibilityDataSensitive`). With neither reader nor mouse there is no such window.
+  Android's AccessKit adapter was not used: eframe allows it with `game-activity` only, and it
+  would not solve the hover events.
+- **Mouse** (`pointer.rs`): the same window forwards hover, the three buttons and the wheel.
+- **Edge to edge** (`SystemUi.java`): from Android 11, with the bars', cut-outs' and keyboard's
+  insets passed to egui. Before 11 the content rect is read four times a second, as before.
+- **Back**: from Android 13 an `OnBackInvokedCallback` is registered only while there is
+  something to close. Otherwise Back is Android's: predictive, and the app stays in recents.
+- **Also**: per-app language (`res/xml/locales.xml`), a themed icon, "Send with zalor" for text
+  selected elsewhere, message text up to Android's 200 % font size (the rest of the UI zooms as
+  far as the window has room, at most 130 %), a media session for a playing voice message while
+  zalor is visible, and pictures given back on `onTrimMemory`.
+
+`apps/zalor-android/jvm-tests/run.sh` tests the Java that needs no Android (a JDK is enough).
+The first run on a phone: [android/device-checks.md](android/device-checks.md).
+
 ### App lock, home screen and large screens
 
 - **Biometric unlock** (`Guard.java`, `guard.rs`). A strong biometric only, bound to a Keystore
