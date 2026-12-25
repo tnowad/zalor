@@ -3349,3 +3349,7 @@ lunar.mid_autumn = Tết Trung Thu
 lunar.kitchen_gods = Ông Công, Ông Táo
 lunar.new_moon = Mùng 1
 lunar.full_moon = Rằm
+agenda.open_chat = Mở trò chuyện
+agenda.offer = Có hẹn thời gian: {when}
+agenda.offer.keep = Nhắc tôi
+agenda.offer.dismiss = Không gợi ý

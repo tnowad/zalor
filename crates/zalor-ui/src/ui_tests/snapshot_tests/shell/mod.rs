@@ -1,3 +1,4 @@
+mod agenda;
 mod diagnostics_flow;
 mod organise;
 mod reference;

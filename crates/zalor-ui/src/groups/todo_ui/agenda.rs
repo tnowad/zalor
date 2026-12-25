@@ -416,8 +416,13 @@ impl AgendaUi {
             if editable && Button::secondary(t("agenda.edit")).show(ui).clicked() {
                 act = Some(Act::Edit);
             }
+            let jump = if item.msg.is_some() {
+                t("todo.btn.jump")
+            } else {
+                t("agenda.open_chat")
+            };
             if let Some(conv) = &item.conv
-                && Button::secondary(t("todo.btn.jump")).show(ui).clicked()
+                && Button::secondary(jump).show(ui).clicked()
             {
                 asked.open = Some(OpenChat {
                     conv: conv.clone(),

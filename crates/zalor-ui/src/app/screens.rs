@@ -682,6 +682,14 @@ impl UiApp {
                             }
                             None
                         }
+                        ConversationAction::RemindAt { uid, at } => {
+                            let now = crate::time_fmt::now();
+                            let offset = crate::time_fmt::offset_at(at);
+                            core.state_mut()
+                                .add_message_reminder(conv, uid, at, offset, now);
+                            core.reschedule();
+                            None
+                        }
                         ConversationAction::Log(LogAction::AssignTask { uid, selected }) => {
                             let message = core.state().messages(conv).and_then(|w| w.by_uid(uid));
                             if let Some(m) = message

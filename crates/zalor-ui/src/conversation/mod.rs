@@ -7,6 +7,7 @@ pub(crate) mod history_jump;
 pub(crate) mod info_panel;
 pub(crate) mod jump_buttons;
 pub(crate) mod last_pos;
+pub(crate) mod date_offer;
 pub(crate) mod pin_banner;
 pub(crate) mod presence;
 pub(crate) mod sharing_ui;
@@ -42,6 +43,11 @@ pub enum ConversationAction {
     Log(LogAction),
     /// The user asked to sync the history from the phone (from the empty-chat notice).
     SyncFromPhone,
+    /// Keep a reminder of the message `uid` at `at`, on this device.
+    RemindAt {
+        uid: u64,
+        at: i64,
+    },
     /// The call button of a 1-1 chat.
     Call,
     /// The video call button of a 1-1 chat.
@@ -673,6 +679,24 @@ impl ConversationView {
                     PinAction::Unpin(msg) => actions.push(ConversationAction::Unpin(msg)),
                     PinAction::ToTop(msg) => actions.push(ConversationAction::PinToTop(msg)),
                 }
+            }
+        }
+
+        if let Some(offer) = date_offer::wanted(ui.ctx(), state, conv) {
+            let pressed = egui::Panel::top("zalor-date-offer")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::palette(ui).page_bg)
+                        .inner_margin(egui::Margin::symmetric(pad::M, pad::XXS)),
+                )
+                .show(ui, |ui| date_offer::show(ui, conv, offer))
+                .inner;
+            if let date_offer::Pressed::Keep(offer) = pressed {
+                actions.push(ConversationAction::RemindAt {
+                    uid: offer.uid,
+                    at: offer.at,
+                });
             }
         }
 

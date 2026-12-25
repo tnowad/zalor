@@ -235,10 +235,16 @@ pub(crate) fn reminder_intent(
         .chars()
         .take(zalor_model::group_tools::TOPIC_MAX_TEXT)
         .collect();
-    let form = crate::group_tools::forms::ReminderForm {
+    let mut form = crate::group_tools::forms::ReminderForm {
         title,
         ..Default::default()
     };
+    // A time the message names is filled in, to be checked before it is sent.
+    let now = crate::time_fmt::now();
+    if let Some(at) = crate::conversation::date_offer::named_in(state, conv, uid, now) {
+        use crate::group_tools::time::{Quick, TimeInput};
+        form.time = TimeInput::at(zalor_model::Timestamp(at), Quick::Other);
+    }
     Some(crate::group_tools::Intent::Open(
         crate::group_tools::ToolDialog::Reminder {
             conv: conv.clone(),

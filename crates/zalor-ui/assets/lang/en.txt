@@ -3349,3 +3349,7 @@ lunar.mid_autumn = Mid-Autumn festival
 lunar.kitchen_gods = Kitchen Gods' Day
 lunar.new_moon = 1st of the lunar month
 lunar.full_moon = Full moon
+agenda.open_chat = Open chat
+agenda.offer = A time was mentioned: {when}
+agenda.offer.keep = Remind me
+agenda.offer.dismiss = Don't offer this
