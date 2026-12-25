@@ -3351,6 +3351,8 @@ battery.optimised = Android có thể hạn chế zalor để tiết kiệm pin.
 
 # Move to another device (move.*)
 move.title = Chuyển sang thiết bị khác
+leaves.move = Chuyển sang thiết bị khác
+leaves.move_desc = Chỉ khi bạn bắt đầu: trò chuyện và cài đặt được mã hoá và chuyển sang thiết bị khác của bạn qua mạng nội bộ, sau khi bạn so một con số.
 move.hint = Sao chép cuộc trò chuyện và cài đặt sang điện thoại hoặc máy tính khác đã đăng nhập tài khoản này, trực tiếp qua mạng nội bộ. Không qua máy chủ nào.
 move.send = Gửi từ thiết bị này
 move.receive = Nhận vào thiết bị này

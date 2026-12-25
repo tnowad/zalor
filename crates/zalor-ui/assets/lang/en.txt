@@ -3351,6 +3351,8 @@ battery.optimised = Android may restrict zalor to save battery. You can change t
 
 # Move to another device (move.*)
 move.title = Move to another device
+leaves.move = Move to another device
+leaves.move_desc = Only when you start it: your chats and settings go to your other device over the local network, encrypted, after you compare a number.
 move.hint = Copy your chats and settings to a phone or another computer signed in to this account, straight over your local network. Nothing goes through a server.
 move.send = Send from this device
 move.receive = Receive on this device

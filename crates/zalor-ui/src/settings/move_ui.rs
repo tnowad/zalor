@@ -13,7 +13,8 @@ use crate::attach::scan::{CameraFeed, still_camera};
 use crate::components::button::Button;
 use crate::components::section::card;
 use crate::components::text_field::{FieldStyle, TextField};
-use crate::components::{note, radio, switch};
+use crate::components::checkbox::Checkbox;
+use crate::components::{note, radio};
 use crate::i18n::{t, tf};
 use crate::move_api::{Failure, Mover, SendOptions, Session, Stage, What, mover};
 use crate::move_prefs::Portable;
@@ -74,6 +75,18 @@ impl Moving {
             settings: false,
             applied: false,
         })
+    }
+}
+
+/// A choice the button below then applies.
+fn option(ui: &mut Ui, on: &mut bool, label: &str, hint: &str, enabled: bool) {
+    let id = ui.scope_id().with(label);
+    if Checkbox::new(id, *on, label)
+        .enabled(enabled)
+        .show_row(ui, Some(hint))
+        .clicked()
+    {
+        *on = !*on;
     }
 }
 
@@ -185,13 +198,7 @@ fn choose(
     // Only with a hidden chats' PIN set can it be told that the user opens them.
     let has_pin = matches!(state.hidden_pin(), zalor_model::HiddenPin::Set(_));
     if has_pin && *what != What::Settings {
-        switch::setting(
-            ui,
-            hidden,
-            t("move.hidden"),
-            Some(t("move.hidden_hint")),
-            true,
-        );
+        option(ui, hidden, t("move.hidden"), t("move.hidden_hint"), true);
         if *hidden {
             TextField::new("zalor-move-pin", pin)
                 .password()
@@ -481,11 +488,11 @@ fn received(ui: &mut Ui, moving: &mut Moving, theirs: &Arc<Vec<u8>>, prefs: &mut
     ui.label(t("move.received"));
     let theirs = Portable::from_bytes(theirs);
     if theirs.as_ref().is_some_and(|p| p.differs(prefs)) {
-        switch::setting(
+        option(
             ui,
             &mut moving.settings,
             t("move.use_settings"),
-            Some(t("move.use_settings_hint")),
+            t("move.use_settings_hint"),
             !moving.applied,
         );
     }
