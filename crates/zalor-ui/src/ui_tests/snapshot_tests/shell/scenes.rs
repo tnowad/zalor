@@ -161,7 +161,12 @@ pub(in crate::ui_tests::snapshot_tests) fn e2ee_setup(
             let state = shell.model.lock().state().clone();
             crate::e2ee_setup_ui::open(&shell.ctx, &state);
         }
-        SetupView::Card => shell.open_privacy_page(),
+        SetupView::Card => {
+            shell.open_privacy_page();
+            // Below the page's overview: scrolled to as a search result would be.
+            shell.frames(4);
+            crate::settings_search::jump(&shell.ctx, crate::i18n::t("e2ee.setup_card"));
+        }
     }
     // Past the dialog's fade.
     shell.frames(20);
