@@ -2,6 +2,7 @@
 //! file card shows how far its download has come and cancels it, and the viewer rotates, hides
 //! its photo list, forwards and jumps to the message of the shown photo.
 
+use crate::test_support::{click_at, frames, painted};
 use std::sync::mpsc;
 
 use egui::{Event, Key, Pos2, vec2};
@@ -16,28 +17,8 @@ use crate::{icons, image_viewer};
 
 const FILE_URL: &str = "https://cdn.test/report.zip";
 
-fn walk_texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
-    match shape {
-        egui::Shape::Text(t) => out.push((
-            t.galley.text().to_owned(),
-            t.pos + t.galley.rect.center().to_vec2(),
-        )),
-        egui::Shape::Vec(v) => v.iter().for_each(|s| walk_texts(s, out)),
-        _ => {}
-    }
-}
-
-fn texts(output: &egui::FullOutput) -> Vec<(String, Pos2)> {
-    let mut out = Vec::new();
-    output
-        .shapes
-        .iter()
-        .for_each(|s| walk_texts(&s.shape, &mut out));
-    out
-}
-
 fn last_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    texts(output)
+    painted(output)
         .into_iter()
         .rev()
         .find(|(t, _)| t == want)
@@ -45,27 +26,7 @@ fn last_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
 }
 
 fn painted_containing(output: &egui::FullOutput, part: &str) -> bool {
-    texts(output).iter().any(|(t, _)| t.contains(part))
-}
-
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("one frame")
-}
-
-fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![Event::PointerMoved(pos), button(true)]);
-    bench.run(vec![button(false)]);
-    frames(bench, 2)
+    painted(output).iter().any(|(t, _)| t.contains(part))
 }
 
 fn press(bench: &mut Bench, key: Key) -> egui::FullOutput {
@@ -187,7 +148,7 @@ fn a_file_card_shows_progress_and_cancels() {
     assert!(
         painted_containing(&out, "Downloading…"),
         "{:?}",
-        texts(&out)
+        painted(&out)
     );
     apply(
         &bench,
@@ -201,7 +162,7 @@ fn a_file_card_shows_progress_and_cancels() {
     assert!(
         painted_containing(&out, "Downloading 45% · 1.20 MB / 2.66 MB"),
         "{:?}",
-        texts(&out)
+        painted(&out)
     );
     // The button is now a cancel.
     let cancel = last_at(&out, icons::X).expect("the card's cancel button");
@@ -213,7 +174,7 @@ fn a_file_card_shows_progress_and_cancels() {
         }]
     );
     let out = frames(&mut bench, 2);
-    assert!(painted_containing(&out, "Cancelled"), "{:?}", texts(&out));
+    assert!(painted_containing(&out, "Cancelled"), "{:?}", painted(&out));
     assert!(last_at(&out, icons::DOWNLOAD_SIMPLE).is_some());
     // The backend's answer changes nothing visible; a new download clears the mark.
     apply(
@@ -252,7 +213,7 @@ fn the_viewer_rotates_hides_its_list_forwards_and_jumps() {
     crate::i18n::set_language(crate::i18n::Lang::En);
     let (mut bench, commands) = setup(photos());
     let out = frames(&mut bench, 1);
-    let placeholders: Vec<Pos2> = texts(&out)
+    let placeholders: Vec<Pos2> = painted(&out)
         .into_iter()
         .filter(|(t, _)| t == icons::IMAGE)
         .map(|(_, p)| p)
@@ -272,7 +233,7 @@ fn the_viewer_rotates_hides_its_list_forwards_and_jumps() {
     assert!(
         painted_containing(&out, "lan, "),
         "sender and time: {:?}",
-        texts(&out)
+        painted(&out)
     );
     assert!(painted_containing(&out, " / 3 "), "position");
 
@@ -333,7 +294,7 @@ fn a_foreign_photo_waits_for_a_press() {
             .count()
     };
     assert_eq!(fetches(&commands), 0);
-    let (_, at) = texts(&out)
+    let (_, at) = painted(&out)
         .into_iter()
         .find(|(t, _)| t.contains("pictures.example.com"))
         .expect("the tile names the site");

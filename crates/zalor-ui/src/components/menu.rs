@@ -38,3 +38,20 @@ pub(crate) fn submenu(ui: &mut Ui, icon: &str, label: &str, body: impl FnOnce(&m
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
 }
+
+/// [`entry`] that may be off: `why` says so on hover.
+pub(crate) fn entry_if(ui: &mut Ui, allowed: bool, icon: &str, label: &str, why: &str) -> Response {
+    ui.add_enabled_ui(allowed, |ui| entry(ui, icon, label))
+        .inner
+        .on_disabled_hover_text(why)
+}
+
+/// [`entry`] for something that is on or off; `on` marks it.
+pub(crate) fn toggle(ui: &mut Ui, on: bool, icon: &str, label: &str) -> Response {
+    let button = egui::Button::new((RichText::new(icon), RichText::new(label))).selected(on);
+    let response = ui.add(button);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), on, label)
+    });
+    response
+}

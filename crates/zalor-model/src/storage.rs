@@ -130,6 +130,32 @@ fn capped(name: &str) -> String {
     format!("{stem}{suffix}")
 }
 
+pub use crate::file_types::keeps_name_in_export;
+
+/// `name` as the question before opening a file shows it: the name the file gets on disk, with
+/// characters nobody sees made visible and runs of spaces closed up, so that an ending cannot
+/// be pushed out of sight.
+pub fn shown_name(name: &str) -> String {
+    let unseen = |c: char| {
+        matches!(
+            c,
+            '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180e}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{2800}'
+                | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        )
+    };
+    let mut shown = String::new();
+    for c in disk_name(name).chars() {
+        let c = if unseen(c) { '_' } else { c };
+        if !c.is_whitespace() {
+            shown.push(c);
+        } else if !shown.ends_with(' ') {
+            shown.push(' ');
+        }
+    }
+    shown
+}
+
 /// The lower-case extension of `name` without the dot; empty when there is none.
 pub fn extension_of(name: &str) -> String {
     name.rsplit_once('.')
@@ -250,12 +276,12 @@ impl FilePrefs {
         }
     }
 
-    /// What opening the file `name` should do: no extension, a safe one or a trusted one opens;
-    /// anything else asks.
+    /// What opening the file `name` should do: an extension on the short list or a trusted one
+    /// opens; anything else asks, a name without an extension included.
     pub fn open_check(&self, name: &str) -> OpenCheck {
         // Of the name the file gets on disk, not the one the sender wrote.
         let ext = extension_of(&disk_name(name));
-        if ext.is_empty() || file_types::is_safe(&ext) || self.is_trusted(&ext) {
+        if file_types::is_safe(&ext) || self.is_trusted(&ext) {
             OpenCheck::Open
         } else {
             OpenCheck::Confirm { ext }
@@ -842,7 +868,10 @@ mod tests {
     fn opening_asks_for_unknown_extensions_until_trusted() {
         let mut p = FilePrefs::default();
         assert_eq!(p.open_check("a.pdf"), OpenCheck::Open);
-        assert_eq!(p.open_check("README"), OpenCheck::Open);
+        assert_eq!(
+            p.open_check("README"),
+            OpenCheck::Confirm { ext: String::new() }
+        );
         assert_eq!(
             p.open_check("setup.EXE"),
             OpenCheck::Confirm { ext: "exe".into() }
@@ -1005,5 +1034,27 @@ mod tests {
             ..StorageReport::default()
         };
         assert_eq!(r.total(), 31);
+    }
+
+    #[test]
+    fn a_name_cannot_hide_its_ending() {
+        let p = FilePrefs::default();
+        for name in [
+            "photo\u{202e}gpj.exe",
+            "photo.jpg.exe",
+            "photo.jpg      .exe",
+            "tool.exe. . .",
+            "tool.exe   ",
+            "photo.jpg\u{200b}",
+            "photo\u{ff0e}jpg",
+            "noextension",
+        ] {
+            assert!(
+                matches!(p.open_check(name), OpenCheck::Confirm { .. }),
+                "{name:?}"
+            );
+        }
+        assert_eq!(shown_name("a.jpg \u{2800}\u{2800}   .exe"), "a.jpg __ .exe");
+        assert_eq!(shown_name("a\u{202e}b.exe"), "a_b.exe");
     }
 }

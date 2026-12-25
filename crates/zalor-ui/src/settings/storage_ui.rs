@@ -941,13 +941,21 @@ impl OpenGate {
         &mut self,
         ctx: &egui::Context,
         files: &mut FilePrefs,
+        state: &zalor_model::State,
     ) -> Option<(String, String)> {
         let pending = self.pending.as_mut()?;
+        let sender = sender_of(state, &pending.url);
         let title = t("storage.open_title");
         let (choice, ()) = ConfirmDialog::new("zalor-open-file", title, t("storage.open_btn"))
             .width(413.0)
             .show(ctx, |ui| {
-                ui.label(tf("storage.open_msg", &[("name", &pending.name)]));
+                for line in question(&pending.name, &pending.ext, sender.as_deref()) {
+                    ui.label(line);
+                }
+                // Files without an extension have nothing in common to trust.
+                if pending.ext.is_empty() {
+                    return;
+                }
                 let label = tf("storage.open_always", &[("ext", &pending.ext)]);
                 if Checkbox::new(Id::NULL.with("open-always"), pending.always, &label)
                     .show_row(ui, None)
@@ -977,6 +985,35 @@ impl OpenGate {
             None => None,
         }
     }
+}
+
+/// What the question says: the file's name, what kind its ending makes it, and who sent it
+/// when a loaded message tells.
+fn question(name: &str, ext: &str, sender: Option<&str>) -> Vec<String> {
+    let name = zalor_model::storage::shown_name(name);
+    let mut lines = vec![tf("storage.open_msg", &[("name", &name)])];
+    lines.push(if ext.is_empty() {
+        t("sec_file.no_ext").to_owned()
+    } else {
+        tf("sec_file.ext", &[("ext", ext)])
+    });
+    if let Some(sender) = sender {
+        let sender = zalor_model::storage::shown_name(sender);
+        lines.push(tf("sec_file.from", &[("name", &sender)]));
+    }
+    lines
+}
+
+/// The name of whoever sent the file at `url` into the open chat.
+fn sender_of(state: &zalor_model::State, url: &str) -> Option<String> {
+    let message = state
+        .messages(state.active()?)?
+        .iter()
+        .find(|m| match &m.body {
+            zalor_model::MessageBody::Attachment(a) => a.url.as_deref() == Some(url),
+            _ => false,
+        })?;
+    Some(state.display_name(&message.sender).to_owned())
 }
 
 #[cfg(test)]
@@ -1048,5 +1085,134 @@ mod tests {
             lines[0].contains("1.0 KB") && lines[0].contains('2'),
             "{lines:?}"
         );
+    }
+
+    /// The texts one frame of `draw` paints.
+    fn painted(mut draw: impl FnMut(&egui::Context)) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut shown = String::new();
+        // A modal measures itself in its first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx()));
+            output.textures_delta.clear();
+            shown.clear();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    shown.push_str(&text.galley.job.text);
+                    shown.push('\n');
+                }
+            }
+        }
+        shown
+    }
+
+    #[test]
+    fn the_question_names_the_file_its_ending_and_its_sender() {
+        let mut state = zalor_model::State::default();
+        let conv = zalor_model::ConvId::new("u:lan");
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                conv.clone(),
+                zalor_model::ConversationKind::Group { member_count: 3 },
+                "Group",
+            ),
+        ]));
+        let _ = state.open_conversation(&conv);
+        state.apply(zalor_model::ClientEvent::MessageReceived {
+            conv,
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("Lan\u{202e}"),
+                ts: zalor_model::Timestamp(1),
+                body: zalor_model::MessageBody::Attachment(zalor_model::Attachment {
+                    url: Some("https://u/1".to_owned()),
+                    ..Default::default()
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate::default();
+        assert!(!gate.allows(&files, "https://u/1", "a.jpg     .exe"));
+        let shown = painted(|ctx| {
+            let _ = gate.show(ctx, &mut files, &state);
+        });
+        assert!(shown.contains("a.jpg .exe"), "{shown}");
+        assert!(shown.contains("Kind of file: .exe"), "{shown}");
+        assert!(shown.contains("Sent by Lan_"), "{shown}");
+        // Without an extension there is nothing to trust for later.
+        assert!(!gate.allows(&files, "https://u/2", "README"));
+        let shown = painted(|ctx| {
+            let _ = gate.show(ctx, &mut files, &state);
+        });
+        assert!(shown.contains("No extension"), "{shown}");
+        assert!(!shown.contains("Always open"), "{shown}");
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_history_limit_question_fits() {
+        let mut files = FilePrefs::default();
+        let status = StorageStatus::default();
+        let mut page = PageState {
+            confirm: Some(Confirm::History {
+                from: HistoryKeep::default(),
+                to: HistoryKeep::default(),
+            }),
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-history-confirm", |ui| {
+            history_dialog(ui.ctx(), &mut files, &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn the_clean_up_question_fits() {
+        let status = StorageStatus {
+            report: Some(zalor_model::storage::StorageReport::default()),
+            ..StorageStatus::default()
+        };
+        let mut page = PageState {
+            confirm: Some(Confirm::Items),
+            items: vec!["a".into()],
+            items_bytes: 5 * 1024 * 1024,
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-confirm", |ui| {
+            confirm_dialog(ui.ctx(), &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn opening_a_file_fits() {
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate {
+            pending: Some(Pending {
+                url: "https://example.com/a".into(),
+                name: "một-tên-tệp-rất-dài-không-có-dấu-cách-nào-cả.pdf".into(),
+                ext: "pdf".into(),
+                always: false,
+            }),
+        };
+        let state = zalor_model::State::default();
+        fits_a_finger("zalor-open-file", |ui| {
+            gate.show(ui.ctx(), &mut files, &state);
+        });
     }
 }

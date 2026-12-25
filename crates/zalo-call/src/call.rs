@@ -113,6 +113,8 @@ pub enum CallEvent {
     /// An incoming call to ring for; [`CallEngine::answer`] or
     /// [`CallEngine::reject`] it.
     Incoming(Box<IncomingCall>),
+    /// Someone called while a call was running: it did not ring. Told once per call.
+    Busy(Box<IncomingCall>),
     Phase {
         call_id: u32,
         phase: Phase,
@@ -139,7 +141,7 @@ zalo_redact::redacted_debug!(
         PeerMedia,
         Ended,
     },
-    nested { Incoming }
+    nested { Incoming, Busy }
 );
 
 /// What the media session needs (the engine's `onNegotiated` params).
@@ -322,6 +324,10 @@ pub struct CallEngine {
     out: VecDeque<Output>,
     media_rx: u64,
     media_tx: u64,
+    /// The connected call has had nothing from the peer for a while.
+    media_lost: bool,
+    /// Calls already told as [`CallEvent::Busy`].
+    missed: Vec<u32>,
 }
 
 impl CallEngine {
@@ -544,7 +550,7 @@ impl CallEngine {
         }
         self.prune_ended(now);
         match control.control {
-            CallControl::Request(inc) => self.incoming(*inc),
+            CallControl::Request(inc) => self.incoming(*inc, now),
             CallControl::RingRing { call_id } => {
                 let Some(c) = self.call.as_mut() else { return };
                 if !matches(c, call_id) || c.role != Role::Caller || c.phase != Phase::Calling {
@@ -711,6 +717,11 @@ impl CallEngine {
         }
     }
 
+    /// Whether the running call has had nothing from the peer for a while.
+    pub fn set_media_lost(&mut self, lost: bool) {
+        self.media_lost = lost;
+    }
+
     pub fn on_media_event(&mut self, event: MediaEvent, now: Instant) {
         let Some(c) = self.call.as_mut() else { return };
         match event {
@@ -762,10 +773,25 @@ impl CallEngine {
 
     // ---- internals ----
 
-    fn incoming(&mut self, inc: IncomingCall) {
-        if self.ended.iter().any(|(id, _)| *id == inc.call_id) || self.call.is_some() {
+    fn incoming(&mut self, inc: IncomingCall, now: Instant) {
+        if self.ended.iter().any(|(id, _)| *id == inc.call_id) {
             return;
         }
+        if let Some(c) = &self.call {
+            // A dead connected call gives way, as when the peer lost it and rings again.
+            if !(self.media_lost && c.phase == Phase::Connected && c.id != inc.call_id) {
+                if c.id != inc.call_id && !self.missed.contains(&inc.call_id) {
+                    if self.missed.len() >= 16 {
+                        self.missed.remove(0);
+                    }
+                    self.missed.push(inc.call_id);
+                    self.event(CallEvent::Busy(Box::new(inc)));
+                }
+                return;
+            }
+            self.end_local(EndReason::MediaTimeout, now).ok();
+        }
+        self.media_lost = false;
         self.media_rx = 0;
         self.media_tx = 0;
         let call = Call {

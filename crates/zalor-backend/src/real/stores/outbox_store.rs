@@ -232,6 +232,9 @@ pub(in crate::real) struct Item {
     /// have left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub or_else: Option<Saved>,
+    /// The files the user cancelled while they were on their way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancelled: Vec<u64>,
     /// The disappearing time the user chose for it, when asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen: Option<i64>,
@@ -276,6 +279,16 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
     let Some(path) = path(root, uid) else {
         return true;
     };
+    // A test's slow disk and full disk.
+    #[cfg(test)]
+    {
+        if path.with_extension("slow").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        if path.with_extension("full").exists() {
+            return false;
+        }
+    }
     if items.is_empty() {
         if let Err(e) = fs::remove_file(&path)
             && e.kind() != io::ErrorKind::NotFound
@@ -311,6 +324,56 @@ pub(in crate::real) fn save_ok(root: &Path, uid: &str, items: &[Item]) {
     assert!(save(root, uid, items));
 }
 
+// `<uid>.ok` stands beside a queue that says what was last asked of it. It is renamed to
+// `<uid>.dirty` before something is taken back (a rename needs no room on a full disk), and
+// back once the queue is written. A start that finds it dirty asks before anything goes.
+
+/// The queue on disk may not say what the user last did with it.
+pub(in crate::real) fn mark_dirty(root: &Path, uid: &str) {
+    let Some(path) = path(root, uid) else {
+        return;
+    };
+    let (ok, dirty) = (path.with_extension("ok"), path.with_extension("dirty"));
+    if dirty.exists() {
+        return;
+    }
+    if let Err(e) = fs::rename(&ok, &dirty).or_else(|_| File::create(&dirty).map(drop)) {
+        log::warn!("cannot mark the outbox: {}", e.kind());
+    }
+    sync_dir(&path);
+}
+
+/// The queue on disk is written as it should be.
+pub(in crate::real) fn mark_clean(root: &Path, uid: &str) {
+    let Some(path) = path(root, uid) else {
+        return;
+    };
+    let (ok, dirty) = (path.with_extension("ok"), path.with_extension("dirty"));
+    if dirty.exists() {
+        if let Err(e) = fs::rename(&dirty, &ok) {
+            log::warn!("cannot unmark the outbox: {}", e.kind());
+        }
+    } else if !ok.exists() {
+        // Made while there is room, for the rename above.
+        let _ = File::create(&ok);
+    }
+}
+
+pub(in crate::real) fn is_dirty(root: &Path, uid: &str) -> bool {
+    path(root, uid).is_some_and(|p| p.with_extension("dirty").exists())
+}
+
+fn sync_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Err(e) = File::open(dir).and_then(|d| d.sync_all())
+    {
+        log::warn!("cannot sync the outbox's folder: {}", e.kind());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Removes the copies of the message `local_id`.
 pub(in crate::real) fn remove_copies(root: &Path, uid: &str, local_id: u64) {
     if let Some(dir) = files_dir(root, uid)
@@ -321,19 +384,41 @@ pub(in crate::real) fn remove_copies(root: &Path, uid: &str, local_id: u64) {
     }
 }
 
-/// Removes the copies of messages that are no longer queued (a kill can leave some).
+/// Removes the copies of messages that are no longer queued, and of queued ones what the queue
+/// does not name: a kill in the middle of copying leaves both.
 pub(in crate::real) fn sweep(root: &Path, uid: &str, items: &[Item]) {
     let Some(entries) = files_dir(root, uid).and_then(|d| fs::read_dir(d).ok()) else {
         return;
     };
     for entry in entries.flatten() {
-        let kept = entry
-            .file_name()
+        let folder = entry.file_name();
+        let kept = folder
             .to_str()
             .and_then(|n| n.parse::<u64>().ok())
             .is_some_and(|id| items.iter().any(|i| i.ids.contains(&id)));
-        if !kept && let Err(e) = fs::remove_dir_all(entry.path()) {
-            log::warn!("cannot remove a queued file: {}", e.kind());
+        if !kept {
+            if let Err(e) = fs::remove_dir_all(entry.path()) {
+                log::warn!("cannot remove a queued file: {}", e.kind());
+            }
+            continue;
+        }
+        // A link is not followed: what it points at is not zalor's.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let named: Vec<&Path> = items
+            .iter()
+            .flat_map(|i| i.payload.files())
+            .map(|f| f.path.as_path())
+            .filter(|path| path.starts_with(&folder))
+            .collect();
+        for file in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
+            let path = Path::new(&folder).join(file.file_name());
+            if !named.contains(&path.as_path())
+                && let Err(e) = fs::remove_file(file.path())
+            {
+                log::warn!("cannot remove a queued file: {}", e.kind());
+            }
         }
     }
 }
@@ -353,6 +438,7 @@ mod tests {
             chosen: None,
             state: Saved::Waiting,
             or_else: None,
+            cancelled: Vec::new(),
             payload: Payload::Text("xin chào".into()),
         }
     }
@@ -367,6 +453,20 @@ mod tests {
         assert!(read(root, "1").is_err());
         assert!(file.with_extension("json.bad").exists() && !file.exists());
         assert!(read(root, "1").unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_does_not_follow_a_link() {
+        let dir = zalo_client::testing::TempDir::new("outbox-link");
+        let root = dir.path();
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("mine.txt"), b"x").unwrap();
+        fs::create_dir_all(files_dir(root, "1").unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, files_dir(root, "1").unwrap().join("1")).unwrap();
+        sweep(root, "1", &[item(1)]);
+        assert!(outside.join("mine.txt").exists());
     }
 
     #[test]
@@ -389,7 +489,11 @@ mod tests {
         for id in [1, 9] {
             fs::create_dir_all(files_dir(root, "1").unwrap().join(id.to_string())).unwrap();
         }
+        // Of a queued message, what the queue does not name goes: a copy cut short.
+        let half = files_dir(root, "1").unwrap().join("1/half.bin");
+        fs::write(&half, b"x").unwrap();
         sweep(root, "1", &load(root, "1"));
+        assert!(!half.exists());
         assert!(files_dir(root, "1").unwrap().join("1").exists());
         assert!(!files_dir(root, "1").unwrap().join("9").exists());
         save(root, "1", &[]);

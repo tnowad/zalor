@@ -107,7 +107,9 @@ impl<'a> Rules<'a> {
             || notice.kind == NoticeKind::Snooze;
         // The 1-1 and group switches; a friend request is neither.
         let reaction_ok = notice.kind != NoticeKind::Reaction || self.reactions;
-        let kind_on = if notice.kind == NoticeKind::Birthday {
+        let kind_on = if notice.kind == NoticeKind::CatchUp {
+            true
+        } else if notice.kind == NoticeKind::Birthday {
             self.birthdays
         } else if notice.request {
             true
@@ -180,6 +182,11 @@ impl Toast {
         matches!(self, Self::Conversation { latest, .. } if latest.private)
     }
 
+    /// The daily summary: it is of no chat, so nothing to mark read or reply to.
+    pub fn is_catch_up(&self) -> bool {
+        matches!(self, Self::Conversation { latest, .. } if latest.kind == NoticeKind::CatchUp)
+    }
+
     /// Who a reply goes to: the group, or the person.
     pub fn reply_target(&self) -> Option<&str> {
         match self {
@@ -218,9 +225,16 @@ impl Toast {
                     latest.sender_name.clone()
                 };
                 // Reactions and birthdays carry no message text.
-                let show_preview = show_preview || latest.kind != NoticeKind::Message;
+                // A snooze or reminder does: it follows the previews setting.
+                let show_preview = show_preview
+                    || matches!(
+                        latest.kind,
+                        NoticeKind::Reaction | NoticeKind::Birthday | NoticeKind::CatchUp
+                    );
                 let text = if show_preview {
                     latest.preview.clone()
+                } else if latest.reminder || latest.kind == NoticeKind::Snooze {
+                    t("model.reminder").to_owned()
                 } else if latest.mention {
                     t("notify.mentioned").to_owned()
                 } else {

@@ -265,11 +265,16 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
 fn editor_body(ui: &mut Ui, state: &State, draft: &mut Draft) {
     ui.spacing_mut().item_spacing.y = space::S;
     section::title(ui, t("folders.name"));
-    TextField::new("zalor-folder-name", &mut draft.folder.name)
-        .autofocus()
+    let unnamed = draft.folder.name.is_empty();
+    let mut field = TextField::new("zalor-folder-name", &mut draft.folder.name)
         .submits()
-        .char_limit(MAX_FOLDER_NAME)
-        .show(ui);
+        .char_limit(MAX_FOLDER_NAME);
+    // A new folder is opened to be named; an old one mostly to change its chats, which a
+    // phone's keyboard would cover.
+    if unnamed {
+        field = field.autofocus();
+    }
+    field.show(ui);
     section::title(ui, t("folders.icon"));
     ui.horizontal_wrapped(|ui| {
         for (at, glyph) in (0_u8..).zip(FOLDER_ICONS) {
@@ -335,8 +340,22 @@ fn chat_choices(ui: &mut Ui, state: &State, draft: &mut Draft) {
                 ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
                     ui.set_min_height(height);
                     ui.set_max_height(height);
-                    let name = name.replace('\n', " ");
-                    let cut: String = name.chars().take(40).collect();
+                    // One line: the rows of this list are all as tall.
+                    let mut cut: String = name.replace('\n', " ").chars().take(40).collect();
+                    let room = ui.available_width() - 2.0 * size::ICON_LARGE;
+                    let font = theme::regular(text::BODY);
+                    let wide = |words: &str| {
+                        ui.painter()
+                            .layout_no_wrap(words.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+                            .size()
+                            .x
+                    };
+                    if wide(&cut) > room {
+                        while !cut.is_empty() && wide(&format!("{cut}\u{2026}")) > room {
+                            cut.pop();
+                        }
+                        cut.push('\u{2026}');
+                    }
                     if Checkbox::new(id, on, &cut).show_row(ui, None).clicked() {
                         if on {
                             rules.chats.remove(*conv);
@@ -370,5 +389,57 @@ mod tests {
             folders.iter().map(|f| &f.name).collect::<Vec<_>>(),
             ["Gia đình"]
         );
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_folders_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut dialog = FolderDialog::default();
+        dialog.open();
+        fits_a_finger("zalor-folders", |ui| {
+            dialog.manager(ui.ctx(), &mut core);
+        });
+    }
+
+    #[test]
+    fn the_folder_editor_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut dialog = FolderDialog {
+            open: true,
+            editing: Some(Draft::default()),
+            ..FolderDialog::default()
+        };
+        fits_a_finger("zalor-folder-edit", |ui| {
+            dialog.editor(ui.ctx(), &mut core);
+        });
+    }
+
+    #[test]
+    fn deleting_a_folder_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut id = None;
+        core.state_mut().arrange(|a| {
+            id = a.put_folder(Folder {
+                name: "Công việc".into(),
+                ..Default::default()
+            });
+        });
+        let mut dialog = FolderDialog {
+            open: true,
+            deleting: id,
+            ..FolderDialog::default()
+        };
+        fits_a_finger("zalor-folder-delete", |ui| {
+            dialog.confirm_delete(ui.ctx(), &mut core);
+        });
     }
 }

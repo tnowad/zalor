@@ -3,7 +3,7 @@
 //! Pure state, no egui context, so it is unit-tested directly. [`crate::UiApp`] feeds it shell
 //! requests, close requests and what the window system reports, and carries out the [`Effect`]s.
 //!
-//! Two surfaces (docs/stage2-ui.md §5):
+//! Two surfaces (docs/architecture.md):
 //! - [`Surface::Document`]: eframe runs a windowless root, and the UI lives in a document viewport
 //!   that exists only while the window is open. Closing to the tray stops declaring it, which
 //!   destroys the native window; showing declares it again, which creates a new one. This is the

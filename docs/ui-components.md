@@ -53,26 +53,19 @@ screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static 
 Escape, the close button and the scrim cancel. A one-line field marked `.submits()` lets Enter
 press the main button of the `Footer` after it, unless that button is off, busy or `danger()`:
 Enter never removes anything. Mark the fields where the typing ends a form, not one that only
-adds to a list. `.autofocus()` puts the keyboard in the field a dialog is opened to fill in.
+adds to a list, and none whose footer sends something other than what was typed. `.autofocus()` puts the keyboard in the field a dialog is opened to fill in.
 
 The main button is at the right and Cancel beside it; where they stack, the main one is on top.
 In a menu the entries that take something away come last, after a separator.
 
 ## Pictures
 
-Drawn from the code by `ui_tests/component_gallery.rs` (which also checks each at every size).
+`ui_tests/component_gallery.rs` draws every component, checks each at every size, and on request
+saves a picture of each (they are not kept in git):
 
-| | |
-|---|---|
-| Button <br> ![buttons](screenshots/components/button.png) | IconButton <br> ![icon buttons](screenshots/components/icon-button.png) |
-| ListRow <br> ![list rows](screenshots/components/list-row.png) | Menu entries <br> ![menu](screenshots/components/menu.png) |
-| ConfirmDialog <br> ![dialog](screenshots/components/confirm-dialog.png) | Footer <br> ![footer](screenshots/components/footer.png) |
-| TextField <br> ![text fields](screenshots/components/text-field.png) | TextArea <br> ![text area](screenshots/components/text-area.png) |
-| Switch, Checkbox <br> ![switch and checkbox](screenshots/components/switch-checkbox.png) | Radio <br> ![radio](screenshots/components/radio.png) |
-| Dropdown <br> ![dropdown](screenshots/components/dropdown.png) | Tabs <br> ![tabs](screenshots/components/tabs.png) |
-| `section::card` <br> ![section](screenshots/components/section.png) | EmptyState <br> ![empty state](screenshots/components/empty-state.png) |
-| Badge, loading <br> ![badge and loading](screenshots/components/badge-loading.png) | Note <br> ![notes](screenshots/components/note.png) |
-| Toast <br> ![toast](screenshots/components/toast.png) | |
+```sh
+ZALOR_GALLERY_DIR=$PWD/target/gallery cargo test -p zalor-ui component_gallery
+```
 
 ## Guards
 

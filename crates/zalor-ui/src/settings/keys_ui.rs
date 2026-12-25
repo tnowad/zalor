@@ -14,6 +14,7 @@ use crate::shortcuts::{self, Action};
 const CHANGEABLE: &[Action] = &[
     Action::CommandPalette,
     Action::FocusSearch,
+    Action::CatchUp,
     Action::NewGroup,
     Action::NextConversation,
     Action::PreviousConversation,

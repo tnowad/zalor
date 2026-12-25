@@ -595,8 +595,8 @@ unknown, so the comparison stays a warning until a capture with both flows shows
 ## 6. Capture checklist
 
 Prerequisite: the PC client must reach the websocket. In the first capture the
-post-login bootstrap stalled before `setEndpoints`
-(`zalo-for-linux-post-login-stall.md`). Use `--raw` only for the KAT scenarios, on a
+post-login bootstrap stalled before `setEndpoints`: the extracted app was not patched, so it had
+no Linux sqlite3 or db-cross-v4 (see `tools/capture/README.md`, "Prerequisites"). Use `--raw` only for the KAT scenarios, on a
 throwaway account, and keep raw output local.
 
 **Hook coverage today** (`tools/capture/README.md`): `ws.send`/`ws.recv` (decoded 601

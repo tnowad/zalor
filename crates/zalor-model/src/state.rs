@@ -3,7 +3,10 @@
 mod apply;
 mod arrange;
 pub use arrange::DueSnooze;
+mod call_desk;
+pub use call_desk::CallDesk;
 mod calls;
+pub mod catchup;
 mod chat;
 mod composer;
 mod conversations;
@@ -182,6 +185,10 @@ pub struct State {
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
     pub(crate) call_problem: Option<crate::call::CallProblem>,
+    /// The running call's own switches ([`State::call_desk`]).
+    pub(crate) desk: call_desk::CallDesk,
+    /// What was written down about past calls ([`State::call_notes`]).
+    pub(crate) notes: Vec<crate::call::CallNote>,
     /// The call (by its id) that may not use the microphone ([`State::microphone_off`]).
     pub(crate) microphone_off: Option<u32>,
     media: HashMap<String, Media>,

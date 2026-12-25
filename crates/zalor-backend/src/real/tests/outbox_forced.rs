@@ -46,9 +46,14 @@ fn the_echo_before_the_answer_settles_it_whatever_the_answer_says() {
             .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "951"})));
         say(&mut h, &u3(), "sau");
         h.run_until("the next", |s, _| {
+            // The echo's message is told after the queue lets go of it, so the next one's
+            // answer can be heard first.
             s.outbox().is_empty()
-                && s.messages(&u3())
-                    .is_some_and(|w| w.by_server_id(&MsgId::new("951")).is_some())
+                && s.messages(&u3()).is_some_and(|w| {
+                    ["950", "951"]
+                        .iter()
+                        .all(|id| w.by_server_id(&MsgId::new(*id)).is_some())
+                })
         });
         assert_eq!(h.status(&u3(), "950"), Some(DeliveryStatus::Sent), "{lost}");
         assert_eq!(sent(&h), ["chào", "sau"]);

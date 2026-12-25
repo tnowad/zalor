@@ -1,4 +1,4 @@
-//! The navigation rail on the left (docs/ui-reference.md §2 S2, §5 step 7): the account's
+//! The navigation rail on the left (docs/ui-reference.md §2 S2): the account's
 //! avatar (opens the account dialog), Messages with the unread badge, Contacts, and Settings at
 //! the bottom.
 

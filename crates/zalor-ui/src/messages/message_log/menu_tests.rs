@@ -152,3 +152,40 @@ fn no_entry_stands_twice_in_a_chat_rows_menu() {
         });
     }
 }
+
+/// The menu of each kind of message, at every size: nothing cut off, faint or overlapping.
+#[test]
+fn every_messages_menu_fits() {
+    let state = state();
+    for conv in ["g:1", "u:2"] {
+        let conv = ConvId::new(conv);
+        let count = state.messages(&conv).expect("messages").iter().count();
+        crate::menu_check::menus_fit("message menu", count.min(4), || {
+            let (state, conv) = (&state, conv.clone());
+            move |ui: &mut egui::Ui| {
+                let messages = state.messages(&conv).expect("messages").iter();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (n, message) in messages.enumerate() {
+                        let label = format!("m{n}");
+                        let button = crate::components::button::Button::secondary(&label);
+                        let response = button.show(ui);
+                        egui::Popup::menu(&response).show(|ui| {
+                            crate::components::menu_body(ui, |ui| {
+                                let mut actions = Vec::new();
+                                super::menu::menu_items(
+                                    ui,
+                                    state,
+                                    &conv,
+                                    message,
+                                    false,
+                                    true,
+                                    &mut actions,
+                                );
+                            });
+                        });
+                    }
+                });
+            }
+        });
+    }
+}

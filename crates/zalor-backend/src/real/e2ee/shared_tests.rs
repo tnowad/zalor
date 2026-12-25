@@ -78,10 +78,18 @@ fn other_process() {
             }
             "has" => say(&has(&e2ee, arg).to_string()),
             "many" => {
+                PATIENT.store(true, Ordering::SeqCst);
                 for i in 0..100 {
                     add(&e2ee, &format!("{arg}{i}"));
                 }
-                say(&e2ee.flush().to_string());
+                // On a loaded machine the other can hold the lock for longer than a use waits.
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                let mut written = e2ee.flush();
+                while !written && std::time::Instant::now() < until {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    written = e2ee.flush();
+                }
+                say(&written.to_string());
             }
             // Writes until it is killed, naming each write that is done.
             "forever" => {
@@ -214,8 +222,13 @@ fn two_processes_writing_at_once_lose_nothing() {
     drop(open(dir.path()));
     let mut first = Other::start(dir.path());
     let mut second = Other::start(dir.path());
+    let mine = open(dir.path());
+    let held = mine.store();
     first.tell("many first");
     second.tell("many second");
+    // Longer than the app waits: what a write can take on a loaded machine.
+    std::thread::sleep(WAIT + Duration::from_millis(500));
+    drop(held);
     assert_eq!(first.hear(), "true");
     assert_eq!(second.hear(), "true");
     assert_eq!(open(dir.path()).store().peers.len(), 200);

@@ -205,7 +205,7 @@ pub(in crate::contacts) fn invitations(
                         .avatar(&paint)
                         .stack_trailing()
                         .show_with(ui, |ui| {
-                            let block = [(t("contacts.decline_block"), true)];
+                            let block = [(icons::LOCK, t("contacts.decline_block"), true)];
                             if !busy && more_menu(ui, &block).is_some() {
                                 actions.push(ContactsAction::BlockInvite(i.group.clone()));
                             }

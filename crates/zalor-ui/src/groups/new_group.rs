@@ -198,7 +198,6 @@ impl NewGroupDialog {
                     self.pick = Some(pick::spawn_dialog(PickKind::Photos));
                 }
                 TextField::new("zalor-new-group-name", &mut self.name)
-                    .submits()
                     .hint(t("newgroup.name_hint"))
                     .char_limit(MAX_NAME_CHARS)
                     .show(ui);
@@ -284,7 +283,7 @@ impl NewGroupDialog {
 
     /// The checklist of the people to pick from.
     fn people(&mut self, ui: &mut Ui, state: &State) {
-        let rows: Vec<PickRow> = candidates(state, &self.search)
+        let mut rows: Vec<PickRow> = candidates(state, &self.search)
             .into_iter()
             .map(|(id, name)| PickRow {
                 key: id.as_str().to_owned(),
@@ -293,6 +292,11 @@ impl NewGroupDialog {
                 detail: String::new(),
             })
             .collect();
+        if self.search.trim().is_empty() {
+            picker::suggest_first(state, &mut rows, |r| {
+                state.direct_conversation(&UserId::new(&r.key)).cloned()
+            });
+        }
         let mut picked: Vec<String> = self
             .picked
             .iter()

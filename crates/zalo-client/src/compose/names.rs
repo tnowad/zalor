@@ -1,11 +1,17 @@
 //! Names and profiles of the chats in the list.
 
-use crate::api::{GetGroupInfo, GetMiniProfiles, GroupInfo, MiniProfile, Profile};
+use crate::api::{
+    GetMiniProfiles, GroupInfo, GroupInfoResp, MiniProfile, Profile, from_value_lenient,
+};
 use crate::codec::SessionCodec;
 use crate::error::Result;
+use crate::group_sync::group_infos;
 use crate::http::{ApiClient, Transport};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Users per `getminiprofiles` request (PC `avatarLinkRenew.batch_size`).
+const USERS_PER_CALL: usize = 100;
 
 // ---- names -----------------------------------------------------------------------------------
 
@@ -202,10 +208,21 @@ pub async fn fetch_names<T: Transport>(
     groups: &[String],
 ) -> Result<FetchedNames> {
     let mut out = FetchedNames::default();
-    if !users.is_empty() {
-        let profiles = client
-            .call_api(&GetMiniProfiles::new(users.to_vec()), codec)
-            .await?;
+    // A later request that fails must not lose the names already read.
+    let mut read = false;
+    let mut failed = None;
+    for part in users.chunks(USERS_PER_CALL) {
+        let profiles = match client
+            .call_api(&GetMiniProfiles::new(part.to_vec()), codec)
+            .await
+        {
+            Ok(profiles) => profiles,
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        };
+        read = true;
         for (uid, p) in &profiles {
             if p.kind >= 1 {
                 out.official.insert(uid.clone());
@@ -220,12 +237,81 @@ pub async fn fetch_names<T: Transport>(
         }
     }
     if !groups.is_empty() {
-        let info = client.call_api(&GetGroupInfo::all(groups), codec).await?;
-        for (id, g) in &info.grid_info_map {
-            if !g.name.is_empty() {
-                out.groups.insert(id.clone(), g.name.clone());
+        match group_infos(client, codec, groups)
+            .await
+            .and_then(|raw| Ok(from_value_lenient::<GroupInfoResp>(raw)?))
+        {
+            Ok(info) => {
+                read = true;
+                for (id, g) in &info.grid_info_map {
+                    if !g.name.is_empty() {
+                        out.groups.insert(id.clone(), g.name.clone());
+                    }
+                }
             }
+            Err(e) => failed = Some(e),
         }
     }
-    Ok(out)
+    match failed {
+        Some(e) if !read => Err(e),
+        _ => Ok(out),
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use crate::api::ApiCall as _;
+    use crate::hosts::HostMap;
+    use crate::http::ClientInfo;
+    use crate::testing::ScriptedTransport;
+    use serde_json::json;
+
+    /// Source: PC `avatar_link_renew.batch_size` = 100 users to a `getminiprofiles` request
+    /// (`compact-app-pc`).
+    #[tokio::test]
+    async fn many_names_are_asked_for_a_hundred_at_a_time() {
+        let codec = SessionCodec::from_enk("AAECAwQFBgcICQoLDA0ODw==").unwrap();
+        let hosts =
+            HostMap::from_login(&json!({"zpw_service_map_v3": {"profile": ["https://p.test"]}}));
+        let client = ApiClient::new(
+            ScriptedTransport::new(),
+            ClientInfo::new("imei", "box"),
+            hosts,
+        );
+        let url = format!("https://p.test{}", GetMiniProfiles::PATH);
+        for _ in 0..3 {
+            let inner = json!({"error_code": 0, "data": {}}).to_string();
+            let outer = json!({"error_code": 0, "data": codec.cipher().encrypt(&inner)});
+            client.transport().push_ok(&url, 200, &outer.to_string());
+        }
+        let users: Vec<String> = (0..201).map(|i| i.to_string()).collect();
+        fetch_names(&client, &codec, &users, &[]).await.unwrap();
+        assert_eq!(client.transport().requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_later_failure_keeps_the_names_already_read() {
+        let codec = SessionCodec::from_enk("AAECAwQFBgcICQoLDA0ODw==").unwrap();
+        let hosts =
+            HostMap::from_login(&json!({"zpw_service_map_v3": {"profile": ["https://p.test"]}}));
+        let client = ApiClient::new(
+            ScriptedTransport::new(),
+            ClientInfo::new("imei", "box"),
+            hosts,
+        );
+        let url = format!("https://p.test{}", GetMiniProfiles::PATH);
+        let data = json!({"0": {"zaloName": "An"}});
+        let inner = json!({"error_code": 0, "data": data}).to_string();
+        let outer = json!({"error_code": 0, "data": codec.cipher().encrypt(&inner)});
+        client.transport().push_ok(&url, 200, &outer.to_string());
+        client.transport().push_ok(&url, 500, "");
+        let users: Vec<String> = (0..201).map(|i| i.to_string()).collect();
+        let names = fetch_names(&client, &codec, &users, &[]).await.unwrap();
+        assert_eq!(names.users["0"], "An");
+        assert_eq!(client.transport().requests().len(), 2);
+        // Nothing read at all is still an error.
+        client.transport().push_ok(&url, 500, "");
+        assert!(fetch_names(&client, &codec, &users, &[]).await.is_err());
+    }
 }

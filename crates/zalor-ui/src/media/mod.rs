@@ -1,6 +1,6 @@
 //! Pictures from the network (avatars, photos, video posters, stickers) as egui textures.
 //!
-//! The UI does no network I/O (docs/ui-reference.md §5 step 10). Drawing code asks
+//! The UI does no network I/O. Drawing code asks
 //! [`texture`] (or [`full_texture`] for the image viewer) for a URL; if the model has no bytes
 //! for it yet, the URL is noted, and after the frame [`after_frame`] turns the noted URLs into
 //! [`zalor_model::Command::FetchMedia`]. When the bytes arrive

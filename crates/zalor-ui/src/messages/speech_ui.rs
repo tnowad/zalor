@@ -43,10 +43,18 @@ pub(crate) fn menu_item(ui: &mut egui::Ui, text: &str) {
         .data(|d| d.get_temp(status_id()))
         .unwrap_or_default();
     let request = match status {
-        Speech::Idle if ui.button(t("speech.read")).clicked() => {
+        Speech::Idle
+            if crate::components::menu::entry(ui, crate::icons::SPEAKER_HIGH, t("speech.read"))
+                .clicked() =>
+        {
             Some(text.chars().take(MAX_CHARS).collect::<String>())
         }
-        Speech::Speaking if ui.button(t("speech.stop")).clicked() => None,
+        Speech::Speaking
+            if crate::components::menu::entry(ui, crate::icons::STOP, t("speech.stop"))
+                .clicked() =>
+        {
+            None
+        }
         _ => return,
     };
     ui.ctx()
