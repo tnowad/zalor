@@ -344,6 +344,18 @@ fn signing_out_while_messages_wait_for_the_store_sends_none_of_them() {
     assert_eq!(sent(&shut.h), ["trước"]);
 }
 
+#[test]
+fn what_waits_for_the_store_goes_as_soon_as_it_is_let_go() {
+    let mut shut = StoreShut::new(&g1(), &g1());
+    let path = store_path(shut.h.dir.path(), UID);
+    crate::real::e2ee::NO_TIMER.lock().unwrap().push(path);
+    // The timer's first round may have begun already: it ends before the store is let go.
+    std::thread::sleep(Duration::from_millis(1500));
+    shut.open_store();
+    shut.h.run_until("all gone", |s, _| s.outbox().is_empty());
+    assert_eq!(sent(&shut.h), ["trước", "một", "hai", "ba"]);
+}
+
 fn delete_u3(h: &mut Harness) {
     let command = h.state.delete_conversation(&u3()).unwrap();
     h.send(command);
