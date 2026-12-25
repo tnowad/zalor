@@ -190,3 +190,15 @@ message couldn't be shown, or the log says
 `a message could not be applied and was set aside`, tell us. The message is kept in
 `chat-cache/<account>/set-aside/` in zalor's data folder. That file holds its text: send it only
 if you are happy to.
+
+## Screen readers and input methods
+
+Only the accessibility tree and the key events are tested without a desktop; these need one.
+
+- A real screen reader (Orca on Linux, Narrator or NVDA on Windows, VoiceOver on macOS, TalkBack
+  on Android): a new message is announced by its chat's name, and read out in the open chat;
+  scrolled up, only "New message below" is said; nothing is said behind the app lock or of a
+  hidden chat; dialogs, menus and the lists of folders, archive, snoozed and places are walked.
+- Typing Vietnamese with Telex and VNI through IBus and through Fcitx: the message box, the
+  search and the @ and / lists take the composed text; Tab, Enter and Escape do not cut a word
+  that is still being composed, and Escape closes nothing while composing.
