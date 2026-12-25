@@ -2468,6 +2468,7 @@ calls.camera_front = Camera trước
 calls.camera_back = Camera sau
 outbox.deleting = Đang xóa…
 outbox.not_saved = Không ghi được vào đĩa. Tin nhắn được giữ lại và sẽ không tự gửi.
+outbox.other_not_told = Một zalor khác trên máy này đang gửi và không nhận được yêu cầu dừng. Hãy đóng nó.
 outbox.state_offline = Ngoại tuyến
 outbox.state_sending = Đang gửi {at}/{of}
 outbox.state_phone = Đang chờ điện thoại của bạn

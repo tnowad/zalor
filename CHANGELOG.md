@@ -152,6 +152,10 @@
   cache is deleted there too; Data & storage links to it.
 
 ### Fixed
+- With two copies of zalor on one account, deleting a chat, blocking, leaving a group, "stop" or
+  a recall in the one that does not send also stops the other's queue.
+- A slow disk no longer holds up the app while something is taken back; a write that fails is
+  said and tried again, also for a recall and a cancelled upload.
 - A message taken back (deleted, cancelled, its chat deleted or blocked, "Stop") is shown as
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
   are told and the message stays, unsent. Quitting waits for it, and after an end that left it in

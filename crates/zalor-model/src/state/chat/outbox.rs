@@ -293,6 +293,14 @@ impl State {
         self.show_outbox();
     }
 
+    pub(crate) fn outbox_other_not_told(&mut self) {
+        self.set_error(encode(
+            "Another zalor on this computer is sending and could not be told to stop. Close it.",
+            "outbox.other_not_told",
+            &[],
+        ));
+    }
+
     pub(crate) fn outbox_not_saved(&mut self) {
         self.set_error(encode(
             "The disk could not be written. The message is kept and will not be sent by itself.",

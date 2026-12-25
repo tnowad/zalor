@@ -43,3 +43,29 @@ Not covered by the check:
   through channels that do not block.
 - The async locks (`tokio::sync`: the key store's `work`, one download's lock). A task holds
   them across `await`; they are not re-entrant, so code under one must not take it again.
+
+## Two copies of zalor on one account
+
+The single-instance guard is per profile's runtime folder and can be off (no home directory, a
+running copy that does not answer), and a service or a sandboxed build can have a runtime folder
+of its own. So two processes can use one data folder. What they share on it:
+
+| File | What it says |
+|---|---|
+| `outbox/<uid>.lock` | OS lock, held by the one copy that has the stored queue and sends it. The other keeps only its own messages, in memory |
+| `outbox/<uid>.ok` / `.dirty` | whether the stored queue says what was last asked of it |
+| `outbox/<uid>.stop/*.json` | notes from the copy that does not send |
+| `signed-out/<uid>` | the account signed out; its files go |
+| `e2ee/<uid>.json.lock` | OS lock around each change of the key store |
+
+The copy without the lock cannot see or edit the other's queue. When it deletes a chat, blocks a
+person, leaves a group, is told of a recall or presses "stop", it writes a note
+`{"at": ms, "stop": …}` (written and synced, then renamed into place). The copy with the lock reads
+the folder before each step of its queue, right before a send and every second while something
+is queued. It applies a note to what was queued up to `at`, and removes it once its queue with
+that done is on disk; applying one twice does no harm. A note it cannot understand holds
+everything. Notes left while no copy sends are read at the next start.
+
+No lock is added: the notes are files of their own, each written by one process and removed by
+one. What this cannot do: a request already made is not taken back, and a note can come up to a
+second after it. A note that cannot be written is said, with the advice to close the other copy.

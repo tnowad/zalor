@@ -186,14 +186,20 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
         // is already being sent does not stay unsaid.
         Command::List(ListCommand::Delete { ref conv, .. }) => {
             let (events, fence) = (&live.events, &live.fence);
-            live.outbox
-                .stop_and_say(conv, CHAT_DELETED, &live.attachments, events, fence);
+            live.outbox.stop_and_say(
+                conv,
+                CHAT_DELETED,
+                i64::MAX,
+                &live.attachments,
+                events,
+                fence,
+            );
         }
         Command::Contacts(ContactsCommand::Block { ref user }) => {
             let conv = map::conv_id(ThreadKind::User, user.as_str());
             let (events, fence) = (&live.events, &live.fence);
             live.outbox
-                .stop_and_say(&conv, BLOCKED, &live.attachments, events, fence);
+                .stop_and_say(&conv, BLOCKED, i64::MAX, &live.attachments, events, fence);
         }
         _ => {}
     }
@@ -489,6 +495,10 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Arc<Outbox>) -> St
 
     if let Some(at) = outbox.try_write_again(&mut inner, &live.events, &live.fence) {
         sooner(at);
+    }
+    // Another copy may leave a note at any time.
+    if !inner.items.is_empty() && outbox.owns_account() {
+        sooner(now + super::others::LOOK);
     }
     let max_wait = i64::try_from(outbox.limits.max_wait.as_millis()).unwrap_or(i64::MAX);
     let mut blocked: Vec<String> = Vec::new();
@@ -799,6 +809,7 @@ pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>) -> Joi
             let Some(live) = weak.upgrade() else {
                 return;
             };
+            outbox.read_notes(&live.attachments, &live.events, &live.fence);
             match step(&live, &outbox) {
                 Step::Send {
                     item,
@@ -844,6 +855,7 @@ async fn deliver<T: Transport + 'static>(
         let _ = written.await;
     }
     let outbox = live.outbox.clone();
+    outbox.read_notes(&live.attachments, &live.events, &live.fence);
     if !outbox.is_written() || outbox.is_stopped(&item) {
         // A kill now would leave the disk saying it was never sent, and what the user stopped
         // since it was picked has not left yet: neither is sent.

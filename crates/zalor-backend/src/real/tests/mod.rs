@@ -706,6 +706,7 @@ mod startup;
 mod sync;
 mod takeback;
 mod todo_board;
+mod two_copies;
 mod ttl_random;
 mod ttl_review;
 mod unusable_session;

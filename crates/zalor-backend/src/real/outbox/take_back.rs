@@ -31,10 +31,10 @@ pub(crate) fn taking_back() -> bool {
     PENDING.load(Ordering::SeqCst) > 0
 }
 
-struct Pending;
+pub(super) struct Pending;
 
 impl Pending {
-    fn begin() -> Self {
+    pub(super) fn begin() -> Self {
         PENDING.fetch_add(1, Ordering::SeqCst);
         Self
     }
@@ -228,6 +228,7 @@ impl Outbox {
             tell(ClientEvent::OutboxNotSaved);
         }
         then.into_iter().for_each(tell);
+        inner.drop_applied(ok);
         super::announce(inner, events, fence);
         self.wake.notify_one();
         gone

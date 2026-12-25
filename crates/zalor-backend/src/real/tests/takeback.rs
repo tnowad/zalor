@@ -744,8 +744,7 @@ fn a_recall_the_disk_will_not_take_is_said_and_written_later() {
     assert!(marker(&h, "dirty").exists());
     std::fs::remove_file(full).unwrap();
     wait_until("written", || {
-        !marker(&h, "dirty").exists()
-            && matches!(&on_disk(&h)[..], [(1, Saved::Failed(_))])
+        !marker(&h, "dirty").exists() && matches!(&on_disk(&h)[..], [(1, Saved::Failed(_))])
     });
 }
 

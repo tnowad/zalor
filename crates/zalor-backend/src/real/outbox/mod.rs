@@ -16,6 +16,7 @@
 
 pub(super) mod classify;
 mod copies;
+mod others;
 mod pump;
 mod rows;
 mod take_back;
@@ -36,6 +37,7 @@ use zalor_model::{AdminEvent, ClientEvent, ConvId, LocalId, MsgId};
 use zalor_ui::EventSink;
 
 use classify::{Kind, Noted, Outcome};
+use others::Stop;
 #[cfg(test)]
 pub(super) use pump::CAPTION_GATE;
 pub(super) use pump::{intercept, send_caption, start};
@@ -96,6 +98,8 @@ impl Default for Limits {
 
 #[derive(Default)]
 struct Inner {
+    /// Notes of another copy that are done, to be removed once the disk has that.
+    applied: HashSet<PathBuf>,
     /// Ids on their way out: not on disk any more, or about to be so.
     leaving: HashSet<u64>,
     /// What an item being stopped or held shows as until that is written, by its first id.
@@ -125,6 +129,17 @@ struct Inner {
 }
 
 impl Inner {
+    /// Removes the notes that are done, when nothing still waits for the disk.
+    fn drop_applied(&mut self, written: bool) {
+        if written && self.taking.is_empty() {
+            for path in self.applied.drain() {
+                if let Err(e) = std::fs::remove_file(path) {
+                    log::warn!("cannot remove a note: {}", e.kind());
+                }
+            }
+        }
+    }
+
     fn find(&self, local_id: u64) -> Option<usize> {
         self.items.iter().position(|i| i.ids.contains(&local_id))
     }
@@ -177,6 +192,8 @@ pub(super) struct Outbox {
     pub(super) try_now: Notify,
     writer: Writer,
     root: Option<PathBuf>,
+    /// The data folder, also while another process has the queue.
+    shared: Option<PathBuf>,
     uid: String,
     limits: Limits,
     /// The last write of the queue failed: nothing is sent on the strength of it.
@@ -198,6 +215,7 @@ impl Outbox {
     ) -> Self {
         // Without the lock another process sends the stored queue: this one keeps only its
         // own messages, and writes none of them.
+        let shared = root.clone();
         let lock = root.as_deref().and_then(|r| store::lock(r, uid));
         if root.is_some() && lock.is_none() {
             log::warn!("another process has the outbox of this account");
@@ -247,6 +265,7 @@ impl Outbox {
             try_now: Notify::new(),
             writer: Writer::default(),
             root,
+            shared,
             uid: uid.to_owned(),
             limits,
             unwritten: Arc::default(),
@@ -375,12 +394,12 @@ impl Outbox {
                 local_id, reason, ..
             } => return self.failed(local_id.0, reason, events, fence),
             ClientEvent::GroupAdmin(AdminEvent::Left { conv } | AdminEvent::Disbanded { conv }) => {
-                self.stop_and_say(conv, LEFT, attachments, events, fence);
+                self.stop_and_say(conv, LEFT, i64::MAX, attachments, events, fence);
             }
             ClientEvent::GroupAdmin(AdminEvent::MembersRemoved { conv, users, .. })
                 if users.iter().any(|u| u.as_str() == self.uid) =>
             {
-                self.stop_and_say(conv, LEFT, attachments, events, fence);
+                self.stop_and_say(conv, LEFT, i64::MAX, attachments, events, fence);
             }
             ClientEvent::MessageRecalled { conv, msg } => self.recalled(conv, msg, events, fence),
             _ => {}
@@ -576,15 +595,22 @@ impl Outbox {
         self: &Arc<Self>,
         conv: &ConvId,
         why: &str,
+        until: i64,
         events: &EventSink,
         fence: &Fence,
     ) -> Vec<(u64, bool)> {
+        let (conv_name, why_name) = (conv.as_str().to_owned(), why.to_owned());
+        let note = Stop::Chat {
+            conv: conv_name,
+            why: why_name,
+        };
+        self.tell_sender(note, events, fence);
         let mut inner = self.lock();
         let mut frozen = Vec::new();
         let mut sending = Vec::new();
         for at in 0..inner.items.len() {
             let item = &inner.items[at];
-            if item.conv != conv.as_str() {
+            if item.conv != conv.as_str() || item.queued_at > until {
                 continue;
             }
             let (key, before) = (item.ids.first().copied(), item.state.clone());
@@ -622,11 +648,12 @@ impl Outbox {
         self: &Arc<Self>,
         conv: &ConvId,
         why: &str,
+        until: i64,
         attachments: &Attachments,
         events: &EventSink,
         fence: &Fence,
     ) {
-        for (id, upload) in self.stop_chat(conv, why, events, fence) {
+        for (id, upload) in self.stop_chat(conv, why, until, events, fence) {
             let local_id = LocalId(id);
             // A file whose sending request is not made yet is stopped for certain.
             if !upload || attachments.cancel(local_id) {
@@ -649,7 +676,14 @@ impl Outbox {
         let item = &mut inner.items[at];
         if item.state == Saved::Sending && !item.cancelled.contains(&id) {
             item.cancelled.push(id);
-            self.take_back_write(&mut inner, Vec::new(), Vec::new(), Vec::new(), events, fence);
+            self.take_back_write(
+                &mut inner,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                events,
+                fence,
+            );
         }
     }
 
@@ -662,13 +696,13 @@ impl Outbox {
 
     /// `msg` was recalled: a waiting reply to it loses the quote, with its copy of the
     /// recalled words, and waits for the user.
-    fn recalled(
-        self: &Arc<Self>,
-        conv: &ConvId,
-        msg: &MsgId,
-        events: &EventSink,
-        fence: &Fence,
-    ) {
+    fn recalled(self: &Arc<Self>, conv: &ConvId, msg: &MsgId, events: &EventSink, fence: &Fence) {
+        let (conv_name, msg_name) = (conv.as_str().to_owned(), msg.to_string());
+        let note = Stop::Recalled {
+            conv: conv_name,
+            msg: msg_name,
+        };
+        self.tell_sender(note, events, fence);
         let mut inner = self.lock();
         let mut frozen = Vec::new();
         for at in 0..inner.items.len() {
@@ -698,7 +732,6 @@ impl Outbox {
         }
     }
 
-
     /// Whether there is a connection. Coming back, what waited is tried at once. Returns whether
     /// that changed.
     pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) -> bool {
@@ -723,6 +756,32 @@ impl Outbox {
         drop(inner);
         self.wake.notify_one();
         true
+    }
+
+    /// Holds what would go by itself of what was queued up to `until`.
+    fn hold_until(self: &Arc<Self>, until: i64, events: &EventSink, fence: &Fence) {
+        let mut inner = self.lock();
+        let mut held = Vec::new();
+        for at in 0..inner.items.len() {
+            let item = &mut inner.items[at];
+            if item.queued_at > until {
+                continue;
+            }
+            let (key, before, stop) = (
+                item.ids.first().copied(),
+                item.state.clone(),
+                item.or_else.is_some(),
+            );
+            hold(item);
+            if (item.state != before || item.or_else.is_some() != stop)
+                && let Some(key) = key
+            {
+                inner.freeze(key, before);
+                held.push(key);
+            }
+        }
+        self.take_back_write(&mut inner, Vec::new(), held, Vec::new(), events, fence);
+        announce(&inner, events, fence);
     }
 
     /// What the user does with a queued message.
@@ -761,7 +820,6 @@ impl Outbox {
             }
         };
         let mut chose = None;
-        let mut held = Vec::new();
         if matches!(
             command,
             OutboxCommand::Retry { .. } | OutboxCommand::SendHeld
@@ -771,9 +829,9 @@ impl Outbox {
         match command {
             OutboxCommand::SendWithTime { local_id, ttl_ms } => match inner.find(local_id.0) {
                 Some(at)
-                if matches!(inner.items[at].state, Saved::AskTime(_))
-                    && !inner.is_leaving(&inner.items[at]) =>
-            {
+                    if matches!(inner.items[at].state, Saved::AskTime(_))
+                        && !inner.is_leaving(&inner.items[at]) =>
+                {
                     inner.items[at].chosen = Some(ttl_ms);
                     chose = Some((ConvId::new(inner.items[at].conv.as_str()), ttl_ms));
                     let backlog = !inner.online;
@@ -798,19 +856,13 @@ impl Outbox {
             OutboxCommand::Edit { local_id } => {
                 self.take_back(&mut inner, local_id, true, &live.events, &live.fence);
             }
+            // Writes and tells by itself.
             OutboxCommand::Hold => {
-                for at in 0..inner.items.len() {
-                    let item = &inner.items[at];
-                    let (key, before) = (item.ids.first().copied(), item.state.clone());
-                    let item = &mut inner.items[at];
-                    hold(item);
-                    if (item.state != before || item.or_else == Some(Saved::Held))
-                        && let Some(key) = key
-                    {
-                        inner.freeze(key, before);
-                        held.push(key);
-                    }
-                }
+                drop(inner);
+                self.tell_sender(Stop::Hold, &live.events, &live.fence);
+                self.hold_until(i64::MAX, &live.events, &live.fence);
+                self.wake.notify_one();
+                return;
             }
             OutboxCommand::SendHeld => {
                 for at in 0..inner.items.len() {
@@ -820,12 +872,7 @@ impl Outbox {
                 }
             }
         }
-        if matches!(command, OutboxCommand::Hold) {
-            let (events, fence) = (&live.events, &live.fence);
-            self.take_back_write(&mut inner, Vec::new(), held, Vec::new(), events, fence);
-        } else {
-            drop(self.save(&inner));
-        }
+        drop(self.save(&inner));
         announce(&inner, &live.events, &live.fence);
         drop(inner);
         if let Some((conv, ttl_ms)) = chose {

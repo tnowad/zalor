@@ -101,6 +101,7 @@ impl State {
                 self.local_id_changed(&conv, from, to);
             }
             ClientEvent::OutboxNotSaved => self.outbox_not_saved(),
+            ClientEvent::OutboxOtherNotTold => self.outbox_other_not_told(),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -454,6 +455,7 @@ impl State {
                 | ClientEvent::OutboxRemoved { .. }
                 | ClientEvent::LocalIdChanged { .. }
                 | ClientEvent::OutboxNotSaved
+                | ClientEvent::OutboxOtherNotTold
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)

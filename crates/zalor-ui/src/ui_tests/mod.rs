@@ -28,9 +28,9 @@ pub(crate) mod perf_tests;
 pub(crate) mod privacy_ui_tests;
 #[cfg(test)]
 pub(crate) mod responsive_tests;
-pub(crate) mod screen_list;
 #[cfg(test)]
 mod scale_tests;
+pub(crate) mod screen_list;
 #[cfg(test)]
 pub(crate) mod screen_size_tests;
 #[cfg(test)]
