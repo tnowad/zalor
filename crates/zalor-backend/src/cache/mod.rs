@@ -788,6 +788,13 @@ impl CacheSaver {
         }));
         // The account whose sealed cache may have to be taken in before anybody signs in.
         let at_start = startup_account(&data_dir);
+        let late = restored.is_none()
+            && at_start.as_deref().is_some_and(|uid| {
+                path_for(&data_dir, uid).is_some_and(|folder| {
+                    store::read_raw(&folder.join(store::INDEX))
+                        .is_ok_and(|b| zalo_client::at_rest::is_sealed(&b))
+                })
+            });
         // What `restore` put into the model is as current as the model is now.
         let account = restored.map(|uid| (uid, model.lock().state().data_epoch()));
         #[cfg(test)]
@@ -802,9 +809,16 @@ impl CacheSaver {
             .spawn(move || {
                 let mut writer = Writer::new(account);
                 writer.at_start = at_start;
+                writer.late = late;
                 let mut retry = false;
                 loop {
-                    let next = wait(&rx, interval, retry);
+                    // The chats follow the key closely.
+                    let pause = if writer.late {
+                        interval.min(Duration::from_millis(100))
+                    } else {
+                        interval
+                    };
+                    let next = wait(&rx, pause, retry || writer.late);
                     // Before reading the model: a change from here on wakes it again.
                     pending.store(false, Ordering::SeqCst);
                     // Looked at again after a while for as long as something waits for a key.

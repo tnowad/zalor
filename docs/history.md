@@ -198,8 +198,10 @@ otherwise, also when the key arrives while the app runs. The two queues are join
 waited sealed is held for the user to send.
 
 **The chat cache** is sealed file by file in place (`cache/sealed.rs`): a file is bound to its
-name, and plain and sealed ones are told apart by their first bytes. A folder that cannot be
-opened is moved to `<uid>.sealed` (`.sealed.1` and so on) and a plain cache is made. The window
+name, and plain and sealed ones are told apart by their first bytes. While the key is being
+asked for (20 s at most) a sealed folder stays where it is and nothing is written for the
+account; it is read in place once the key is there. A folder that cannot be
+opened after that, or after a refusal, is moved to `<uid>.sealed` (`.sealed.1` and so on) and a plain cache is made. The window
 does not wait for the secret store: the key is asked for on a thread of its own, and once it is
 registered, in this run or a later one, the writer joins the folders into the running model
 (`cache/join.rs`), field by field. An old folder is removed only after the joined cache was

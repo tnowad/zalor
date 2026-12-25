@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use zalor_model::{ClientEvent, ConversationKind, MessageBody, MsgId, Snapshot};
+use zalor_model::{CACHED_MESSAGES, ClientEvent, ConversationKind, MessageBody, MsgId, Snapshot};
 use zalor_ui::SharedModel;
 
 use super::store::{self, beside};
@@ -122,7 +122,10 @@ fn holds(written: &Snapshot, older: &Snapshot, now: i64) -> bool {
                 .any(|w| w.conv == s.conv && w.server_id == s.server_id)
     });
     let (mine, old) = (&written.organizer, &older.organizer);
-    let organizer = old.notes.keys().all(|k| mine.notes.contains_key(k))
+    let organizer = old
+        .notes
+        .iter()
+        .all(|(k, note)| mine.notes.get(k) == Some(note))
         && old.collections.all().iter().all(|c| {
             mine.collections.all().iter().any(|w| {
                 w.name == c.name
@@ -156,6 +159,17 @@ fn holds(written: &Snapshot, older: &Snapshot, now: i64) -> bool {
         if !direct {
             return true;
         }
+        // A full window has made room for newer ones: what is older than all of it is the
+        // message history's to keep.
+        let written_chat: Vec<_> = written
+            .messages
+            .iter()
+            .filter(|c| c.conv == chat.conv)
+            .flat_map(|c| &c.messages)
+            .collect();
+        let floor = (written_chat.len() >= CACHED_MESSAGES)
+            .then(|| written_chat.iter().map(|m| m.ts).min())
+            .flatten();
         let have: HashSet<&MsgId> = written
             .messages
             .iter()
@@ -165,6 +179,7 @@ fn holds(written: &Snapshot, older: &Snapshot, now: i64) -> bool {
             .collect();
         chat.messages.iter().all(|m| {
             have.contains(&m.server_id)
+                || floor.is_some_and(|floor| m.ts < floor)
                 || vanish::expired(ttls.get(&m.server_id).copied().unwrap_or(0), m.ts, now)
         })
     });

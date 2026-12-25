@@ -186,14 +186,16 @@ fn the_window_does_not_wait_for_the_key_and_the_chats_follow_it() {
     let start = Instant::now();
     assert_eq!(restore_with(&model, root, Some(Arc::new(slow))), None);
     assert!(start.elapsed() < Duration::from_secs(2), "it waited");
-    assert!(waiting(root, "me"));
+    // The answer may still come: the folder stays where it is.
+    assert!(!waiting(root, "me"));
     let saver =
         CacheSaver::spawn_every(Duration::from_millis(20), model.clone(), root.into(), None)
             .unwrap();
     assert_eq!(note(&model, "who"), None);
     // The store opens: no restart.
     answer.send(()).unwrap();
-    until(|| !waiting(root, "me"));
+    until(|| note(&model, "who").is_some());
+    assert!(!waiting(root, "me"));
     assert_eq!(note(&model, "who").as_deref(), Some("secretnote"));
     saver.finish();
     let folder = path_for(root, "me").unwrap();
@@ -211,22 +213,30 @@ fn a_key_that_never_comes_leaves_the_sealed_cache_as_it_is() {
     sealed_with_local_things(root, &store);
     let folder = path_for(root, "me").unwrap();
     let index = fs::read(folder.join(store::INDEX)).unwrap();
-    for _ in 0..3 {
-        let (_never, open) = mpsc::channel::<()>();
+    let start_up = || {
+        let (never, open) = mpsc::channel::<()>();
         let slow = Slow {
             open: Mutex::new(open),
             store: MemorySecrets::default(),
         };
         let (model, _) = quiet_model();
         drop(restore_with(&model, root, Some(Arc::new(slow))));
-        assert_eq!(note(&model, "who"), None);
-        let model = populated();
-        drop(sign_in_and_save(&model, root));
+        (model, never)
+    };
+    // While the answer is waited for, nothing is moved and nothing written.
+    let (model, _never) = start_up();
+    drop(sign_in_and_save(&model, root));
+    assert_eq!(fs::read(folder.join(store::INDEX)).unwrap(), index);
+    assert!(!waiting(root, "me"));
+    // The wait runs out: out of the way, whole, and the run goes on plain.
+    std::thread::sleep(Duration::from_millis(2100));
+    for _ in 0..2 {
+        drop(sign_in_and_save(&populated(), root));
+        assert_eq!(
+            fs::read(beside(&folder, ".sealed").join(store::INDEX)).unwrap(),
+            index
+        );
     }
-    assert_eq!(
-        fs::read(beside(&folder, ".sealed").join(store::INDEX)).unwrap(),
-        index
-    );
 }
 
 /// What a run without the key filled in by itself must not push out what waited.
@@ -332,4 +342,60 @@ fn a_set_aside_message_is_sealed_like_the_rest() {
     seal_folder(&folder).unwrap();
     assert!(at_rest::is_sealed(&fs::read(&file).unwrap()));
     lock_with(root, None);
+}
+
+/// A store that takes a moment, as a real one does.
+struct Moment(MemorySecrets);
+
+impl SecretBackend for Moment {
+    fn set(&self, account: &str, value: &str) -> zalo_client::Result<()> {
+        self.0.set(account, value)
+    }
+
+    fn get(&self, account: &str) -> zalo_client::Result<Option<String>> {
+        std::thread::sleep(Duration::from_millis(50));
+        self.0.get(account)
+    }
+
+    fn delete(&self, account: &str) -> zalo_client::Result<()> {
+        self.0.delete(account)
+    }
+}
+
+/// The ordinary start with a sealed cache: the folder is never moved and nothing is set aside,
+/// whether the sign-in comes before the writer has read it or not at all.
+#[test]
+fn an_ordinary_start_leaves_the_sealed_cache_where_it_is() {
+    for sign_in in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let store = MemorySecrets::default();
+        sealed_with_local_things(root, &store);
+        let folder = path_for(root, "me").unwrap();
+        let untouched = || {
+            assert!(folder.is_dir(), "{sign_in}");
+            assert!(!waiting(root, "me"), "{sign_in}");
+            assert!(!beside(&folder, ".sealed").exists(), "{sign_in}");
+            assert!(!root.join("kept").exists(), "{sign_in}");
+        };
+        let (model, _) = quiet_model();
+        assert_eq!(
+            restore_with(&model, root, Some(Arc::new(Moment(store)))),
+            None
+        );
+        untouched();
+        let every = Duration::from_millis(20);
+        let saver = CacheSaver::spawn_every(every, model.clone(), root.into(), None).unwrap();
+        if sign_in {
+            apply(&model, ClientEvent::LoggedIn(account("me")));
+        }
+        until(|| {
+            untouched();
+            note(&model, "who").is_some()
+        });
+        saver.finish();
+        untouched();
+        assert!(!on_disk(&folder, "secretnote"));
+        at_rest::set_key(root, "me", None);
+    }
 }

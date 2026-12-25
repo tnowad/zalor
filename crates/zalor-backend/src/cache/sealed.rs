@@ -3,13 +3,16 @@
 //! apart by their first bytes, so a folder changes over file by file.
 //!
 //! A folder that cannot be opened now (the key is missing, late or another) is never written
-//! over: it is moved to `<uid>.sealed` and a plain one is made. Once the key is there, in this
+//! over. While its key is being asked for it stays where it is; after a refusal, or a wait that
+//! ran out, it is moved to `<uid>.sealed` and a plain one is made. Once the key is there, in this
 //! run or a later one, the writer joins the two ([`super::join`]).
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use zalo_client::at_rest::{self, Blob};
 use zalo_client::session::SecretBackend;
@@ -19,6 +22,27 @@ use super::{DIR_NAME, path_for};
 
 /// The suffix of a folder waiting for its key.
 pub(super) const WAITING: &str = ".sealed";
+
+/// How long a sealed folder is left where it is for a key that has been asked for.
+const KEY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+
+/// The fetches under way, and until when each is waited for.
+static ASKED: LazyLock<Mutex<HashMap<(PathBuf, String), Instant>>> = LazyLock::new(Mutex::default);
+
+fn asked() -> MutexGuard<'static, HashMap<(PathBuf, String), Instant>> {
+    ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the secret store may still answer for the sealed cache `folder`.
+fn awaited(folder: &Path) -> bool {
+    let index = folder.join(store::INDEX);
+    let Some((root, uid, _)) = owner(&index) else {
+        return false;
+    };
+    asked()
+        .get(&(root.to_owned(), uid.to_owned()))
+        .is_some_and(|until| Instant::now() < *until)
+}
 
 /// Whose cache `path` is a file of: the data directory, the account and the file's name.
 fn owner(path: &Path) -> Option<(&Path, &str, String)> {
@@ -107,6 +131,10 @@ pub(super) fn step_aside(folder: &Path) -> bool {
     if !locked(folder) {
         return true;
     }
+    // Left in place, and nothing written, while the answer may still come.
+    if awaited(folder) {
+        return false;
+    }
     let Some(free) = waiting_names(folder).find(|w| fs::symlink_metadata(w).is_err()) else {
         return false;
     };
@@ -131,10 +159,12 @@ pub(super) fn fetch_key(data_dir: &Path, uid: &str, keyring: Option<Arc<dyn Secr
         return;
     };
     let (root, uid): (PathBuf, String) = (data_dir.to_owned(), uid.to_owned());
+    asked().insert((root.clone(), uid.clone()), Instant::now() + KEY_WAIT);
     drop(std::thread::spawn(move || {
         if at_rest::account::open(&root, &uid, Some(&*keyring)).is_err() {
             log::warn!("the chat cache is sealed and its key is not at hand");
         }
+        asked().remove(&(root, uid));
     }));
 }
 

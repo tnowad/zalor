@@ -780,6 +780,9 @@ pub(super) struct Writer {
     rejected: Vec<Rejected>,
     /// The account this run started with.
     pub(super) at_start: Option<String>,
+    /// The sealed cache of [`Self::at_start`] was not in the model at the start: it is looked
+    /// for until it is, or somebody signs in.
+    pub(super) late: bool,
     /// Sealed folders that are in the model and not yet known to be on the disk.
     joining: Vec<join::Joining>,
     /// The account they are of.
@@ -797,6 +800,7 @@ impl Writer {
             history: Unstored::default(),
             rejected: Vec::new(),
             at_start: None,
+            late: false,
             joining: Vec::new(),
             joining_uid: String::new(),
         }
@@ -827,6 +831,47 @@ impl Writer {
             || self
                 .joinable(model)
                 .is_some_and(|uid| super::waiting(data_dir, &uid))
+    }
+
+    /// Reads the cache in place once the key that was still awaited at the start is there, so
+    /// that the chats show before anybody has signed in.
+    fn read_late(&mut self, model: &SharedModel, data_dir: &Path) {
+        if !self.late {
+            return;
+        }
+        {
+            let core = model.lock();
+            let state = core.state();
+            // A sign-in reads it itself (`read_back`).
+            if state.account().is_some() || state.signed_out_by_user().is_some() {
+                self.late = false;
+                return;
+            }
+        }
+        let Some(uid) = self.at_start.clone() else {
+            self.late = false;
+            return;
+        };
+        if zalo_client::at_rest::key(data_dir, &uid).is_none() {
+            return;
+        }
+        self.late = false;
+        let files = super::files(data_dir);
+        let signed_out = super::signed_out_note(data_dir, &uid).exists();
+        drop(files);
+        if signed_out {
+            return;
+        }
+        let Ok(Some(snapshot)) = super::open_account(data_dir, &uid) else {
+            return;
+        };
+        let mut core = model.lock();
+        let state = core.state_mut();
+        if state.account().is_none() {
+            state.apply(ClientEvent::Restored(Box::new(snapshot)));
+            self.account = Some((uid, state.data_epoch()));
+            // Nothing new to write: what is in the model is what was read.
+        }
     }
 
     fn join(&mut self, model: &SharedModel, data_dir: &Path) {
@@ -920,6 +965,7 @@ impl Writer {
             self.written = None;
             self.durable = None;
         }
+        self.read_late(model, data_dir);
         self.join(model, data_dir);
         if let Some(done) = self.unchanged(model) {
             return done;
