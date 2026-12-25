@@ -466,7 +466,7 @@ fn session_taken_over_is_a_terminal_error() {
 /// request (`splice(0, 50)`), one after another.
 #[test]
 fn receipts_of_a_burst_go_fifty_to_a_request() {
-    let (mut h, conn) = restored();
+    let (h, conn) = restored();
     let burst: Vec<Value> = (0..120)
         .map(|i| {
             json!({"msgId": (900 + i).to_string(), "cliMsgId": (5000 + i).to_string(),
