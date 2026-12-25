@@ -1,6 +1,8 @@
 //! The downloads under way: cancelling them, fencing them off at sign-out and not running two
 //! of one URL.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 use crate::lock_order::{self, Rank};
 
@@ -66,6 +68,20 @@ pub(super) struct FenceState {
     expired: std::sync::atomic::AtomicBool,
     /// Set at sign-out: read while sending an event.
     signed_out: RwLock<bool>,
+    /// Set when another account signs in: nothing more is said or asked, but what is the
+    /// earlier account's is still written.
+    silenced: AtomicBool,
+    /// The attachment copies under way.
+    copies: watch::Sender<usize>,
+}
+
+/// An attachment copy under way ([`Fence::copying`]).
+pub(in crate::real) struct Copying(Fence);
+
+impl Drop for Copying {
+    fn drop(&mut self) {
+        self.0.0.copies.send_modify(|n| *n -= 1);
+    }
 }
 
 impl Fence {
@@ -122,7 +138,7 @@ impl Fence {
             .signed_out
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        if !*signed_out {
+        if !*signed_out && !self.0.silenced.load(Ordering::SeqCst) {
             send();
         }
     }
@@ -135,6 +151,38 @@ impl Fence {
             .signed_out
             .write()
             .unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// [`Self::mute`] for an account that is not signed out but has given way to another:
+    /// its writes go on, so that nothing of it is lost.
+    pub(in crate::real) fn silence(&self) {
+        let _order = lock_order::enter(Rank::SignedOut);
+        // Held, so that no event is half way out when this returns.
+        let _signed_out = self
+            .0
+            .signed_out
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.0.silenced.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether nothing is asked of the server any more: signed out or silenced.
+    pub(in crate::real) fn is_quiet(&self) -> bool {
+        self.0.silenced.load(Ordering::SeqCst) || self.is_signed_out()
+    }
+
+    /// Notes an attachment copy until the guard is dropped. Copies are not under the write
+    /// fence: logging in again does not wait for a large one. Sign-out does ([`Self::copied`])
+    /// and stops it first ([`Self::mute`]).
+    pub(in crate::real) fn copying(&self) -> Copying {
+        self.0.copies.send_modify(|n| *n += 1);
+        Copying(self.clone())
+    }
+
+    /// Returns when no copy is under way.
+    pub(in crate::real) async fn copied(&self) {
+        let mut copies = self.0.copies.subscribe();
+        let _ = copies.wait_for(|n| *n == 0).await;
     }
 
     /// Runs `task` until it is done or the fence closes, which drops it. Returns whether it
@@ -258,6 +306,28 @@ impl Drop for Partial {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Logging in again waits for the writes, not for a copy; sign-out waits for both. A
+    /// silenced sign-in still writes.
+    #[tokio::test]
+    async fn a_copy_under_way_holds_up_only_who_asks_for_it() {
+        let fence = Fence::default();
+        let copying = fence.copying();
+        fence.close();
+        fence.wait();
+        fence.silence();
+        assert!(fence.is_quiet() && !fence.is_signed_out());
+        assert_eq!(fence.write_unless_signed_out(|| 1), Some(1));
+        fence.send(|| panic!("said after being silenced"));
+        let waiting = tokio::spawn({
+            let fence = fence.clone();
+            async move { fence.copied().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        drop(copying);
+        waiting.await.unwrap();
+    }
     use crate::real::files::media::{keep_missing, keep_picture};
     use crate::real::files::{media_cache::MediaCache, resp_cache::RespCache};
 

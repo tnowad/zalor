@@ -282,7 +282,7 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 4])>,
+    ended: Vec<(files::Fence, [list_store::Writer; 4], String)>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,

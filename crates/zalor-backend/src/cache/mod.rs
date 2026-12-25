@@ -30,9 +30,7 @@ mod tests;
 mod writer;
 
 use crate::lock_order;
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -114,6 +112,9 @@ struct Held {
     signed_out: BTreeSet<PathBuf>,
     /// How many removals there have been.
     removals: u64,
+    /// By account folder: a note in `signed-out/` that was there at a later sign-in and could
+    /// not be removed. It says nothing of that sign-in.
+    older_notes: BTreeMap<PathBuf, Note>,
 }
 
 struct Lock {
@@ -128,6 +129,7 @@ impl Lock {
             held: Mutex::new(Held {
                 signed_out: BTreeSet::new(),
                 removals: 0,
+                older_notes: BTreeMap::new(),
             }),
             waiting: AtomicUsize::new(0),
         }
@@ -172,6 +174,30 @@ pub(crate) struct Files {
 }
 
 impl Files {
+    /// Whether a note says `uid` was signed out (by this app or by `zalor logout`) since its
+    /// latest sign-in.
+    pub(crate) fn noted(&self, data_dir: &Path, uid: &str) -> bool {
+        path_for(data_dir, uid).is_some_and(|folder| {
+            note(data_dir, uid)
+                .is_some_and(|there| self.held.older_notes.get(&folder) != Some(&there))
+        })
+    }
+
+    /// `uid` signs in: a note that is still there is of an earlier sign-out. Returns whether
+    /// there is none.
+    pub(crate) fn outlive_note(&mut self, data_dir: &Path, uid: &str) -> bool {
+        let Some(folder) = path_for(data_dir, uid) else {
+            return true;
+        };
+        let there = note(data_dir, uid);
+        let none = there.is_none();
+        match there {
+            Some(there) => self.held.older_notes.insert(folder, there),
+            None => self.held.older_notes.remove(&folder),
+        };
+        none
+    }
+
     pub(crate) fn signed_out(&self, folder: &Path) -> bool {
         self.held.signed_out.contains(folder)
     }
@@ -190,7 +216,7 @@ impl Files {
         path_for(data_dir, uid).is_some_and(|folder| {
             !self.signed_out(&folder)
                 && sign_ins::count(&folder) == session
-                && !signed_out_note(data_dir, uid).exists()
+                && !self.noted(data_dir, uid)
         })
     }
 
@@ -274,6 +300,15 @@ pub(crate) fn signed_out_note(data_dir: &Path, uid: &str) -> PathBuf {
     data_dir
         .join(zalo_client::session::SIGNED_OUT_DIR)
         .join(uid)
+}
+
+/// What tells one note from the next: when it was written and what it says.
+type Note = (Option<SystemTime>, Vec<u8>);
+
+fn note(data_dir: &Path, uid: &str) -> Option<Note> {
+    let path = signed_out_note(data_dir, uid);
+    let at = fs::metadata(&path).ok()?.modified().ok();
+    Some((at, fs::read(path).unwrap_or_default()))
 }
 
 /// Runs `write` (which blocks, and takes no lock of the account files) if the sign-in

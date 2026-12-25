@@ -118,6 +118,9 @@
   start.
 - After a sign-out, nothing still running can send a request, leave a notification on screen,
   attach a picked file or restore history into the next sign-in.
+- A sign-in holds even when the note of an earlier sign-out cannot be removed, and says so.
+- A sign-out stops the copy of a large photo or video part way, and "Log in again" does not wait
+  for it. What one account was attaching is kept when another signs in.
 
 - Pictures that a message links to on other sites are no longer fetched just by showing the chat,
   which told that site your IP address: a tile names the site and loads the picture when you press

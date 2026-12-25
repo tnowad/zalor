@@ -2353,6 +2353,7 @@ err.login_declined = Đăng nhập đã bị từ chối trên điện thoại.
 err.session_key = Đăng nhập không còn dùng được. Hãy đăng nhập lại. ({e})
 err.session_not_saved = Đã đăng nhập nhưng không lưu được phiên ({e}); lần khởi động sau sẽ cần quét mã QR lại.
 err.session_remove = Không thể xóa phiên đăng nhập đã lưu: {e}
+err.signed_out_note = Không ghi được vào thư mục dữ liệu của zalor: ghi chú của lần đăng xuất trước vẫn còn.
 err.could_not = Không thể {what}: {e}
 err.what.pin_the_poll = ghim bình chọn
 err.what.create_the_poll = tạo bình chọn
