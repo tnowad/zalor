@@ -1,25 +1,43 @@
 # Sao lưu và xuất dữ liệu
 
-Phiên bản này lưu được dữ liệu của zalor ra một file, và đọc được tin nhắn chữ từ bản sao lưu của
-Zalo PC. Chưa xuất được một cuộc trò chuyện ra tài liệu để đọc. Trên Android các nút này chưa
-hoạt động.
+Đây là hai việc khác nhau:
 
-## Lưu bản sao lưu
+- Sao lưu để zalor đọc lại: đưa trò chuyện và tin chưa gửi trở về.
+- Xuất để người đọc: trang web, văn bản và JSON. Không khôi phục được từ bản xuất.
 
-1. Mở **Cài đặt** > **Đồng bộ & sao lưu**, tìm mục **Sao lưu và khôi phục zalor**.
-2. Đặt mật khẩu nếu muốn. Quên mật khẩu thì không mở được file.
-3. Bấm **Xuất…** và chọn nơi lưu.
+## Xuất trò chuyện để đọc ở nơi khác
 
-File chứa trò chuyện của tài khoản này trên máy, tin chưa gửi, tin đã nhập và cài đặt. File không
-chứa thông tin đăng nhập hay khóa mã hóa. Nếu không đặt mật khẩu, ai có file đều đọc được tin nhắn.
+Bấm **Xuất trò chuyện** trong phần thông tin của cuộc trò chuyện, hoặc mở **Cài đặt** >
+**Dữ liệu và lưu trữ** rồi bấm **Xuất trò chuyện**. Trên cửa sổ lệnh, dùng `zalor export`.
 
-## Khôi phục
+Bạn chọn được khoảng ngày, nội dung kèm theo, và xuất ra thư mục hoặc file zip. File zip đặt được
+mật khẩu. Chỉ xuất những gì thiết bị này đang có; **Tải phần còn thiếu trước, chậm rãi** tải các
+file còn thiếu trước khi xuất (chưa được thử với Zalo thật). Tin nhắn tự xóa và tin chưa gửi
+không được xuất, ảnh và video của cuộc trò chuyện bị chặn chia sẻ cũng vậy. Nếu không đặt mật
+khẩu, ai có các file đều đọc được.
 
-1. Cũng ở đó, bấm **Khôi phục…** và chọn file.
-2. Nhập mật khẩu nếu có, rồi bấm **Khôi phục**.
-3. Đóng zalor rồi mở lại.
+## Tự động sao lưu
 
-Hãy đăng nhập đúng tài khoản: chỉ dữ liệu của tài khoản đó được lấy lại.
+Trên máy tính và trên Android, mở **Cài đặt** > **Đồng bộ & sao lưu**, tìm mục
+**Sao lưu tự động**.
+
+1. Bấm **Chọn thư mục**.
+2. Bấm **Đặt cụm mật khẩu**. Quên thì không mở được các bản sao lưu.
+3. Bật **Tự động sao lưu**.
+
+Thỉnh thoảng hãy bấm **Thử khôi phục**. **Khôi phục** đưa trò chuyện và tin chưa gửi của bản sao
+lưu tốt mới nhất trở về, và giữ nguyên những gì mới hơn trên thiết bị. Bản sao lưu chỉ được tạo
+khi zalor đang chạy. Lịch sử tin nhắn chỉ có trong đó khi bạn bật **Kèm lịch sử tin nhắn**.
+
+## Sao lưu thủ công (máy tính)
+
+Trong **Cài đặt** > **Đồng bộ & sao lưu**, tìm mục **Sao lưu và khôi phục zalor**, đặt mật khẩu
+nếu muốn, rồi bấm **Sao lưu…**. Muốn lấy lại, bấm **Khôi phục…**, chọn file, bấm **Khôi phục**,
+rồi đóng zalor và mở lại. Hãy đăng nhập đúng tài khoản đó.
+
+Bản sao lưu chứa trò chuyện của tài khoản này trên máy, tin soạn dở, tin đã nhập và cài đặt; lịch
+sử tin nhắn nếu bạn chọn kèm. Không chứa thông tin đăng nhập, khóa mã hóa hay tin đang chờ gửi.
+Nếu không đặt mật khẩu, ai có file đều đọc được tin nhắn.
 
 ## Nhập bản sao lưu từ Zalo PC
 

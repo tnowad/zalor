@@ -16,6 +16,12 @@ Some of these may be under **More** on a small window.
 2. To listen first, press **Stop and listen before sending**.
 3. Press **Send voice message**, or **Discard**.
 
+## Videos that play by themselves
+
+Off unless you turn on **Play videos automatically** (**Settings** > **General**). They play
+without sound, and only videos already on this device; with **Videos too** on under
+**Auto-download**, small ones are fetched as well.
+
 ## Open and save
 
 Click a photo or video to see it large. In the viewer you can **Download**, **Forward**,

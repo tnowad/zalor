@@ -1,25 +1,44 @@
 # Backup and export
 
-This version can save zalor's own data to one file, and read text messages from a Zalo PC backup.
-It cannot export a single chat to a readable document. On Android these buttons do not work yet.
+Two different things:
 
-## Save a backup
+- A backup is for zalor to read again: it brings chats and drafts back.
+- An export is for people to read: web pages, plain text and JSON. It cannot be restored.
 
-1. Open **Settings** > **Sync & backup**, find **Back up and restore zalor**.
-2. Type a password if you want one. If you forget it, the file cannot be opened.
-3. Press **Export…** and choose where to save.
+## Export chats to read elsewhere
 
-The file holds this account's chats on this computer, unsent drafts, imported messages and the
-settings. It does not hold your login or your encryption keys. Without a password anyone who has
-the file can read your messages.
+Press **Export chat** in a chat's details, or open **Settings** > **Data & storage** and press
+**Export chats**. On the command line, `zalor export`.
 
-## Restore
+You can choose the dates, what to include, and a folder or a zip file. A zip file can have a
+password. Only what this device holds is exported; **Download the rest first, slowly** fetches
+missing files before that (not yet tried against real Zalo). Disappearing messages and unsent
+messages are left out, and so are photos and videos of chats where sharing is blocked. Without a
+password, anyone who has the files can read them.
 
-1. In the same place press **Restore…** and pick the file.
-2. Type the password if it has one, and press **Restore**.
-3. Close zalor and start it again.
+## Back up automatically
 
-Sign in to the same account: only that account's data is taken back.
+On a computer and on Android, open **Settings** > **Sync & backup** and find
+**Automatic backup**.
+
+1. Press **Choose folder**.
+2. Press **Set passphrase**. If you forget it, the backups cannot be opened.
+3. Turn on **Back up automatically**.
+
+Use **Test restore** now and then. **Restore** brings back the chats and drafts of the newest good
+backup and keeps what is newer on the device. Backups are made only while zalor is running.
+The message history is in them only if you turn on **Include message history**.
+
+## Save a backup by hand (computer)
+
+In **Settings** > **Sync & backup**, find **Back up and restore zalor**, type a password if you
+want one, and press **Back up…**. To get it back press **Restore…**, pick the file, press
+**Restore**, then close zalor and start it again. Sign in to the same account.
+
+A backup holds this account's chats on this device, unsent drafts, imported messages and the
+settings; the message history if you include it. It holds no login, no encryption keys and no
+messages still waiting to be sent. Without a password anyone who has the file can read your
+messages.
 
 ## Bring in a Zalo PC backup
 

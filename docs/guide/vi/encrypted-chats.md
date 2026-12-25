@@ -1,22 +1,31 @@
 # Trò chuyện mã hóa
 
 Trong cuộc trò chuyện mã hóa đầu cuối, chỉ thiết bị của những người tham gia đọc được tin nhắn.
-Phần này của zalor chưa được xác nhận với Zalo. Đừng dùng cho chuyện bí mật.
 
-## Cài đặt máy tính này
+Chưa từng được thử với Zalo thật. Mọi điều trên trang này mới chỉ chạy với dữ liệu giả. Tin
+nhắn có thể không đến hoặc không đọc được. Đừng dùng cho chuyện bí mật, và để điện thoại bên
+cạnh.
 
-Trò chuyện mã hóa chỉ dùng được trên máy tính, không dùng được trên Android, và chỉ sau khi máy
-này đã tạo khóa riêng. Việc này thay đổi tài khoản: Zalo PC sẽ không đọc được tin mã hóa cho đến
-khi bạn mở lại nó.
+## Thiết lập thiết bị này
 
-1. Thoát Zalo PC.
-2. Mở zalor một lần với thiết lập ZALOR_E2EE=register. Trên Linux, gõ trong cửa sổ lệnh:
-   `ZALOR_E2EE=register zalor-desktop`
-3. Mở Zalo trên điện thoại và giữ có mạng cho đến khi điện thoại chấp nhận máy này.
+zalor đọc và gửi được tin mã hóa trên máy tính hoặc điện thoại Android sau khi thiết bị đã tạo
+khóa riêng và điện thoại của bạn đã chấp nhận. Việc này thay đổi tài khoản: Zalo coi zalor là
+Zalo PC của bạn, nên Zalo PC trên máy khác có thể không đọc được tin mã hóa mới nữa, và ứng dụng
+của những người đang trò chuyện mã hóa với bạn có thể phải thiết lập mã hóa lại.
 
-Tin nhắn có từ trước vẫn ở trên điện thoại. **Đồng bộ tin nhắn từ điện thoại** sẽ chép chúng sang.
+1. Giữ điện thoại có mạng và đang mở Zalo.
+2. Mở **Cài đặt** > **Quyền riêng tư**, tìm mục **Trò chuyện mã hóa** rồi bấm
+   **Thiết lập trò chuyện mã hóa**. Nút này cũng có trong thông báo của cuộc trò chuyện mã hóa
+   không đọc được.
+3. Đọc kỹ những việc sẽ làm, rồi bấm **Thiết lập**.
+4. Khi hiện **Đang chờ điện thoại**, hãy giữ Zalo mở trên điện thoại. Bạn có thể đóng cửa sổ.
+   Nếu không thấy gì, bấm **Hỏi lại**.
 
-Nếu chưa làm bước này, zalor sẽ báo không đọc được; hãy đọc và trả lời trên điện thoại.
+Tin mã hóa gửi trước đó vẫn không đọc được ở đây: hãy đọc trên điện thoại. Nếu một Zalo PC khác
+đã thay chỗ thiết bị này, bấm **Thiết lập lại**. Muốn chuyển trò chuyện mã hóa về Zalo PC, mở nó
+và đăng nhập; nó sẽ đăng ký khóa của mình lại.
+
+Nếu chưa thiết lập, zalor báo không đọc được; hãy đọc và trả lời trên điện thoại.
 
 ## Ý nghĩa các dấu hiệu
 
@@ -30,9 +39,11 @@ Nếu chưa làm bước này, zalor sẽ báo không đọc được; hãy đ�
 
 ## Những gì ra khỏi mã hóa
 
-Zalo lưu một số thứ không mã hóa. zalor báo trước khi chữ trong cuộc trò chuyện mã hóa được đưa
-vào công việc, nhắc hẹn, ghim, báo xấu, xem trước link, chuyển tiếp hoặc Cloud của tôi.
+Zalo lưu một số thứ không mã hóa: công việc, nhắc hẹn, ghi chú, bình chọn, tin ghim, báo xấu, tin
+chuyển tiếp sang cuộc trò chuyện khác và Cloud của tôi. zalor báo trước khi chữ trong cuộc trò
+chuyện mã hóa được đưa vào đó. Tìm sticker và GIF cũng gửi đến Zalo. Bản xuất của cuộc trò chuyện
+mã hóa đọc được nếu bạn không đặt mật khẩu (xem [Sao lưu và xuất dữ liệu](backup.md)).
 
 ## Khóa
 
-Khóa nằm lại trên máy tính này, kể cả sau khi đăng xuất. File sao lưu của zalor không chứa khóa.
+Khóa nằm lại trên thiết bị này, kể cả sau khi đăng xuất. File sao lưu của zalor không chứa khóa.

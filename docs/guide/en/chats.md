@@ -18,6 +18,32 @@ always start a new line, turn off **Press Enter to send** in **Settings**.
 - **Format text** makes text bold, italic or coloured.
 - In a group, type @ to mention someone.
 
+## Without a connection
+
+What you write or attach while offline is kept on this device and sent in order when the
+connection returns, also after a restart. A line over the input says what is going on. Press
+**View** there to see **Messages not sent yet**, where you can **Send again**, **Edit**, delete or
+**Pause sending**.
+
+zalor asks instead of guessing: after a message has waited for an hour, when it may already have
+been sent, and when it cannot check which disappearing time the chat has. In the last case choose
+to send with the time it shows, or **Send without a time limit**.
+
+This has not been tried against real Zalo.
+
+## Older messages
+
+zalor keeps the messages it has seen on this device, so you can scroll up, search and jump to old
+ones; **Go to date** is beside the search filters. The limits are in it:
+
+- It only holds what this device has received or synced. A new sign-in starts without your
+  phone's history.
+- Only your phone has older one-to-one messages. In a group, **Load missing messages** asks
+  Zalo's server, which may have none. That button has not been tried against real Zalo.
+- Recalled, deleted and disappeared messages are removed.
+- Everything is kept unless you choose less under **Settings** > **Data & storage** >
+  **Message history limits**. **Apply limit** cannot be undone.
+
 ## Act on a message
 
 Right-click the message. On a touch screen, press and hold it, or swipe it towards the middle to

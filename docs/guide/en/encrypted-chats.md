@@ -1,22 +1,31 @@
 # Encrypted chats
 
 In an end-to-end encrypted chat only the devices of the people in it can read the messages.
-zalor's support for this has not been confirmed with Zalo. Do not use it for secrets yet.
 
-## Set up this computer
+Never tried against real Zalo. Everything on this page has only run against made-up data.
+Messages might not arrive or not be readable. Do not use it for secrets, and keep your phone at
+hand.
 
-Encrypted chats work on a computer only, not on Android, and only after this computer has made
-its own keys. This changes your account: Zalo PC stops reading encrypted messages until you open
-it again.
+## Set up this device
 
-1. Quit Zalo PC.
-2. Start zalor once with the setting ZALOR_E2EE=register. On Linux, in a terminal:
-   `ZALOR_E2EE=register zalor-desktop`
-3. Open Zalo on your phone and keep it online until it has accepted this computer.
+zalor can read and send encrypted messages on a computer or an Android phone after the device has
+made its own keys and your phone has accepted them. This changes your account: Zalo counts zalor
+as your Zalo PC, so Zalo PC on another computer may no longer read new encrypted messages, and
+the apps of people in your encrypted chats may have to set up encryption with you again.
 
-Messages from before this stay on the phone. **Sync messages from phone** copies them.
+1. Keep your phone online with Zalo open.
+2. Open **Settings** > **Privacy**, find **Encrypted chats** and press
+   **Set up encrypted chats**. The same button is in the notice of an encrypted chat that cannot
+   be read.
+3. Read what it says it will do, then press **Set up**.
+4. While it shows **Waiting for your phone**, keep Zalo open on the phone. You can close the
+   window. If nothing happens, press **Ask again**.
 
-Without this, zalor says it cannot read the chat; read and reply on your phone.
+Encrypted messages sent before this stay unreadable here: read them on your phone. If another
+Zalo PC has taken this device's place, press **Set up again**. To move encrypted chats back to
+Zalo PC, open it and sign in; it should register its own keys again.
+
+Without setting up, zalor says it cannot read the chat; read and reply on your phone.
 
 ## What the marks mean
 
@@ -30,9 +39,11 @@ Without this, zalor says it cannot read the chat; read and reply on your phone.
 
 ## What leaves encryption
 
-Zalo keeps some things unencrypted. zalor tells you before text from an encrypted chat goes into
-a task, reminder, pin, report, link preview, forward or My Documents.
+Zalo keeps some things unencrypted: tasks, reminders, notes, polls, pins, reports, forwards to
+other chats and My Documents. zalor tells you before text from an encrypted chat goes into one of
+them. Sticker and GIF searches also go to Zalo. An export of an encrypted chat is readable unless
+you give it a password (see [Backup and export](backup.md)).
 
 ## Keys
 
-The keys stay on this computer, also after you sign out. They are not in zalor's backup file.
+The keys stay on this device, also after you sign out. They are not in zalor's backup files.

@@ -16,7 +16,7 @@ Press Ctrl+/ in zalor to see the list. On a Mac, use Cmd where this says Ctrl.
 | Ctrl+Shift+B | **Show or hide the sidebar** |
 | Ctrl+, | **Open Settings** |
 | Ctrl+/ | **Show this list** |
-| Ctrl+L | **Lock the screen (Zalo Lock)** |
+| Ctrl+L | **App lock** |
 | Ctrl + and Ctrl - | **Zoom in**, **Zoom out** |
 | Ctrl+0 | **Reset zoom** |
 | Esc | **Close a dialog or picture** |
