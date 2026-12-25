@@ -857,6 +857,25 @@ fn a_restore_or_import_a_sign_out_overtakes_brings_nothing_back() {
 }
 
 #[test]
+fn a_sign_out_after_the_exports_last_check_leaves_no_file() {
+    let root = temp("export-late-signout");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("out.zalorbackup");
+    let request = BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+        history: false,
+    };
+    let status = overtaken(&runner, &data, ("backup.step_export", 0.9), request);
+    assert_eq!(status.outcome, None);
+    assert!(!file.exists());
+    assert!(!root.join("out.zalorbackup.zalor-part").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_file_too_large_to_be_an_archive_is_not_read() {
     let root = temp("huge-archive");
     let (runner, model, _) = runner_in(&root);
@@ -875,23 +894,4 @@ fn a_file_too_large_to_be_an_archive_is_not_read() {
         "{outcome:?}"
     );
     let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn a_sign_out_after_the_exports_last_check_leaves_no_file() {
-    let root = temp("export-late-signout");
-    let (runner, _model, data) = runner_in(&root);
-    let path = account_history_path(&data, "me").unwrap();
-    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
-    let file = root.join("out.zalorbackup");
-    let request = BackupRequest::Export {
-        path: file.clone(),
-        password: zalor_ui::Password::default(),
-        history: false,
-    };
-    let status = overtaken(&runner, &data, ("backup.step_export", 0.9), request);
-    assert_eq!(status.outcome, None);
-    assert!(!file.exists());
-    assert!(!root.join("out.zalorbackup.zalor-part").exists());
-    let _ = fs::remove_dir_all(&root);
 }

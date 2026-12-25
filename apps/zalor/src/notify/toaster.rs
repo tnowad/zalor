@@ -41,13 +41,13 @@ struct Shown {
 
 #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 impl Shown {
-    fn insert(&mut self, conv: ConvId, id: u32) {
+    fn insert(&mut self, conv: &ConvId, id: u32) {
         if let Some(old) = self.by_conv.insert(conv.clone(), id) {
             self.by_id.remove(&old);
         }
         // A server that was restarted counts its ids from the start again.
-        if let Some(other) = self.by_id.insert(id, conv)
-            && self.by_id.get(&id) != Some(&other)
+        if let Some(other) = self.by_id.insert(id, conv.clone())
+            && other != *conv
         {
             self.by_conv.remove(&other);
         }
@@ -547,7 +547,7 @@ impl SystemToaster {
             if shown.by_conv.get(conv) == Some(&id) {
                 return;
             }
-            shown.insert(conv.clone(), id);
+            shown.insert(conv, id);
         }
         let shell = self.shell.clone();
         let shown = self.shown.clone();
@@ -604,15 +604,15 @@ mod tests {
     fn the_shown_map_gives_each_conversation_one_id() {
         let mut shown = Shown::default();
         let (a, b) = (ConvId::new("a"), ConvId::new("b"));
-        shown.insert(a.clone(), 7);
-        shown.insert(b.clone(), 8);
+        shown.insert(&a, 7);
+        shown.insert(&b, 8);
         assert_eq!(
             shown.by_id.get(&7),
             Some(&a),
             "a reply finds its conversation"
         );
         // A replaced notification may get a new id: the old one is forgotten.
-        shown.insert(a.clone(), 9);
+        shown.insert(&a, 9);
         assert_eq!(shown.by_id.get(&7), None);
         assert_eq!(shown.by_conv.get(&a), Some(&9));
         // Closing by the user forgets it, so the next one is a fresh notification.

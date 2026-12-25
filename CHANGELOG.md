@@ -2,25 +2,10 @@
 
 ## Unreleased
 
-### Security
-- Only a short list of harmless kinds of file opens without asking. Everything else, a file
-  without an extension included, asks first and shows its name, ending and sender.
-- Desktop search shows names only; last messages are a setting that is off.
-- App lock: wrong tries are remembered across restarts, and the wait is at most 30 minutes.
-- Release builds check integer overflow in the code that reads data from outside.
-- Files received from others are marked as from the internet on Windows and macOS.
-- Video of more than about 9.4 million pixels, or that asks the decoder to keep too much, is
-  refused. Wide shared screens (up to 8192 pixels wide) still show.
-- `zalor` can ask for the export password and backup key, or read them from a file or standard
-  input, and warns when they are given on the command line.
-- The export dialog shows how strong a zip password is and what a zip does not hide.
-- The share dialog names the chat it ticked and, when the system says, the sharing app.
-- A notification's buttons and clicks count only when they come from the notification server.
-- `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
-  readable by you only.
-- A hostile backup database or an oversized archive is refused instead of filling the memory.
-- A share from another Android app that arrives while you are choosing no longer ticks a chat.
-- docs/security.md says what zalor protects and what it does not.
+### Pasting
+- Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
+  pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
+
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
 
@@ -84,6 +69,25 @@
   browser's contrast, reduced motion and language are followed, and Settings changes now apply.
 - A strict content security policy; browser zoom is no longer blocked.
 
+### Security
+- Only a short list of harmless kinds of file opens without asking. Everything else, a file
+  without an extension included, asks first and shows its name, ending and sender.
+- Desktop search shows names only; last messages are a setting that is off.
+- App lock: wrong tries are remembered across restarts, and the wait is at most 30 minutes.
+- Release builds check integer overflow in the code that reads data from outside.
+- Files received from others are marked as from the internet on Windows and macOS.
+- Video of more than about 9.4 million pixels, or that asks the decoder to keep too much, is
+  refused. Wide shared screens (up to 8192 pixels wide) still show.
+- `zalor` can ask for the export password and backup key, or read them from a file or standard
+  input, and warns when they are given on the command line.
+- The export dialog shows how strong a zip password is and what a zip does not hide.
+- The share dialog names the chat it ticked and, when the system says, the sharing app.
+- A notification's buttons and clicks count only when they come from the notification server.
+- `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
+  readable by you only.
+- A hostile backup database or an oversized archive is refused instead of filling the memory.
+- A share from another Android app that arrives while you are choosing no longer ticks a chat.
+- docs/security.md says what zalor protects and what it does not.
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or

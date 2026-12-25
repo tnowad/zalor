@@ -1210,8 +1210,9 @@ mod screen_tests {
                 always: false,
             }),
         };
+        let state = zalor_model::State::default();
         fits_a_finger("zalor-open-file", |ui| {
-            gate.show(ui.ctx(), &mut files, &zalor_model::State::default());
+            gate.show(ui.ctx(), &mut files, &state);
         });
     }
 }

@@ -881,6 +881,23 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
 }
 
 #[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_export_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut export = ExportUi::default();
+        export.open(None);
+        fits_a_finger("zalor-export", |ui| {
+            export.show(ui.ctx(), &mut core, &FilePrefs::default());
+        });
+    }
+}
+
+#[cfg(test)]
 mod strength_tests {
     use super::*;
 
@@ -921,22 +938,5 @@ mod strength_tests {
         assert_eq!(strength("lanhuongbien"), Strength::Weak);
         assert_eq!(strength("lanhuongbienxanh"), Strength::Fair);
         assert_eq!(strength("four unrelated common words"), Strength::Strong);
-    }
-}
-
-#[cfg(test)]
-mod screen_tests {
-    use super::*;
-    use crate::responsive_tests::fits_a_finger;
-
-    #[test]
-    fn the_export_fits() {
-        let (model, _commands) = crate::test_support::chats();
-        let mut core = model.lock();
-        let mut export = ExportUi::default();
-        export.open(None);
-        fits_a_finger("zalor-export", |ui| {
-            export.show(ui.ctx(), &mut core, &FilePrefs::default());
-        });
     }
 }
