@@ -37,6 +37,11 @@ fn viewport_id(conv: &ConvId) -> ViewportId {
 }
 
 impl Popouts {
+    /// Whether a voice message is being spoken in one of the windows.
+    pub(super) fn mic_live(&self) -> bool {
+        self.windows.iter().any(|w| w.view.composer().mic_live())
+    }
+
     /// Gives `conv` a window, or brings the one it has forward. What is typed for it and not
     /// sent moves there from `main`.
     pub fn open(&mut self, conv: &ConvId, main: &mut ConversationView, attach: &AttachUi) {
