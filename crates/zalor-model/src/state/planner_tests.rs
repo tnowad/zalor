@@ -87,7 +87,8 @@ fn titles(s: &State, from: i64, to: i64) -> Vec<String> {
 #[test]
 fn a_reminder_is_said_once_and_survives_a_restart() {
     let mut s = state();
-    s.add_reminder(own("uống thuốc", now() + HOUR), Timestamp(now())).unwrap();
+    s.add_reminder(own("uống thuốc", now() + HOUR), Timestamp(now()))
+        .unwrap();
     assert!(take(&mut s, now()).is_empty());
     // The cache of a restart.
     let cached = s.snapshot(10).unwrap();
@@ -134,7 +135,10 @@ fn a_chats_reminder_is_listed_said_once_and_not_twice_with_the_server() {
         conv: conv.clone(),
         id: "r1".into(),
     }));
-    s.apply(ClientEvent::GroupTools(ToolEvent::ReminderRemoved { conv, id: "r2".into() }));
+    s.apply(ClientEvent::GroupTools(ToolEvent::ReminderRemoved {
+        conv,
+        id: "r2".into(),
+    }));
     assert!(titles(&s, now(), now() + DAY).is_empty());
 }
 
@@ -257,10 +261,9 @@ fn a_calendar_file_is_not_taken_in_twice() {
 #[test]
 fn a_disappearing_messages_words_are_not_copied() {
     let mut s = state();
-    s.apply(ClientEvent::Vanish(vanish::VanishEvent::MessageTtls(vec![(
-        MsgId::new("7"),
-        DAY,
-    )])));
+    s.apply(ClientEvent::Vanish(vanish::VanishEvent::MessageTtls(vec![
+        (MsgId::new("7"), DAY),
+    ])));
     let conv = ConvId::new("a");
     let uid = s.messages(&conv).unwrap().iter().next().unwrap().uid;
     let t = Timestamp(now());

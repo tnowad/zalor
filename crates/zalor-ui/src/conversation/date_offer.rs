@@ -72,12 +72,8 @@ pub(crate) enum Pressed {
 
 /// The offer to show for `conv`, unless it was waved away.
 pub(crate) fn wanted(ctx: &Context, state: &State, conv: &ConvId) -> Option<Offer> {
-    find(state, conv, time_fmt::now()).filter(|offer| {
-        !ctx.data(|d| {
-            d.get_temp(dismissed_id(conv, offer.uid))
-                .unwrap_or(false)
-        })
-    })
+    find(state, conv, time_fmt::now())
+        .filter(|offer| !ctx.data(|d| d.get_temp(dismissed_id(conv, offer.uid)).unwrap_or(false)))
 }
 
 pub(crate) fn show(ui: &mut Ui, conv: &ConvId, offer: Offer) -> Pressed {

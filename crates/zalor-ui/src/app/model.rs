@@ -568,7 +568,10 @@ impl ModelCore {
             .next_task_reminder(now)
             .into_iter()
             .chain(self.state.next_snooze())
-            .chain(self.state.next_planner_reminder(&crate::time_fmt::offset_at))
+            .chain(
+                self.state
+                    .next_planner_reminder(&crate::time_fmt::offset_at),
+            )
             .chain(crate::catch_up_notice::next(&self.state))
             .chain(birthday)
             .min()

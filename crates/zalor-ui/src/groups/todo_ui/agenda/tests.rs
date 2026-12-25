@@ -13,7 +13,11 @@ fn filled() -> crate::model::SharedModel {
     let conv = ConvId::new("u:an");
     for (title, after, every) in [
         ("Gọi cho mẹ", HOUR, Every::Once),
-        ("Giỗ ông nội, mang hoa và trái cây về quê sớm", 2 * HOUR, Every::LunarYearly),
+        (
+            "Giỗ ông nội, mang hoa và trái cây về quê sớm",
+            2 * HOUR,
+            Every::LunarYearly,
+        ),
     ] {
         let own = Own {
             title: title.into(),

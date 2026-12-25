@@ -106,7 +106,7 @@ Trong **Cài đặt** > **Cài đặt chung** bạn đổi được **Chủ đ�
 
 ## Lịch hẹn và nhắc hẹn
 
-**Công việc > Lịch hẹn** liệt kê mọi thứ có ngày giờ: công việc, nhắc hẹn, trò chuyện và tin
+**To-Do** > **Lịch hẹn** liệt kê mọi thứ có ngày giờ: công việc, nhắc hẹn, trò chuyện và tin
 nhắn tạm ẩn, bình chọn sắp kết thúc và sinh nhật, kèm ngày âm lịch. Gõ chẳng hạn
 "mai 3h chiều gọi mẹ" vào ô ở trên cùng, hoặc bấm **Nhắc hẹn mới**. Nhắc hẹn đó chỉ nằm trên
 thiết bị này, có thể lặp theo âm lịch và bị xoá khi đăng xuất. Tin nhắn có nhắc đến thời gian

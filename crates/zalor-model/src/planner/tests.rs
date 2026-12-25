@@ -73,3 +73,23 @@ fn titles_are_one_short_line() {
     assert_eq!(clean_title("  a\n\tb  "), "a b");
     assert_eq!(clean_title(&"ă".repeat(900)).chars().count(), MAX_TITLE);
 }
+
+#[test]
+fn every_lunar_month_is_found_whatever_day_it_starts_on() {
+    let start = civil::day_number(Date::new(2025, 1, 1));
+    for offset in 0..60 {
+        let own = own(Every::LunarMonthly, date_of(start + offset), 9);
+        let wanted = lunar::to_lunar(date_of(start + offset)).unwrap().day;
+        let mut at = own.at;
+        for _ in 0..30 {
+            let next = own.next_after(at, &VN).unwrap();
+            assert!(next - at <= 31 * DAY_MS, "{offset}: a month was skipped");
+            let day = lunar::to_lunar(to_local(next, &VN).date()).unwrap().day;
+            assert!(
+                day == wanted || (wanted == 30 && day == 29),
+                "{offset}: {day}"
+            );
+            at = next;
+        }
+    }
+}

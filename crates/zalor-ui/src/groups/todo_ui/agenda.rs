@@ -370,11 +370,8 @@ impl AgendaUi {
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
             touch_rows(ui);
-            let doable = !item.done
-                && !matches!(
-                    item.what,
-                    AgendaRef::Poll { .. } | AgendaRef::Birthday(_)
-                );
+            let doable =
+                !item.done && !matches!(item.what, AgendaRef::Poll { .. } | AgendaRef::Birthday(_));
             if doable && Button::primary(t("agenda.done")).show(ui).clicked() {
                 act = Some(Act::Done);
             }
@@ -552,7 +549,11 @@ pub(super) fn holiday_name(holiday: Holiday) -> &'static str {
 pub(super) fn lunar_words(date: NaiveDate) -> Option<(String, Option<&'static str>)> {
     let date = contacts_date(date);
     let l = lunar::to_lunar(date)?;
-    let key = if l.leap { "lunar.date_leap" } else { "lunar.date" };
+    let key = if l.leap {
+        "lunar.date_leap"
+    } else {
+        "lunar.date"
+    };
     let words = tf(
         key,
         &[("d", &l.day.to_string()), ("m", &l.month.to_string())],

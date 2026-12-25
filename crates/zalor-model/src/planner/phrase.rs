@@ -31,7 +31,9 @@ zalo_redact::redacted_debug!(struct Phrase { when, timed, lunar });
 
 /// What the user typed into the quick entry field; `None` when it names no time still to come.
 pub fn quick_entry(text: &str, now: Local) -> Option<Phrase> {
-    read(text, now).filter(|(p, _)| p.when > now).map(|(p, _)| p)
+    read(text, now)
+        .filter(|(p, _)| p.when > now)
+        .map(|(p, _)| p)
 }
 
 /// A date in a message, to offer a reminder of.
@@ -191,17 +193,46 @@ fn ordinal(s: &str) -> Option<u32> {
 
 /// The weekday names with 0 = Monday.
 const WEEKDAYS: [&[&str]; 7] = [
-    &["thứ 2", "thứ hai", "thu 2", "thu hai", "t2", "monday", "mon"],
+    &[
+        "thứ 2",
+        "thứ hai",
+        "thu 2",
+        "thu hai",
+        "t2",
+        "monday",
+        "mon",
+    ],
     &["thứ 3", "thứ ba", "thu 3", "thu ba", "t3", "tuesday", "tue"],
     &["thứ 4", "thứ tư", "thu 4", "thu tu", "t4", "wednesday"],
-    &["thứ 5", "thứ năm", "thu 5", "thu nam", "t5", "thursday", "thu"],
-    &["thứ 6", "thứ sáu", "thu 6", "thu sau", "t6", "friday", "fri"],
+    &[
+        "thứ 5",
+        "thứ năm",
+        "thu 5",
+        "thu nam",
+        "t5",
+        "thursday",
+        "thu",
+    ],
+    &[
+        "thứ 6",
+        "thứ sáu",
+        "thu 6",
+        "thu sau",
+        "t6",
+        "friday",
+        "fri",
+    ],
     &["thứ 7", "thứ bảy", "thu 7", "thu bay", "t7", "saturday"],
     &["chủ nhật", "chu nhat", "cn", "sunday"],
 ];
 
 const NEXT_WEEK: &[&str] = &[
-    "tuần sau", "tuần tới", "tuần kế", "tuan sau", "tuan toi", "next week",
+    "tuần sau",
+    "tuần tới",
+    "tuần kế",
+    "tuan sau",
+    "tuan toi",
+    "next week",
 ];
 
 /// The day named, how it was named and how sure that is.
@@ -274,7 +305,14 @@ fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
         let date = dated(d, m, year, now.date(), is_lunar)?;
         r.take(i, 1);
         if is_lunar {
-            r.take(i + 1, if r.word(i + 1) == "âm" && r.word(i + 2) == "lịch" { 2 } else { 1 });
+            r.take(
+                i + 1,
+                if r.word(i + 1) == "âm" && r.word(i + 2) == "lịch" {
+                    2
+                } else {
+                    1
+                },
+            );
         }
         let said = ["ngày", "ngay", "on", "hôm", "vào"].contains(&before.as_str());
         if said {
@@ -344,7 +382,9 @@ fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
         return day(1);
     }
     // "tối mai", "mai lúc ...": "mai" after a part of the day. The part stays to be read.
-    for part in ["sáng", "trưa", "chiều", "tối", "đêm", "sang", "chieu", "toi"] {
+    for part in [
+        "sáng", "trưa", "chiều", "tối", "đêm", "sang", "chieu", "toi",
+    ] {
         for (next, days) in [("mai", 1), ("nay", 0), ("mốt", 2)] {
             if let Some((i, _)) = r.find(&[&format!("{part} {next}")]) {
                 r.take(i + 1, 1);
@@ -428,7 +468,10 @@ fn read_part(r: &mut Reader) -> Option<Part> {
     let all: [(Part, &[&str]); 5] = [
         (Part::Morning, &["sáng", "buổi sáng", "morning", "sang"]),
         (Part::Noon, &["trưa", "buổi trưa", "noon", "trua"]),
-        (Part::Afternoon, &["chiều", "buổi chiều", "afternoon", "chieu"]),
+        (
+            Part::Afternoon,
+            &["chiều", "buổi chiều", "afternoon", "chieu"],
+        ),
         (Part::Evening, &["tối", "buổi tối", "evening"]),
         (Part::Night, &["đêm", "khuya", "midnight", "night"]),
     ];

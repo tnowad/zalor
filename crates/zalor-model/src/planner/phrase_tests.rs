@@ -67,7 +67,10 @@ fn what_is_not_a_date_is_left_alone_in_a_message() {
 #[test]
 fn quick_entry_keeps_the_rest_as_the_title() {
     let p = quick_entry("Gọi cho mẹ mai lúc 19:00", now()).unwrap();
-    assert_eq!((p.rest.as_str(), p.when), ("Gọi cho mẹ", at(2026, 12, 26, 19, 0)));
+    assert_eq!(
+        (p.rest.as_str(), p.when),
+        ("Gọi cho mẹ", at(2026, 12, 26, 19, 0))
+    );
     assert!(p.timed);
     let p = quick_entry("mai nộp báo cáo", now()).unwrap();
     assert_eq!((p.rest.as_str(), p.timed), ("nộp báo cáo", false));

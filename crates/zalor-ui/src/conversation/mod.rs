@@ -3,12 +3,12 @@
 pub(crate) mod away_bar;
 pub(crate) mod chat_bg;
 pub(crate) mod composer;
+pub(crate) mod date_offer;
 pub(crate) mod e2ee;
 pub(crate) mod history_jump;
 pub(crate) mod info_panel;
 pub(crate) mod jump_buttons;
 pub(crate) mod last_pos;
-pub(crate) mod date_offer;
 pub(crate) mod pin_banner;
 pub(crate) mod presence;
 pub(crate) mod sharing_ui;

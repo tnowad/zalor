@@ -18,8 +18,9 @@ const FLOOD: usize = 3;
 
 /// Minutes after local midnight.
 fn minute_of(at: Timestamp) -> u16 {
-    crate::time_fmt::local_naive(at)
-        .map_or(0, |d| u16::try_from(d.hour() * 60 + d.minute()).unwrap_or(0))
+    crate::time_fmt::local_naive(at).map_or(0, |d| {
+        u16::try_from(d.hour() * 60 + d.minute()).unwrap_or(0)
+    })
 }
 
 /// `at`, or when the quiet hours it falls in end.
@@ -34,7 +35,8 @@ pub(super) fn after_quiet(quiet: DoNotDisturb, at: Timestamp) -> Timestamp {
 
 /// Of several that are late, one notice instead of each.
 pub(super) fn gather(mut notices: Vec<MessageNotice>, now: Timestamp) -> Vec<MessageNotice> {
-    let late = |n: &MessageNotice| n.ts.millis() < now.millis() - MISSED;
+    // A hidden chat's is in no count.
+    let late = |n: &MessageNotice| !n.private && n.ts.millis() < now.millis() - MISSED;
     let missed = notices.iter().filter(|n| late(n)).count();
     if missed >= FLOOD {
         notices.retain(|n| !late(n));

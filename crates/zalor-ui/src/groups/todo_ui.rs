@@ -414,7 +414,10 @@ impl TodoUi {
             finger_scroll(ui, &scrolled);
             let asked = scrolled.inner;
             self.catch_up |= asked.catch_up;
-            if let Some(task) = asked.task.and_then(|id| core.state().todo().task(&id).cloned()) {
+            if let Some(task) = asked
+                .task
+                .and_then(|id| core.state().todo().task(&id).cloned())
+            {
                 self.open_edit(task);
             }
             return asked.open;

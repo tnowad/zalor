@@ -17,11 +17,20 @@ pub enum AgendaRef {
     Task(String),
     Own(u64),
     /// A chat's reminder.
-    Chat { conv: ConvId, id: String },
+    Chat {
+        conv: ConvId,
+        id: String,
+    },
     /// A poll that ends.
-    Poll { conv: ConvId, id: String },
+    Poll {
+        conv: ConvId,
+        id: String,
+    },
     /// A snoozed chat, or message of it.
-    Snooze { conv: ConvId, msg: Option<MsgId> },
+    Snooze {
+        conv: ConvId,
+        msg: Option<MsgId>,
+    },
     Birthday(UserId),
 }
 
@@ -280,9 +289,11 @@ impl State {
         self.change_planner(|p| {
             // What was said or done for an unchanged one stays.
             for s in &mut put {
-                if let Some(old) = p.seen.iter().find(|o| {
-                    o.conv == s.conv && o.id == s.id && o.poll == s.poll && o.at == s.at
-                }) {
+                if let Some(old) = p
+                    .seen
+                    .iter()
+                    .find(|o| o.conv == s.conv && o.id == s.id && o.poll == s.poll && o.at == s.at)
+                {
                     (s.told, s.after) = (old.told, old.after);
                 }
             }
@@ -316,9 +327,11 @@ impl State {
             .iter()
             .filter(|o| !o.title.is_empty())
             .filter(|o| {
-                let m = o.conv.as_ref().zip(o.msg.as_ref()).and_then(|(c, m)| {
-                    self.messages(c)?.by_server_id(m)
-                });
+                let m = o
+                    .conv
+                    .as_ref()
+                    .zip(o.msg.as_ref())
+                    .and_then(|(c, m)| self.messages(c)?.by_server_id(m));
                 m.is_some_and(|m| matches!(m.body, MessageBody::Recalled))
             })
             .map(|o| o.id)
@@ -363,10 +376,7 @@ impl State {
     /// The reminders whose time has come, each once: a repeat that was missed several times is
     /// said once.
     pub fn take_planner_reminders(&mut self, now: Timestamp, zone: Zone<'_>) -> Vec<PlannerDue> {
-        if self
-            .next_planner_reminder(zone)
-            .is_none_or(|at| at > now)
-        {
+        if self.next_planner_reminder(zone).is_none_or(|at| at > now) {
             return Vec::new();
         }
         let withheld = self.hidden_withheld();
@@ -447,7 +457,8 @@ impl State {
             return Vec::new();
         };
         let current = from <= now && now < to;
-        let within = |at: i64, done: bool| (at >= from && at < to) || (current && !done && at < now);
+        let within =
+            |at: i64, done: bool| (at >= from && at < to) || (current && !done && at < now);
         let item = |what, at, title: &str, conv: Option<&ConvId>| AgendaItem {
             what,
             at,
@@ -495,9 +506,7 @@ impl State {
                 }
             } else {
                 let next = |after| o.next_after(after, zone);
-                out.extend(
-                    Self::times(from, to, o.after, next).map(|at| make(at, false)),
-                );
+                out.extend(Self::times(from, to, o.after, next).map(|at| make(at, false)));
             }
         }
         for s in &planner.seen {

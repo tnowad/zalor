@@ -174,11 +174,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
             );
             // Under it the lunar day; the month too where a new one starts.
             if let Some((short, holiday)) = super::agenda::lunar_short(day) {
-                let color = if holiday {
-                    p.primary
-                } else {
-                    p.text_secondary
-                };
+                let color = if holiday { p.primary } else { p.text_secondary };
                 ui.painter().text(
                     rect.center() + vec2(0.0, space::XS),
                     Align2::CENTER_CENTER,

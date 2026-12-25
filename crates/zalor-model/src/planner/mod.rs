@@ -133,18 +133,26 @@ fn next_lunar(every: Every, start: Local, from: i64) -> Option<Local> {
     };
     let begin = Local { ms: from }.day();
     if every == Every::LunarMonthly {
-        return (begin..begin + 75)
-            .find(|day| {
-                let Some(l) = lunar::to_lunar(date_of(*day)) else {
-                    return false;
-                };
-                // The 30th of a short month is its 29th.
-                let last = first.day == 30
-                    && l.day == 29
-                    && lunar::to_lunar(date_of(day + 1)).is_some_and(|n| n.day == 1);
-                (l.day == first.day || last) && at(*day).ms >= from
-            })
-            .map(at);
+        // From day to day of the month in jumps: a few conversions, not one a day.
+        let mut day = begin;
+        for _ in 0..8 {
+            let l = lunar::to_lunar(date_of(day))?;
+            // The 30th of a short month is its 29th.
+            let last = first.day == 30
+                && l.day == 29
+                && lunar::to_lunar(date_of(day + 1)).is_some_and(|n| n.day == 1);
+            if (l.day == first.day || last) && at(day).ms >= from {
+                return Some(at(day));
+            }
+            let step = if l.day < first.day {
+                i64::from(first.day.min(29).saturating_sub(l.day))
+            } else {
+                // To the 30th, or the first of the next month.
+                30 - i64::from(l.day)
+            };
+            day += step.max(1);
+        }
+        return None;
     }
     let year = lunar::to_lunar(date_of(begin))?.year;
     (year - 1..year + 4).find_map(|year| {

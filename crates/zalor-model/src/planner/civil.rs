@@ -55,8 +55,7 @@ pub struct Local {
 impl Local {
     pub fn new(date: Date, hour: u8, minute: u8) -> Self {
         Self {
-            ms: day_number(date) * DAY_MS
-                + (i64::from(hour) * 60 + i64::from(minute)) * MINUTE_MS,
+            ms: day_number(date) * DAY_MS + (i64::from(hour) * 60 + i64::from(minute)) * MINUTE_MS,
         }
     }
 

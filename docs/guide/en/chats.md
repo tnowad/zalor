@@ -106,7 +106,7 @@ In **Settings** > **General** you can change the **Theme**, the **Language**,
 
 ## Agenda and reminders
 
-**To-do > Agenda** lists everything with a date: tasks, reminders, snoozed chats and messages,
+**To-Do** > **Agenda** lists everything with a date: tasks, reminders, snoozed chats and messages,
 poll ends and birthdays, with the lunar date beside each day. Type something like
 "tomorrow 5pm call mum" or "mai 3h chiều gọi mẹ" into the field at the top, or press
 **New reminder**. Such a reminder stays on this device, can repeat by the lunar calendar, and is

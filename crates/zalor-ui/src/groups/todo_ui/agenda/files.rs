@@ -33,8 +33,8 @@ mod native {
     use super::{AgendaItem, ModelCore, State, Ui};
     use crate::attach::pick::{PickKind, spawn_dialog};
     use crate::components::button::Button;
-    use crate::components::touch_rows;
     use crate::components::note;
+    use crate::components::touch_rows;
     use crate::i18n::{t, tf};
     use crate::time_fmt;
 
@@ -91,8 +91,8 @@ mod native {
             self.picking = None;
             let Some(path) = paths.first() else { return };
             let now = time_fmt::now();
-            let events = read(path)
-                .and_then(|text| ics::import(&text, now.millis(), &time_fmt::offset_at));
+            let events =
+                read(path).and_then(|text| ics::import(&text, now.millis(), &time_fmt::offset_at));
             self.said = Some(match events {
                 Some(events) => {
                     let added = core.state_mut().import_reminders(events);

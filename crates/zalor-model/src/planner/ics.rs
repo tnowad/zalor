@@ -65,7 +65,11 @@ fn fold(out: &mut String, line: &str) {
 /// it, so that a repeat stays at its hour.
 pub fn export(events: &[Event], now: i64, zone: Zone<'_>) -> String {
     let mut out = String::new();
-    for line in ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//zalor//agenda//EN"] {
+    for line in [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//zalor//agenda//EN",
+    ] {
         fold(&mut out, line);
     }
     for e in events {
@@ -185,7 +189,10 @@ fn time(value: &str, zone: Zone<'_>) -> Option<(i64, i32)> {
 /// The events of a calendar file as reminders. Times before `now` that do not repeat come in as
 /// done, and none of the past is announced. `None` when it is no calendar or is too large.
 pub fn import(text: &str, now: i64, zone: Zone<'_>) -> Option<Vec<Own>> {
-    if text.len() > MAX_BYTES || !text.trim_start_matches('\u{feff}').starts_with("BEGIN:VCALENDAR")
+    if text.len() > MAX_BYTES
+        || !text
+            .trim_start_matches('\u{feff}')
+            .starts_with("BEGIN:VCALENDAR")
     {
         return None;
     }
@@ -260,7 +267,10 @@ pub fn import(text: &str, now: i64, zone: Zone<'_>) -> Option<Vec<Own>> {
 
 /// The date a whole-day item falls on, at the hour zalor gives such a day.
 pub fn morning_of(date: Date, zone: Zone<'_>) -> i64 {
-    to_utc(Local::new(date_of(day_number(date)), super::phrase::DEFAULT_HOUR, 0), zone)
+    to_utc(
+        Local::new(date_of(day_number(date)), super::phrase::DEFAULT_HOUR, 0),
+        zone,
+    )
 }
 
 #[cfg(test)]

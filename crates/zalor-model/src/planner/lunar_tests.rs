@@ -64,14 +64,24 @@ fn every_day_from_1900_to_2100_is_as_the_published_tables_say() {
                 if !YEARS.contains(&date.year) {
                     continue;
                 }
-                let want = LunarDate { year, month, day, leap };
+                let want = LunarDate {
+                    year,
+                    month,
+                    day,
+                    leap,
+                };
                 if to_lunar(date) != Some(want) || to_solar(want) != Some(date) {
                     wrong.push((date, want, to_lunar(date)));
                 }
             }
         }
     }
-    assert!(wrong.is_empty(), "{} days differ, first: {:?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+    assert!(
+        wrong.is_empty(),
+        "{} days differ, first: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(8)]
+    );
 }
 
 #[test]
@@ -92,7 +102,14 @@ fn what_is_not_there_is_none() {
     assert_eq!(to_lunar(Date::new(1899, 12, 31)), None);
     assert_eq!(to_lunar(Date::new(2101, 1, 1)), None);
     // 2026 has no leap month; 2025 has a leap sixth.
-    let leap = |year, month| to_solar(LunarDate { year, month, day: 1, leap: true });
+    let leap = |year, month| {
+        to_solar(LunarDate {
+            year,
+            month,
+            day: 1,
+            leap: true,
+        })
+    };
     assert_eq!(leap(2026, 6), None);
     assert_eq!(leap(2025, 6), Some(Date::new(2025, 7, 25)));
 }
