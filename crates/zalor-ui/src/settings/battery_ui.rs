@@ -10,6 +10,7 @@ use crate::i18n::{t, tf};
 
 /// What Android says about saving, as far as it could be asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "four switches of the phone")]
 pub struct PowerState {
     pub power_saver: bool,
     /// Data saver holds back what is not on screen.

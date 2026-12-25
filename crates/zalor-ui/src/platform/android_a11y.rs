@@ -74,7 +74,7 @@ impl State {
         let ppp = ctx.pixels_per_point();
         for from in waiting {
             match from {
-                From::Ask(id, ask, text) => events.extend(self.bridge.ask(id, ask, text, ppp)),
+                From::Ask(id, ask, text) => events.extend(self.bridge.ask(id, ask, &text, ppp)),
                 From::Pointer(raw) => self.pointers.push(raw, ppp, events),
             }
         }
@@ -192,10 +192,6 @@ extern "system" fn Java_io_github_tnowad_zalor_InputLayer_nativeAsk<'local>(
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the parameters of the Java method"
-)]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_InputLayer_nativePointer<'local>(
     _env: EnvUnowned<'local>,

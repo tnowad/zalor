@@ -4,7 +4,10 @@ use super::*;
 
 fn input(events: Vec<Event>) -> RawInput {
     RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 640.0))),
+        screen_rect: Some(egui::Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2(360.0, 640.0),
+        )),
         events,
         ..Default::default()
     }
@@ -80,7 +83,13 @@ fn controls_become_views_in_reading_order_with_their_state() {
     let order: Vec<i32> = tree.nodes.iter().map(|n| n.role).collect();
     assert_eq!(
         order,
-        [role::BUTTON, role::CHECKBOX, role::EDIT, role::EDIT, role::TEXT],
+        [
+            role::BUTTON,
+            role::CHECKBOX,
+            role::EDIT,
+            role::EDIT,
+            role::TEXT
+        ],
         "{:#?}",
         tree.nodes
     );
@@ -111,7 +120,10 @@ fn what_did_not_change_is_not_sent_again_and_ids_stay() {
     let first = snapshot(&mut screen, &mut bridge);
     assert_eq!(screen.change(&mut bridge, Vec::new()).snapshot, None);
     screen.text.push('!');
-    let second = screen.change(&mut bridge, Vec::new()).snapshot.expect("new");
+    let second = screen
+        .change(&mut bridge, Vec::new())
+        .snapshot
+        .expect("new");
     let ids = |s: &Snapshot| s.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
     assert_eq!(ids(&first), ids(&second));
 }
@@ -122,12 +134,12 @@ fn a_double_tap_clicks_and_a_long_one_opens_the_menu() {
     let mut bridge = Bridge::default();
     let tree = snapshot(&mut screen, &mut bridge);
     let id = find(&tree, "Gửi").id;
-    screen.frame(bridge.ask(id, Ask::Click, String::new(), 1.0));
+    screen.frame(bridge.ask(id, Ask::Click, "", 1.0));
     assert_eq!((screen.pressed, screen.menu), (1, 0));
-    screen.frame(bridge.ask(id, Ask::LongClick, String::new(), 1.0));
+    screen.frame(bridge.ask(id, Ask::LongClick, "", 1.0));
     screen.frame(Vec::new());
     assert_eq!((screen.pressed, screen.menu), (1, 1));
-    assert!(bridge.ask(9999, Ask::Click, String::new(), 1.0).is_empty());
+    assert!(bridge.ask(9999, Ask::Click, "", 1.0).is_empty());
 }
 
 #[test]
@@ -136,7 +148,7 @@ fn a_field_takes_the_keyboard_and_text() {
     let mut bridge = Bridge::default();
     let tree = snapshot(&mut screen, &mut bridge);
     let field = tree.nodes[2].id;
-    screen.frame(bridge.ask(field, Ask::Focus, String::new(), 1.0));
+    screen.frame(bridge.ask(field, Ask::Focus, "", 1.0));
     let after = screen
         .change(&mut bridge, Vec::new())
         .snapshot

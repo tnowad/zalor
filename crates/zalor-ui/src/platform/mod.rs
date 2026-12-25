@@ -24,10 +24,10 @@ pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
-pub(crate) mod private_file;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod pointer;
+pub(crate) mod private_file;
 pub mod stored;
 pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]

@@ -151,7 +151,7 @@ fn telling(s: &Screen) -> Vec<String> {
         .collect()
 }
 
-/// [`telling`], of the views TalkBack is given (`a11y_bridge`).
+/// [`telling`], of the views `TalkBack` is given (`a11y_bridge`).
 fn handed_to_android(s: &Screen) -> Vec<String> {
     let change = crate::a11y_bridge::Bridge::default().update(&s.tree());
     let views = change.snapshot.expect("a first tree").nodes;
@@ -159,9 +159,15 @@ fn handed_to_android(s: &Screen) -> Vec<String> {
     let words = views.into_iter().flat_map(|n| [n.name, n.text, n.hint]);
     words
         .filter(|w| {
-            ["Nhóm", "Xin chào", "Chợ Bến Thành", "example.test", "báo cáo"]
-                .iter()
-                .any(|t| w.contains(t))
+            [
+                "Nhóm",
+                "Xin chào",
+                "Chợ Bến Thành",
+                "example.test",
+                "báo cáo",
+            ]
+            .iter()
+            .any(|t| w.contains(t))
         })
         .collect()
 }

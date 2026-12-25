@@ -220,13 +220,15 @@ impl eframe::App for AndroidShell {
         }
         if android_window::take_back() {
             // As the key would have arrived before Android 13 gave Back to a callback.
-            raw_input.events.extend([true, false].map(|pressed| egui::Event::Key {
-                key: egui::Key::BrowserBack,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }));
+            raw_input
+                .events
+                .extend([true, false].map(|pressed| egui::Event::Key {
+                    key: egui::Key::BrowserBack,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }));
         }
         let mut events = Vec::with_capacity(raw_input.events.len());
         for mut event in raw_input.events.drain(..) {

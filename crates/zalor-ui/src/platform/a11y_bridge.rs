@@ -1,5 +1,5 @@
 //! egui's accessibility tree as the flat list of virtual views Android wants, and what a screen
-//! reader asks of one of them as egui's input. `InputLayer.java` shows the list to TalkBack;
+//! reader asks of one of them as egui's input. `InputLayer.java` shows the list to `TalkBack`;
 //! `android_a11y` carries it there. Nothing here is Android code, so it is tested on the desktop.
 //!
 //! The tree is what the screens drew, so hidden chats and a locked app's content are not in it.
@@ -206,14 +206,13 @@ impl Bridge {
     }
 
     /// Egui's input for what was asked of view `id`; `ppp` is pixels per point.
-    pub fn ask(&self, id: i32, ask: Ask, text: String, ppp: f32) -> Vec<Event> {
-        let Some(&(target, [left, top, right, bottom])) = self.nodes.get(&id) else {
+    pub fn ask(&self, id: i32, ask: Ask, text: &str, ppp: f32) -> Vec<Event> {
+        let Some(&(target, rect)) = self.nodes.get(&id) else {
             return Vec::new();
         };
-        let centre = pos2(
-            (left + right) as f32 / 2.0 / ppp,
-            (top + bottom) as f32 / 2.0 / ppp,
-        );
+        #[expect(clippy::cast_precision_loss, reason = "pixels of a screen")]
+        let [left, top, right, bottom] = rect.map(|v| v as f32 / ppp);
+        let centre = pos2(f32::midpoint(left, right), f32::midpoint(top, bottom));
         let request = |action, data| {
             Event::AccessKitActionRequest(ActionRequest {
                 action,
@@ -229,7 +228,7 @@ impl Bridge {
             modifiers: Modifiers::NONE,
         };
         let wheel = |up: f32| {
-            let height = (bottom - top) as f32 / ppp;
+            let height = bottom - top;
             vec![
                 Event::PointerMoved(centre),
                 Event::MouseWheel {
@@ -254,7 +253,7 @@ impl Bridge {
             Ask::Focus => vec![request(Action::Focus, None)],
             Ask::SetText => vec![
                 request(Action::Focus, None),
-                request(Action::SetValue, Some(ActionData::Value(clip(&text).into()))),
+                request(Action::SetValue, Some(ActionData::Value(clip(text).into()))),
             ],
             Ask::ScrollForward => wheel(-1.0),
             Ask::ScrollBack => wheel(1.0),
@@ -310,7 +309,10 @@ impl Walk<'_> {
         !node.is_hidden()
             && (node.is_modal()
                 || depth < MOST_DEPTH
-                    && node.children().iter().any(|c| self.has_modal(*c, depth + 1)))
+                    && node
+                        .children()
+                        .iter()
+                        .any(|c| self.has_modal(*c, depth + 1)))
     }
 
     fn id(&mut self, node: NodeId) -> i32 {
@@ -357,9 +359,9 @@ impl Walk<'_> {
         }
         let mut text = String::new();
         if role == role::TEXT && name.is_empty() {
-            name = node.value().unwrap_or_default().to_owned();
+            node.value().unwrap_or_default().clone_into(&mut name);
         } else if role == role::EDIT {
-            text = node.value().unwrap_or_default().to_owned();
+            node.value().unwrap_or_default().clone_into(&mut text);
             if text.is_empty() {
                 text = self.runs(node).concat();
             }
