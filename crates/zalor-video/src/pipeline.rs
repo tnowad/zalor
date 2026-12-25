@@ -4,7 +4,7 @@
 //! frame before the target, with a fresh decoder (as does every later key frame: `OpenH264`
 //! stumbles on a second IDR with B-frames in flight).
 
-use zalo_call_media::video::{H264Decoder, I420Frame};
+use zalo_call_media::video::{H264Decoder, I420Frame, VideoError};
 use zalor_audio::AacFrameDecoder;
 
 use crate::clip::{Clip, ClipError};
@@ -111,6 +111,8 @@ impl VideoStream {
                 match self.decoder.decode(&data) {
                     Ok(Some(image)) => self.accept(image),
                     Ok(None) => {}
+                    // The stream asks for more than its header did: all of it is refused.
+                    Err(VideoError::TooLarge) => return Err(ClipError::TooLarge),
                     Err(e) => {
                         // A bad sample: forget its time and carry on with the next one.
                         log::debug!("video sample {index}: {e}");

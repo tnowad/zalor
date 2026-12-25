@@ -1,6 +1,7 @@
 //! Naming and writing downloaded files, and sweeping what a killed process left.
 
 use super::*;
+use zalor_model::origin::mark_received;
 
 /// `name` made safe as a file name: no path separators or control characters, not empty.
 pub(crate) fn safe_name(name: &str) -> String {
@@ -120,7 +121,7 @@ pub(in crate::real) fn sweep_partial(root: &Path) {
 /// Writes `bytes` to a new file of `dir` called `name` or close to it ([`candidates`]) and
 /// returns its path. Nothing is overwritten, and a failed write leaves no file. The bytes go to
 /// a temporary file that takes the name once complete, so a killed process leaves no cut-off
-/// file under it.
+/// file under it. What is written is somebody else's: it is marked ([`mark_received`]).
 pub(in crate::real) fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let failed = |e: io::Error| format!("cannot write {}: {e}", dir.join(name).display());
     let mut temp = temp_in(dir).map_err(failed)?;
@@ -128,7 +129,10 @@ pub(in crate::real) fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result
     for candidate in candidates(name) {
         let path = dir.join(candidate);
         temp = match temp.persist_noclobber(&path) {
-            Ok(_) => return Ok(path),
+            Ok(_) => {
+                mark_received(&path);
+                return Ok(path);
+            }
             Err(e)
                 if e.error.kind() == io::ErrorKind::AlreadyExists
                     || path.symlink_metadata().is_ok() =>
@@ -153,7 +157,10 @@ pub(super) fn write_in_place(dir: &Path, name: &str, bytes: &[u8]) -> Result<Pat
     // Closed before it may be removed (Windows).
     drop(file);
     match written {
-        Ok(()) => Ok(path),
+        Ok(()) => {
+            mark_received(&path);
+            Ok(path)
+        }
         Err(e) => {
             let _ = std::fs::remove_file(&path);
             Err(format!("cannot write {}: {e}", path.display()))
@@ -235,6 +242,17 @@ mod tests {
         // A folder of that name is in the way too.
         std::fs::create_dir(dir.path().join("noext")).unwrap();
         assert_eq!(write("noext"), dir.path().join("noext (1)"));
+    }
+
+    /// However it is written, a download is marked as from the internet.
+    #[test]
+    fn a_written_download_is_marked() {
+        let dir = zalo_client::testing::TempDir::new("zalor-marked");
+        let renamed = write_new(dir.path(), "a.exe", b"x").unwrap();
+        let in_place = write_in_place(dir.path(), "a.exe", b"x").unwrap();
+        for path in [renamed, in_place] {
+            assert!(zalor_model::origin::probe::marked(&path), "{path:?}");
+        }
     }
 
     /// The temporary file is gone, and the download is as readable as any other new file.

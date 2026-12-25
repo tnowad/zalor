@@ -189,6 +189,7 @@ fn status_words(entry: &OutboxEntry) -> String {
         OutboxState::Held => t("outbox.reason_held").to_owned(),
         OutboxState::AskTime(_) => t("outbox.reason_time").to_owned(),
         OutboxState::Failed(why) => tf("outbox.failed", &[("reason", t_dyn(why))]),
+        OutboxState::Deleting => t("outbox.deleting").to_owned(),
     }
 }
 
@@ -375,7 +376,7 @@ fn entry_row(
             .wrap(),
         );
         // What is on its way can only be waited for.
-        if entry.state == OutboxState::Sending {
+        if matches!(entry.state, OutboxState::Sending | OutboxState::Deleting) {
             return;
         }
         ui.horizontal_wrapped(|ui| {

@@ -465,7 +465,8 @@ fn decompress_all(chunks: Vec<Vec<u8>>, max: u64) -> Result<Vec<Vec<u8>>, SyncEr
     let mut out = Vec::new();
     for chunk in chunks {
         let cap = room.min(zalo_sync::history::MAX_DECOMPRESSED);
-        let bytes = zalo_sync::history::decompress_capped(&chunk, cap)
+        let bytes = zalo_redact::catching(|| zalo_sync::history::decompress_capped(&chunk, cap))
+            .map_err(|_| SyncError::Decode("zstd: unreadable".into()))?
             .map_err(|e| SyncError::Decode(format!("zstd: {e}")))?;
         room -= bytes.len() as u64;
         if !bytes.is_empty() {

@@ -171,7 +171,10 @@ impl UiApp {
             None => {}
         }
         self.ask_ownerless(ui.ctx(), core.state());
-        if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
+        if let Some((url, name)) =
+            self.open_gate
+                .show(ui.ctx(), &mut self.app_prefs.files, core.state())
+        {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }

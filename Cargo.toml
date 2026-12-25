@@ -74,6 +74,33 @@ lto = "thin"
 codegen-units = 16
 strip = true
 
+# Integer overflow panics in release builds too, in the crates that read what comes from outside
+# (server answers, socket frames, call packets, media and backup files), where a silent wrap
+# could turn a hostile length or time into something worse. The panic is caught where the input
+# is read (`zalo_redact::catching`). Dependencies keep the default.
+[profile.release.package.zalo-proto]
+overflow-checks = true
+[profile.release.package.zalo-backup]
+overflow-checks = true
+[profile.release.package.zalo-client]
+overflow-checks = true
+[profile.release.package.zalo-e2ee]
+overflow-checks = true
+[profile.release.package.zalo-sync]
+overflow-checks = true
+[profile.release.package.zalo-realtime]
+overflow-checks = true
+[profile.release.package.zalo-call]
+overflow-checks = true
+[profile.release.package.zalo-call-media]
+overflow-checks = true
+[profile.release.package.zalor-video]
+overflow-checks = true
+[profile.release.package.zalor-audio]
+overflow-checks = true
+[profile.release.package.zalor-backend]
+overflow-checks = true
+
 # wasm-bindgen reads the `target_features` custom section to learn which WebAssembly features
 # (bulk memory, reference types, ...) the module uses. The global `strip = true` removes it, so
 # keep sections in the web crate's wasm artifact; only the web bundle is affected.

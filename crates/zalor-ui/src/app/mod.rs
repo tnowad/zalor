@@ -801,7 +801,15 @@ impl UiApp {
 
     /// What every screen needs, whichever is drawn.
     fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        let before = self.account.clone();
         self.follow_account(core);
+        // A voice message of the account that left does not play on.
+        if before.is_some() && before != self.account {
+            crate::voice::with_deck(ctx, |deck| {
+                deck.pause();
+                deck.control(zalor_model::media_hub::MediaControl::Stop);
+            });
+        }
         // The sign-in screens and the lock have it too, not only what comes after them.
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
         crate::diagnostics::report::observe(core.state());
@@ -1340,5 +1348,7 @@ mod a11y_walk_more_tests;
 mod a11y_walk_round4_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod tests;

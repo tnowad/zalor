@@ -285,6 +285,10 @@ fn main() -> ExitCode {
         .as_deref()
         .map(settings::load)
         .unwrap_or_default();
+    // Wrong tries of the app lock survive a restart.
+    if !fake && let Some(dir) = &config_dir {
+        zalor_ui::app_lock_ui::keep_tries_in(dir);
+    }
     zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.

@@ -65,6 +65,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.autoplay_videos", Page::General),
     ("settings.desktop", Page::General),
     ("settings.desktop_search", Page::General),
+    ("sec_search.previews", Page::General),
     ("settings.sheet_paste", Page::General),
     ("settings.page_notifications", Page::Notifications),
     ("settings.notifications", Page::Notifications),
@@ -198,7 +199,10 @@ fn drawn_on(key: &str, os: &str) -> bool {
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
         "move.title" => !os.is_empty(),
         "leaves.update" => !matches!(os, "android" | ""),
-        "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
+        "applock.with_screen"
+        | "settings.desktop"
+        | "settings.desktop_search"
+        | "sec_search.previews" => os == "linux",
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
         | "settings.notify_lock_screen"

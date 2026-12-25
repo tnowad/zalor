@@ -97,15 +97,40 @@ pub fn decrypt_to_dir(
     if !entries.iter().any(|e| has_db_ext(&e.name) && e.is_sqlite()) {
         return Err(BackupError::NoDatabase);
     }
-    fs::create_dir_all(out_dir).map_err(io(out_dir))?;
+    create_private_dir(out_dir).map_err(io(out_dir))?;
     let mut written = Vec::with_capacity(entries.len());
     for e in &entries {
         let path = out_dir.join(&e.name);
-        fs::write(&path, &e.data).map_err(io(&path))?;
+        write_private(&path, &e.data).map_err(io(&path))?;
         progress(&e.name);
         written.push(path);
     }
     Ok(written)
+}
+
+/// What comes out of a backup is messages in the clear: folders made for it are this user's
+/// only. One that exists keeps its rights.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Writes a new file of this user's in place of what is at `path`; a link there is replaced,
+/// not followed.
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(data)
 }
 
 /// Packs `entries` into a ZDB4.0 container encrypted with `private_key`, the way Zalo PC writes
@@ -297,6 +322,37 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_backup_is_decrypted_into_is_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o077;
+        let root = std::env::temp_dir().join(format!("zalo-backup-rights-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let input = root.join("in.zdb");
+        let mut data = SQLITE_MAGIC.to_vec();
+        data.extend_from_slice(b"made up");
+        let entry = Entry {
+            name: "a.db".to_owned(),
+            data,
+        };
+        fs::write(&input, build(&[entry], "key")).unwrap();
+        // A link planted where a file goes is replaced, and what it points at is left alone.
+        let out = root.join("out");
+        let elsewhere = root.join("elsewhere");
+        fs::write(&elsewhere, "mine").unwrap();
+        fs::create_dir(&out).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, out.join("a.db")).unwrap();
+        let written = decrypt_to_dir(&input, &out, "key", |_| {}).unwrap();
+        assert_eq!(mode(&written[0]), 0);
+        assert_eq!(fs::read(&elsewhere).unwrap(), b"mine");
+        let fresh = root.join("fresh/deeper");
+        decrypt_to_dir(&input, &fresh, "key", |_| {}).unwrap();
+        assert_eq!(mode(&fresh), 0);
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn sanitize_rejects_traversal() {
