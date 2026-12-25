@@ -13,7 +13,7 @@ name: CI
 #   Windows), msrv
 #   test (macOS)           code that differs on macOS, packaging/macos, Cargo.toml or Cargo.lock
 #   wasm check             zalor-web or a crate it depends on
-#   android check          zalor-android or a crate it depends on
+#   android check          zalor-android, its Java, or a crate it depends on
 #   cargo-deny             Cargo.lock, a Cargo.toml or deny.toml
 #   capture tools          tools/
 #   packaging lint         packaging/, scripts/ or Cargo.toml
@@ -273,15 +273,16 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo check -p zalor-web --target wasm32-unknown-unknown --locked
 
-  # Type check only (docs/android-build.md): no APK, no Gradle. The NDK preinstalled on the
-  # runner compiles the C and C++ parts (ring, openh264).
+  # The Android app without an APK (docs/android-build.md): clippy over the Rust with the NDK
+  # preinstalled on the runner (which compiles ring and openh264), the Java tests that need only a
+  # JDK, and Gradle's compile and lint of the Java.
   android:
     name: android check
     needs: plan
     if: needs.plan.outputs.android == 'true'
     permissions:
       contents: read
-    timeout-minutes: 20
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -D warnings
@@ -291,19 +292,45 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/rust
         with:
+          components: clippy
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
-      - name: cargo check
+      - name: clippy
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
           export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
           export AR_aarch64_linux_android="$bin/llvm-ar"
-          cargo check -p zalor-android --target aarch64-linux-android --locked
+          cargo clippy -p zalor-android --target aarch64-linux-android --locked -- -D warnings
+      # Each of the Java steps runs even after a failure above, so one run reports everything.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Java tests on the JVM
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f apps/zalor-android/jvm-tests/run.sh ]; then
+            bash apps/zalor-android/jvm-tests/run.sh
+          else
+            echo "::warning::apps/zalor-android/jvm-tests/run.sh is not in this tree: no JVM tests ran"
+          fi
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        if: ${{ !cancelled() }}
+        with:
+          gradle-version: "9.9.4"
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && inputs.save_cache != true }}
+      - name: Compile and lint the Java
+        if: ${{ !cancelled() }}
+        working-directory: apps/zalor-android/android
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          gradle :app:compileDebugJavaWithJavac :app:lintDebug
 
   deny:
     name: cargo-deny

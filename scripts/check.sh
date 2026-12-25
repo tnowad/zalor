@@ -341,10 +341,18 @@ else:
                 "CXX_aarch64_linux_android": os.path.join(tools, "aarch64-linux-android26-clang++"),
                 "AR_aarch64_linux_android": os.path.join(tools, "llvm-ar"),
             }
-            step("android check", ["cargo", "check", "-p", "zalor-android", "--target", "aarch64-linux-android",
-                                   "--locked"], env=dict(env, **deny_warnings))
+            step("android check", ["cargo", "clippy", "-p", "zalor-android", "--target", "aarch64-linux-android",
+                                   "--locked", "--message-format=short", "--", "-D", "warnings"],
+                 env=dict(env, **deny_warnings))
         else:
             skipped.append("android check (set ANDROID_NDK_HOME and add the aarch64-linux-android target)")
+        jvm = "apps/zalor-android/jvm-tests/run.sh"
+        if os.path.isfile(jvm) and (shutil.which("javac") or os.environ.get("JAVA_HOME")):
+            aside("android jvm tests", ["bash", jvm])
+        elif os.path.isfile(jvm):
+            skipped.append("android jvm tests (set JAVA_HOME)")
+        skipped.append("Java compile and lint (gradle :app:compileDebugJavaWithJavac :app:lintDebug "
+                       "in apps/zalor-android/android)")
 
     tests(selection)
     libs = [n for n in (crates or packages) if any("lib" in t["kind"] for t in packages[n]["targets"])
