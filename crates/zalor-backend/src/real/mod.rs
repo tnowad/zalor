@@ -52,6 +52,8 @@ mod outbox;
 mod phrases;
 mod platform;
 pub(crate) mod scrub;
+#[cfg(test)]
+mod sealed_stores_tests;
 mod session;
 mod stores;
 #[cfg(test)]

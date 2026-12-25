@@ -10,6 +10,7 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use zalo_client::at_rest::kept::{self, Kept};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{
@@ -245,18 +246,36 @@ pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
     let Some(path) = path(root, uid) else {
         return Ok(Vec::new());
     };
-    match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+    let stored = kept::load(root, uid, CONTEXT, &path).map(|kept| match kept {
+        Kept {
+            plain: Some(bytes),
+            sealed,
+        } => {
+            // Written without the key, or by an older zalor, over a queue it could not see:
+            // that one is not sent behind the user's back, and not thrown away either.
+            if sealed.is_some_and(|s| s != bytes) {
+                set_aside(&kept::sealed_path(&path));
+            }
+            Some(bytes)
+        }
+        Kept { sealed, .. } => sealed,
+    });
+    match stored {
+        Ok(None) => Ok(Vec::new()),
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|e| {
             log::warn!(
                 "the outbox {} is not valid: {}",
                 zalo_redact::file_label(&path),
                 zalo_redact::scrub(&e.to_string())
             );
-            if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
-                log::warn!("cannot set the outbox aside: {}", e.kind());
+            if path.exists() {
+                if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
+                    log::warn!("cannot set the outbox aside: {}", e.kind());
+                }
+            } else {
+                set_aside(&kept::sealed_path(&path));
             }
         }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => {
             log::warn!("cannot read the outbox: {}", e.kind());
             Err(())
@@ -270,6 +289,17 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<Item> {
     read(root, uid).unwrap_or_default()
 }
 
+/// What the sealed queue is bound to.
+const CONTEXT: &str = "outbox";
+
+fn set_aside(path: &Path) {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(".old");
+    if let Err(e) = fs::rename(path, aside) {
+        log::warn!("cannot set the outbox aside: {}", e.kind());
+    }
+}
+
 /// Writes the queue (synced: it is what stops a second send after a power cut), removing the
 /// file when the queue is empty. Returns whether the disk now says so.
 pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
@@ -277,9 +307,7 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
         return true;
     };
     if items.is_empty() {
-        if let Err(e) = fs::remove_file(&path)
-            && e.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(e) = kept::remove(root, uid, &path) {
             log::warn!("cannot remove the outbox: {}", e.kind());
             return false;
         }
@@ -288,7 +316,7 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
     let result = serde_json::to_vec(items)
         .map_err(|e| e.to_string())
         .and_then(|bytes| {
-            zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
+            kept::save(root, uid, CONTEXT, &path, &bytes, true).map_err(|e| e.to_string())
         });
     if let Err(e) = &result {
         log::warn!("cannot write the outbox: {e}");

@@ -127,9 +127,10 @@ are removed from the disk at the next limit check, or at once when a running app
 
 ## Encrypted at rest
 
-So far the history, the OCR index (on its branch) and the functions for whole files
-(`at_rest::seal_blob`, `open_blob`). Not yet: the synced history, the send queue and its copies of
-attachments, drafts and their pictures, the chat cache.
+So far the history with its index, drafts and their pictures, and the send queue (the OCR index
+on its branch uses `at_rest::seal_blob`, `open_blob`). **Not yet, so still plain: the synced
+history, the chat cache, the send queue's copies of attachments** (and the chosen disappearing
+times beside the queue, which hold no message).
 
 **Key.** One per account, 32 random bytes, in the system's secret store as `data:<uid>`
 (`zalo_client::at_rest`; on a phone the files sealed by the Android Keystore stand in). Fetched at
@@ -162,6 +163,12 @@ plain files are whole and are what is read. A conversation with both (an interru
 messages written without the key or by an older zalor): the plain lines are applied to the sealed
 history segment by segment, checked, and only then removed. A full disk leaves the plain files
 where they are and readable. A search reads a conversation that is still plain as it is.
+
+**Drafts and the queue** (`at_rest::kept`): `<uid>.json.s` beside where `<uid>.json` was, sealed
+pictures in `drafts/<uid>.pictures/`. A plain file beside the sealed one is newer (written without
+the key or by an older zalor): drafts of both are kept, the plain ones first; the plain queue is
+sent and the sealed one set aside as `.json.s.old`. Without the key a sealed queue is neither sent
+nor written over, and what is queued then is not kept over a restart.
 
 Measured (release, a million messages in 200 chats, 170 MB, loaded machine, plain then sealed):
 newest page of every chat 404 / 404 ms, 100 pages back 193 / 207 ms, 200 messages stored one by

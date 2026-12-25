@@ -55,6 +55,9 @@ pub(in crate::real) fn has_sealed(root: &Path, uid: &str) -> bool {
         })
     });
     history
+        || [("outbox", "json.s"), ("drafts", "json.s")]
+            .iter()
+            .any(|(dir, x)| root.join(dir).join(format!("{uid}.{x}")).exists())
         || fs::read(root.join("ocr-index").join(format!("{uid}.json")))
             .is_ok_and(|bytes| bytes.starts_with(b"zalor-rest-1\n"))
 }

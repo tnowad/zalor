@@ -290,5 +290,6 @@ pub fn open_blob(root: &Path, uid: &str, context: &str, file: Vec<u8>) -> Blob {
     }
 }
 
+pub mod kept;
 #[cfg(test)]
 mod tests;

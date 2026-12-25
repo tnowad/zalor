@@ -12,6 +12,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use zalo_client::at_rest::{self, Blob, kept};
 
 use zalor_model::{ConvId, DraftImage, StoredDraft};
 
@@ -41,7 +42,20 @@ fn image_path(dir: &Path, image: &DraftImage) -> Option<PathBuf> {
         .then(|| dir.join(format!("{}.png", image.hash)))
 }
 
-fn write_image(path: &Path, image: &DraftImage) -> Result<(), String> {
+/// What the sealed drafts are bound to.
+const CONTEXT: &str = "drafts";
+
+/// `<root>/drafts/<uid>.pictures/`: the sealed pictures, away from the folder an older zalor
+/// removes what it does not know from.
+fn sealed_files_dir(root: &Path, uid: &str) -> Option<PathBuf> {
+    files_dir(root, uid).map(|dir| dir.with_extension("pictures"))
+}
+
+fn picture_context(image: &DraftImage) -> String {
+    format!("draft-picture/{}", image.hash)
+}
+
+fn write_image(root: &Path, uid: &str, path: &Path, image: &DraftImage) -> Result<(), String> {
     let mut png = io::Cursor::new(Vec::new());
     image::write_buffer_with_format(
         &mut png,
@@ -52,12 +66,25 @@ fn write_image(path: &Path, image: &DraftImage) -> Result<(), String> {
         image::ImageFormat::Png,
     )
     .map_err(|e| e.to_string())?;
-    zalo_client::session::write_private_with(path, &png.into_inner(), false)
-        .map_err(|e| e.to_string())
+    let png = png.into_inner();
+    let bytes = match at_rest::key(root, uid) {
+        Some(_) => at_rest::seal_blob(root, uid, &picture_context(image), &png)
+            .map_err(|e| e.to_string())?,
+        None => png,
+    };
+    zalo_client::session::write_private_with(path, &bytes, false).map_err(|e| e.to_string())
 }
 
 /// Writes the pictures not on disk yet and removes those no draft holds any more.
-fn save_images(dir: &Path, drafts: &Map) {
+fn save_images(root: &Path, uid: &str, drafts: &Map) {
+    let (Some(plain), Some(sealed)) = (files_dir(root, uid), sealed_files_dir(root, uid)) else {
+        return;
+    };
+    let dir = if at_rest::key(root, uid).is_some() {
+        &sealed
+    } else {
+        &plain
+    };
     let mut kept = Vec::new();
     for image in drafts.values().flat_map(|d| &d.images) {
         let Some(path) = image_path(dir, image) else {
@@ -67,11 +94,20 @@ fn save_images(dir: &Path, drafts: &Map) {
         if !path.exists()
             && size <= MAX_PIXELS
             && !image.rgba.is_empty()
-            && let Err(e) = write_image(&path, image)
+            && let Err(e) = write_image(root, uid, &path, image)
         {
             log::warn!("cannot keep a picture of a draft: {e}");
         }
         kept.push(path);
+    }
+    // With a key, the plain folder holds nothing that is not sealed by now. Without one, the
+    // sealed pictures belong to drafts that cannot be read: they stay.
+    let emptied = (dir == &sealed).then(|| fs::read_dir(&plain));
+    let stale = emptied.into_iter().flatten().flatten();
+    for entry in stale.flatten() {
+        if let Err(e) = fs::remove_file(entry.path()) {
+            log::warn!("cannot remove a picture of a draft: {e}");
+        }
     }
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         if !kept.contains(&entry.path())
@@ -83,10 +119,20 @@ fn save_images(dir: &Path, drafts: &Map) {
 }
 
 /// Reads the pixels of a stored draft's pictures; one whose file is gone is dropped.
-fn load_images(dir: &Path, draft: &mut StoredDraft) {
+fn load_images(root: &Path, uid: &str, draft: &mut StoredDraft) {
+    let dirs = [sealed_files_dir(root, uid), files_dir(root, uid)];
     draft.images.retain_mut(|image| {
-        let Some(pixels) = image_path(dir, image)
-            .and_then(|p| fs::read(p).ok())
+        let Some(pixels) = dirs
+            .iter()
+            .flatten()
+            .filter_map(|dir| image_path(dir, image))
+            .find_map(|p| fs::read(p).ok())
+            .and_then(
+                |bytes| match at_rest::open_blob(root, uid, &picture_context(image), bytes) {
+                    Blob::Bytes { bytes, .. } => Some(bytes),
+                    Blob::Locked | Blob::Damaged => None,
+                },
+            )
             .and_then(|bytes| zalor_ui::picture::decode_own(&bytes).ok())
             .map(image::DynamicImage::into_rgba8)
             .filter(|p| p.dimensions() == (image.width, image.height))
@@ -103,47 +149,42 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
     let Some(path) = path(root, uid) else {
         return Map::new();
     };
-    match fs::read(&path) {
-        Ok(bytes) => match serde_json::from_slice::<Map>(&bytes) {
-            Ok(mut map) => {
-                if let Some(dir) = files_dir(root, uid) {
-                    for draft in map.values_mut() {
-                        load_images(&dir, draft);
-                    }
-                }
-                map
-            }
-            Err(e) => {
-                log::warn!(
-                    "the drafts {} are not valid: {}",
-                    zalo_redact::file_label(&path),
-                    zalo_redact::scrub(&e.to_string())
-                );
-                Map::new()
-            }
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Map::new(),
+    let stored = match kept::load(root, uid, CONTEXT, &path) {
+        Ok(stored) => stored,
         Err(e) => {
             log::warn!(
                 "cannot read the drafts {}: {e}",
                 zalo_redact::file_label(&path)
             );
-            Map::new()
+            return Map::new();
         }
+    };
+    let parse = |bytes: Vec<u8>| {
+        serde_json::from_slice::<Map>(&bytes).unwrap_or_else(|e| {
+            log::warn!(
+                "the drafts {} are not valid: {}",
+                zalo_redact::file_label(&path),
+                zalo_redact::scrub(&e.to_string())
+            );
+            Map::new()
+        })
+    };
+    // A plain file beside the sealed one is the newer: its drafts replace those of their chats.
+    let mut map = stored.sealed.map(parse).unwrap_or_default();
+    map.extend(stored.plain.map(parse).unwrap_or_default());
+    for draft in map.values_mut() {
+        load_images(root, uid, draft);
     }
+    map
 }
 
-fn save(root: &Path, uid: &str, drafts: &Map) {
+pub(in crate::real) fn save(root: &Path, uid: &str, drafts: &Map) {
     let Some(path) = path(root, uid) else {
         return;
     };
-    if let Some(dir) = files_dir(root, uid) {
-        save_images(&dir, drafts);
-    }
+    save_images(root, uid, drafts);
     if drafts.is_empty() {
-        if let Err(e) = fs::remove_file(&path)
-            && e.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(e) = kept::remove(root, uid, &path) {
             log::warn!(
                 "cannot remove the drafts {}: {e}",
                 zalo_redact::file_label(&path)
@@ -154,8 +195,7 @@ fn save(root: &Path, uid: &str, drafts: &Map) {
     let result = serde_json::to_vec(drafts)
         .map_err(|e| e.to_string())
         .and_then(|bytes| {
-            zalo_client::session::write_private_with(&path, &bytes, false)
-                .map_err(|e| e.to_string())
+            kept::save(root, uid, CONTEXT, &path, &bytes, false).map_err(|e| e.to_string())
         });
     if let Err(e) = result {
         log::warn!(

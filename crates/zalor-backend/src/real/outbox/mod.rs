@@ -42,6 +42,7 @@ use super::files::Fence;
 use super::stores::list_store::Writer;
 use super::stores::outbox_store::{self as store, Item, Payload, Saved};
 use super::{Live, map};
+use zalo_client::at_rest::kept;
 
 /// Messages the queue holds at most; further ones are refused.
 const MAX_QUEUED: usize = 200;
@@ -210,7 +211,7 @@ impl Outbox {
             && root
                 .as_deref()
                 .and_then(|r| store::path(r, uid))
-                .is_some_and(|p| p.exists())
+                .is_some_and(|p| p.exists() || kept::sealed_path(&p).exists())
         {
             root = None;
         }
