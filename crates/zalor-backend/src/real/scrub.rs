@@ -93,8 +93,9 @@ fn expire_synced(root: &Path, uid: &str, now: u64) -> bool {
     let Ok(stored) = store.list() else {
         return false;
     };
-    let mut done = true;
-    for c in stored {
+    // Those that cannot be read are done again at a start that can.
+    let mut done = stored.unread == 0;
+    for c in stored.conversations {
         // One conversation at a time: others get the files in between.
         let _synced = synced();
         let files = crate::cache::files(root);

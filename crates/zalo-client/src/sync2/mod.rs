@@ -57,7 +57,7 @@ pub use convert::{
 };
 pub use identity::{IDENTITY_FILE, SyncIdentity};
 pub use run::{BatchFailure, SyncResult, SyncRun, SyncedConversation, SyncedMessage};
-pub use store::{HISTORY_DIR, HistoryStore, StoredConversation};
+pub use store::{HISTORY_DIR, HistoryStore, Listed, StoredConversation, plain_path};
 pub use zalo_sync::chunks::{SyncDeviceStatus, batch_error_name};
 
 /// What a sync needs from the outside: the websocket request channel, file downloads and the

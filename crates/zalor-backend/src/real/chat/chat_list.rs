@@ -20,6 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
+use zalo_client::sync2::HistoryStore;
 
 use tokio::task::JoinHandle;
 use zalo_client::Transport;
@@ -615,6 +616,21 @@ fn build_index(root: &Path, uid: &str) {
     if files.signed_out(&folder) {
         return;
     }
+    drop(files);
+    // The synced copy, a conversation at a time and not between a sync's read and its write.
+    let sealed = HistoryStore::open(HistoryStore::dir_in(root, uid)).encrypt_all(|| {
+        let held = crate::real::scrub::synced();
+        if crate::cache::path_for(root, uid)
+            .is_none_or(|folder| crate::cache::files(root).signed_out(&folder))
+        {
+            return Err(std::io::Error::other("signed out"));
+        }
+        Ok(held)
+    });
+    if let Err(e) = sealed {
+        log::warn!("cannot encrypt the synced history yet: {e}");
+    }
+    let files = crate::cache::files(root);
     let (made, _) = files.with_pauses(|pause| {
         history.encrypt_all(pause)?;
         let made = history.build_index(pause)?;

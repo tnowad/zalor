@@ -143,3 +143,55 @@ fn the_old_index_goes_for_every_account_and_only_its_files() {
     left.sort();
     assert_eq!(left, ["9.json", "a.b.json", "notes.txt"]);
 }
+
+fn lock_with(root: &Path, key: Option<u8>) {
+    let key = key.map(|k| zalo_client::at_rest::DataKey::new([k; 32]));
+    zalo_client::at_rest::set_key(root, "me", key);
+}
+
+fn on_disk(root: &Path, needle: &str) -> bool {
+    let dir = HistoryStore::dir_in(root, "me");
+    fs::read_dir(dir)
+        .unwrap()
+        .any(|e| String::from_utf8_lossy(&fs::read(e.unwrap().path()).unwrap()).contains(needle))
+}
+
+#[test]
+fn the_synced_copy_is_sealed_found_and_left_alone_without_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let all = Filter::default();
+    sync(root, "me", "7", &["secret mot", "secret hai"]);
+    build(root, "me", &mut || Ok(())).unwrap();
+
+    lock_with(root, Some(1));
+    let store = HistoryStore::open(HistoryStore::dir_in(root, "me"));
+    store.encrypt_all(|| Ok(())).unwrap();
+    assert!(!on_disk(root, "secret"));
+    for _ in 0..2 {
+        assert_eq!(found(root, "me", "secret", &all), [20, 10]);
+        assert!(!on_disk(root, "secret"));
+    }
+    assert_eq!(store.list().unwrap().conversations.len(), 1);
+
+    for wrong in [None, Some(2)] {
+        lock_with(root, wrong);
+        let listed = store.list().unwrap();
+        assert_eq!(listed.unread, 1, "{wrong:?}");
+        assert!(store.load(false, "7").is_err());
+        assert!(store.remove(false, "7", &["1".into()], 0).is_err());
+        assert!(found(root, "me", "secret", &all).is_empty());
+    }
+    // A sync without the key goes beside, and the two are one with it.
+    sync(root, "me", "7", &["secret mot", "secret hai", "secret ba"]);
+    lock_with(root, Some(1));
+    assert_eq!(found(root, "me", "secret", &all), [30, 20, 10]);
+    store.encrypt_all(|| Ok(())).unwrap();
+    assert!(!on_disk(root, "secret"));
+
+    // Delete history needs no key.
+    lock_with(root, None);
+    store.forget_until(u64::MAX / 4_000_000).unwrap();
+    assert!(!HistoryStore::dir_in(root, "me").exists());
+    lock_with(root, None);
+}

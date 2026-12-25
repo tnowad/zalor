@@ -303,9 +303,9 @@ mod tests {
         let since = crate::real::scrub::history_generation(root, "me");
         crate::real::scrub::history_deleting(root, "me");
         save_unless_deleted(&store, Some(root), "me", since, &result, 1).unwrap();
-        assert!(store.list().unwrap().is_empty());
+        assert!(store.list().unwrap().conversations.is_empty());
         let since = crate::real::scrub::history_generation(root, "me");
         save_unless_deleted(&store, Some(root), "me", since, &result, 1).unwrap();
-        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(store.list().unwrap().conversations.len(), 1);
     }
 }

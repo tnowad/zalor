@@ -42,6 +42,17 @@ struct Hidden {
     unlocked: bool,
 }
 
+/// Registers the app's key for what of `uid` is encrypted on this device. Only when something
+/// is: the CLI never makes a key.
+pub fn unlock(dir: &std::path::Path, uid: &str) {
+    if zalo_client::at_rest::account::has_sealed(dir, uid) {
+        let store = zalo_client::session::KeyringBackend::default();
+        if zalo_client::at_rest::account::open(dir, uid, Some(&store)).is_err() {
+            eprintln!("warning: stored messages are encrypted and the system keyring gives no key");
+        }
+    }
+}
+
 pub struct Local {
     pub uid: String,
     dir: PathBuf,
@@ -71,11 +82,7 @@ impl Local {
             ));
         };
         let dir = data_dir().context("finding the data directory")?;
-        // The app's key, only when something is sealed: the CLI never makes one.
-        if zalo_client::at_rest::account::has_sealed(&dir, &session.uid) {
-            let store = zalo_client::session::KeyringBackend::default();
-            let _ = zalo_client::at_rest::account::open(&dir, &session.uid, Some(&store));
-        }
+        unlock(&dir, &session.uid);
         let snapshot = zalor_backend::cache::path_for(&dir, &session.uid)
             .and_then(|folder| zalor_backend::cache::load(&folder));
         let mut local = Self::from_parts(session.uid, dir, snapshot);
@@ -204,10 +211,16 @@ impl Local {
                 });
             }
         }
-        for stored in HistoryStore::open(HistoryStore::dir_in(&self.dir, &self.uid))
+        let synced = HistoryStore::open(HistoryStore::dir_in(&self.dir, &self.uid))
             .list()
-            .context("reading the synced history")?
-        {
+            .context("reading the synced history")?;
+        if synced.unread > 0 {
+            eprintln!(
+                "{} chats of the synced history are encrypted and cannot be read here.",
+                synced.unread
+            );
+        }
+        for stored in synced.conversations {
             let id = conv(stored.group, &stored.thread_id);
             if seen.insert(id.clone()) && !stored.messages.is_empty() {
                 chats.push(Known {

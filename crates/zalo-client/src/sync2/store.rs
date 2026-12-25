@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use super::convert::{RECALLED_MSG_TYPE, apply_recalls, mark_recalled};
 use super::run::{SyncResult, SyncedConversation, SyncedMessage};
-use crate::at_rest::{self, kept};
+use crate::at_rest::{
+    self,
+    kept::{self, Sealed},
+};
 use crate::error::Result;
 use crate::session::{data_dir, write_private};
 
@@ -107,6 +110,23 @@ fn parse(bytes: &[u8]) -> Result<StoredConversation> {
     Ok(c)
 }
 
+fn unreadable() -> crate::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "the synced history is encrypted and cannot be read now",
+    )
+    .into()
+}
+
+/// What [`HistoryStore::list`] found, and how many conversations are encrypted and cannot be
+/// opened now: whoever acts on the list says what it does about those.
+#[must_use]
+#[derive(Debug, Default)]
+pub struct Listed {
+    pub conversations: Vec<StoredConversation>,
+    pub unread: usize,
+}
+
 /// The synced conversations of one account.
 #[derive(Debug, Clone)]
 pub struct HistoryStore {
@@ -174,8 +194,17 @@ impl HistoryStore {
             None => kept::Kept::default(),
         };
         let version = |c: &StoredConversation| c.version == FILE_VERSION;
-        let sealed = kept.sealed.as_deref().map(parse).transpose()?.filter(version);
-        let newer = kept.plain.as_deref().map(parse).transpose()?.filter(version);
+        let sealed = match kept.sealed {
+            Sealed::Content(bytes) => Some(parse(&bytes)?).filter(version),
+            Sealed::Nothing => None,
+            Sealed::Unreadable => return Err(unreadable()),
+        };
+        let newer = kept
+            .plain
+            .as_deref()
+            .map(parse)
+            .transpose()?
+            .filter(version);
         Ok(match (sealed, newer) {
             (Some(mut old), Some(new)) => {
                 merge(&mut old.messages, &new.messages);
@@ -193,9 +222,14 @@ impl HistoryStore {
     fn replace(&self, plain: &Path, bytes: &[u8]) -> Result<()> {
         drop_signature(plain);
         match self.owner() {
-            Some((root, uid)) => {
-                Ok(kept::save(root, uid, &Self::context(plain), plain, bytes, true)?)
-            }
+            Some((root, uid)) => Ok(kept::save(
+                root,
+                uid,
+                &Self::context(plain),
+                plain,
+                bytes,
+                true,
+            )?),
             None => write_private(plain, bytes),
         }
     }
@@ -203,7 +237,7 @@ impl HistoryStore {
     fn remove_file(&self, plain: &Path) -> Result<()> {
         drop_signature(plain);
         match self.owner() {
-            Some((root, uid)) => Ok(kept::remove(root, uid, plain)?),
+            Some((root, uid)) => Ok(kept::remove(root, uid, &Self::context(plain), plain)?),
             None => Ok(fs::remove_file(plain)?),
         }
     }
@@ -227,12 +261,14 @@ impl HistoryStore {
         self.read(&self.path(group, thread_id))
     }
 
-    /// Every stored conversation, newest activity first. Unreadable files are skipped.
-    pub fn list(&self) -> Result<Vec<StoredConversation>> {
+    /// Every stored conversation, newest activity first. Damaged files are skipped.
+    pub fn list(&self) -> Result<Listed> {
         let mut out = Vec::new();
+        let mut unread = 0;
         for plain in self.names()? {
             match self.read(&plain) {
                 Ok(c) => out.extend(c),
+                Err(_) if kept::sealed_path(&plain).exists() => unread += 1,
                 Err(e) => log::warn!(
                     "sync2: skipping unreadable history file: {}",
                     zalo_redact::scrub(&e.to_string())
@@ -240,7 +276,10 @@ impl HistoryStore {
             }
         }
         out.sort_by_key(|c| std::cmp::Reverse(c.last_ts));
-        Ok(out)
+        Ok(Listed {
+            conversations: out,
+            unread,
+        })
     }
 
     /// Seals the conversations still plain, one at a time; `between` is called before each and
@@ -288,18 +327,17 @@ impl HistoryStore {
                 }
                 found => found.ok().flatten(),
             };
-            let mut stored = found
-                .unwrap_or_else(|| StoredConversation {
-                    version: FILE_VERSION,
-                    group: conv.group,
-                    thread_id: thread_id.clone(),
-                    partition: conv.partition.clone(),
-                    global_id: conv.global_id.clone(),
-                    last_ts: 0,
-                    synced_at: 0,
-                    responded_by_me: false,
-                    messages: Vec::new(),
-                });
+            let mut stored = found.unwrap_or_else(|| StoredConversation {
+                version: FILE_VERSION,
+                group: conv.group,
+                thread_id: thread_id.clone(),
+                partition: conv.partition.clone(),
+                global_id: conv.global_id.clone(),
+                last_ts: 0,
+                synced_at: 0,
+                responded_by_me: false,
+                messages: Vec::new(),
+            });
             added += merge(&mut stored.messages, &conv.messages);
             // A recall synced now may point at a message stored by an earlier sync.
             apply_recalls(&mut stored.messages);
@@ -417,7 +455,8 @@ impl HistoryStore {
     /// [`Self::prune_vanished`] on every stored conversation.
     pub fn prune_all_vanished(&self, now_ms: u64) -> Result<usize> {
         let mut removed = 0;
-        for c in self.list()? {
+        // Those that cannot be read are pruned once they can be.
+        for c in self.list()?.conversations {
             removed += self.prune_vanished(c.group, &c.thread_id, &[], now_ms)?;
         }
         Ok(removed)

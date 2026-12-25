@@ -79,7 +79,8 @@ impl<T: Transport + 'static> Live<T> {
             if let Some(root) = root {
                 crate::real::scrub::at_start(&root, &uid);
             }
-            store.list()
+            // Those that cannot be read were said at sign-in.
+            store.list().map(|listed| listed.conversations)
         })
         .await
         .unwrap_or_else(|e| {

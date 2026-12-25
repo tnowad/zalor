@@ -2,11 +2,13 @@
 //! with the same signatures beside its files as the history has beside its segments
 //! ([`crate::cache::history::index`]). A file whose signature cannot match is not opened.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zalo_client::sync2::{HistoryStore, to_group_msg};
+use zalo_client::at_rest::kept::sealed_path;
+use zalo_client::sync2::{HistoryStore, plain_path, to_group_msg};
 use zalo_realtime::ThreadKind;
 use zalor_model::IncomingMessage;
 
@@ -53,8 +55,10 @@ pub(in crate::real) fn forget(root: &Path, uid: &str) -> io::Result<()> {
         ignore_missing(fs::remove_file(path.with_extension("json.tmp")))?;
         ignore_missing(fs::remove_file(path))?;
     }
-    for path in files(root, uid, "idx")? {
-        ignore_missing(fs::remove_file(path))?;
+    for extension in ["idx", "sidx"] {
+        for path in files(root, uid, extension)? {
+            ignore_missing(fs::remove_file(path))?;
+        }
     }
     Ok(())
 }
@@ -71,6 +75,24 @@ fn files(root: &Path, uid: &str, extension: &str) -> io::Result<Vec<PathBuf>> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == extension))
         .collect())
+}
+
+/// The stored conversations by their plain names, whether sealed or not.
+fn conversations(root: &Path, uid: &str) -> io::Result<BTreeSet<PathBuf>> {
+    let mut found: BTreeSet<PathBuf> = files(root, uid, "json")?.into_iter().collect();
+    found.extend(files(root, uid, "s")?.iter().filter_map(|p| plain_path(p)));
+    Ok(found)
+}
+
+/// Which file a conversation's signature is of, and what seals it. `None` for one that no
+/// signature fits: sealed and out of reach, or in two files that are still to be joined.
+fn signed(path: &Path, codec: &Codec) -> Option<(PathBuf, Codec)> {
+    let sealed = sealed_path(path);
+    match (path.exists(), sealed.exists()) {
+        (true, false) => Some((path.to_owned(), Codec::default())),
+        (false, true) if codec.has_key() => Some((sealed, codec.clone())),
+        _ => None,
+    }
 }
 
 /// Whether the file is of a group, and its conversation's id.
@@ -131,6 +153,8 @@ fn sign(loaded: &Loaded, stamp: (u64, u64)) -> Signature {
 /// A file of the synced copy that may be read.
 struct Stored {
     path: PathBuf,
+    /// The file the signature goes by.
+    signed: Option<(PathBuf, Codec)>,
     signature: Option<Signature>,
 }
 
@@ -151,15 +175,18 @@ fn read(
         }
     }
     // Before the read: a sync that writes meanwhile leaves a signature that does not fit.
-    let Ok(at) = stamp(&file.path) else {
-        return Read::default();
-    };
+    let at = file
+        .signed
+        .as_ref()
+        .and_then(|(f, codec)| Some((f, codec, stamp(f).ok()?)));
     let now = u64::try_from(wanted.now).unwrap_or(0);
     let Some(loaded) = load(history, &file.path, uid, now) else {
         return Read::default();
     };
-    if file.signature.is_none() {
-        write_signature(&file.path, &sign(&loaded, at), &Codec::default());
+    if file.signature.is_none()
+        && let Some((signed, codec, at)) = at
+    {
+        write_signature(signed, &sign(&loaded, at), codec);
     }
     let mut found = Read::default();
     found.hits = loaded
@@ -190,7 +217,8 @@ pub(in crate::real) fn search(
     let mut out = Searched::default();
     let store = HistoryStore::open(HistoryStore::dir_in(root, uid));
     let mut candidates = Vec::new();
-    for path in files(root, uid, "json")? {
+    let codec = Codec::of(root, uid);
+    for path in conversations(root, uid)? {
         let Some((group, thread)) = named(&path) else {
             continue;
         };
@@ -202,9 +230,10 @@ pub(in crate::real) fn search(
         if !wanted.filter.allows_conv(&map::conv_id(kind, thread)) {
             continue;
         }
-        let signature = stamp(&path)
-            .ok()
-            .and_then(|at| kept(&path, at, &Codec::default()));
+        let signed = signed(&path, &codec);
+        let signature = signed
+            .as_ref()
+            .and_then(|(f, codec)| kept(f, stamp(f).ok()?, codec));
         out.chats += 1;
         let newest = match &signature {
             Some(s) => {
@@ -216,7 +245,14 @@ pub(in crate::real) fn search(
             // Unknown until it is read.
             None => i64::MAX,
         };
-        candidates.push((newest, Stored { path, signature }));
+        candidates.push((
+            newest,
+            Stored {
+                path,
+                signed,
+                signature,
+            },
+        ));
     }
     let needs = Needs::of(wanted);
     newest_first(
@@ -233,19 +269,26 @@ pub(in crate::real) fn search(
 /// Makes the signatures the synced copy is missing. Returns how many were made.
 pub(in crate::real) fn build(root: &Path, uid: &str, pause: Pause) -> io::Result<usize> {
     let store = HistoryStore::open(HistoryStore::dir_in(root, uid));
-    let missing: Vec<PathBuf> = files(root, uid, "json")?
+    let codec = Codec::of(root, uid);
+    let missing: Vec<(PathBuf, PathBuf, Codec)> = conversations(root, uid)?
         .into_iter()
-        .filter(|p| stamp(p).is_ok_and(|at| kept(p, at, &Codec::default()).is_none()))
+        .filter_map(|path| {
+            let (file, codec) = signed(&path, &codec)?;
+            let fresh = stamp(&file)
+                .ok()
+                .is_some_and(|at| kept(&file, at, &codec).is_none());
+            fresh.then_some((path, file, codec))
+        })
         .collect();
     // Two at a time: a conversation's file can be large.
     for batch in missing.chunks(2) {
         pause()?;
-        together(batch, |path| {
-            let Ok(at) = stamp(path) else {
+        together(batch, |(path, file, codec)| {
+            let Ok(at) = stamp(file) else {
                 return;
             };
             if let Some(loaded) = load(&store, path, uid, 0) {
-                write_signature(path, &sign(&loaded, at), &Codec::default());
+                write_signature(file, &sign(&loaded, at), codec);
             }
         });
     }

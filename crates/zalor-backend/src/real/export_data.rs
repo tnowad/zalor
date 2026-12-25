@@ -23,7 +23,7 @@ pub fn device_messages(
     uid: &str,
     conv: &ConvId,
 ) -> std::io::Result<Vec<IncomingMessage>> {
-    let synced = synced_messages(data_dir, uid, conv);
+    let synced = synced_messages(data_dir, uid, conv)?;
     let Some(history) = History::open(data_dir, uid) else {
         return Ok(synced);
     };
@@ -80,20 +80,30 @@ pub fn kept_chats(data_dir: &Path, uid: &str) -> (Vec<ConvId>, usize) {
     }
 }
 
-fn synced_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<IncomingMessage> {
+fn synced_messages(
+    data_dir: &Path,
+    uid: &str,
+    conv: &ConvId,
+) -> std::io::Result<Vec<IncomingMessage>> {
     let Some((thread, id)) = map::parse_conv(conv) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if !zalo_client::session::is_account_id(uid) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let store = HistoryStore::open(HistoryStore::dir_in(data_dir, uid));
     let stored = match store.load(thread == zalo_realtime::ThreadKind::Group, id) {
         Ok(Some(stored)) => stored,
         Ok(None) => return Vec::new(),
-        Err(_) => {
+        Err(e) => {
+            // Sealed and out of reach: an export without it would pass for all of the chat.
+            if let zalo_client::Error::Io(e) = &e
+                && e.kind() == std::io::ErrorKind::PermissionDenied
+            {
+                return Err(std::io::Error::from(e.kind()));
+            }
             log::warn!("cannot read the synced history of a conversation");
-            return Vec::new();
+            return Ok(Vec::new());
         }
     };
     let synced = stored.to_synced();
@@ -105,7 +115,7 @@ fn synced_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<IncomingMes
         .collect();
     messages.sort_by_key(|m| m.ts);
     zalor_model::fold_live_updates(&mut messages);
-    messages
+    Ok(messages)
 }
 
 /// A message of a group's cloud history as the app shows it.

@@ -203,12 +203,23 @@ pub async fn online_rows(ctx: &Ctx, expand_strangers: bool) -> anyhow::Result<Ve
     names.learn_profiles(&list.friends);
     names.learn_groups(&list.groups);
     let mut rows = list.rows(&ctx.uid);
+    if let Ok(dir) = zalo_client::session::data_dir() {
+        crate::local::unlock(&dir, &ctx.uid);
+    }
     let synced = HistoryStore::at_default_path(&ctx.uid)
         .and_then(|s| s.list())
-        .unwrap_or_else(|e| {
-            eprintln!("warning: cannot read the synced history: {e}");
-            Vec::new()
-        });
+        .map_or_else(
+            |e| {
+                eprintln!("warning: cannot read the synced history: {e}");
+                Vec::new()
+            },
+            |listed| {
+                if listed.unread > 0 {
+                    eprintln!("warning: {} synced chats cannot be read", listed.unread);
+                }
+                listed.conversations
+            },
+        );
     merge_synced_rows(&mut rows, &synced, &ctx.uid, &names);
     // Names and account types of non-friends (strangers and official accounts), and the names
     // of group senders.

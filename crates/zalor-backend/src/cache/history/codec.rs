@@ -77,6 +77,15 @@ pub(super) fn holds(dir: &Path, sealed_ones: bool) -> bool {
 }
 
 impl Codec {
+    /// With the key of `uid`, when it is at hand.
+    pub(crate) fn of(root: &Path, uid: &str) -> Self {
+        Self(zalo_client::at_rest::key(root, uid))
+    }
+
+    pub(crate) fn has_key(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub(super) fn meta(&self) -> &'static str {
         if self.0.is_some() { SEALED_META } else { META }
     }
