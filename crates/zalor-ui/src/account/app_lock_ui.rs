@@ -611,22 +611,7 @@ impl AppLock {
                 finger_scroll(ui, &scrolled);
             });
         if self.logout_confirm {
-            let unsent = state.outbox().len();
-            let imported = &mut self.logout_imported;
-            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm", unsent, imported) {
-                Some(Choice::Confirm) => {
-                    self.logout_confirm = false;
-                    if let Some(user) = &signed_in {
-                        tries::locked(&self.tries).clear(user, now);
-                        self.locked_out = None;
-                    }
-                    action = Some(LockAction::Logout {
-                        imported: self.logout_imported,
-                    });
-                }
-                Some(Choice::Cancel) => self.logout_confirm = false,
-                None => {}
-            }
+            action = self.ask_logout(ui.ctx(), state);
         }
         // The field has the keyboard after locking and whenever no control has it; Tab moves
         // between the lock screen's controls, which are all there is to focus.
@@ -642,6 +627,29 @@ impl AppLock {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         action
+    }
+
+    /// The lock screen's "Log out?" question; confirmed, the wrong tries go with the passcode.
+    fn ask_logout(&mut self, ctx: &Context, state: &State) -> Option<LockAction> {
+        let unsent = state.outbox().len();
+        let imported = &mut self.logout_imported;
+        match confirm_logout(ctx, "zalor-lock-logout-confirm", unsent, imported)? {
+            Choice::Confirm => {
+                self.logout_confirm = false;
+                if let Some(account) = state.account() {
+                    let user = account.user_id.as_str();
+                    tries::locked(&self.tries).clear(user, tries::now_ms());
+                    self.locked_out = None;
+                }
+                Some(LockAction::Logout {
+                    imported: self.logout_imported,
+                })
+            }
+            Choice::Cancel => {
+                self.logout_confirm = false;
+                None
+            }
+        }
     }
 
     /// The passcode field with the "Unlock" button beside it. Returns the field's id while it

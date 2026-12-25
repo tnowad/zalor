@@ -56,12 +56,11 @@ impl Tries {
             |file| {
                 file.into_iter()
                     .map(|(user, value)| {
-                        let lockout = match serde_json::from_value::<Kept>(value) {
-                            Ok(kept) => Lockout::restore(kept, now),
-                            Err(_) => {
-                                damaged = true;
-                                Lockout::waiting(now)
-                            }
+                        let lockout = if let Ok(kept) = serde_json::from_value::<Kept>(value) {
+                            Lockout::restore(kept, now)
+                        } else {
+                            damaged = true;
+                            Lockout::waiting(now)
                         };
                         (user, lockout)
                     })
