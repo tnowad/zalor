@@ -15,8 +15,8 @@ it was run on a device or an emulator**; [device-checks.md](device-checks.md) is
 | PendingIntent (31) | Mutability must be said | All say it; mutable only for inline reply and bubbles |
 | Trampolines (31) | A notification may not start an activity through a receiver | Taps that open something use `getActivity`; the receiver only acts |
 | Receivers (34) | Own registrations say whether they are exported | Only system broadcasts are registered; flagged not exported from 33 |
-| Exact alarms (31, 33) | Permission needed | No alarms |
-| Boot, wake locks | | No boot receiver; the only wake lock is the proximity one during a call |
+| Exact alarms (31, 33) | Permission needed | None are asked for. Reminders while zalor is closed use the inexact `setAndAllowWhileIdle` (`ReminderAlarms`), so they can be minutes late, more so in Doze. The notification has the same words for all, none of a reminder's own |
+| Boot, clock, wake locks (26) | Alarms are lost at a restart; only listed implicit broadcasts reach a manifest receiver | `ReminderAlarms` sets them again on `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`, and on `TIME_SET` and `TIMEZONE_CHANGED`, where a repeat keeps its time of day and a one-off its moment. A force stop drops them until zalor is opened. The only wake lock is the proximity one during a call |
 | Package visibility (30) | Other apps are invisible unless queried | `<queries>` for Translate and Define; the rest starts intents and handles "no app" |
 | Bluetooth (31) | `BLUETOOTH_CONNECT` for Bluetooth APIs | Not used: routing goes through `AudioManager` (`setCommunicationDevice` from 31, SCO before) |
 | Storage (29, 33) | Scoped storage; media permissions | None held: MediaStore, the system pickers, and from 29 only; before it "save" opens a picker |
