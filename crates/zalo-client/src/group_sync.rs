@@ -12,6 +12,8 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use crate::api::{
     GetGroupInfo, GetGroupList, GetGroupMembers, GroupInfoResp, GroupList, from_value_lenient,
 };
@@ -22,6 +24,52 @@ use crate::list_cache::{ListCache, MemberEntry};
 
 /// `memVerList` entries per `social/group/members` call.
 pub const MEMBERS_PER_CALL: usize = 100;
+
+/// Groups per `getmg-v2` request (PC `group_config.num_max_group_a_req`).
+pub const GROUPS_PER_CALL: usize = 100;
+
+/// `getmg-v2` (version 0) for `ids`, [`GROUPS_PER_CALL`] to a request and one request after
+/// another, as PC does; the answers' maps and lists joined.
+///
+/// # Errors
+/// The first request failed. A later failure keeps what was read, and the rest is asked for
+/// again at the next load or check.
+pub async fn group_infos<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    ids: &[String],
+) -> Result<Value> {
+    let mut all = Value::Null;
+    for part in ids.chunks(GROUPS_PER_CALL) {
+        match client.call_api_raw(&GetGroupInfo::all(part), codec).await {
+            Ok(answer) => join(&mut all, answer),
+            Err(e) if all.is_null() => return Err(e),
+            Err(e) => {
+                log::warn!("getmg-v2 failed after some groups were read: {e}");
+                break;
+            }
+        }
+    }
+    Ok(all)
+}
+
+fn join(all: &mut Value, more: Value) {
+    match (all, more) {
+        (Value::Object(all), Value::Object(more)) => {
+            for (key, value) in more {
+                match all.get_mut(&key) {
+                    Some(old) => join(old, value),
+                    None => {
+                        all.insert(key, value);
+                    }
+                }
+            }
+        }
+        (Value::Array(all), Value::Array(more)) => all.extend(more),
+        (all @ Value::Null, more) => *all = more,
+        _ => {}
+    }
+}
 
 /// What a refresh changed.
 #[derive(Default, PartialEq, Eq)]
@@ -58,10 +106,10 @@ pub async fn check_versions<T: Transport>(
     let need = cache.groups_to_fetch();
     let mut fetched = Vec::new();
     if !need.is_empty() {
-        match client
-            .call_api(&GetGroupInfo::all(need.iter()), codec)
+        let read = group_infos(client, codec, &need)
             .await
-        {
+            .and_then(|raw| Ok(from_value_lenient::<GroupInfoResp>(raw)?));
+        match read {
             Ok(info) => {
                 fetched = need
                     .into_iter()
@@ -178,6 +226,34 @@ mod tests {
 
     fn answer(v: serde_json::Value) -> GroupInfoResp {
         from_value_lenient(v).unwrap()
+    }
+
+    /// Source: PC `callApi` of the group fetcher (`compact-app-pc`): `getmg-v2` takes
+    /// `group_config.num_max_group_a_req` = 100 groups a request.
+    #[tokio::test]
+    async fn many_groups_are_asked_for_a_hundred_at_a_time() {
+        use crate::api::ApiCall as _;
+        use crate::hosts::HostMap;
+        use crate::http::ClientInfo;
+        use crate::testing::ScriptedTransport;
+        let t = ScriptedTransport::new();
+        let codec = SessionCodec::from_enk("AAECAwQFBgcICQoLDA0ODw==").unwrap();
+        let hosts =
+            HostMap::from_login(&json!({"zpw_service_map_v3": {"group": ["https://g.test"]}}));
+        let client = ApiClient::new(t, ClientInfo::new("imei", "box"), hosts);
+        let url = format!("https://g.test{}", GetGroupInfo::PATH);
+        for n in ["1", "2", "3"] {
+            let data = json!({"gridInfoMap": {n: {"groupId": n}}, "removedsGroup": [n]});
+            let inner = json!({"error_code": 0, "data": data}).to_string();
+            let outer = json!({"error_code": 0, "data": codec.cipher().encrypt(&inner)});
+            client.transport().push_ok(&url, 200, &outer.to_string());
+        }
+        let ids: Vec<String> = (0..201).map(|i| i.to_string()).collect();
+        let raw = group_infos(&client, &codec, &ids).await.unwrap();
+        assert_eq!(client.transport().requests().len(), 3);
+        let out = answer(raw);
+        assert_eq!(out.grid_info_map.len(), 3);
+        assert_eq!(out.removeds_group.len(), 3);
     }
 
     #[test]
