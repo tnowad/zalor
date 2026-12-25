@@ -180,5 +180,6 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-video/src/player.rs` | 1 | Video player | Frames | Dropped with the view | - | - |
 | `crates/zalor-video/src/clip.rs` | 1 | Video trimming | A new file | Editor dropped | - | - |
 | `crates/zalo-call-media/src/video/camera.rs` | 1 | Camera capture | Frames | Ends with the call | - | - |
+| `crates/zalo-call-media/src/video/portal.rs` | 1 | Camera through the portal: asks, then captures over PipeWire | Frames | Told to quit when the camera is switched off; with the system's question still open it opens nothing afterwards | Released with the process | - |
 | `crates/zalor-fake/src/rt.rs` | 2 | Demo backend | Fake events | - | - | - |
 | `apps/zalor-web/src/lib.rs` | 2 | Web demo backend | Fake events | - | Tab closed | - |

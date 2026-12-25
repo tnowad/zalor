@@ -899,12 +899,13 @@ fn problem_key(problem: CallProblem, flatpak: bool) -> &'static str {
         CallProblem::NoMicrophone => "call.no_mic",
         CallProblem::NoSpeaker => "call.no_speaker",
         CallProblem::NoMicrophoneNorSpeaker => "call.no_mic_speaker",
-        // The Flatpak has no access to cameras: none being found is not the user's to check.
+        // In the Flatpak the camera comes from the system, which may have none to give.
         CallProblem::NoCamera if flatpak => "sec_fp.camera",
         CallProblem::NoCamera => "call.no_camera",
         CallProblem::DeviceFailed => "call.device_failed",
         CallProblem::MicrophoneDenied => "call.mic_denied",
-        CallProblem::CameraDenied => "call.camera_denied",
+        CallProblem::CameraDenied if cfg!(target_os = "android") => "call.camera_denied",
+        CallProblem::CameraDenied => "sec_fp.camera_denied",
     }
 }
 
@@ -1026,9 +1027,9 @@ mod sandbox_camera_tests {
     use super::*;
 
     #[test]
-    fn the_flatpak_says_that_it_has_no_camera() {
+    fn the_flatpak_says_where_its_camera_comes_from() {
         assert_eq!(problem_key(CallProblem::NoCamera, true), "sec_fp.camera");
         assert_eq!(problem_key(CallProblem::NoCamera, false), "call.no_camera");
-        assert!(crate::i18n::t("sec_fp.camera").contains("Flatpak"));
+        assert!(crate::i18n::t("sec_fp.camera").contains("camera portal"));
     }
 }

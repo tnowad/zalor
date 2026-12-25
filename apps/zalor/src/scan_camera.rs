@@ -20,9 +20,6 @@ struct Feed {
 
 impl StillCamera for Camera {
     fn open(&self) -> Result<Box<dyn CameraFeed>, String> {
-        if zalor_ui::desktop_facts::in_flatpak() {
-            return Err(zalor_ui::i18n::t("sec_fp.camera").to_owned());
-        }
         let latest = Latest::default();
         let slot = latest.clone();
         let (tx, errors) = unbounded_channel();
@@ -45,7 +42,12 @@ impl StillCamera for Camera {
 impl CameraFeed for Feed {
     fn frame(&mut self) -> Option<Result<image::RgbaImage, String>> {
         if let Ok(error) = self.errors.try_recv() {
-            return Some(Err(error));
+            let refused = error == zalor_backend::platform_media::CAMERA_DENIED;
+            return Some(Err(if refused {
+                zalor_ui::i18n::t("sec_fp.camera_denied").to_owned()
+            } else {
+                error
+            }));
         }
         self.latest
             .lock()

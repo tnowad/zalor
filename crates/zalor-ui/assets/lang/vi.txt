@@ -3367,8 +3367,9 @@ sec_fp.no_screen_lock = zalor không biết được khi nào máy khoá màn h�
 sec_fp.no_tray = Máy không hiện biểu tượng ở khay hệ thống, nên đóng cửa sổ sẽ thoát zalor.
 sec_fp.autostart_refused = Hệ thống không cho phép zalor khởi động cùng máy.
 sec_fp.search = Trong bản Flatpak, tìm kiếm từ máy tính chỉ hoạt động trên GNOME.
-sec_fp.camera = Bản Flatpak của zalor không dùng được camera. Muốn dùng, hãy cài zalor theo cách khác.
-sec_fp.camera_empty = Bản Flatpak không dùng được
+sec_fp.camera = Hệ thống không đưa camera nào cho zalor. Hãy kiểm tra đã cắm camera và máy có cổng camera (camera portal).
+sec_fp.camera_empty = Hiện sau lần bật camera đầu tiên
+sec_fp.camera_denied = zalor không được dùng camera: hệ thống từ chối. Hãy cho phép trong cài đặt của máy rồi bật lại camera.
 
 sec_idle.title = Khoá sau một lúc không dùng
 sec_idle.hint = Cần đặt mã khoá Zalo. Đang gọi hoặc đang xem video được tính là đang dùng.
