@@ -110,7 +110,7 @@ jobs:
           done
       - name: The zip's command-line program starts
         run: |
-          unzip -q pkg/*.zip -d zip
+          7z x -y -ozip pkg/*.zip >/dev/null
           out=$(zip/*/zalor.exe --version | tr -d '\r')
           echo "$out"
           [ "$out" = "zalor $VERSION" ]
