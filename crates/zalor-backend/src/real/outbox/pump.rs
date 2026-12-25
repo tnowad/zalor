@@ -293,7 +293,7 @@ async fn prepare<T: Transport + 'static>(
     let fence = live.fence.clone();
     let copied = tokio::task::spawn_blocking(move || {
         #[cfg(test)]
-        wait_while(held);
+        wait_while(held.as_ref());
         if let Some(dir) = dir {
             // A picture or video that was not attached as a file goes without its location and
             // device details, and no other form of it lies in the queue.
@@ -339,9 +339,9 @@ fn outbox_root_held<T: Transport + 'static>(live: &Live<T>) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-fn wait_while(file: Option<PathBuf>) {
+fn wait_while(file: Option<&PathBuf>) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while file.as_ref().is_some_and(|f| f.exists()) && std::time::Instant::now() < deadline {
+    while file.is_some_and(|f| f.exists()) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

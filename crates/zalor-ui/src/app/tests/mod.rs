@@ -1011,7 +1011,7 @@ fn a_sign_out_resets_the_views_even_for_the_same_account() {
     for (expired, reset) in [(true, false), (false, true)] {
         rig.signed_in();
         rig.pump();
-        ui.frame(&mut rig.app, Vec::new());
+        ui.frame(&mut rig, Vec::new());
         rig.app.noti_open = true;
         rig.events.send(if expired {
             ClientEvent::SessionExpired
@@ -1019,10 +1019,10 @@ fn a_sign_out_resets_the_views_even_for_the_same_account() {
             ClientEvent::LoggedOut { reason: None }
         });
         rig.pump();
-        ui.frame(&mut rig.app, Vec::new());
+        ui.frame(&mut rig, Vec::new());
         rig.signed_in();
         rig.pump();
-        ui.frame(&mut rig.app, Vec::new());
+        ui.frame(&mut rig, Vec::new());
         assert_eq!(!rig.app.noti_open, reset);
     }
 }
