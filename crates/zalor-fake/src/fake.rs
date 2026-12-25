@@ -240,6 +240,8 @@ impl Backend for FakeBackend {
                     abort(&mut pinger);
                     shared.emit(ClientEvent::LoggedOut { reason: None });
                 }
+                // The demo's groups are always as listed.
+                Command::CheckGroups => {}
                 Command::LoadConversations => {
                     shared.emit(ClientEvent::ConversationsLoaded(
                         catalog().iter().map(|c| c.summary(shared.epoch)).collect(),

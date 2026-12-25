@@ -148,6 +148,8 @@ zalo_redact::redacted_debug!(
 #[derive(Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // unrelated facts, not one state
 pub struct State {
+    /// The groups the account is in, once the service has listed them in this run.
+    groups_listed: Option<std::collections::BTreeSet<ConvId>>,
     session: Session,
     connection: ConnectionState,
     /// Whether the client has said anything about the connection: until then, "offline" is

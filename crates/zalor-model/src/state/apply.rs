@@ -107,6 +107,13 @@ impl State {
                 self.merge_conversations(list);
                 self.show_outbox();
             }
+            ClientEvent::GroupsListed { groups, fresh } => {
+                if fresh {
+                    self.planner_groups(groups);
+                } else if self.planner_has_groups() {
+                    follow_ups.push(Command::CheckGroups);
+                }
+            }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::MessageDeleted { conv, msg } => {
                 self.drop_star(&conv, &msg);
@@ -364,6 +371,7 @@ impl State {
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.organizer = crate::organizer::Organizer::default();
+        self.groups_listed = None;
         self.arrangement = crate::organizer::arrange::Arrangement::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();

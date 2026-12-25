@@ -23,6 +23,9 @@ pub enum Command {
     /// until another account signs in) and show a login QR code.
     LogInAgain,
     LoadConversations,
+    /// Read the group list again if it was not read lately: something cached of a group is to
+    /// be checked against it. Answered by [`ClientEvent::GroupsListed`](crate::ClientEvent::GroupsListed).
+    CheckGroups,
     /// Load a page of history older than `before` (the newest page when `None`).
     LoadHistory {
         conv: ConvId,
@@ -359,6 +362,7 @@ zalo_redact::redacted_debug!(
         DeleteImportedHistory,
         LogInAgain,
         LoadConversations,
+        CheckGroups,
         LoadHistory,
         LoadHistoryUntil,
         SearchHistory,

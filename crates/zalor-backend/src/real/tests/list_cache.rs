@@ -392,3 +392,31 @@ fn signing_out_removes_the_cache() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn the_models_groups_are_listed_and_a_check_asked_for_reads_the_list_again() {
+    fn listed(seen: &[ClientEvent]) -> Vec<(Vec<String>, bool)> {
+        seen.iter()
+            .filter_map(|e| match e {
+                ClientEvent::GroupsListed { groups, fresh } => Some((
+                    groups.iter().map(|g| g.as_str().to_owned()).collect(),
+                    *fresh,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+    let cache = first_cache();
+    let mut h = warm(&cache, |http| {
+        last_msgs_reply(http);
+        http.route(&url::<GetGroupList>(), |_| {
+            Ok(reply(ok(&json!({"version": "2", "gridVerMap": {}}))))
+        });
+    });
+    h.run_until("the kept list", |_, seen| !listed(seen).is_empty());
+    assert_eq!(listed(&h.seen), [(vec!["g:g1".to_owned()], false)]);
+    assert!(h.http.requests_to(&url::<GetGroupList>()).is_empty());
+    h.send(Command::CheckGroups);
+    h.run_until("the fresh list", |_, seen| listed(seen).len() == 2);
+    assert_eq!(listed(&h.seen)[1], (Vec::new(), true));
+}

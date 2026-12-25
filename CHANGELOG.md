@@ -14,8 +14,11 @@
   ones together) and keep their clock time in another time zone.
 - The end of a poll is told too.
 - Android: with zalor closed, the system's alarms still remind, without saying of what; they
-  are set again after a restart of the phone and removed at sign-out. On a computer zalor has
-  to be running, and the agenda says so.
+  are set again after a restart of the phone, a change of its clock or time zone (a repeat
+  keeps its time of day, a one-off its moment), and removed at sign-out. On a computer zalor
+  has to be running, and the agenda says so.
+- Reminders and polls seen in a group you are no longer in go when zalor next reads the group
+  list.
 - Import and export as .ics files; nothing is sent anywhere.
 
 ### Privacy

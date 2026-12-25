@@ -13,12 +13,14 @@ import android.content.SharedPreferences;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TimeZone;
 
 /**
  * The system's alarms for reminders due while zalor is not running. Only times are kept, never
  * what a reminder says, so the notification is the same words for all of them. The alarms are the
- * inexact kind, which needs no permission; they are set again after a restart of the phone.
- * Rust (src/alarms.rs) hands over the times still to come.
+ * inexact kind, which needs no permission; they are set again after a restart of the phone and
+ * when its clock or time zone is changed. Rust (src/alarms.rs) hands over the times still to
+ * come; {@link AlarmTimes} does the sums.
  */
 public final class ReminderAlarms extends BroadcastReceiver {
     private static final String ACTION_DUE = "io.github.tnowad.zalor.reminder_due";
@@ -27,8 +29,6 @@ public final class ReminderAlarms extends BroadcastReceiver {
     /** Most alarms set at once. */
     private static final int MOST = 64;
     private static final int ID_ALARM = 7;
-    /** An alarm may come this much before its time and still be that time's. */
-    private static final long EARLY_MS = 60_000;
 
     private Context context;
 
@@ -42,23 +42,23 @@ public final class ReminderAlarms extends BroadcastReceiver {
     /**
      * Sets the alarms to {@code times} (Unix milliseconds, soonest first) and no others; an
      * empty list, as after signing out, leaves none and takes the notification down.
+     * {@code locals}: the time of day meant by each, or {@link AlarmTimes#MOMENT}.
      * {@code said}: zalor has just said what was due itself.
      */
-    public synchronized void update(long[] times, boolean said, String title, String text,
-            String channel) {
+    public synchronized void update(long[] times, long[] locals, boolean said, String title,
+            String text, String channel) {
         // A due time stays in the list until zalor has said it; one already told here is not
         // told again.
-        long told = preferences(context).getLong("told", 0);
-        StringBuilder kept = new StringBuilder();
-        int count = 0;
-        for (long at : times) {
-            if (at > told && count < MOST) {
-                kept.append(at).append(' ');
-                count++;
+        long told = told(context);
+        List<AlarmTimes> kept = new ArrayList<>();
+        for (int i = 0; i < times.length && kept.size() < MOST; i++) {
+            if (times[i] > told) {
+                kept.add(new AlarmTimes(times[i], locals[i]));
             }
         }
         preferences(context).edit()
-                .putString("times", kept.toString())
+                .putString("times", AlarmTimes.write(kept))
+                .putLong("told", told)
                 .putString("title", title)
                 .putString("text", text)
                 .putString("channel", channel)
@@ -77,29 +77,40 @@ public final class ReminderAlarms extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent == null ? null : intent.getAction();
+        if (Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
+            // A time of day stays that time of day where the phone now is; a moment stays.
+            List<AlarmTimes> moved = new ArrayList<>();
+            TimeZone zone = TimeZone.getDefault();
+            for (AlarmTimes alarm : times(preferences(context))) {
+                moved.add(alarm.in(zone));
+            }
+            preferences(context).edit()
+                    .putString("times", AlarmTimes.write(moved))
+                    .putLong("told", told(context))
+                    .apply();
+            set(context);
+            return;
+        }
         boolean restarted = Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         if (!restarted && !ACTION_DUE.equals(action)) {
             return;
         }
         long now = System.currentTimeMillis();
-        List<Long> left = new ArrayList<>();
+        List<AlarmTimes> left = new ArrayList<>();
         boolean due = false;
-        long told = preferences(context).getLong("told", 0);
-        for (long at : times(preferences(context))) {
-            if (at <= now + EARLY_MS) {
+        long told = told(context);
+        for (AlarmTimes alarm : times(preferences(context))) {
+            if (alarm.at <= now + AlarmTimes.EARLY_MS) {
                 due = true;
-                told = Math.max(told, at);
+                told = Math.max(told, alarm.at);
             } else {
-                left.add(at);
+                left.add(alarm);
             }
         }
-        StringBuilder kept = new StringBuilder();
-        for (long at : left) {
-            kept.append(at).append(' ');
-        }
         preferences(context).edit()
-                .putString("times", kept.toString())
+                .putString("times", AlarmTimes.write(left))
                 .putLong("told", told)
                 .apply();
         set(context);
@@ -109,20 +120,18 @@ public final class ReminderAlarms extends BroadcastReceiver {
         }
     }
 
+    /** Up to when times have been told, as the clock is now. */
+    private static long told(Context context) {
+        return AlarmTimes.told(preferences(context).getLong("told", 0),
+                System.currentTimeMillis());
+    }
+
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static List<Long> times(SharedPreferences preferences) {
-        List<Long> times = new ArrayList<>();
-        for (String word : preferences.getString("times", "").split(" ")) {
-            try {
-                times.add(Long.parseLong(word));
-            } catch (NumberFormatException e) {
-                // The empty list.
-            }
-        }
-        return times;
+    private static List<AlarmTimes> times(SharedPreferences preferences) {
+        return AlarmTimes.read(preferences.getString("times", ""));
     }
 
     private static PendingIntent alarm(Context context, int slot) {
@@ -133,11 +142,12 @@ public final class ReminderAlarms extends BroadcastReceiver {
 
     private static void set(Context context) {
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
-        List<Long> times = times(preferences(context));
+        List<AlarmTimes> times = times(preferences(context));
+        long now = System.currentTimeMillis();
         for (int slot = 0; slot < MOST; slot++) {
             if (slot < times.size()) {
-                alarms.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP, times.get(slot), alarm(context, slot));
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
+                        AlarmTimes.ringAt(times.get(slot).at, now), alarm(context, slot));
             } else {
                 alarms.cancel(alarm(context, slot));
             }
