@@ -231,3 +231,6 @@ impl ChatList {
         self.panel.only = None;
     }
 }
+
+#[cfg(test)]
+mod look_tests;

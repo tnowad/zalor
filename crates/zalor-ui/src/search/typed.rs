@@ -264,7 +264,7 @@ pub fn suggestions(state: &State, text: &str) -> Vec<Suggestion> {
         }
     };
     let starts = |value: &str| value.starts_with(&zalor_model::text::fold_vietnamese(typed));
-    match key {
+    let mut offered: Vec<Suggestion> = match key {
         Key::From if typed.is_empty() => Vec::new(),
         Key::In if typed.is_empty() => Vec::new(),
         Key::From => people(state, typed)
@@ -292,7 +292,10 @@ pub fn suggestions(state: &State, text: &str) -> Vec<Suggestion> {
         .collect(),
         Key::Is => vec![offer(t("find.unread").to_owned(), "unread")],
         Key::Mentions => vec![offer(t("find.mentions_me").to_owned(), "me")],
-    }
+    };
+    // What is typed already is not offered.
+    offered.retain(|s| s.text.trim_end() != text);
+    offered
 }
 
 #[cfg(test)]
