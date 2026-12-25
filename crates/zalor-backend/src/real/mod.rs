@@ -227,6 +227,8 @@ struct Live<T> {
     group_timer: group_cache::Timer,
     recent: Mutex<VecDeque<GroupMsg>>,
     voice_text: voice_text::Requests,
+    /// Addresses the user pressed to follow off Zalo ([`files::follows`]).
+    redirects: Mutex<std::collections::HashSet<String>>,
     receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
     /// Per 1-1 peer: the newest message id a read receipt already covered.
     seen_sent: Mutex<std::collections::HashMap<String, u64>>,

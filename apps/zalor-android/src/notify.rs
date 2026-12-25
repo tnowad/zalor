@@ -932,13 +932,14 @@ fn call_button(button: i32) {
     let Some((model, _, waker)) = model() else {
         return;
     };
-    // The lock screen never turns the camera on; neither does this window behind it.
+    // The lock screen never turns the camera or the microphone on; neither does this window
+    // behind it.
     let locked = zalor_ui::app_lock_ui::is_locked();
     model.lock().call_intent(|state| {
         let call = state.call()?;
         let (muted, camera_on) = (call.muted, call.camera_on);
         match button {
-            0 => state.set_call_muted(!muted),
+            0 if !muted || !locked => state.set_call_muted(!muted),
             1 if camera_on || !locked => state.set_call_camera(!camera_on),
             2 => state.hang_up(),
             _ => None,

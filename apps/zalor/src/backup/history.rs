@@ -235,13 +235,14 @@ pub(super) fn history_of(data_dir: &Path, uid: &str) -> (History, bool) {
     (own, owner.is_none() && unowned.message_count() > 0)
 }
 
-/// Reads a Zalo PC backup into `history`. Returns `(new messages, conversations touched)`.
+/// Reads a Zalo PC backup into `history`. Returns `(new messages, conversations touched,
+/// whether a table was too long to be read whole)`.
 pub fn import_zalo(
     bytes: &[u8],
     key: &str,
     history: &mut History,
     mut step: impl FnMut(&'static str, f32),
-) -> Result<(usize, usize), BackupOutcome> {
+) -> Result<(usize, usize, bool), BackupOutcome> {
     step("backup.step_decrypt", 0.1);
     let found = zalo_backup::messages::extract_from_backup(bytes, key, |name| {
         log::debug!("backup: reading {name}");
@@ -262,7 +263,7 @@ pub fn import_zalo(
         .collect();
     let touched = conversations.len();
     let added = history.merge(&found);
-    Ok((added, touched))
+    Ok((added, touched, found.cut))
 }
 
 #[cfg(test)]
@@ -276,7 +277,7 @@ mod tests {
     fn importing_the_fixture_backup_reads_every_text_message() {
         let mut history = History::default();
         let mut steps = Vec::new();
-        let (added, conversations) =
+        let (added, conversations, _) =
             import_zalo(&backup_file("secret"), "SECRET", &mut history, |s, f| {
                 steps.push((s, f));
             })
@@ -289,7 +290,7 @@ mod tests {
         assert_eq!(steps[0].0, "backup.step_decrypt");
         assert!(steps.windows(2).all(|w| w[0].1 <= w[1].1));
         // The same backup again adds nothing.
-        let (again, _) =
+        let (again, _, _) =
             import_zalo(&backup_file("secret"), "secret", &mut history, |_, _| {}).unwrap();
         assert_eq!(again, 0);
         assert_eq!(history.message_count(), 401);

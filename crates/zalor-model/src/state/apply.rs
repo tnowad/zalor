@@ -208,6 +208,9 @@ impl State {
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
             ClientEvent::FileKept { url, path } => self.file_kept(url, path),
+            ClientEvent::MediaMoved { url, host } => {
+                self.moved.insert(url, host);
+            }
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
@@ -369,6 +372,7 @@ impl State {
         self.cancelled.clear();
         self.downloaded.clear();
         self.videos.clear();
+        self.moved.clear();
         self.info = None;
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
@@ -409,6 +413,7 @@ impl State {
                 | ClientEvent::SyncProgress(_)
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
+                | ClientEvent::MediaMoved { .. }
                 | ClientEvent::MediaProgress { .. }
                 | ClientEvent::FileProgress { .. }
                 | ClientEvent::FileCancelled { .. }

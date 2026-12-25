@@ -25,7 +25,11 @@ Khóa chỉ che zalor trên màn hình, không mã hóa các file trong ổ đĩ
 Trong **Cài đặt** > **Thông báo**, tắt **Hiển thị nội dung tin nhắn**. Dùng **Không làm phiền**
 cho giờ nghỉ.
 
-<!-- fix/hostile-input adds two sentences here: pictures from other sites wait for a press, and the switch for it. -->
+## Ảnh từ trang khác
+
+Ảnh mà tin nhắn để trên một trang không phải của Zalo chỉ hiện tên trang đó và chỉ tải khi bạn
+bấm, vì khi tải, trang đó biết địa chỉ IP của bạn và lúc bạn mở cuộc trò chuyện. Muốn ảnh tự tải,
+bật **Tải ảnh từ trang khác** trong **Cài đặt** > **Cài đặt chung**.
 
 ## Ai liên lạc được với bạn
 

@@ -205,6 +205,12 @@ pub enum Command {
     FetchMedia {
         url: String,
     },
+    /// The user asked for what `url` sends on to another site
+    /// ([`ClientEvent::MediaMoved`](crate::ClientEvent::MediaMoved)): later fetches of it
+    /// follow.
+    FollowRedirect {
+        url: String,
+    },
     /// Download `url` (a video, voice message or file) to a temporary file and open it with the
     /// system's default app. Answered with [`ClientEvent::FileDownloaded`](crate::ClientEvent::FileDownloaded) or
     /// [`ClientEvent::FileFailed`](crate::ClientEvent::FileFailed).
@@ -392,6 +398,7 @@ zalo_redact::redacted_debug!(
         SendTyping,
         LoadLastOnline,
         FetchMedia,
+        FollowRedirect,
         OpenFile,
         FetchVideo,
         KeepFile,

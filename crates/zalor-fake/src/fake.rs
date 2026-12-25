@@ -415,7 +415,7 @@ impl Backend for FakeBackend {
                     message: "Not simulated in the demo.".into(),
                 }),
                 Command::SendTyping { .. } | Command::LoadLastOnline { .. } => {}
-                Command::NetworkChanged => {}
+                Command::NetworkChanged | Command::FollowRedirect { .. } => {}
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }

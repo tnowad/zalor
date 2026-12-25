@@ -313,11 +313,11 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
             Item::Image { rect, url, radius } => {
                 let r = rect.translate(off);
                 if !may_load(url) {
-                    held_picture(ui, url, r, "widget.picture_from");
+                    held_picture(ui, url, r);
                     continue;
                 }
                 if matches!(state.media(url), Some(Media::Failed)) {
-                    held_picture(ui, url, r, "widget.load_failed");
+                    held_picture(ui, url, r);
                     continue;
                 }
                 match crate::media::texture(ui, state, url) {
@@ -336,21 +336,21 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
 }
 
 /// The place of a picture that waits for a press (it is from outside Zalo, or its download
-/// failed): the host's name and `words` about it.
-fn held_picture(ui: &Ui, url: &str, rect: Rect, words: &'static str) {
+/// failed): the host's name and words about it.
+fn held_picture(ui: &Ui, url: &str, rect: Rect) {
     crate::message_parts::placeholder(ui, rect, crate::icons::IMAGE, 8);
     let id = ui
         .scope_id()
         .with(("widget-held", url, rect.min.y.to_bits()));
     let response = ui.interact(rect, id, egui::Sense::click());
-    let text = crate::i18n::tf(words, &[("host", &shown_host(url))]);
+    let (words, host) = button_words(url, "widget.picture_from");
     let color = ui.visuals().text_color();
-    let galley = ui.painter().layout(
-        text,
-        theme::regular(crate::tokens::text::CAPTION),
-        color,
-        (rect.width() - 8.0).max(20.0),
-    );
+    let font = theme::regular(crate::tokens::text::CAPTION);
+    let line = ui.fonts_mut(|f| f.row_height(&font));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let rows = (rect.height() / line).max(1.0) as usize;
+    let width = (rect.width() - 8.0).max(20.0);
+    let galley = crate::media::host_label(ui.painter(), words, &host, &font, color, width, rows);
     let at = rect.center() - galley.size() / 2.0;
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))
@@ -384,6 +384,8 @@ struct Registry {
     allowed: HashSet<String>,
     /// Downloads to try again.
     retry: Vec<String>,
+    /// [`State::moved`] as of the last frame: Zalo addresses that lead elsewhere.
+    moved: HashMap<String, String>,
     /// Bumps when a document arrives, so rows laid out with the fallback are measured again.
     revision: u64,
 }
@@ -424,10 +426,16 @@ pub fn allow(url: &str) {
     });
 }
 
-/// The host of `url` as shown to the user before they load it.
-pub fn shown_host(url: &str) -> String {
-    zalor_model::links::plain_host(url)
-        .map_or_else(|| "?".to_owned(), |h| h.chars().take(60).collect())
+/// The words and the host on the button that loads `url`; `from` are those for an address
+/// that was never tried.
+pub fn button_words(url: &str, from: &'static str) -> (&'static str, String) {
+    let moved = REGISTRY.with(|r| r.borrow().moved.get(url).cloned());
+    let words = if failed(url) && moved.is_none() {
+        "widget.load_failed"
+    } else {
+        from
+    };
+    (words, crate::media::shown_host(moved.as_deref(), url))
 }
 
 /// The parsed document of `url`, once it has arrived; asks for it the first time. `None` for
@@ -460,14 +468,17 @@ pub fn revision() -> u64 {
 pub fn after_frame(state: &mut State) -> Vec<Command> {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
+        let mut commands = Vec::new();
         for url in std::mem::take(&mut r.retry) {
+            commands.extend(state.follow_redirect(&url));
             state.retry_media(&url);
         }
+        if r.moved != *state.moved() {
+            r.moved.clone_from(state.moved());
+            r.revision += 1;
+        }
         let wanted: Vec<String> = std::mem::take(&mut r.wanted);
-        let mut commands: Vec<Command> = wanted
-            .iter()
-            .filter_map(|url| state.request_media(url))
-            .collect();
+        commands.extend(wanted.iter().filter_map(|url| state.request_media(url)));
         let fetching: Vec<String> = r
             .entries
             .iter()
@@ -984,7 +995,7 @@ mod address_tests {
         assert!(!may_load(url));
         assert!(lookup(url).is_none());
         REGISTRY.with(|r| assert!(r.borrow().wanted.is_empty()));
-        assert_eq!(shown_host(url), "card.example.com");
+        assert_eq!(crate::media::shown_host(None, url), "card.example.com");
         allow(url);
         assert!(lookup(url).is_none());
         REGISTRY.with(|r| assert_eq!(r.borrow().wanted, [url]));

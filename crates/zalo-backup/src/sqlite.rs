@@ -11,7 +11,7 @@ const HEADER: &[u8; 16] = b"SQLite format 3\0";
 /// Depth limit for b-tree recursion; real trees are a handful of levels deep.
 const MAX_DEPTH: usize = 40;
 /// Rows read from one table at most, so a hostile file cannot exhaust memory.
-const MAX_ROWS: usize = 5_000_000;
+pub(crate) const MAX_ROWS: usize = 5_000_000;
 /// `SQLite`'s own limit; every row is padded to the number of columns.
 const MAX_COLUMNS: usize = 2000;
 
@@ -196,8 +196,17 @@ impl<'a> Database<'a> {
         Ok(tables)
     }
 
-    /// Every row of `table`, in rowid order.
+    /// Every row of `table`, in rowid order, up to 5,000,000.
     pub fn rows(&self, table: &Table) -> Result<Vec<Vec<Value>>, SqliteError> {
+        Ok(self.rows_up_to(table, MAX_ROWS)?.0)
+    }
+
+    /// The first `max` rows of `table`, and whether it has more.
+    pub fn rows_up_to(
+        &self,
+        table: &Table,
+        max: usize,
+    ) -> Result<(Vec<Vec<Value>>, bool), SqliteError> {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
         // A table's payloads are separate bytes of the file, so together they cannot be longer
@@ -217,9 +226,11 @@ impl<'a> Database<'a> {
             let width = table.columns.len().max(row.len());
             row.resize(width, Value::Null);
             rows.push(row);
-            Ok(rows.len() < MAX_ROWS)
+            Ok(rows.len() <= max)
         })?;
-        Ok(rows)
+        let more = rows.len() > max;
+        rows.truncate(max);
+        Ok((rows, more))
     }
 
     /// Calls `visit(rowid, payload)` for each leaf cell below `page`; stops when it returns

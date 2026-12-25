@@ -258,6 +258,7 @@ impl<P: Platform> Runner<P> {
             group_timer: group_cache::Timer::default(),
             recent: Mutex::new(VecDeque::new()),
             voice_text: voice_text::Requests::default(),
+            redirects: Mutex::default(),
             receipts,
             seen_sent: Mutex::default(),
             known: Mutex::default(),

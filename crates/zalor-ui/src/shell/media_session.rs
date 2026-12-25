@@ -15,6 +15,9 @@
 //! | The video player | play | pause | toggle | close the player | yes |
 //! | A voice message | play | pause | toggle | stop, back to the start | yes |
 //!
+//! While the app is locked nothing is named to the desktop, and no key turns something on: no
+//! unmute, no play, no seek. Mute, pause, stop and hanging up still work.
+//!
 //! A call wins over a video or voice message while it is connected: a headset button during a
 //! call is a mute button, never a hang-up (Stop is the only key that hangs up, and few keyboards
 //! have one).
@@ -41,6 +44,7 @@ impl MediaSession {
         ctx: &Context,
         state: &mut State,
         pause_in_calls: bool,
+        locked: bool,
     ) -> Vec<Command> {
         let hub = media_hub::hub();
         if !self.wired {
@@ -62,20 +66,24 @@ impl MediaSession {
         let mut commands = Vec::new();
         for control in hub.take_controls() {
             if connected {
-                commands.extend(call_control(state, control));
+                commands.extend(call_control(state, control, locked));
+            } else if locked && !matches!(control, MediaControl::Pause | MediaControl::Stop) {
+                // Nothing starts to sound behind the lock.
             } else if !video_control(ctx, state, control) {
                 crate::voice::with_deck(ctx, |d| d.control(control));
             }
         }
-        hub.publish(now_playing(ctx, state));
+        hub.publish(now_playing(ctx, state, locked));
         commands
     }
 }
 
 /// A media key during a call.
-fn call_control(state: &mut State, control: MediaControl) -> Option<Command> {
+fn call_control(state: &mut State, control: MediaControl, locked: bool) -> Option<Command> {
     let muted = state.call()?.muted;
     match control {
+        MediaControl::Play if locked => None,
+        MediaControl::PlayPause if locked && muted => None,
         MediaControl::Play => state.set_call_muted(false),
         MediaControl::Pause => state.set_call_muted(true),
         MediaControl::PlayPause => state.set_call_muted(!muted),
@@ -100,11 +108,11 @@ fn video_control(_: &Context, _: &mut State, _: MediaControl) -> bool {
 }
 
 /// What is on right now, by priority (see the module doc).
-fn now_playing(ctx: &Context, state: &State) -> Option<NowPlaying> {
+fn now_playing(ctx: &Context, state: &State, locked: bool) -> Option<NowPlaying> {
     if let Some(call) = state.call().filter(|c| c.phase == CallPhase::Connected) {
         // The desktop shows this outside the app (and on the lock screen): a hidden chat or a
         // locked app gives no name.
-        let who = if crate::app_lock_ui::is_locked() || state.is_hidden(&call.conv) {
+        let who = if locked || state.is_hidden(&call.conv) {
             "Zalo"
         } else {
             call.group
@@ -127,7 +135,7 @@ fn now_playing(ctx: &Context, state: &State) -> Option<NowPlaying> {
     #[cfg(target_arch = "wasm32")]
     let video = None;
     let mut playing = video.or_else(|| crate::voice::with_deck(ctx, |d| d.now_playing()))?;
-    if crate::app_lock_ui::is_locked() {
+    if locked {
         playing.artist.clear();
     }
     Some(playing)
@@ -162,8 +170,17 @@ mod privacy_tests {
             phase: CallPhase::Connected,
             at: Timestamp(1),
         });
-        let title = |state: &State| now_playing(&ctx, state).map(|n| n.title).unwrap();
+        let title = |state: &State| now_playing(&ctx, state, false).map(|n| n.title).unwrap();
         assert!(title(&state).contains("Lan"));
+        // A locked app names nobody, and its media keys cannot open the microphone.
+        let locked = now_playing(&ctx, &state, true).map(|n| n.title).unwrap();
+        assert!(!locked.contains("Lan"), "{locked}");
+        assert!(call_control(&mut state, MediaControl::PlayPause, true).is_some());
+        assert!(state.call().is_some_and(|c| c.muted));
+        for unmute in [MediaControl::Play, MediaControl::PlayPause] {
+            assert!(call_control(&mut state, unmute, true).is_none());
+        }
+        assert!(state.call().is_some_and(|c| c.muted));
         state.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv])));
         assert!(!title(&state).contains("Lan"));
     }

@@ -743,16 +743,21 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
         BackupOutcome::Imported {
             messages,
             conversations,
-        } => (
-            tf(
+            cut,
+        } => {
+            let mut said = tf(
                 "backup.done_imported",
                 &[
                     ("messages", &messages.to_string()),
                     ("conversations", &conversations.to_string()),
                 ],
-            ),
-            p.text,
-        ),
+            );
+            if *cut {
+                said.push('\n');
+                said.push_str(t("backup.import_cut"));
+            }
+            (said, if *cut { p.error } else { p.text })
+        }
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
         BackupOutcome::ExportedRecent => (t("backup.done_exported_recent").to_owned(), p.text),
         BackupOutcome::Deleted => (t("backup.done_deleted").to_owned(), p.text),

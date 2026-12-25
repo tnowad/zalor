@@ -190,24 +190,17 @@ impl Builder<'_> {
 
     fn load_button(&mut self, url: &str) {
         let height = input_mode::target(self.painter.ctx(), BUTTON_H);
-        let host = crate::widget_card::shown_host(url);
-        let words = if crate::widget_card::failed(url) {
-            "widget.load_failed"
-        } else {
-            "widget.load_from"
-        };
-        let label = crate::i18n::tf(words, &[("host", &host)]);
+        let (words, host) = crate::widget_card::button_words(url, "widget.load_from");
         self.y += 4.0;
-        let Some(galley) = text(
+        let galley = crate::media::host_label(
             self.painter,
-            &label,
-            theme::semibold(text::SMALL),
+            words,
+            &host,
+            &theme::semibold(text::SMALL),
             self.p.primary,
             self.w - 16.0,
             2,
-        ) else {
-            return;
-        };
+        );
         let rect = Rect::from_min_size(Pos2::new(0.0, self.y), vec2(self.w, height));
         self.links
             .push((rect, Target::Url(format!("{LOAD_URL}{url}"))));

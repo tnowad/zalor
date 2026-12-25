@@ -150,6 +150,11 @@ impl<P: Platform> Runner<P> {
                     tokio::spawn(presence::load_last_online(live, user));
                 }
             }
+            Command::FollowRedirect { url } => {
+                if let Some(live) = live {
+                    files::allow_redirect(&live, url);
+                }
+            }
             Command::FetchMedia { url } => match live {
                 Some(live) => {
                     tokio::spawn(fetch_media(live, url));

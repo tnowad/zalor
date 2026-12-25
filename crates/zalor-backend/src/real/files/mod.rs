@@ -338,6 +338,49 @@ fn write_decrypted(
     Ok(())
 }
 
+/// [`Command::FollowRedirect`](zalor_model::Command::FollowRedirect).
+pub(super) fn allow_redirect<T>(live: &Live<T>, url: String) {
+    let mut allowed = live
+        .redirects
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    allowed.insert(url);
+}
+
+/// Where to fetch `url` from at `target` without a press: a Zalo address stays with Zalo
+/// through its redirects, unless the user let this one go on.
+fn unasked_target<T>(live: &Live<T>, url: &str, target: String) -> String {
+    let allowed = live
+        .redirects
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if allowed.contains(url) {
+        target
+    } else {
+        zalor_model::links::keep_on_zalo(&target)
+    }
+}
+
+/// The host a Zalo address sent the download on to, from the transport's refusal.
+fn moved_host(reason: &str) -> Option<&str> {
+    let (_, host) = reason.split_once(zalo_client::http::NOT_ZALO)?;
+    Some(host).filter(|h| !h.is_empty())
+}
+
+fn report_moved<T: Transport + 'static>(live: &Live<T>, url: &str, reason: &str) {
+    if let Some(host) = moved_host(reason) {
+        live.emit(ClientEvent::MediaMoved {
+            url: url.to_owned(),
+            host: host.to_owned(),
+        });
+    }
+}
+
+/// `reason` as it may be logged: without the host a message's address led to.
+fn without_host(reason: &str) -> &str {
+    moved_host(reason).map_or(reason, |_| "sent on to a site that is not Zalo's")
+}
+
 /// [`Command::FetchVideo`](zalor_model::Command::FetchVideo): downloads the video to a temporary
 /// file with progress events, for the in-app player.
 pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
@@ -350,7 +393,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         // decrypted in place once it is all here.
         let (target, key) = super::e2ee::media_target(&url)?;
         // A video can play by itself: a redirect does not take it from Zalo to another site.
-        let parsed = url::Url::parse(&zalor_model::links::keep_on_zalo(&target))
+        let parsed = url::Url::parse(&unasked_target(&live, &url, target))
             .map_err(|e| format!("bad URL: {e}"))?;
         if !matches!(parsed.scheme(), "https" | "http") {
             return Err(format!("unsupported scheme {}", parsed.scheme()));
@@ -418,8 +461,23 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
             path: path.display().to_string(),
         },
         Err(reason) => {
-            log::debug!("video fetch failed: {reason}");
+            report_moved(&live, &url, &reason);
+            log::debug!("video fetch failed: {}", without_host(&reason));
             ClientEvent::VideoFailed { url, reason }
         }
     });
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::{moved_host, without_host};
+
+    #[test]
+    fn the_refusal_names_the_host_and_the_log_does_not() {
+        let reason = format!("network: {}other.test", zalo_client::http::NOT_ZALO);
+        assert_eq!(moved_host(&reason), Some("other.test"));
+        assert!(!without_host(&reason).contains("other.test"));
+        assert_eq!(moved_host("HTTP 404"), None);
+        assert_eq!(without_host("HTTP 404"), "HTTP 404");
+    }
 }

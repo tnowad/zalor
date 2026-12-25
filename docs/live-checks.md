@@ -134,6 +134,9 @@ work:
 
 If something does not load, note the reason from the log ("a local address" means the guard
 refused it).
+- [ ] Do Zalo's picture, voice and video addresses ever redirect to a site that is not Zalo's?
+      zalor then shows the site and waits for a press; note the host if it happens.
+- [ ] A `.pdf` link without a title of its own: compare the name shown with Zalo PC's.
 
 ## Android
 

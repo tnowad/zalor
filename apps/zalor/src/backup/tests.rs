@@ -249,7 +249,8 @@ fn import_export_and_restore_round_trip() {
         wait(&runner).outcome,
         Some(BackupOutcome::Imported {
             messages: 401,
-            conversations: 2
+            conversations: 2,
+            cut: false,
         })
     );
     // It is in the running model and on disk.
@@ -459,7 +460,8 @@ fn an_old_history_of_nobody_is_hidden_until_it_is_claimed() {
         wait(&runner).outcome,
         Some(BackupOutcome::Imported {
             messages: 1,
-            conversations: 1
+            conversations: 1,
+            cut: false,
         })
     );
     assert!(shows(&model, "1"));
