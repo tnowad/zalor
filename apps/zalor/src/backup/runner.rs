@@ -487,7 +487,6 @@ impl BackupRunner {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "the restore, step by step")]
     fn run_restore(
         &self,
         path: &Path,
