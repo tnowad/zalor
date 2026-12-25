@@ -107,6 +107,7 @@ pub(crate) fn set_test_locked(locked: bool) {
 /// Counts a stored passcode as locked before there is a window to say so: for a platform whose
 /// notifications start before its first frame. [`AppLock`] takes over from there.
 pub fn cover_from_start(store: &LockStore) {
+    crate::restored_lock::note_all(store);
     publish(!store.is_empty());
 }
 

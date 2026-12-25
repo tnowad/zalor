@@ -46,6 +46,7 @@ mod writing;
 pub use account::account_prefs;
 pub use account::app_lock_ui;
 pub(crate) use account::idle_lock;
+pub use account::restored_lock;
 pub use app::keymap;
 pub use app::shortcuts;
 #[cfg(not(target_arch = "wasm32"))]

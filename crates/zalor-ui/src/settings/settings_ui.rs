@@ -88,7 +88,6 @@ enum Pick {
 }
 
 /// The extension of zalor's own archives.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub const ARCHIVE_EXTENSION: &str = "zalorbak";
 
 impl SettingsState {

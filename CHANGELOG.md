@@ -31,6 +31,10 @@
 - Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
   a phone or another computer of the same account straight over the local network, with a QR
   code and a number to compare. No cloud. On Android the document scanner can now use the camera.
+- Without a common network: "Save a backup file" and "Open a backup file" on the same card, on
+  a phone too.
+- The app lock no longer goes into backups. Restoring a backup of a device that had one asks you
+  to set a new lock before the chats show.
 ### Screen readers
 
 - What lies behind a dialog or a picture or video viewer can no longer be read or pressed with a

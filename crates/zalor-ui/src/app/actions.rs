@@ -63,6 +63,42 @@ impl UiApp {
         );
     }
 
+    /// The question after a restore of a backup that was made with a lock, before the chats.
+    pub(super) fn restored_lock_gate(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let Some(user) = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned())
+        else {
+            return false;
+        };
+        let set = self.app_prefs.app_lock.get(&user).is_some();
+        crate::restored_lock::note(&user, set);
+        if !crate::restored_lock::pending(&user) {
+            return false;
+        }
+        if set {
+            crate::restored_lock::answered();
+            return false;
+        }
+        self.dialog = None;
+        self.palette.close();
+        self.popouts.close_all(&mut self.conversation, core);
+        self.announcer.clear();
+        core.set_watched(None);
+        match crate::restored_lock::screen(ui) {
+            Some(crate::restored_lock::Answer::Set) => {
+                self.lock.open_dialog(&user, &self.app_prefs.app_lock);
+            }
+            Some(crate::restored_lock::Answer::NotNow) => crate::restored_lock::answered(),
+            None => {}
+        }
+        let time = ui.input(|i| i.time);
+        self.lock
+            .show_dialogs(ui.ctx(), Some(&user), &mut self.app_prefs.app_lock, time);
+        true
+    }
+
     /// The lock screen in place of the window; "Log out" there is the way out of a forgotten
     /// passcode (the original has no other), and drops the passcode with the session.
     fn lock_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {

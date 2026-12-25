@@ -504,6 +504,7 @@ impl UiApp {
         self.mutes_known = (*prefs.mutes).clone();
         // A stored passcode locks the window from the first frame.
         self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
+        crate::restored_lock::note_all(&prefs.app_lock);
         self.app_prefs = prefs;
         self
     }
@@ -905,6 +906,11 @@ impl UiApp {
             // The desktop keeps showing what was last published: say it again, without names.
             self.media_frame(ui.ctx(), &mut core, true);
             self.drive_gallery(ui.ctx(), &mut core);
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
+        if self.restored_lock_gate(ui, &mut core) {
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
