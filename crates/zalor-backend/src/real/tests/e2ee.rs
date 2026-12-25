@@ -297,9 +297,9 @@ fn a_chat_another_process_encrypted_never_goes_out_in_clear() {
 
     // Nor a file: the upload alone would take it out in clear. (The held text would keep it
     // waiting behind itself.)
-    h.send(Command::Outbox(zalor_model::outbox::OutboxCommand::Delete {
-        local_id: id,
-    }));
+    h.send(Command::Outbox(
+        zalor_model::outbox::OutboxCommand::Delete { local_id: id },
+    ));
     let file_id = zalor_model::LocalId(1_800_000_000_900);
     h.send(Command::Attach(zalor_model::AttachCommand::SendFiles {
         conv: u3(),
@@ -388,7 +388,8 @@ fn a_store_busy_at_the_start_is_opened_later_and_what_waited_goes() {
 fn a_lock_file_that_cannot_be_opened_leaves_the_file_to_decide() {
     use crate::real::e2ee::trust::STATE_UNKNOWN;
     let mut file = E2eeStore::default();
-    file.peers.insert(PEER.to_owned(), Default::default());
+    file.peers
+        .insert(PEER.to_owned(), zalo_e2ee::store::Peer::default());
     let mut lock = None;
     let (mut h, _conn) = restored_over(Some(&file), |dir| {
         let path = store_path(dir, UID).with_extension("lock");

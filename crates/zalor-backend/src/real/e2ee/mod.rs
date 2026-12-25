@@ -31,6 +31,7 @@ pub(super) mod contact;
 pub(super) mod group;
 pub(super) mod off;
 mod pending;
+mod reopen;
 mod send;
 mod sent;
 mod sessions;
@@ -38,8 +39,8 @@ pub(super) mod setup;
 pub(in crate::real) mod shared;
 pub(super) mod trust;
 mod vault;
-mod reopen;
 
+pub(in crate::real) use reopen::watch;
 pub(in crate::real) use send::*;
 pub(in crate::real) use sessions::*;
 use std::future::Future;
@@ -47,7 +48,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
-pub(in crate::real) use reopen::watch;
 pub(in crate::real) use vault::*;
 
 use rand_core::{OsRng, RngCore};
@@ -147,11 +147,7 @@ pub(super) struct E2ee {
 const JOB_LIMIT: Duration = Duration::from_secs(120);
 
 /// Opens the store at `path`, whose lock the caller holds (memory only without one).
-fn load(
-    path: Option<&Path>,
-    uid: &str,
-    keyring: Option<&dyn SecretBackend>,
-) -> (E2eeStore, Vault) {
+fn load(path: Option<&Path>, uid: &str, keyring: Option<&dyn SecretBackend>) -> (E2eeStore, Vault) {
     if let Some(path) = path {
         shared::remove_partial(path);
     }
