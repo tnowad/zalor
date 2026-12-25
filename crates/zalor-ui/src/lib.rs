@@ -131,8 +131,8 @@ use platform::{ime_bridge, pointer};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel, typed};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
-    e2ee_setup_ui, maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search,
-    settings_ui, storage_job, storage_ui,
+    e2ee_setup_ui, maintenance_ui, move_ui, muted_callers_ui, privacy_hub, privacy_ui,
+    settings_search, settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, catch_up_notice, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
@@ -170,6 +170,7 @@ pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_o
 pub use platform::outward;
 pub use settings::auto_backup;
 pub use settings::battery_ui::{PowerState, set_power_reader};
+pub use settings::{move_api, move_prefs};
 pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
