@@ -69,6 +69,7 @@ use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };
 pub(crate) use composer::my_stickers::restore as restore_stickers;
+pub(crate) use files::{candidates, safe_name};
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};

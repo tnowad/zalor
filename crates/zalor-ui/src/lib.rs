@@ -144,6 +144,7 @@ pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use settings::auto_backup;
+pub use settings::{move_api, move_prefs};
 pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use shell::link_intent;
 pub use shell::{

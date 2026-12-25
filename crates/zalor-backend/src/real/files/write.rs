@@ -3,7 +3,7 @@
 use super::*;
 
 /// `name` made safe as a file name: no path separators or control characters, not empty.
-pub(in crate::real) fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     zalor_model::storage::disk_name(name)
 }
 
@@ -21,7 +21,7 @@ pub(super) fn same_type(path: &Path, name: &str) -> bool {
 }
 
 /// `name`, then `stem (n).ext` for `n` from 1.
-pub(super) fn candidates(name: &str) -> impl Iterator<Item = String> {
+pub(crate) fn candidates(name: &str) -> impl Iterator<Item = String> {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),

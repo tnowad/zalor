@@ -2,6 +2,8 @@
 
 pub mod app_prefs;
 pub mod auto_backup;
+pub mod move_api;
+pub mod move_prefs;
 pub(crate) mod autoreply_ui;
 pub(crate) mod backdrop_ui;
 pub(crate) mod backup_ui;

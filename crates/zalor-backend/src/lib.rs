@@ -16,4 +16,5 @@ pub mod platform_media;
 pub mod real;
 pub mod service;
 pub mod storage;
+pub mod transfer;
 pub mod video;
