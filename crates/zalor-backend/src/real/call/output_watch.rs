@@ -135,7 +135,64 @@ fn parse_pw_dump(dump: &str) -> Option<Output> {
     })
 }
 
-/// The probe of this system. Linux asks the sound server; plain ALSA cannot say.
+/// Whether a headphone jack is plugged, from `amixer contents` of a sound card; `None`: the
+/// card has no jack control.
+fn parse_amixer(contents: &str) -> Option<bool> {
+    let mut jack = false;
+    let mut plugged = None;
+    for line in contents.lines() {
+        if line.starts_with("numid=") {
+            jack = line.contains("Jack") && line.contains("Headphone") && !line.contains("Mic");
+        } else if jack && let Some(value) = line.trim().strip_prefix(": values=") {
+            plugged = Some(plugged.unwrap_or(false) | value.starts_with("on"));
+        }
+    }
+    plugged
+}
+
+/// Where the sound goes on Linux, asking through `run`. The sound server is asked first,
+/// whatever is picked in Settings: "Default", the server itself or a built-in card all follow
+/// it, and keep their names when a headset goes. Only a picked headset is an output of its own.
+/// Without a sound server, the sound cards' jack controls; with neither, `None`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn linux_output(
+    picked: Option<Output>,
+    cards: &[u32],
+    run: &mut dyn FnMut(&str, &[&str]) -> Option<String>,
+) -> Option<Output> {
+    if let Some(own) = picked.filter(|p| p.kind == OutputKind::Private) {
+        return Some(own);
+    }
+    if let Some(default) = run("pactl", &["get-default-sink"])
+        && let Some(sinks) = run("pactl", &["list", "sinks"])
+        && let Some(found) = parse_pactl(&default, &sinks)
+    {
+        return Some(found);
+    }
+    if let Some(found) = run("pw-dump", &[]).and_then(|d| parse_pw_dump(&d)) {
+        return Some(found);
+    }
+    let mut plugged = None;
+    for card in cards {
+        let seen = run("amixer", &["-c", &card.to_string(), "contents"]);
+        if let Some(on) = seen.and_then(|c| parse_amixer(&c)) {
+            plugged = Some(plugged.unwrap_or(false) | on);
+        }
+    }
+    plugged.map(|on| {
+        let (id, kind) = if on {
+            ("jack:plugged", OutputKind::Private)
+        } else {
+            ("jack:empty", OutputKind::Speaker)
+        };
+        Output {
+            id: id.into(),
+            kind,
+        }
+    })
+}
+
+/// The probe of this system. Linux asks the sound server, else the jack.
 #[cfg(all(feature = "call-audio", target_os = "linux"))]
 #[expect(clippy::unnecessary_wraps, reason = "as AudioIo asks")]
 pub(super) fn system_probe() -> Option<OutputProbe> {
@@ -151,12 +208,18 @@ pub(super) fn system_probe() -> Option<OutputProbe> {
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
     Some(Box::new(|| {
-        if let Some(found) = picked_output() {
-            return Some(found);
-        }
-        run("pactl", &["get-default-sink"])
-            .and_then(|d| parse_pactl(&d, &run("pactl", &["list", "sinks"])?))
-            .or_else(|| parse_pw_dump(&run("pw-dump", &[])?))
+        // `/proc/asound/cards`: " 0 [PCH            ]: HDA-Intel - HDA Intel PCH".
+        let cards: Vec<u32> = std::fs::read_to_string("/proc/asound/cards")
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+            .take(8)
+            .collect();
+        // Listing devices opens them: only for a picked headset.
+        let picked = picked_name()
+            .filter(|n| kind_of(n) == OutputKind::Private)
+            .and_then(|_| picked_output());
+        linux_output(picked, &cards, &mut run)
     }))
 }
 
@@ -177,10 +240,15 @@ pub(super) fn system_probe() -> Option<OutputProbe> {
     }))
 }
 
+#[cfg(feature = "call-audio")]
+fn picked_name() -> Option<String> {
+    zalor_audio::devices::current().output
+}
+
 /// The output picked in Settings, while it is there.
 #[cfg(feature = "call-audio")]
 fn picked_output() -> Option<Output> {
-    let want = zalor_audio::devices::current().output?;
+    let want = picked_name()?;
     zalor_audio::devices::output_devices()
         .contains(&want)
         .then(|| Output {
@@ -273,6 +341,57 @@ mod tests {
         let bt = parse_pactl("bluez_output.11_22", SINKS).unwrap();
         assert_eq!(bt.kind, OutputKind::Private);
         assert_eq!(parse_pactl("gone", SINKS), None);
+    }
+
+    /// A made-up sound server with a jack; `server`: whether `pactl` answers.
+    fn ask(picked: Option<Output>, server: bool, port: &str, sink: &str) -> Option<Output> {
+        linux_output(picked, &[0], &mut |program, args| match (program, args) {
+            ("pactl", ["get-default-sink"]) => server.then(|| sink.to_owned()),
+            ("pactl", _) => server.then(|| SINKS.replace("PORT", port)),
+            ("amixer", _) if port != "none" => Some(format!(
+                "numid=3,iface=CARD,name='Headphone Mic Jack'\n  : values=on\n\
+                 numid=4,iface=CARD,name='Headphone Jack'\n  ; type=BOOLEAN,access=r\n  \
+                 : values={}\n",
+                if port.contains("headphones") {
+                    "on"
+                } else {
+                    "off"
+                }
+            )),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_picked_default_or_built_in_card_still_follows_the_server() {
+        const CARD: &str = "alsa_output.pci.analog-stereo";
+        for name in [
+            "Default Audio Device",
+            "PipeWire Sound Server",
+            "HDA Intel PCH",
+        ] {
+            let picked = Some(out(name, kind_of(name)));
+            let jack = ask(picked.clone(), true, "analog-output-headphones", CARD).unwrap();
+            let pulled = ask(picked, true, "analog-output-speaker", CARD).unwrap();
+            assert!(left_private(&jack, &pulled), "{name}");
+        }
+        // The server moves to another sink.
+        let bt = ask(None, true, "analog-output-speaker", "bluez_output.11_22").unwrap();
+        let back = ask(None, true, "analog-output-speaker", CARD).unwrap();
+        assert!(left_private(&bt, &back));
+        // A picked headset is its own output.
+        let own = out("USB Headset", OutputKind::Private);
+        let seen = ask(Some(own.clone()), true, "analog-output-speaker", CARD);
+        assert_eq!(seen, Some(own));
+    }
+
+    #[test]
+    fn without_a_sound_server_the_jack_is_asked_and_without_that_nothing() {
+        let jack = ask(None, false, "analog-output-headphones", "").unwrap();
+        let pulled = ask(None, false, "analog-output-speaker", "").unwrap();
+        assert!(left_private(&jack, &pulled));
+        assert!(!left_private(&pulled, &jack));
+        assert_eq!(ask(None, false, "none", ""), None);
     }
 
     #[test]

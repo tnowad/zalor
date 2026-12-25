@@ -209,7 +209,10 @@ On a real phone, with a build that already holds a signed-in account from before
      plays until "Play sound". Then, without a headset, choose another loudspeaker in the system:
      the sound follows. On Linux this needs `pactl` or `pw-dump`; with neither, "Sound and
      notes" must say that zalor cannot tell. Note what `pactl list sinks` shows as the active
-     port for your jack if it is not noticed.
+     port for your jack if it is not noticed. Repeat with "Default", the sound server and the
+     built-in card picked in Settings > Calls, and once without a sound server (`amixer -c 0
+     contents` must show a "Headphone Jack"). Up to about a second may reach the loudspeaker
+     before the hold.
   5. Unplug the camera: the camera button shows off and the screen says it stopped.
   6. Group call with a third account: block the media (not the whole network) on one machine;
      it says reconnecting, and after 90 s asks whether to leave. It never ends by itself.

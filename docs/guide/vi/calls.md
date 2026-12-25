@@ -45,8 +45,9 @@ Trong cuộc gọi, bấm **Âm thanh và ghi chú**.
 - Sau khi mất mạng ngắn hoặc đổi mạng, zalor báo đang kết nối lại rồi tiếp tục. Nếu không có gì
   trở lại, cuộc gọi kết thúc và bạn được mời gọi lại.
 - Nếu tai nghe không còn, sẽ không phát gì cho đến khi bạn bấm **Phát âm thanh** (điện thoại
-  thì chuyển cuộc gọi sang loa trong). Trên Linux cần PulseAudio hoặc PipeWire; chỉ có ALSA thì
-  zalor không biết được, và **Âm thanh và ghi chú** nói rõ điều đó.
+  thì chuyển cuộc gọi sang loa trong). Trên Linux, zalor hỏi PulseAudio hoặc PipeWire, nếu không
+  có thì hỏi giắc cắm của card âm thanh; khi cả hai đều không cho biết, **Âm thanh và ghi chú**
+  nói rõ. Có thể khoảng một giây âm thanh ra loa trước khi zalor dừng lại.
 - Trong cuộc gọi nhóm, nếu lâu không nhận được gì, zalor hỏi bạn có muốn rời không; cuộc gọi
   không tự kết thúc. Sau khi mất cuộc gọi, **Vào lại cuộc gọi** đưa bạn trở lại khi nó còn diễn ra.
 - **Âm thanh và ghi chú** > **Xem chi tiết** cho biết các con số về kết nối (cuộc gọi hai người).

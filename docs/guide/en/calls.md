@@ -45,8 +45,9 @@ Press **Sound and notes** during a call.
 - After a short break or a change of network zalor says it is reconnecting and carries on. If
   nothing comes back, the call ends and you are offered to call again.
 - If your headphones go away, nothing plays until you press **Play sound** (a phone moves the
-  call to its earpiece instead). On Linux this works with PulseAudio or PipeWire; with plain ALSA
-  zalor cannot tell, and **Sound and notes** says so.
+  call to its earpiece instead). On Linux zalor asks PulseAudio or PipeWire, or else the sound
+  card about its jack; where neither tells, **Sound and notes** says so. About a second may reach
+  the loudspeaker before zalor stops it.
 - In a group call where nothing arrives for a long time, zalor asks whether to leave; it does not
   end the call by itself. After a lost call, **Rejoin call** takes you back while it still runs.
 - **Sound and notes** > **Show details** shows the numbers behind the connection (1-1 calls).

@@ -8,7 +8,7 @@
 - A group call that stops receiving anything says it is reconnecting and, after 90 seconds, asks
   whether to leave. A group call lost while others are in it can be rejoined.
 - Headphones that go away no longer hand the call to a loudspeaker unasked (Linux: with
-  PulseAudio or PipeWire; plain ALSA cannot tell, and the call says so). A camera that stops is
+  PulseAudio, PipeWire or a sound card that reports its jack; where none does, the call says so). A camera that stops is
   turned off and said.
 - Nothing is decoded while nobody can see the call (app locked, hidden or minimized).
 - **Show details** in **Sound and notes** shows loss, delay and the size of your video.
