@@ -67,6 +67,8 @@
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
   are told and the message stays, unsent. Quitting waits for it, and after an end that left it in
   doubt the next start holds what waits and asks, instead of sending.
+- Blocking a person, leaving a group, deleting a chat or signing out while several files are
+  being sent no longer lets the next file start uploading.
 - With the computer's clock set back, new messages no longer take the id of one still in the
   queue (which was then dropped without a word).
 - A long menu is no longer cut off in a window that has room for it, and a chat's menu is

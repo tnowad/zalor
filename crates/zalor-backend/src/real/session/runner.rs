@@ -237,6 +237,7 @@ impl<P: Platform> Runner<P> {
         // removed: without the plaintexts.
         if let Some(live) = &self.live {
             live.e2ee.drop_plaintexts();
+            live.attachments.stop_all();
         }
         self.end_session();
         if let Some(task) = self.login_task.take() {
