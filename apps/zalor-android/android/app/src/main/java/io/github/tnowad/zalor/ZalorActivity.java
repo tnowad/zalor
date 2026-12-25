@@ -1,5 +1,6 @@
 package io.github.tnowad.zalor;
 
+import android.view.View;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -142,6 +143,12 @@ public class ZalorActivity extends NativeActivity {
     /** apps/zalor-android/src/platform.rs. */
     private static native void nativeConfiguration(
             float fontScale, boolean dark, String languages, int widthDp, int heightDp);
+
+    /** The view a mouse's events arrive at, which a drag has to start from (Outward.java). */
+    View dragSource() {
+        View mouse = layer.view();
+        return mouse != null ? mouse : getWindow().getDecorView();
+    }
 
     /** Called from the Rust thread (apps/zalor-android/src/voice_controls.rs). */
     public VoiceControls voiceControls() {

@@ -94,6 +94,13 @@ two fingers.
 |---|----|--------|
 | 46 | With TalkBack, swipe right past the last chat on screen, and past the last message | The list scrolls and reading goes on with the next row. |
 
+## Out to other apps
+
+| # | Do | Expect |
+|---|----|--------|
+| 47 | Long press a message, "Select text", select some words (Android 10 or later, with a translator installed) | Translate and Define appear; each opens the other app with just those words. Nothing opens without a press. |
+| 48 | With a mouse, in split screen: open a picture and drag it into another app; drag a downloaded file's card; drag the "Drag out" button after selecting text | The other app receives it. Dropping back onto zalor does nothing. |
+
 ## Sending back a report
 
 1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one

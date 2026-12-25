@@ -485,6 +485,15 @@ impl UiApp {
                 self.pending_jump = Some(((conv, msg), time_fmt::now()));
             }
             #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::DragOut { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::DragOut,
+                );
+                core.dispatch_all(command);
+            }
             ViewerAction::Copy { url, name } => {
                 let command = self.file_jobs.request(
                     core.state_mut(),
@@ -523,6 +532,7 @@ impl UiApp {
             }
             #[cfg(target_arch = "wasm32")]
             ViewerAction::Copy { .. }
+            | ViewerAction::DragOut { .. }
             | ViewerAction::ShowInFolder { .. }
             | ViewerAction::ScanQr { .. }
             | ViewerAction::Edit { .. } => {}

@@ -33,6 +33,8 @@ pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
 
+pub mod outward;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -79,6 +81,18 @@ pub trait Platform: Send + Sync {
     fn clipboard_text(&self) -> Option<String> {
         None
     }
+    /// Starts dragging `what` to another app, while the mouse button is still down.
+    fn drag_out(&self, _what: outward::Dragged) {}
+    /// Whether [`Platform::drag_out`] does anything.
+    fn drags_out(&self) -> bool {
+        false
+    }
+    /// The system's actions on text that some installed app answers.
+    fn text_actions(&self) -> Vec<outward::TextAction> {
+        Vec::new()
+    }
+    /// Hands `text` to the app for `action`.
+    fn text_action(&self, _action: outward::TextAction, _text: &str) {}
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
 }

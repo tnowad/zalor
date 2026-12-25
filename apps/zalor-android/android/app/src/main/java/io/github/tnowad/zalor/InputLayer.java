@@ -229,6 +229,11 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
         }
     }
 
+    /** The layer while it is there; null otherwise. */
+    View view() {
+        return layer;
+    }
+
     // ---- From Rust ----
 
     /** Any thread. */
