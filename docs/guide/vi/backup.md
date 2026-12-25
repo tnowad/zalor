@@ -51,7 +51,7 @@ Nếu không đặt mật khẩu, ai có file đều đọc được tin nhắn.
 4. Khi đã nhận đủ, bấm **Thêm vào thiết bị này**.
 
 Dữ liệu đi thẳng giữa hai thiết bị, được thêm vào những gì có sẵn, và không kèm phiên đăng nhập,
-khoá mã hoá, mã khoá ứng dụng, cũng như trò chuyện ẩn (trừ khi bạn nhập mã PIN). Chức năng này
+khóa mã hóa, mã khóa ứng dụng, cũng như trò chuyện ẩn (trừ khi bạn nhập mã PIN). Chức năng này
 chưa được thử giữa hai thiết bị thật.
 
 ## Nhập bản sao lưu từ Zalo PC
