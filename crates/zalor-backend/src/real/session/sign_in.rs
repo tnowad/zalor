@@ -217,7 +217,7 @@ impl<P: Platform> Runner<P> {
         let drafts = match sync_root.clone() {
             Some(root) => {
                 let uid = session.uid.clone();
-                tokio::task::spawn_blocking(move || draft_store::load(&root, &uid))
+                tokio::task::spawn_blocking(move || draft_store::load_and_seal(&root, &uid))
                     .await
                     .unwrap_or_default()
             }

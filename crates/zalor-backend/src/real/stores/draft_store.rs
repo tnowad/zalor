@@ -207,6 +207,18 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Loaded {
     Loaded { map, unreadable }
 }
 
+/// [`load`] at sign-in: drafts still plain do not wait for their next change to be sealed.
+pub(in crate::real) fn load_and_seal(root: &Path, uid: &str) -> Loaded {
+    let stored = load(root, uid);
+    if !stored.unreadable
+        && at_rest::key(root, uid).is_some()
+        && path(root, uid).is_some_and(|p| p.exists())
+    {
+        save(root, uid, &stored.map, false);
+    }
+    stored
+}
+
 /// The drafts as one document with their pictures.
 type Exported = (Vec<u8>, Vec<(String, Vec<u8>)>);
 
