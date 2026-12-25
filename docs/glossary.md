@@ -10,7 +10,7 @@ where users know it. `words_tests.rs` fails on the words marked "never".
 - A button says what happens ("Delete chat", not "OK").
 - An error says what went wrong and what to do next.
 - No technical words. Counts that can be 1 are written "Files: {n}" in English.
-- Vietnamese tone marks are placed as in "xóa", "khóa", "hóa".
+- Vietnamese tone marks are placed as in "xóa", "khóa", "hóa", "hủy".
 - Sizes use `time_fmt::human_size` (Vietnamese writes "3,19 MB"); dates are DD/MM/YYYY.
 
 ## One word for one thing
@@ -30,6 +30,15 @@ where users know it. `words_tests.rs` fails on the words marked "never".
 | files that can be made again | temporary files | file tạm | cache, bộ nhớ đệm |
 | another running zalor | another copy of zalor | một bản zalor khác | tiến trình |
 | notes to oneself | My Documents | Cloud của tôi | |
+| a reminder | reminder | nhắc hẹn | lời nhắc |
+| the calendar of what is due | agenda | lịch hẹn | |
+| putting a chat away until later | snooze | hẹn nhắc lại, đang hẹn nhắc | tạm ẩn |
+| a message sent later | planned message | tin hẹn gửi | tin hẹn giờ |
+| a ready-written message | quick message | tin nhắn nhanh | |
+| all photos and files in one place | Gallery | Thư viện | |
+| text recognition | reading text | đọc chữ (trong ảnh) | OCR |
+| every day, week, month | daily, weekly, monthly | hằng ngày, hằng tuần, hằng tháng | hàng ngày |
+| undo a choice, give up | cancel | hủy | |
 | the other side of an encryption | end-to-end encrypted | mã hóa đầu cuối | |
 
 Also never: backend, token, fence, payload.

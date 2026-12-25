@@ -57,7 +57,7 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
-| `crates/zalor-backend/src/real/session/commands.rs` | 20 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
+| `crates/zalor-backend/src/real/session/commands.rs` | 21 | Load, send, download, group dial, the group list check, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
 | `crates/zalor-backend/src/real/session/sign_in.rs` | 20 | Start-up cleanups, store loads, login flows, the sign-in's long tasks (receipts, key store watch, sync, calls) | Session, account files, events | Login and long tasks aborted or their channel closed (`end_session`); a finished login still queued is dropped | Same | Same |
 | `crates/zalor-backend/src/real/session/runner.rs` | 3 | Looks for `zalor logout` every 5 s; removes the files, and the imported messages when asked | Removes | Is the sign-out | A removal cut short is finished at the next start (`signed-out/`) | Per uid |
 | `crates/zalor-backend/src/real/session/events.rs` | 1 | Pins after an event | Events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
@@ -112,7 +112,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/startup/single_instance.rs` | 3 | Listens for other launches | - | Not of an account | Socket released | - |
 | `apps/zalor/src/system/mod.rs` | 2 | Appearance and do-not-disturb | Nothing of an account | - | - | - |
 | `apps/zalor/src/system/network.rs` | 1 | Network changes | `NetworkChanged` | Ignored without a connection | - | - |
-| `apps/zalor/src/system/session.rs` | 3 | logind sleep, lock and shutdown | Commands | Ignored without a session | - | - |
+| `apps/zalor/src/system/session.rs` | 5 | logind sleep, lock and shutdown; screen saver signals and which of those services run | Commands (lock) and whether a screen lock can be seen | Ignored without a session | - | - |
 | `apps/zalor/src/media/inhibit.rs` | 1 | Keeps the screen awake in calls | Nothing of an account | Ends with the call | Released with the process | - |
 | `apps/zalor/src/media/mod.rs` | 1 | Pauses other players in calls | Nothing of an account | Ends with the call | - | - |
 | `apps/zalor/src/media/mpris.rs` | 1 | Media keys and now playing | Title of what plays | Follows the status, emptied with the model | Name released | Same |
@@ -151,7 +151,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalor-ui/src/app/model.rs` | 2 | The model thread and reminders | Events to the model, reminder notifications | The model forgets the account; reminders are rescheduled from it | Ends with the process | Same |
 | `crates/zalor-ui/src/calls/call_devices_ui.rs` | 1 | Lists and tests call devices | Nothing of an account | Ends with the view | - | - |
-| `crates/zalor-ui/src/settings/move_ui.rs` | 1 | Looks for the code in a camera picture | Nothing | The result is dropped with the card | Ends with the process | Card closed |
+| `crates/zalor-ui/src/settings/move_ui.rs` | 2 | Looks for the code in a camera picture; the save dialog | Nothing | The result is dropped with the card | Ends with the process | Card closed |
 | `crates/zalor-ui/src/shell/mod.rs` | 1 | Quit watchdog | - | - | Is the quit | - |
 | `crates/zalor-ui/src/export_ui/dialog.rs` | 3 | Save dialog, preparing and writing an export | The user's export file | Stopped at the sign-out (`LocalData::watch`), refused at its end (`commit`) | `.zalor-part` or `.part` files may stay beside the chosen name | Dialog and job dropped |
 | `crates/zalor-ui/src/contacts/tidy.rs` | 1 | vCard save dialog | The user's file | Not written if the account left (`leaving`) | - | Same |

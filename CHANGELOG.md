@@ -26,14 +26,33 @@
   sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
 - Flatpak: two permissions nothing needed are gone. It may now write to your Downloads folder, so
   that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
+- New: "Lock after a time without use" (off, 1 to 60 minutes) in Zalo Lock's settings.
+- "Lock zalor with the screen" now works in the Flatpak, and says so where zalor cannot see the
+  screen lock. The Flatpak also says when it has no camera, no tray or may not start at login.
 - After a restart of the notification service, a new message no longer replaces the notification
   of a ringing call.
+- Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
+  a phone or another computer of the same account straight over the local network, with a QR
+  code and a number to compare. No cloud. On Android the document scanner can now use the camera.
 
 ### Move to another device
 
 - Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
   a phone or another computer of the same account straight over the local network, with a QR
   code and a number to compare. No cloud. On Android the document scanner can now use the camera.
+- Without a common network: "Save a backup file" and "Open a backup file" on the same card, on
+  a phone too.
+- The app lock no longer goes into backups. Restoring a backup of a device that had one asks you
+  to set a new lock before the chats show.
+### Screen readers
+
+- What lies behind a dialog or a picture or video viewer can no longer be read or pressed with a
+  screen reader, on the desktop, the web and Android alike.
+
+### Fixed
+
+- A picture pasted while a voice message is being recorded, or where only admins write, says why
+  it was not added. On the web a waiting picture no longer goes into a chat opened later.
 
 ### Consistency
 - Every menu and section of the main window is checked too. On the narrowest phones the account
@@ -132,6 +151,9 @@
 - A tip over the chat list and one over the messages, each shown once. An empty chat list now says
   when the chats are still loading or there is no connection.
 - The warning before the first sign-in is shorter and plainer.
+- The export's date fields take DD/MM/YYYY as well as YYYY-MM-DD and say what they understood.
+- The new search, gallery, agenda, writing and text-in-photos texts follow the same
+  words, and counts of one read right.
 - File sizes and month names follow the language ("3,19 MB" in Vietnamese, "December 2026").
 - The guide has pages for contacts, to-dos and extras, and for finding your way; a test checks
   every path to a setting that it gives.
@@ -260,6 +282,12 @@
   does not end a snooze early. zalor has to be running (on Android, in front).
 - Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
   A bulk "mark as read" is sent only once "Undo" is gone.
+- Every menu and section of the main window is checked too. On the narrowest phones the account
+  button no longer lies over Messages, and screen readers name the poll's due date.
+- A reaction without an emoji of its own is drawn as a picture also before Zalo's pictures are
+  loaded, not as its letters; one zalor does not know yet shows as a plain face.
+
+## 0.1.1-nightly.20261225.2
 
 ### Privacy
 
@@ -467,7 +495,16 @@
   A bulk "mark as read" is sent only once "Undo" is gone.
 
 ### Fixed
+- Messages held while another zalor process has the key store go as soon as it lets go of it,
+  not up to half a minute later.
+- A message that arrived is no longer shown as failed when the server's answer to sending it
+  is lost, also in an encrypted chat.
 
+- With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
+  microphone. Ctrl+Tab, Ctrl+1 to 9 and the other global keys no longer act behind a dialog or a
+  viewer, and the keys of the picture and video viewers no longer act under a dialog.
+- Flatpak: two permissions nothing needed are gone. It may now write to your Downloads folder, so
+  that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
 - A message taken back (deleted, cancelled, its chat deleted or blocked, "Stop") is shown as
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
   are told and the message stays, unsent. Quitting waits for it, and after an end that left it in

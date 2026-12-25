@@ -104,15 +104,15 @@ impl Chats {
 /// The part of a backup that is the chats `picked`: their rows, messages and drafts. What
 /// belongs to the account as a whole (settings, stickers, collections, folders) stays out.
 pub(super) fn only(contents: Contents, picked: &HashSet<ConvId>) -> Contents {
-    let (mut snapshot, mut drafts, mut messages, _) = contents;
+    let (mut snapshot, mut drafts, mut messages, _, locked) = contents;
     if let Some(s) = &mut snapshot {
         s.conversations.retain(|c| picked.contains(&c.id));
         s.messages.retain(|m| picked.contains(&m.conv));
         s.mentions.retain(|c| picked.contains(c));
         s.starred.retain(|m| picked.contains(&m.conv));
-        s.organizer = Default::default();
-        s.arrangement = Default::default();
-        s.notices = Default::default();
+        s.organizer = zalor_model::organizer::Organizer::default();
+        s.arrangement = zalor_model::organizer::arrange::Arrangement::default();
+        s.notices = zalor_model::notices::Saved::default();
     }
     drafts.retain(|conv, _| picked.contains(&ConvId::new(conv.clone())));
     if let Some(data) = &mut messages {
@@ -124,5 +124,5 @@ pub(super) fn only(contents: Contents, picked: &HashSet<ConvId>) -> Contents {
             .collect();
         *data = kept.concat();
     }
-    (snapshot, drafts, messages, Vec::new())
+    (snapshot, drafts, messages, Vec::new(), locked)
 }

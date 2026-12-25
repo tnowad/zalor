@@ -62,6 +62,12 @@ It goes straight between the two devices, adds to what is already there, and lea
 sign-in, encryption keys, the app lock code and (unless you type their PIN) hidden chats. This has
 not yet been tried between two real devices.
 
+No common network? On the same card press **Save a backup file**, take the file to the other
+device and press **Open a backup file** there. Downloaded files are not in it.
+
+The app lock is never in a backup. If the backup came from a device with a lock, zalor asks you to
+set a new one.
+
 ## Bring in a Zalo PC backup
 
 Under **Import a Zalo PC backup**, choose the file, type the **Backup key** that Zalo PC asked you

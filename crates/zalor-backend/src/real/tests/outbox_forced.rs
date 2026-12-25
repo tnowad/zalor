@@ -3,11 +3,18 @@
 
 use std::fs;
 
+use rand_core::OsRng;
+use zalo_client::api::e2ee::SendE2eeText;
 use zalo_client::api::unverified::SendText;
 use zalo_client::http::TransportError;
+use zalo_e2ee::Address;
 use zalor_model::outbox::{OutboxCommand, OutboxState};
-use zalor_model::{ContactsCommand, LocalId, MediaSource, OutgoingItem, Quote, UserId};
+use zalor_model::{
+    AttachCommand, ContactsCommand, LocalId, MediaSource, OutgoingItem, Quote, UserId,
+};
 
+use super::e2ee::{PEER, devices, ready, send_now};
+use super::e2ee_media::{name_uploads, uploads};
 use super::outbox::{acks, item, offline, online, say, sent, states};
 use super::*;
 use crate::real::stores::outbox_store::{self as store, Payload, Saved};
@@ -15,6 +22,306 @@ use crate::real::stores::outbox_store::{self as store, Payload, Saved};
 fn echo(id: LocalId, msg: &str, text: &str) -> Value {
     json!({"msgs": [{"msgId": msg, "cliMsgId": id.0.to_string(), "uidFrom": "0",
         "idTo": "u3", "msgType": "webchat", "content": text, "ts": "1700000000000"}]})
+}
+
+/// The echo of a message being sent, a message the phone sends at that moment, and only then
+/// the send's answer: the message has its one line at every step, and is told as arrived before
+/// the queue lets go of it.
+#[test]
+fn an_echo_before_the_answer_keeps_one_line_and_is_told_first() {
+    for group in [false, true] {
+        let conv = if group { g1() } else { u3() };
+        let (path, to) = if group {
+            (url::<SendGroupText>(), "g1")
+        } else {
+            (url::<SendText>(), "u3")
+        };
+        let mut h = offline(|_| {}, |_| {});
+        let server = online(&mut h);
+        let answer = h.http.hold(&path);
+        h.http.push_err(&path, TransportError::Timeout);
+        let id = say(&mut h, &conv, "chào");
+        h.requests_to(&path, 1);
+        h.run_until("queued", |s, _| s.outbox().iter().any(|e| e.has(id)));
+        let from = h.seen.len();
+        let push = |msg: &str, client: u64, text: &str| {
+            let message = json!({"msgId": msg, "cliMsgId": client.to_string(), "uidFrom": "0",
+                "idTo": to, "msgType": "webchat", "content": text, "ts": "1700000000000"});
+            let (cmd, list) = if group {
+                (521, "groupMsgs")
+            } else {
+                (501, "msgs")
+            };
+            assert!(server.push(cmd, 0, &json!({ (list): [message] })));
+        };
+        push("951", 5, "từ điện thoại");
+        push("950", id.0, "chào");
+        let lines = |s: &State| {
+            s.messages(&conv)
+                .map_or(0, |w| w.iter().filter(|m| m.local_id == Some(id)).count())
+        };
+        h.run_until("both of them", |s, _| {
+            assert_eq!(lines(s), 1, "{conv}");
+            s.outbox().is_empty()
+                && s.messages(&conv).is_some_and(|w| {
+                    ["950", "951"]
+                        .iter()
+                        .all(|msg| w.by_server_id(&MsgId::new(*msg)).is_some())
+                })
+        });
+        told_before_let_go(&h.seen[from..], &conv, id);
+        answer.send(()).unwrap();
+        h.http.push_ok(&path, 200, &ok(&json!({"msgId": "952"})));
+        say(&mut h, &conv, "sau");
+        h.run_until("the next, after the failed answer", |s, _| {
+            assert_eq!(lines(s), 1, "{conv}");
+            s.messages(&conv)
+                .is_some_and(|w| w.by_server_id(&MsgId::new("952")).is_some())
+        });
+        assert_eq!(h.status(&conv, "950"), Some(DeliveryStatus::Sent));
+    }
+}
+
+/// The message is told as arrived before an announced queue no longer has it.
+fn told_before_let_go(seen: &[ClientEvent], conv: &ConvId, id: LocalId) {
+    let told = seen.iter().position(|e| {
+        matches!(e, ClientEvent::MessageReceived { message, .. } if message.local_id == Some(id))
+            || matches!(e, ClientEvent::SendAcked { local_id, .. } if *local_id == id)
+    });
+    let let_go = seen.iter().position(
+        |e| matches!(e, ClientEvent::Outbox(entries) if !entries.iter().any(|e| e.has(id))),
+    );
+    assert!(told.is_some(), "{conv}");
+    assert!(told < let_go, "{conv}: told {told:?}, let go {let_go:?}");
+}
+
+/// The line of `id` in `conv` is there once and is not shown as failed, and the queue does not
+/// show it as failed or unconfirmed either.
+fn not_failed(s: &State, conv: &ConvId, id: LocalId) {
+    let lines: Vec<_> = s.messages(conv).map_or_else(Vec::new, |w| {
+        w.iter().filter(|m| m.local_id == Some(id)).collect()
+    });
+    assert_eq!(lines.len(), 1, "{conv}");
+    assert!(
+        !matches!(lines[0].status, DeliveryStatus::Failed { .. }),
+        "{conv}: {:?}",
+        lines[0].status
+    );
+    let entry = s.outbox().iter().find(|e| e.has(id));
+    assert!(
+        entry.is_none_or(|e| matches!(e.state, OutboxState::Sending | OutboxState::Waiting)),
+        "{conv}: {entry:?}"
+    );
+}
+
+/// Until the line of `id` is sent and out of the queue, never failed on the way; then the
+/// answer of its send, which is lost, changes nothing.
+fn stays_sent_after_its_lost_answer(
+    h: &mut Harness,
+    conv: &ConvId,
+    id: LocalId,
+    answer: tokio::sync::oneshot::Sender<()>,
+) {
+    h.run_until("queued", |s, _| s.outbox().iter().any(|e| e.has(id)));
+    let from = h.seen.len();
+    h.run_until("sent", |s, _| {
+        not_failed(s, conv, id);
+        s.outbox().is_empty()
+            && s.messages(conv)
+                .and_then(|w| w.by_local_id(id))
+                .is_some_and(|m| m.status == DeliveryStatus::Sent)
+    });
+    told_before_let_go(&h.seen[from..], conv, id);
+    answer.send(()).unwrap();
+    // The failure is told after the send's last request: seen once the next message's is.
+    h.run_until("the failure of the answer", |s, seen| {
+        not_failed(s, conv, id);
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SendFailed { local_id, .. } if *local_id == id))
+    });
+}
+
+#[test]
+fn a_file_that_arrived_is_never_shown_as_failed() {
+    for group in [false, true] {
+        let conv = if group { g1() } else { u3() };
+        let (domain, to) = if group {
+            ("group", "g1")
+        } else {
+            ("message", "u3")
+        };
+        let mut h = offline(|_| {}, |_| {});
+        let mut server = online(&mut h);
+        uploads(&h);
+        let path = format!("{}/api/{domain}/asyncfile/msg", host(DomainType::File));
+        let answer = h.http.hold(&path);
+        h.http.push_err(&path, TransportError::Timeout);
+        let command = h
+            .state
+            .send_files(
+                &conv,
+                vec![(
+                    MediaSource::Bytes {
+                        data: b"abc".to_vec().into(),
+                        name: "a.txt".to_owned(),
+                    },
+                    3,
+                )],
+                Timestamp(1_800_000_000_000),
+            )
+            .unwrap();
+        let Command::Attach(AttachCommand::SendFiles { ref items, .. }) = command else {
+            panic!("{command:?}")
+        };
+        let id = items[0].local_id;
+        h.send(command);
+        let upload = format!("{}/api/{domain}/asyncfile/upload", host(DomainType::File));
+        h.requests_to(&upload, 1);
+        name_uploads(&h, &mut server, &mut 0);
+        h.requests_to(&path, 1);
+        let message = json!({"msgId": "950", "cliMsgId": id.0.to_string(), "uidFrom": "0",
+            "idTo": to, "msgType": "share.file", "ts": "1700000000000",
+            "content": {"title": "a.txt", "href": "https://f.zdn.vn/1",
+                "params": "{\"fileSize\":\"3\"}"}});
+        let (cmd, list) = if group {
+            (521, "groupMsgs")
+        } else {
+            (501, "msgs")
+        };
+        assert!(server.push(cmd, 0, &json!({ (list): [message] })));
+        stays_sent_after_its_lost_answer(&mut h, &conv, id, answer);
+    }
+}
+
+/// What this computer sends encrypted comes back to it unreadable and is not shown: it still
+/// settles the send.
+#[test]
+fn an_encrypted_message_that_arrived_is_never_shown_as_failed() {
+    for file in [false, true] {
+        let (phone, mut mine) = devices();
+        let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+        mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+            .unwrap();
+        let (mut h, mut server) = ready(&mine, &phone);
+        uploads(&h);
+        let path = if file {
+            format!("{}/api/e2ee/pc/message", host(DomainType::ChatE2ee))
+        } else {
+            url::<SendE2eeText>()
+        };
+        let answer = h.http.hold(&path);
+        h.http.push_err(&path, TransportError::Timeout);
+        let id = if file {
+            let source = MediaSource::Bytes {
+                data: b"abc".to_vec().into(),
+                name: "a.txt".to_owned(),
+            };
+            let now = Timestamp(1_800_000_000_000);
+            let command = h.state.send_files(&u3(), vec![(source, 3)], now).unwrap();
+            let Command::Attach(AttachCommand::SendFiles { ref items, .. }) = command else {
+                panic!("{command:?}")
+            };
+            let id = items[0].local_id;
+            h.send(command);
+            let upload = format!("{}/api/message/asyncfile/upload", host(DomainType::File));
+            h.requests_to(&upload, 1);
+            name_uploads(&h, &mut server, &mut 0);
+            id
+        } else {
+            send_now(&mut h, &u3(), "bí mật")
+        };
+        h.requests_to(&path, 1);
+        let own = json!({"msgId": "950", "cliMsgId": id.0.to_string(), "uidFrom": "0",
+            "idTo": PEER, "msgType": "webchat", "content": "unreadable here",
+            "ts": "1800000000100", "cmd": 551, "e2ee": "{\"version\":0}",
+            "paramsExt": {"platformType": 2}});
+        assert!(server.push(551, 0, &json!({"msgs": [own]})));
+        stays_sent_after_its_lost_answer(&mut h, &u3(), id, answer);
+    }
+}
+
+/// An encrypted 1-1 text to `u3` whose send's answer is held, to be lost.
+fn encrypted_under_way() -> (
+    Harness,
+    ServerConn,
+    LocalId,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, server) = ready(&mine, &phone);
+    let answer = h.http.hold(&url::<SendE2eeText>());
+    h.http
+        .push_err(&url::<SendE2eeText>(), TransportError::Timeout);
+    let id = send_now(&mut h, &u3(), "bí mật");
+    h.requests_to(&url::<SendE2eeText>(), 1);
+    (h, server, id, answer)
+}
+
+/// What the server sends this computer of its own encrypted message to `to`.
+fn own_echo(id: LocalId, to: &str, ts: u64) -> Value {
+    json!({"msgs": [{"msgId": "950", "cliMsgId": id.0.to_string(), "uidFrom": "0",
+        "idTo": to, "msgType": "webchat", "content": "unreadable here", "ts": ts.to_string(),
+        "cmd": 551, "e2ee": "{\"version\":0}", "paramsExt": {"platformType": 2}}]})
+}
+
+fn from_peer(msg: &str, ts: u64) -> Value {
+    json!({"msgs": [{"msgId": msg, "cliMsgId": msg, "uidFrom": PEER, "idTo": UID,
+        "msgType": "webchat", "content": msg, "ts": ts.to_string()}]})
+}
+
+fn shown(h: &mut Harness, msg: &str) {
+    h.run_until("the message", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new(msg)).is_some())
+    });
+}
+
+#[test]
+fn an_echo_in_another_chat_with_the_same_id_settles_nothing() {
+    let (mut h, server, id, _answer) = encrypted_under_way();
+    assert!(server.push(551, 0, &own_echo(id, "u2", 1_800_000_000_000)));
+    // Taken in turn: the echo is done once this one is shown.
+    assert!(server.push(501, 0, &from_peer("951", 1_800_000_060_000)));
+    shown(&mut h, "951");
+    assert!(
+        !h.seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::SendAcked { .. }))
+    );
+    assert!(h.state.outbox().iter().any(|e| e.has(id)));
+}
+
+#[test]
+fn a_late_echo_leaves_the_message_at_its_own_time() {
+    let (mut h, server, id, answer) = encrypted_under_way();
+    assert!(server.push(501, 0, &from_peer("951", 1_800_000_060_000)));
+    assert!(server.push(501, 0, &from_peer("952", 1_800_000_600_000)));
+    shown(&mut h, "952");
+    answer.send(()).unwrap();
+    h.run_until("the lost answer", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SendFailed { .. }))
+    });
+    assert!(server.push(551, 0, &own_echo(id, PEER, 1_800_000_090_000)));
+    h.run_until("settled", |s, _| s.outbox().is_empty());
+    h.run_until("sent", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(id))
+            .is_some_and(|m| m.status == DeliveryStatus::Sent)
+    });
+    let window = h.state.messages(&u3()).unwrap();
+    let order: Vec<_> = window.iter().map(|m| (m.local_id, m.ts)).collect();
+    assert_eq!(
+        order,
+        [
+            (None, Timestamp(1_800_000_060_000)),
+            (Some(id), Timestamp(1_800_000_090_000)),
+            (None, Timestamp(1_800_000_600_000)),
+        ]
+    );
 }
 
 fn waiting(h: &Harness, what: &str) -> usize {
@@ -46,8 +353,7 @@ fn the_echo_before_the_answer_settles_it_whatever_the_answer_says() {
             .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "951"})));
         say(&mut h, &u3(), "sau");
         h.run_until("the next", |s, _| {
-            // The echo's message is told after the queue lets go of it, so the next one's
-            // answer can be heard first.
+            // The next one's answer can be heard before the echo's message is told.
             s.outbox().is_empty()
                 && s.messages(&u3()).is_some_and(|w| {
                     ["950", "951"]

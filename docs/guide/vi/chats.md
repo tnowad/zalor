@@ -116,11 +116,11 @@ Trong **Cài đặt** > **Cài đặt chung** bạn đổi được **Chủ đ�
 **To-Do** > **Lịch hẹn** liệt kê mọi thứ có ngày giờ: công việc, nhắc hẹn, trò chuyện và tin
 nhắn tạm ẩn, bình chọn sắp kết thúc và sinh nhật, kèm ngày âm lịch. Gõ chẳng hạn
 "mai 3h chiều gọi mẹ" vào ô ở trên cùng, hoặc bấm **Nhắc hẹn mới**. Nhắc hẹn đó chỉ nằm trên
-thiết bị này, có thể lặp theo âm lịch và bị xoá khi đăng xuất. Tin nhắn có nhắc đến thời gian
+thiết bị này, có thể lặp theo âm lịch và bị xóa khi đăng xuất. Tin nhắn có nhắc đến thời gian
 sẽ hiện nút **Nhắc tôi** phía trên ô soạn tin.
 
 Trên máy tính, zalor phải đang chạy mới nhắc được; bản chạy trên trình duyệt không nhắc hẹn.
 Trên Android, điện thoại vẫn nhắc khi zalor đã đóng, chỉ là không nói nhắc việc gì. Việc đến hạn khi zalor đã đóng hoặc máy đang ngủ được báo
-một lần, và nhắc hẹn chờ hết giờ yên tĩnh. **Xuất tệp .ics** và **Nhập tệp .ics** chuyển nhắc
-hẹn qua lại với ứng dụng lịch bằng tệp; không gửi gì đi đâu cả. Nhắc hẹn và bình chọn trong trò
+một lần, và nhắc hẹn chờ hết giờ yên tĩnh. **Xuất file .ics** và **Nhập file .ics** chuyển nhắc
+hẹn qua lại với ứng dụng lịch bằng file; không gửi gì đi đâu cả. Nhắc hẹn và bình chọn trong trò
 chuyện hiện ra khi zalor đã thấy chúng trên thiết bị này.

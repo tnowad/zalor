@@ -239,6 +239,10 @@ impl Palette {
         }
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.query.clear();
