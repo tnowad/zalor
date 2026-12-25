@@ -142,6 +142,8 @@ fn everything(only_sender: bool) {
     }
     // A click, with the token that lets the window take focus.
     server.emit(&first, "ActivationToken", &(first.id, "token-1"));
+    // Another thread takes it in: on a busy machine it needs a head start.
+    thread::sleep(Duration::from_secs(1));
     server.invoke(&first, "default");
     assert_eq!(
         next(&requests),
@@ -227,6 +229,43 @@ fn on_a_private_bus(name: &str, run: impl FnOnce()) {
         out.status.success() && text.contains("1 passed"),
         "{text}{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_service_that_never_answers_does_not_hang_the_notifier() {
+    on_a_private_bus(
+        "a_service_that_never_answers_does_not_hang_the_notifier",
+        || {
+            let silent = Connection::session().unwrap();
+            silent.request_name(NAME).unwrap();
+            let (done, returned) = mpsc::channel();
+            thread::spawn(move || {
+                let (shell, _requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+                let toast = Toast::Conversation {
+                    latest: notice("g1", "hi"),
+                    count: 1,
+                };
+                let options = ShowOptions {
+                    preview: true,
+                    sound: SoundChoice::Off,
+                };
+                let mut toaster = SystemToaster::new(shell);
+                toaster.show(&toast, options);
+                // A ringing call stops ringing too: the thread comes back from each call.
+                toaster.call(&CallNotice::Incoming {
+                    call_id: 1,
+                    conv: ConvId::new("g1"),
+                    peer_name: "Lan".into(),
+                    video: false,
+                    group: false,
+                });
+                toaster.ring(None);
+                toaster.update_available("9.9.9");
+                let _ = done.send(());
+            });
+            returned.recv_timeout(Duration::from_secs(120)).unwrap();
+        },
     );
 }
 

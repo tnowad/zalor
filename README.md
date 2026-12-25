@@ -65,7 +65,7 @@ Settings > General > "Load pictures from other sites" turns that off.
 ## Install
 
 Download from the [releases page](https://github.com/tnowad/zalor/releases). All releases so far
-are pre-releases, so take the newest in the list; this table follows 0.1.1-nightly.20261225.1. A
+are pre-releases, so take the newest in the list; this table follows 0.1.1-nightly.20261225.2. A
 release can be older than the guide. `SHA256SUMS` lets you check a download.
 
 | System | What to do |
