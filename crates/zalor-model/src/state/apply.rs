@@ -114,7 +114,7 @@ impl State {
             ClientEvent::GroupsListed { groups, fresh } => {
                 if fresh {
                     self.planner_groups(groups);
-                } else if self.planner_has_groups() {
+                } else if self.groups_listed.is_none() && self.planner_has_groups() {
                     follow_ups.push(Command::CheckGroups);
                 }
             }

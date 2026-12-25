@@ -578,6 +578,8 @@ fn what_is_cached_of_a_group_the_account_has_left_goes_with_the_next_fresh_list(
     s.apply(listed(true));
     let left: Vec<&str> = s.planner().seen.iter().map(|x| x.conv.as_str()).collect();
     assert_eq!(left, ["g:kept", "u:an"]);
+    // Read once in a run: a later load asks no more.
+    assert!(s.apply(listed(false)).is_empty());
     // A cache that is read after the list was.
     let mut old = state();
     old.apply(reminder(
