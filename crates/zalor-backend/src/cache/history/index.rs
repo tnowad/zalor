@@ -191,22 +191,19 @@ impl Signature {
             kinds: body[20],
             span: (number(21)?.cast_signed(), number(29)?.cast_signed()),
             bits: words
-                .chunks_exact(8)
-                .filter_map(|c| Some(u64::from_le_bytes(c.try_into().ok()?)))
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|&c| u64::from_le_bytes(c))
                 .collect(),
         })
     }
 }
 
 fn checksum(bytes: &[u8]) -> u64 {
-    let mut chunks = bytes.chunks_exact(8);
-    let whole = fnv(
-        0,
-        chunks
-            .by_ref()
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap_or_default())),
-    );
-    fnv(whole, chunks.remainder().iter().map(|&b| u64::from(b)))
+    let (chunks, rest) = bytes.as_chunks::<8>();
+    let whole = fnv(0, chunks.iter().map(|&c| u64::from_le_bytes(c)));
+    fnv(whole, rest.iter().map(|&b| u64::from(b)))
 }
 
 /// The size and time of a segment file: what its signature was made from.

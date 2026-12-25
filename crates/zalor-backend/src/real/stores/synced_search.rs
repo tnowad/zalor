@@ -106,7 +106,7 @@ struct Stored {
 }
 
 fn read(
-    store: &HistoryStore,
+    history: &HistoryStore,
     uid: &str,
     wanted: &Wanted,
     needs: &Needs,
@@ -126,7 +126,7 @@ fn read(
         return Read::default();
     };
     let now = u64::try_from(wanted.now).unwrap_or(0);
-    let Some(loaded) = load(store, &file.path, uid, now) else {
+    let Some(loaded) = load(history, &file.path, uid, now) else {
         return Read::default();
     };
     if file.signature.is_none() {

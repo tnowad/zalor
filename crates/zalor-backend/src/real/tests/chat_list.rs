@@ -404,7 +404,7 @@ fn stored_history_is_searchable() {
     let (mut h, _conn) = restored();
     let command = h
         .state
-        .search_stored("báo cáo", &Default::default())
+        .search_stored("báo cáo", &zalor_model::search_filter::Filter::default())
         .unwrap();
     h.send(command);
     h.run_until("the answer", |s, _| s.stored_hits().is_some());

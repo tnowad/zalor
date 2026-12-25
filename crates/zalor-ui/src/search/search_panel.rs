@@ -99,23 +99,23 @@ pub struct SearchPanel {
 struct Rows<'a> {
     selected: Option<usize>,
     reveal: bool,
-    rows: &'a mut Vec<SearchPick>,
+    picks: &'a mut Vec<SearchPick>,
     picked: Option<SearchPick>,
 }
 
 impl Rows<'_> {
     /// Adds a row that opens `pick`, and says whether the keys are on it.
     fn add(&mut self, pick: SearchPick) -> bool {
-        self.rows.push(pick);
-        self.selected == Some(self.rows.len() - 1)
+        self.picks.push(pick);
+        self.selected == Some(self.picks.len() - 1)
     }
 
     /// The row just added was drawn at `rect` and maybe clicked.
     fn drawn(&mut self, ui: &Ui, rect: Rect, clicked: bool) {
         if clicked {
-            self.picked = self.rows.last().cloned();
+            self.picked = self.picks.last().cloned();
         }
-        if self.reveal && self.selected == self.rows.len().checked_sub(1) {
+        if self.reveal && self.selected == self.picks.len().checked_sub(1) {
             ui.scroll_to_rect(rect, None);
         }
     }
@@ -187,7 +187,7 @@ impl SearchPanel {
         let mut rows = Rows {
             selected: self.selected,
             reveal: std::mem::take(&mut self.reveal),
-            rows: &mut drawn,
+            picks: &mut drawn,
             picked: None,
         };
         let scrolled = ScrollArea::vertical()
@@ -592,7 +592,7 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit, selected: bool) -> 
     let mut ranges = hit.ranges.clone();
     // A message found by the filters alone may have no words.
     if line.is_empty() {
-        line = t("find.no_words").to_owned();
+        t("find.no_words").clone_into(&mut line);
     }
     // A place is told from words that happen to name one.
     if hit.place {
@@ -764,8 +764,8 @@ mod tests {
             conv: ConvId::new("g"),
             msg: Some(MsgId::new("m1")),
         });
-        assert!(frame(&mut panel, enter) == message);
+        assert_eq!(frame(&mut panel, enter), message);
         assert!(panel.step(1) == message, "one hit: it stays there");
-        assert!(panel.step(-1) == message);
+        assert_eq!(panel.step(-1), message);
     }
 }

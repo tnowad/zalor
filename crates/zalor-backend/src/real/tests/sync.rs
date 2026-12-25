@@ -332,7 +332,7 @@ fn stored_sync_fills_the_chat_list_and_one_to_one_history() {
     // The synced copy is searchable (accent-insensitive) through the persisted index.
     let command = h
         .state
-        .search_stored("da luu", &Default::default())
+        .search_stored("da luu", &zalor_model::search_filter::Filter::default())
         .unwrap();
     h.send(command);
     h.run_until("the stored hits", |s, _| s.stored_hits().is_some());
@@ -455,7 +455,7 @@ fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
 
     let command = h
         .state
-        .search_stored("kept 1005", &Default::default())
+        .search_stored("kept 1005", &zalor_model::search_filter::Filter::default())
         .unwrap();
     h.send(command);
     h.run_until("the hits", |s, _| s.stored_hits().is_some());

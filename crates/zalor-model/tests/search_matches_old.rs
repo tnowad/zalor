@@ -433,7 +433,7 @@ fn change(s: &mut State, r: &mut Rng) {
             ClientEvent::List(ListEvent::StoredHits {
                 query: query(r),
                 hits,
-                scope: Default::default(),
+                scope: zalor_model::list_actions::SearchScope::default(),
             })
         }
         10 if r.below(4) == 0 => ClientEvent::LoggedIn(account(["me", "1"][r.below(2)])),

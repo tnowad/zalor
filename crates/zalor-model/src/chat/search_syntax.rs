@@ -249,17 +249,17 @@ mod tests {
         let p = parse("báo cáo from:\"Nguyễn An\" loại:tệp before:1/12/2026 is:unread");
         assert_eq!(p.words, "báo cáo");
         let ops: Vec<_> = p.terms.into_iter().map(|t| t.op).collect();
-        assert!(ops[0] == Op::From("Nguyễn An".into()));
-        assert!(ops[1] == Op::Kind(Kind::File));
-        assert!(
-            ops[2]
-                == Op::Before(Day::Date {
-                    year: 2026,
-                    month: 12,
-                    day: 1
-                })
+        assert_eq!(ops[0], Op::From("Nguyễn An".into()));
+        assert_eq!(ops[1], Op::Kind(Kind::File));
+        assert_eq!(
+            ops[2],
+            Op::Before(Day::Date {
+                year: 2026,
+                month: 12,
+                day: 1
+            })
         );
-        assert!(ops[3] == Op::Unread);
+        assert_eq!(ops[3], Op::Unread);
     }
 
     #[test]

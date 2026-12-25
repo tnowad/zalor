@@ -315,7 +315,11 @@ fn the_index_finds_what_reading_everything_finds() {
 /// (`ZALOR_SEARCH_BENCH_DIR` to keep the history off a small temporary disk).
 #[test]
 #[ignore = "a measurement"]
-#[expect(clippy::too_many_lines, reason = "one measurement after another")]
+#[expect(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "one measurement after another, printed"
+)]
 fn measure_a_million() {
     use std::time::Instant;
 

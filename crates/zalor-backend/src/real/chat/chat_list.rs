@@ -141,7 +141,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand, search:
             }
         },
         ListCommand::SearchStored { query, filter } => {
-            search_stored(&live, query, filter, search).await
+            search_stored(&live, query, filter, search).await;
         }
         ListCommand::SetMute {
             conv,
@@ -654,10 +654,9 @@ async fn search_stored<T: Transport + 'static>(
         Ok(root.and_then(|root| search_disk(&root, &uid, &q, &filter, &superseded)))
     })
     .await;
-    let found = match found {
-        Ok(Some(found)) => found,
-        // A newer search, or a sign-out: that one answers, or nobody does.
-        _ => return,
+    // A newer search, or a sign-out: that one answers, or nobody does.
+    let Ok(Some(found)) = found else {
+        return;
     };
     if !found.unencrypted.is_empty() {
         live.emit(ClientEvent::Unencrypted {

@@ -265,8 +265,7 @@ pub fn suggestions(state: &State, text: &str) -> Vec<Suggestion> {
     };
     let starts = |value: &str| value.starts_with(&zalor_model::text::fold_vietnamese(typed));
     let mut offered: Vec<Suggestion> = match key {
-        Key::From if typed.is_empty() => Vec::new(),
-        Key::In if typed.is_empty() => Vec::new(),
+        Key::From | Key::In if typed.is_empty() => Vec::new(),
         Key::From => people(state, typed)
             .into_iter()
             .take(SUGGESTED)
