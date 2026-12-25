@@ -239,7 +239,7 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
                     let output = frames.settle(&mut screen);
                     if egui::Popup::is_any_open(&frames.ctx) {
                         let place = format!("{what} {width}x{height}, menu at {at:?}");
-                        opened.insert(check(&place, &frames, finger, (&below, &before), output));
+                        opened.insert(check(&place, &frames, finger, (&below, &before), &output));
                     }
                 }
             }
@@ -268,7 +268,7 @@ fn check(
     frames: &Frames,
     finger: bool,
     (below, before): (&[egui::LayerId], &[String]),
-    output: egui::FullOutput,
+    output: &egui::FullOutput,
 ) -> String {
     let window = Rect::from_min_size(Pos2::ZERO, frames.size);
     let update = output
@@ -283,7 +283,7 @@ fn check(
                 .then(|| (node.label().unwrap_or_default().to_owned(), layer, at))
         })
         .collect();
-    let mut wrong = painted(window, &output);
+    let mut wrong = painted(window, output);
     wrong.retain(|fault| !before.contains(fault));
     wrong.extend(crate::painted_checks::overlapping(&entries));
     // The size of the whole control: a list cuts its last row off, and scrolls to it.

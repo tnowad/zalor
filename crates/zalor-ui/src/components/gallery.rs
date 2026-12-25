@@ -155,6 +155,10 @@ pub(crate) fn page(ui: &mut Ui, draw: fn(&mut Ui)) {
 
 /// What the page is set to.
 #[derive(Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four switches of a developer page"
+)]
 struct View {
     open: bool,
     dark: bool,
