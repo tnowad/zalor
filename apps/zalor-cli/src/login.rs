@@ -58,8 +58,12 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     println!("Requesting a login QR code...");
     let outcome = QrLogin::new(&client, codecs, opts)
         .run(|e| on_event(e, args.light_terminal))
-        .await
-        .context("QR login failed")?;
+        .await;
+    // A code that was saved as a picture is of no use any more.
+    if let Ok(dir) = zalo_client::session::data_dir() {
+        let _ = std::fs::remove_file(dir.join("login-qr.png"));
+    }
+    let outcome = outcome.context("QR login failed")?;
     let result = match outcome {
         QrOutcome::LoggedIn(r) => r,
         QrOutcome::Expired => bail!("the QR code expired; run `zalor login` again"),
