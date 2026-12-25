@@ -16,7 +16,7 @@ pub fn is_safe(ext: &str) -> bool {
 }
 
 /// Whether an exported copy of a file keeps its name. The export folder holds archives and
-/// older office documents too, which are not programs; what else is not [`is_safe`] gets a
+/// older office documents too, which are not programs; what else is not `is_safe` gets a
 /// `.bin` added so that a double click does not run it.
 pub fn keeps_name_in_export(ext: &str) -> bool {
     is_safe(ext) || ["7z", "doc", "ppt", "rar", "xls", "zip"].contains(&ext)
