@@ -74,8 +74,20 @@ impl MediaSession {
             }
         }
         hub.publish(now_playing(ctx, state, locked));
+        #[cfg(any(target_os = "android", test))]
+        offer_voice(ctx, locked);
         commands
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn offer_voice(ctx: &Context, locked: bool) {
+    let now = crate::voice::with_deck(ctx, |d| {
+        let id = d.now_playing()?.id;
+        let audio = d.remote()?;
+        Some(crate::voice_remote::Offered { audio, id, locked })
+    });
+    crate::voice_remote::offer(now);
 }
 
 /// A media key during a call.

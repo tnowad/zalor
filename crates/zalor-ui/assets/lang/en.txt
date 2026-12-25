@@ -3240,6 +3240,7 @@ battery.on_screen = While zalor is on screen it draws only when something change
 battery.background_on = In the background: one connection to Zalo with a ping every few minutes, and a check every few seconds, while the phone is awake, that it has not slept. No alarms and no wake locks: while the phone sleeps, messages can wait until it wakes.
 battery.background_off = In the background: zalor holds nothing open for itself. Android may end it at any time, and messages then arrive the next time you open it.
 battery.call = During a call the microphone, and the camera in a video call, stay on until you hang up.
+battery.voice = A voice message playing when you leave zalor goes on under a notification until it ends.
 battery.on = on
 battery.off = off
 battery.power_saver = Battery saver: {state}

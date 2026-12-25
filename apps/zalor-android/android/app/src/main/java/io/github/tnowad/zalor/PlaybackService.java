@@ -1,0 +1,68 @@
+package io.github.tnowad.zalor;
+
+import android.app.Service;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+
+/**
+ * Keeps a voice message playing behind another app, under the notification of
+ * {@link VoiceControls}, which starts and ends it.
+ */
+public final class PlaybackService extends Service {
+    private static PlaybackService running;
+
+    static void stop() {
+        if (running != null) {
+            running.stopForeground(STOP_FOREGROUND_REMOVE);
+            running.stopSelf();
+            running = null;
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        VoiceControls controls = VoiceControls.background();
+        String action = intent == null ? null : intent.getAction();
+        if (controls != null && action != null) {
+            controls.press(action);
+            return START_NOT_STICKY;
+        }
+        // A service started for the foreground has to get there, even to leave at once.
+        VoiceControls words = controls != null ? controls : new VoiceControls(this);
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(VoiceControls.ID_PLAYBACK, words.notification(this),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } else {
+            startForeground(VoiceControls.ID_PLAYBACK, words.notification(this));
+        }
+        running = this;
+        if (controls == null) {
+            stop();
+        }
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent root) {
+        VoiceControls controls = VoiceControls.background();
+        if (controls != null) {
+            controls.end();
+        }
+        stop();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (running == this) {
+            running = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

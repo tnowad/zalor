@@ -3240,6 +3240,7 @@ battery.on_screen = Khi đang hiển thị, zalor chỉ vẽ lại khi có gì �
 battery.background_on = Khi chạy nền: một kết nối đến Zalo, gửi tín hiệu vài phút một lần, và vài giây một lần kiểm tra xem máy có vừa ngủ hay không (khi máy đang thức). Không đặt báo thức và không giữ máy thức: khi máy ngủ, tin nhắn có thể đợi đến lúc máy thức dậy.
 battery.background_off = Khi chạy nền: zalor không tự giữ gì cả. Android có thể tắt ứng dụng bất cứ lúc nào, khi đó tin nhắn đến vào lần bạn mở lại.
 battery.call = Trong cuộc gọi, micro (và camera nếu gọi video) bật cho đến khi bạn kết thúc.
+battery.voice = Tin nhắn thoại đang phát khi bạn rời zalor sẽ phát tiếp, có thông báo, cho đến khi hết.
 battery.on = đang bật
 battery.off = đang tắt
 battery.power_saver = Trình tiết kiệm pin: {state}

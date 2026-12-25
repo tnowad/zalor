@@ -97,6 +97,11 @@ fn hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
     f(guard.get_or_insert_with(Hub::default))
 }
 
+/// Whether a call rings or runs.
+pub(crate) fn in_call() -> bool {
+    hub(|h| h.in_call())
+}
+
 fn model() -> Option<(SharedModel, ShellSender, Waker)> {
     hub(|h| h.model.clone())
 }

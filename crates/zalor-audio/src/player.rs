@@ -33,6 +33,8 @@ pub struct Feed {
     volume: AtomicU32,
     /// The device playing this went away: it has to be opened again.
     lost: AtomicBool,
+    /// Keeps the device open while paused: a [`crate::Remote`] has to be able to go on.
+    kept: AtomicBool,
 }
 
 impl Feed {
@@ -50,6 +52,7 @@ impl Feed {
             stream,
             volume: AtomicU32::new(1.0_f32.to_bits()),
             lost: AtomicBool::new(false),
+            kept: AtomicBool::new(false),
         }
     }
 
@@ -63,6 +66,16 @@ impl Feed {
     /// Whether the output was lost and not opened again since.
     pub fn output_lost(&self) -> bool {
         self.lost.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn keep(&self, on: bool) {
+        self.kept.store(on, Ordering::SeqCst);
+    }
+
+    /// Whether the device has to stay open: it plays, or somebody may make it play.
+    #[cfg(any(feature = "cpal", test))]
+    pub(crate) fn wanted(&self) -> bool {
+        self.kept.load(Ordering::SeqCst) || self.playing()
     }
 
     /// The output volume, 0.0..=1.0.
@@ -200,7 +213,7 @@ impl<S> DeviceSlot<S> {
     /// slot's lock, so [`Player::play`] either keeps the stream or sees it gone.
     pub(crate) fn release_if_idle(&self, feed: &Feed) -> bool {
         let mut stream = self.lock();
-        let idle = !feed.playing();
+        let idle = !feed.wanted();
         if idle {
             *stream = None;
         }
@@ -360,6 +373,14 @@ impl Player {
         if let Some(feed) = &self.feed {
             feed.set_volume(self.volume);
         }
+    }
+
+    /// A handle to the loaded audio for another thread.
+    pub fn remote(&self) -> Option<crate::Remote> {
+        self.feed
+            .as_ref()
+            .filter(|f| f.stream.is_none())
+            .map(|f| crate::Remote::new(f.clone()))
     }
 
     /// Whether any audio is loaded.

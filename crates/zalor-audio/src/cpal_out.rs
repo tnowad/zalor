@@ -99,7 +99,7 @@ where
             move |data: &mut [T], _| {
                 scratch.resize(data.len(), 0.0);
                 feed.fill(&mut scratch, rate, channels);
-                if quiet.passed(feed.playing(), data.len() / channels.max(1), rate) {
+                if quiet.passed(feed.wanted(), data.len() / channels.max(1), rate) {
                     idle.send(()).ok();
                 }
                 for (d, s) in data.iter_mut().zip(&scratch) {

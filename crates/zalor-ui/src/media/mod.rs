@@ -19,6 +19,8 @@ pub(crate) mod qr_scan;
 pub(crate) mod video_viewer;
 pub(crate) mod voice;
 pub(crate) mod voice_rec;
+#[cfg(any(target_os = "android", test))]
+pub mod voice_remote;
 pub(crate) mod voice_text_ui;
 
 use std::collections::HashMap;

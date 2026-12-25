@@ -10,6 +10,9 @@
   keeps messages arriving, however zalor was opened.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
+- A voice message goes on when you leave zalor, under a media notification (play, pause, stop,
+  seek) that names no chat or person and goes away by itself. A call takes precedence.
+- A screen reader walking past the end of a list scrolls it on.
 - Settings, Notifications says what runs in the background and what the phone is sparing. The
   app no longer redraws four times a second while idle (Android 11 and later).
 ### Consistency

@@ -77,6 +77,23 @@ two fingers.
 | 32 | Settings, Notifications, scroll below "background delivery" | What runs is listed, with the battery and data saver state matching the phone's. |
 | 33 | Leave zalor in the background overnight, then check Android's battery use | Note the percentage. Messages sent to you meanwhile arrive by the morning. |
 
+## Voice messages in the background
+
+| # | Do | Expect |
+|---|----|--------|
+| 40 | Play a long voice message and go to the home screen | It keeps playing; a media notification with pause and stop appears, naming no person or chat. |
+| 41 | Pause from the notification, wait, play again; drag the seek bar | All work, on the lock screen too. |
+| 42 | Let it finish | The notification goes away by itself. Opening zalor starts no other message. |
+| 43 | Pause it and leave it 10 minutes | The notification goes away. |
+| 44 | While it plays in the background, pull out headphones; start music in another app | It pauses each time. |
+| 45 | While it plays in the background, have someone call you | The message pauses and its notification goes; the call rings as usual. |
+
+## TalkBack in lists
+
+| # | Do | Expect |
+|---|----|--------|
+| 46 | With TalkBack, swipe right past the last chat on screen, and past the last message | The list scrolls and reading goes on with the next row. |
+
 ## Sending back a report
 
 1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one

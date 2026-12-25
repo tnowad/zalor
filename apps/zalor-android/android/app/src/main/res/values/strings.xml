@@ -16,4 +16,8 @@
     <string name="call_camera_off">Turn camera off</string>
     <string name="call_hang_up">Hang up</string>
     <string name="process_text">Send with zalor</string>
+    <string name="playback_channel">Voice message playback</string>
+    <string name="playback_play">Play</string>
+    <string name="playback_pause">Pause</string>
+    <string name="playback_stop">Stop</string>
 </resources>
