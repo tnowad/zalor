@@ -32,6 +32,8 @@ mod settings;
 mod speech;
 mod startup;
 mod system;
+#[cfg(all(test, target_os = "linux"))]
+mod test_bus;
 mod tray;
 mod update;
 
