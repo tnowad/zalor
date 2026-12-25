@@ -143,6 +143,7 @@ impl SecretBackend for Slow {
 /// A sealed cache of "me" with a note and a star only this device has, under the key that
 /// `store` holds.
 fn sealed_with_local_things(root: &Path, store: &MemorySecrets) {
+    zalo_client::at_rest::account::turn_sealing_on(root);
     at_rest::account::open(root, "me", Some(store)).unwrap();
     let model = populated();
     model
