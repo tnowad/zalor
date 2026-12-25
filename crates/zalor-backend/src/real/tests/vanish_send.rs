@@ -309,6 +309,9 @@ fn with_no_sign_of_a_time_messages_go_within_the_bound() {
     for how in BROKEN {
         let mut t = unreadable(how, None);
         let h = &mut t.h;
+        // The read that follows the chat list, first: asked after a send's own, it would cut
+        // the pause and be a second one.
+        h.requests_to(&url::<GetAutoDeleteConvers>(), 1);
         let _conn = online(h);
         say(h, &u3(), "một");
         say(h, &u3(), "hai");
