@@ -1089,12 +1089,76 @@ mod tests {
         );
     }
 
+    /// The texts one frame of `draw` paints.
+    fn painted(mut draw: impl FnMut(&egui::Context)) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut shown = String::new();
+        // A modal measures itself in its first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx()));
+            output.textures_delta.clear();
+            shown.clear();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    shown.push_str(&text.galley.job.text);
+                    shown.push('\n');
+                }
+            }
+        }
+        shown
+    }
+
     #[test]
     fn the_question_names_the_file_its_ending_and_its_sender() {
-        let lines = question("a.jpg     .exe", "exe", Some("Lan\u{202e}"));
-        assert!(lines[0].contains("a.jpg .exe"), "{lines:?}");
-        assert!(lines[1].contains(".exe"), "{lines:?}");
-        assert!(lines[2].contains("Lan_"), "{lines:?}");
-        assert_eq!(question("README", "", None).len(), 2);
+        let mut state = zalor_model::State::default();
+        let conv = zalor_model::ConvId::new("u:lan");
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                conv.clone(),
+                zalor_model::ConversationKind::Group { member_count: 3 },
+                "Group",
+            ),
+        ]));
+        let _ = state.open_conversation(&conv);
+        state.apply(zalor_model::ClientEvent::MessageReceived {
+            conv,
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("Lan\u{202e}"),
+                ts: zalor_model::Timestamp(1),
+                body: zalor_model::MessageBody::Attachment(zalor_model::Attachment {
+                    url: Some("https://u/1".to_owned()),
+                    ..Default::default()
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate::default();
+        assert!(!gate.allows(&files, "https://u/1", "a.jpg     .exe"));
+        let shown = painted(|ctx| {
+            let _ = gate.show(ctx, &mut files, &state);
+        });
+        assert!(shown.contains("a.jpg .exe"), "{shown}");
+        assert!(shown.contains("Kind of file: .exe"), "{shown}");
+        assert!(shown.contains("Sent by Lan_"), "{shown}");
+        // Without an extension there is nothing to trust for later.
+        assert!(!gate.allows(&files, "https://u/2", "README"));
+        let shown = painted(|ctx| {
+            let _ = gate.show(ctx, &mut files, &state);
+        });
+        assert!(shown.contains("No extension"), "{shown}");
+        assert!(!shown.contains("Always open"), "{shown}");
     }
 }

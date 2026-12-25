@@ -31,13 +31,18 @@ fn write_own(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(data)
 }
 
-/// Writes `ics` to a new file of this user's and opens it in the calendar app.
-pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
-    let dir = calendar_dir();
+/// The calendar file of a reminder, written into `dir`.
+fn write_calendar(dir: &std::path::Path, ics: &str) -> std::io::Result<PathBuf> {
     let path = dir.join(format!("zalor-reminder-{}.ics", std::process::id()));
     // `create_new` does not follow a link somebody else put there.
     let _ = std::fs::remove_file(&path);
     write_own(&path, ics.as_bytes())?;
+    Ok(path)
+}
+
+/// Writes `ics` to a new file of this user's and opens it in the calendar app.
+pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
+    let path = write_calendar(&calendar_dir(), ics)?;
     match crate::platform::get() {
         Some(platform) => platform.open_file(&path),
         None => portal::open(&path),
@@ -572,14 +577,11 @@ mod rights_tests {
 
     #[test]
     fn a_reminder_file_is_this_users_only() {
-        let path = std::env::temp_dir().join(format!("zalor-ics-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        super::write_own(&path, b"made up").expect("written");
-        let mode = std::fs::metadata(&path)
-            .expect("it exists")
-            .permissions()
-            .mode();
-        let _ = std::fs::remove_file(&path);
+        let dir = std::env::temp_dir().join(format!("zalor-ics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = super::write_calendar(&dir, "made up").expect("written");
+        let mode = std::fs::metadata(&path).expect("it exists").permissions().mode();
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(mode & 0o077, 0, "{mode:o}");
     }
 }

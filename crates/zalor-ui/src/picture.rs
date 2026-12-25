@@ -208,15 +208,20 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage, Error> {
 pub(crate) mod tests {
     use super::*;
 
+    /// The test build has the BMP decoder on, as arboard switches it on for Windows.
     #[test]
     fn a_sender_chooses_among_the_formats_zalo_sends_only() {
-        use image::ImageFormat as F;
-        for format in [F::Gif, F::Jpeg, F::Png, F::WebP] {
-            assert!(is_received_format(format), "{format:?}");
-        }
-        for format in [F::Bmp, F::Tiff, F::Ico, F::Tga, F::Qoi] {
-            assert!(!is_received_format(format), "{format:?}");
-        }
+        let mut bmp = Vec::new();
+        image::RgbImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .expect("written");
+        assert!(decoder_within(&bmp, RECEIVED).is_ok(), "it can be decoded");
+        assert!(decoder(&bmp).is_err(), "but not as a received picture");
+        let mut png = Vec::new();
+        image::RgbImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("written");
+        assert!(decoder(&png).is_ok());
     }
 
     fn crc(bytes: &[u8]) -> u32 {

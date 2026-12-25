@@ -294,6 +294,35 @@ mod tests {
         assert_eq!(d.picked, ["u1"]);
     }
 
+    /// The texts one frame of `draw` paints.
+    fn painted(mut draw: impl FnMut(&egui::Context)) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut shown = String::new();
+        // A modal measures itself in its first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx()));
+            output.textures_delta.clear();
+            shown.clear();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    shown.push_str(&text.galley.job.text);
+                    shown.push('\n');
+                }
+            }
+        }
+        shown
+    }
+
     #[test]
     fn the_dialog_names_the_ticked_chat_and_who_shares() {
         crate::i18n::set_language(crate::i18n::Lang::En);
@@ -312,12 +341,19 @@ mod tests {
             ..Share::default()
         })
         .unwrap();
-        assert_eq!(
-            d.notes(&state),
-            ["Shared by Notes (com.example.notes)", "To: Lan"]
+        let shown = painted(|ctx| {
+            let _ = d.show(ctx, &state);
+        });
+        assert!(
+            shown.contains("Shared by Notes (com.example.notes)"),
+            "{shown}"
         );
+        assert!(shown.contains("To: Lan"), "{shown}");
         state.hide_conversation(&ConvId::new("u1"), true);
-        assert_eq!(d.notes(&state), ["Shared by Notes (com.example.notes)"]);
+        let shown = painted(|ctx| {
+            let _ = d.show(ctx, &state);
+        });
+        assert!(!shown.contains("Lan"), "{shown}");
         assert!(d.picked.is_empty(), "a hidden chat is not ticked");
     }
 }
