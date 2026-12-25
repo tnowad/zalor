@@ -63,7 +63,9 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/session/events.rs` | 1 | Pins after an event | Events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/session/maintenance.rs` | 1 | Periodic maintenance | Requests, account files under the fence | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/outbox/mod.rs` | 2 | Queue file writes; copy removal | `outbox/` | Writer closed and waited for | What was queued stays for next start | Per uid |
+| `crates/zalor-backend/src/real/outbox/others.rs` | 1 | A note for the copy of zalor that sends (thread of its own) | `outbox/<uid>.stop/`, events | Events dropped (`Fence::send`) | Waited for (`taking_back`) | Per uid |
 | `crates/zalor-backend/src/real/outbox/pump.rs` | 9 | Sending task, one send per message, attachment copies | Sends, `outbox/`, events | Task aborted, sends dropped by `Fence::run`; a copy stops between pieces and is waited for | A half copy is swept at the next start | Per uid; earlier sign-in muted |
+| `crates/zalor-backend/src/real/outbox/take_back.rs` | 1 | The write of a take-back (thread of its own) | `outbox/`, events | Writer closed; events dropped (`Fence::send`) | Waited for (`taking_back`) | Per uid |
 | `crates/zalor-backend/src/real/attach/mod.rs` | 16 | Attachment preparation and upload | Uploads, sends, events | Requests refused; events dropped | Runtime ends | Earlier sign-in muted |
 | `crates/zalor-backend/src/real/attach/video.rs` | 1 | Video poster | Temporary data | Result goes into a refused send | Runtime ends | Same |
 | `crates/zalor-backend/src/real/call/mod.rs` | 1 | Call signalling worker | Call requests | `calls` dropped, which hangs up | Runtime ends | New task per sign-in |
