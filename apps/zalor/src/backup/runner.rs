@@ -341,12 +341,7 @@ impl BackupRunner {
             ));
         };
         let mut scoped = super::scope::scope(files, &uid);
-        let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
-        for (name, data) in &mut scoped.files {
-            if name.starts_with("chat-cache/") {
-                zalor_backend::backup::without_old_snoozes(data, now);
-            }
-        }
+        forget_old_snoozes(&mut scoped.files);
         {
             // Not while a history without an owner is being moved.
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
@@ -432,5 +427,15 @@ impl BackupRunner {
             history_aside: scoped.unowned_history.is_some(),
             account_settings: scoped.unowned_prefs,
         }))
+    }
+}
+
+/// The snoozes of a backed-up chat cache that are over are not to ring once it is restored.
+fn forget_old_snoozes(files: &mut [(String, Vec<u8>)]) {
+    let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
+    for (name, data) in files {
+        if name.starts_with("chat-cache/") {
+            zalor_backend::backup::without_old_snoozes(data, now);
+        }
     }
 }
