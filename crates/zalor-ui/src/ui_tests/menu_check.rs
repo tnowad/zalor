@@ -457,6 +457,7 @@ fn every_section_of_the_main_window_fits() {
         Section::Contacts,
         Section::Starred,
         Section::Cloud,
+        Section::Gallery,
         Section::Todo,
     ] {
         let what = match section {
@@ -464,6 +465,7 @@ fn every_section_of_the_main_window_fits() {
             Section::Contacts => "contacts section",
             Section::Starred => "starred section",
             Section::Cloud => "cloud section",
+            Section::Gallery => "gallery section",
             Section::Todo => "to-do section",
         };
         let make = || {
