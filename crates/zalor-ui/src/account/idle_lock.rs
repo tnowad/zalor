@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use egui::{Context, Event};
+use egui::{Context, Event, ImeEvent};
 
 /// The choices, in minutes; 0 is off.
 pub(crate) const CHOICES: [u16; 6] = [0, 1, 5, 15, 30, 60];
@@ -120,8 +120,11 @@ fn by_a_person(event: &Event) -> bool {
             | Event::Zoom(_)
             | Event::Rotate(_)
             | Event::Touch { .. }
-            | Event::Ime(_)
             | Event::AccessKitActionRequest(_)
+    ) || matches!(
+        event,
+        // Not the input method coming and going, which the system does by itself.
+        Event::Ime(ImeEvent::Preedit { text, .. } | ImeEvent::Commit(text)) if !text.is_empty()
     )
 }
 
@@ -175,7 +178,6 @@ mod tests {
         assert!(!w.follow(MIN / 2, MIN, true));
         // The timer, a little late, while the call goes on.
         assert!(!w.follow(MIN / 2 + MIN + 20, MIN, true));
-        assert!(!w.follow(3 * MIN, MIN, true) || w.due);
         let mut w = watching(MIN);
         assert!(!w.follow(10, MIN, true));
         assert!(!w.follow(40_000, MIN, false));

@@ -174,3 +174,38 @@ fn a_running_call_is_not_locked_away() {
     assert!(!w.app.lock.is_locked());
     assert!(!crate::app_lock_ui::is_locked());
 }
+
+/// Ringing that nobody answers, however often, leaves the time as it was.
+#[test]
+fn an_unanswered_ring_does_not_put_it_off() {
+    let mut w = Window::new();
+    w.settle(0);
+    w.app
+        .model
+        .lock()
+        .apply(zalor_model::ClientEvent::CallIncoming {
+            call_id: 6,
+            conv: zalor_model::ConvId::new("u:u1"),
+            peer: zalor_model::UserId::new("u1"),
+            peer_name: String::new(),
+            video: false,
+        });
+    assert!(w.app.model.lock().state().call().is_some());
+    w.frame(4 * MIN + 50_000, Vec::new());
+    w.app
+        .model
+        .lock()
+        .apply(zalor_model::ClientEvent::CallEnded {
+            call_id: Some(6),
+            conv: zalor_model::ConvId::new("u:u1"),
+            peer: zalor_model::UserId::new("u1"),
+            outgoing: false,
+            video: false,
+            outcome: zalor_model::CallOutcome::Missed,
+            duration_s: 0,
+            ts: zalor_model::Timestamp(1),
+        });
+    assert!(w.app.model.lock().state().call().is_none());
+    w.frame(5 * MIN, Vec::new());
+    assert!(w.app.lock.is_locked());
+}

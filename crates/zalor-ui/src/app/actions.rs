@@ -47,12 +47,19 @@ impl UiApp {
         let video = crate::video_viewer::now_playing().is_some_and(|video| video.playing);
         #[cfg(target_arch = "wasm32")]
         let video = false;
+        // A call somebody else is only ringing is not use: whoever keeps calling an unattended
+        // zalor must not keep it open.
+        let call = state
+            .call()
+            .is_some_and(|c| c.outgoing || c.connected_at.is_some());
+        // Speaking a voice message hands-free.
+        let recording = self.conversation.composer().mic_live();
         self.lock.follow_idle(
             ctx,
             state.account().map(|a| a.user_id.as_str()),
             &self.app_prefs.app_lock,
             self.app_prefs.lock_after_idle,
-            state.call().is_some() || video,
+            call || recording || video,
         );
     }
 
