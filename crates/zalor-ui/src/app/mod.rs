@@ -142,7 +142,7 @@ use leave::Leave;
 pub struct UiApp {
     model: SharedModel,
     login: LoginScreen,
-    chat_list: ChatList,
+    pub(crate) chat_list: ChatList,
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
@@ -233,7 +233,7 @@ pub struct UiApp {
     stats: FrameStats,
     /// The welcome, the crash offer and "What's new".
     notices: crate::diagnostics::welcome::Notices,
-    section: Section,
+    pub(crate) section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
     expired_logout: bool,

@@ -505,4 +505,16 @@ mod tests {
             out.textures_delta.clear();
         }
     }
+
+    #[test]
+    fn the_row_menu_fits() {
+        let menus = crate::menu_check::menus_fit("starred", 1, || {
+            let state = starred_state(3);
+            let mut list = StarredList::default();
+            move |ui: &mut Ui| {
+                list.show(ui, &state);
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Unstar");
+    }
 }

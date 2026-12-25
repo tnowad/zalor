@@ -573,7 +573,8 @@ fn out_of_reach(
         if waiting.is_empty() || step == 240 {
             break;
         }
-        let across = [0.5, 0.1, 0.9][step % 3];
+        // The last: a rail or other narrow column at the left edge.
+        let across = [0.5, 0.1, 0.9, 30.0 / size.x.max(300.0)][step % 4];
         for frame in 0..4 {
             let events = (frame == 0).then(|| {
                 [
@@ -605,10 +606,16 @@ fn out_of_reach(
 }
 
 /// Files whose main buttons may be below the fold of their dialog, and why.
-pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
-    "settings/settings_ui.rs",
-    "a section's own button, down a settings page that is read by scrolling",
-)];
+pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[
+    (
+        "settings/settings_ui.rs",
+        "a section's own button, down a settings page that is read by scrolling",
+    ),
+    (
+        "components/gallery.rs",
+        "samples on the developer page, which is read by scrolling",
+    ),
+];
 
 /// Draws `screen` in touch mode at every size and checks it: no words cut off or too faint
 /// ([`crate::painted_checks`]), and of its pressable things that none lies over another, each is at least 44 pt
@@ -673,7 +680,12 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             })
             .filter_map(|(id, ..)| Some(shown_rect(&ctx, id)?.1))
             .collect();
-        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &fields);
+        let strips: Vec<egui::Rect> = ctx
+            .data(|d| d.get_temp(egui::Id::unique(crate::components::tabs::STRIPS)))
+            .unwrap_or_default();
+        let mut scrolled = fields.clone();
+        scrolled.extend(strips.iter().copied());
+        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &scrolled);
         wrong.extend(crate::painted_checks::faint(&shapes));
         wrong.extend(crate::painted_checks::overlapping(&controls));
         assert!(
@@ -691,7 +703,14 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             // Narrower than 320 is a phone zoomed by its text size: its points are larger.
             let least = if width < 320.0 { 43.5 / 1.3 } else { 43.5 };
             assert!(at.width() >= least && at.height() >= least, "{place}");
-            assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
+            // Unless it is along a strip that scrolls sideways.
+            let along = strips
+                .iter()
+                .any(|s| f64::from(s.min.y) <= at.y0 + 0.5 && at.y1 <= f64::from(s.max.y) + 0.5);
+            assert!(
+                along || at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5,
+                "{place}"
+            );
         }
         assert!(seen > 0, "{what} {width}x{height}: nothing to press");
         let lost = out_of_reach(&ctx, vec2(width, height), update, &mut screen);

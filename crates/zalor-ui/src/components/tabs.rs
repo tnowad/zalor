@@ -137,6 +137,10 @@ fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32, wrap: bool) -> Vec<(usize,
     out
 }
 
+/// Where [`show_scrolling`] notes its strips, in tests.
+#[cfg(test)]
+pub(crate) const STRIPS: &str = "zalor-sideways-strips";
+
 /// Tabs of an icon over its label, in one line that scrolls sideways where they do not fit, for
 /// a switcher with more entries than a phone is wide. An entry marked waiting is painted in the
 /// badge colour. Returns true when another tab was chosen.
@@ -211,6 +215,12 @@ where
                 crate::components::focus_ring(ui, &response, rect, corner, p.primary);
             }
         });
+    });
+    // The screen checks let words be cut at the end of a strip that scrolls sideways.
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::Rect>>(egui::Id::unique(STRIPS))
+            .push(scrolled.inner_rect);
     });
     finger_scroll(ui, &scrolled);
     ui.data_mut(|d| d.insert_temp(shown, *current));

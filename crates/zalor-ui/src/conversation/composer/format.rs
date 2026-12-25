@@ -227,3 +227,19 @@ fn swatch(ui: &mut Ui, rgb: Option<u32>, name: &str, selected: bool) -> egui::Re
     r.on_hover_text(name)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menus_of_the_format_bar_fit() {
+        let menus = crate::menu_check::menus_fit("format bar", 2, || {
+            let mut draft = Draft::default();
+            move |ui: &mut Ui| {
+                bar(ui, &mut draft, &(0..0));
+            }
+        });
+        assert!(menus.len() >= 2, "{menus:#?}");
+    }
+}

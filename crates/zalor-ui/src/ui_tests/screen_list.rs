@@ -150,7 +150,7 @@ pub(crate) fn assert_drawn(what: &str, ctx: &egui::Context) {
 }
 
 /// The sources under `folder`, tests among them or not, by their path below `root`.
-fn sources(root: &Path, folder: &Path, out: &mut Vec<(String, String)>) {
+pub(crate) fn sources(root: &Path, folder: &Path, out: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(folder).expect("the source folder") {
         let path = entry.expect("a source file").path();
         if path.is_dir() {

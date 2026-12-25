@@ -261,6 +261,9 @@ fn deadline_field(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
         None
     };
     let painter = ui.painter();
+    crate::components::named(&response, || {
+        shown.as_deref().unwrap_or(t("tools.no_due")).to_owned()
+    });
     painter.text(
         Pos2::new(rect.min.x + 13.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -648,5 +651,20 @@ mod tests {
         .textures_delta
         .clear();
         assert!(pitch >= 44.0, "{pitch}");
+    }
+
+    #[test]
+    fn the_menus_of_the_poll_form_fit() {
+        let now = zalor_model::Timestamp(1_700_000_000_000);
+        crate::menu_check::menus_fit("poll form", 1, || {
+            let mut form = PollForm {
+                settings_open: true,
+                has_deadline: true,
+                ..PollForm::default()
+            };
+            move |ui: &mut egui::Ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| show(ui, &mut form, now));
+            }
+        });
     }
 }

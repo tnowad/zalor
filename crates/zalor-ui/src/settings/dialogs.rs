@@ -620,6 +620,8 @@ fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<Dial
     if crate::desktop_ui::updates(ui, extra.prefs, extra.desktop) {
         actions.push(DialogAction::CheckUpdates);
     }
+    #[cfg(debug_assertions)]
+    crate::components::gallery::launcher(ui);
 }
 
 /// The choice of page: a column of rows beside the page, or a dropdown above it.

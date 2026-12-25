@@ -3,13 +3,93 @@
 //! menu of a screen that is here is checked with it. [`MENUS`] is compared with the code.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use egui::{Event, PointerButton, Pos2, Rect, vec2};
 
 use crate::responsive_tests::{pressables, shown_rect, whole_rect};
+use crate::screen_list::sources;
 
-/// The places in the code that open a menu, by file, and the test that opens them.
-const MENUS: &[(&str, usize, &str)] = &[];
+/// The places in the code that open a menu: the file, how many it has, and the test that opens
+/// them. A new one fails [`every_menu_in_the_code_is_listed`] until it is here.
+const MENUS: &[(&str, usize, &str)] = &[
+    ("account/catalog_ui.rs", 1, "the_menu_of_a_catalog_fits"),
+    ("attach/editor.rs", 1, "the_menus_of_the_photo_editor_fit"),
+    ("calls/video_view.rs", 1, "the_menus_of_the_video_view_fit"),
+    (
+        "calls/video_view/stage.rs",
+        1,
+        "the_menus_of_the_video_view_fit",
+    ),
+    (
+        "chats/chat_list/folder.rs",
+        2,
+        "the_menus_of_the_chat_folders_fit",
+    ),
+    (
+        "chats/chat_list/rows.rs",
+        3,
+        "the_menus_of_the_chat_list_fit",
+    ),
+    ("chats/chat_select.rs", 1, "the_menus_of_selected_chats_fit"),
+    ("chats/noti_center.rs", 1, "the_row_menu_fits"),
+    ("chats/rail.rs", 1, "the_menus_of_the_main_window_fit"),
+    ("chats/starred_list.rs", 1, "the_row_menu_fits"),
+    ("contacts/mod.rs", 1, "the_menu_of_a_friend_fits"),
+    (
+        "conversation/composer/format.rs",
+        2,
+        "the_menus_of_the_format_bar_fit",
+    ),
+    (
+        "conversation/composer/show.rs",
+        1,
+        "the_menus_of_the_main_window_fit",
+    ),
+    (
+        "conversation/composer/toolbar.rs",
+        5,
+        "the_menus_of_the_main_window_fit",
+    ),
+    (
+        "conversation/info_panel.rs",
+        1,
+        "the_menus_of_the_main_window_fit",
+    ),
+    ("conversation/mod.rs", 1, "the_menus_of_the_main_window_fit"),
+    ("conversation/pin_banner.rs", 1, "the_menus_of_the_pins_fit"),
+    (
+        "groups/group_admin/members.rs",
+        1,
+        "the_menus_of_the_members_fit",
+    ),
+    (
+        "groups/group_admin/storage/items.rs",
+        4,
+        "the_menus_of_the_shared_storage_fit",
+    ),
+    (
+        "groups/group_tools/poll_form.rs",
+        1,
+        "the_menus_of_the_poll_form_fit",
+    ),
+    ("groups/todo_ui.rs", 1, "the_menus_of_the_to_do_board_fit"),
+    (
+        "messages/message_log/hover.rs",
+        2,
+        "every_messages_menu_fits",
+    ),
+    (
+        "search/search_filter_ui.rs",
+        1,
+        "the_menus_of_the_search_filters_fit",
+    ),
+    (
+        "stickers/emoji_picker/mod.rs",
+        1,
+        "the_menus_of_the_emoji_picker_fit",
+    ),
+];
 
 /// A window, and whether it is used with a finger.
 const WINDOWS: [(f32, f32, bool); 3] = [
@@ -60,6 +140,29 @@ impl Frames {
         output
     }
 
+    /// The screen at its top, or wheeled down to its end.
+    fn shown(&mut self, scroll: bool, screen: &mut dyn FnMut(&mut egui::Ui)) -> egui::FullOutput {
+        let output = self.settle(screen);
+        if !scroll {
+            return output;
+        }
+        let wheel = vec![
+            Event::PointerMoved((self.size / 2.0).to_pos2()),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -4.0 * self.size.y),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ];
+        self.run(wheel, screen);
+        for _ in 0..8 {
+            self.run(Vec::new(), screen);
+        }
+        self.settle(screen)
+    }
+
     fn settle(&mut self, screen: &mut dyn FnMut(&mut egui::Ui)) -> egui::FullOutput {
         for _ in 0..3 {
             self.run(Vec::new(), screen);
@@ -74,77 +177,114 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
     what: &str,
     least: usize,
     mut make: impl FnMut() -> S,
-) {
+) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
     for (i, (width, height, finger)) in WINDOWS.into_iter().enumerate() {
         let dark = i % 2 == 1;
-        let mut first = Frames::new(width, height, finger, dark);
-        let output = first.settle(&mut make());
-        let update = output.platform_output.accesskit_update.expect("a tree");
-        let places: Vec<Pos2> = pressables(&update)
-            .filter_map(|(id, ..)| Some(shown_rect(&first.ctx, id)?.1.center()))
-            .collect();
         let mut opened = BTreeSet::new();
-        for at in places {
-            for button in [PointerButton::Primary, PointerButton::Secondary] {
-                let mut frames = Frames::new(width, height, finger, dark);
-                let mut screen = make();
-                frames.settle(&mut screen);
-                // A finger's events come with their touch events, which keep the touch layout.
-                let press = |pressed| {
-                    let mut events = vec![
-                        Event::PointerMoved(at),
-                        Event::PointerButton {
-                            pos: at,
-                            button,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ];
-                    if finger {
-                        events.push(Event::Touch {
-                            device_id: egui::TouchDeviceId(0),
-                            id: egui::TouchId(1),
-                            phase: if pressed {
-                                egui::TouchPhase::Start
-                            } else {
-                                egui::TouchPhase::End
+        // What is below the fold is tried too, where the top of the screen has too few.
+        for scroll in [false, true] {
+            if scroll && opened.len() >= least {
+                break;
+            }
+            let mut first = Frames::new(width, height, finger, dark);
+            let output = first.shown(scroll, &mut make());
+            let update = output
+                .platform_output
+                .accesskit_update
+                .clone()
+                .expect("a tree");
+            let places: Vec<Pos2> = pressables(&update)
+                .filter_map(|(id, ..)| Some(shown_rect(&first.ctx, id)?.1.center()))
+                .collect();
+            // What is on a layer of its own before any click (a dialog, say) is not a menu.
+            let below: Vec<egui::LayerId> = pressables(&update)
+                .filter_map(|(id, ..)| Some(shown_rect(&first.ctx, id)?.0))
+                .collect();
+            // A tab row that goes on past the edge, say, is the screen's and not the menu's.
+            let before = painted(Rect::from_min_size(Pos2::ZERO, first.size), &output);
+            for at in places {
+                for button in [PointerButton::Primary, PointerButton::Secondary] {
+                    let mut frames = Frames::new(width, height, finger, dark);
+                    let mut screen = make();
+                    frames.shown(scroll, &mut screen);
+                    // A finger's events come with their touch events, which keep the touch layout.
+                    let press = |pressed| {
+                        let mut events = vec![
+                            Event::PointerMoved(at),
+                            Event::PointerButton {
+                                pos: at,
+                                button,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
                             },
-                            pos: at,
-                            force: None,
-                        });
+                        ];
+                        if finger {
+                            events.push(Event::Touch {
+                                device_id: egui::TouchDeviceId(0),
+                                id: egui::TouchId(1),
+                                phase: if pressed {
+                                    egui::TouchPhase::Start
+                                } else {
+                                    egui::TouchPhase::End
+                                },
+                                pos: at,
+                                force: None,
+                            });
+                        }
+                        events
+                    };
+                    frames.run(press(true), &mut screen);
+                    frames.run(press(false), &mut screen);
+                    let output = frames.settle(&mut screen);
+                    if egui::Popup::is_any_open(&frames.ctx) {
+                        let place = format!("{what} {width}x{height}, menu at {at:?}");
+                        opened.insert(check(&place, &frames, finger, (&below, &before), output));
                     }
-                    events
-                };
-                frames.run(press(true), &mut screen);
-                frames.run(press(false), &mut screen);
-                let output = frames.settle(&mut screen);
-                if egui::Popup::is_any_open(&frames.ctx) {
-                    let place = format!("{what} {width}x{height}, menu at {at:?}");
-                    opened.insert(check(&place, &frames, finger, output));
                 }
             }
+            assert!(
+                opened.len() >= least,
+                "{what} {width}x{height}: {} menus opened, {least} expected: {opened:#?}; on the screen: {:?}",
+                opened.len(),
+                crate::test_support::texts(&output)
+            );
         }
-        assert!(
-            opened.len() >= least,
-            "{what} {width}x{height}: {} menus opened, {least} expected: {opened:#?}",
-            opened.len()
-        );
+        all.extend(opened);
     }
+    all
+}
+
+/// What is painted cut off or too faint to read.
+fn painted(window: Rect, output: &egui::FullOutput) -> Vec<String> {
+    let mut wrong = crate::painted_checks::cut_off(&output.shapes, window, &[]);
+    wrong.extend(crate::painted_checks::faint(&output.shapes));
+    wrong
 }
 
 /// The open menu's faults, if any; returns the names of its entries.
-fn check(place: &str, frames: &Frames, finger: bool, output: egui::FullOutput) -> String {
+fn check(
+    place: &str,
+    frames: &Frames,
+    finger: bool,
+    (below, before): (&[egui::LayerId], &[String]),
+    output: egui::FullOutput,
+) -> String {
     let window = Rect::from_min_size(Pos2::ZERO, frames.size);
-    let update = output.platform_output.accesskit_update.expect("a tree");
+    let update = output
+        .platform_output
+        .accesskit_update
+        .clone()
+        .expect("a tree");
     let entries: Vec<(String, egui::LayerId, Rect)> = pressables(&update)
         .filter_map(|(id, node, _)| {
             let (layer, at) = shown_rect(&frames.ctx, id)?;
-            (layer.order == egui::Order::Foreground)
+            (layer.order == egui::Order::Foreground && !below.contains(&layer))
                 .then(|| (node.label().unwrap_or_default().to_owned(), layer, at))
         })
         .collect();
-    let mut wrong = crate::painted_checks::cut_off(&output.shapes, window, &[]);
-    wrong.extend(crate::painted_checks::faint(&output.shapes));
+    let mut wrong = painted(window, &output);
+    wrong.retain(|fault| !before.contains(fault));
     wrong.extend(crate::painted_checks::overlapping(&entries));
     // The size of the whole control: a list cuts its last row off, and scrolls to it.
     let whole: std::collections::BTreeMap<String, Rect> = pressables(&update)
@@ -170,9 +310,58 @@ fn check(place: &str, frames: &Frames, finger: bool, output: egui::FullOutput) -
         .join(", ")
 }
 
+/// One of the menus that opened has an entry named `words`.
+pub(crate) fn assert_opens(menus: &BTreeSet<String>, words: &str) {
+    assert!(
+        menus.iter().any(|menu| menu.contains(words)),
+        "no menu with {words:?}: {menus:#?}"
+    );
+}
+
+/// How a menu is opened in the code.
+const OPENERS: [&str; 4] = [
+    ".context_menu(",
+    "Popup::menu(",
+    "Popup::from_response(",
+    ".menu_button(",
+];
+
+#[test]
+fn every_menu_in_the_code_is_listed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    sources(&root, &root, &mut all);
+    let mut in_code = Vec::new();
+    for (file, code) in &all {
+        // The components' own are opened by the screens that use them.
+        if file.starts_with("components/") || file.contains("tests") {
+            continue;
+        }
+        // What comes before the file's tests.
+        let code = code.split("#[cfg(test)]\nmod ").next().unwrap_or(code);
+        let count = OPENERS
+            .iter()
+            .map(|o| code.matches(o).count())
+            .sum::<usize>();
+        if count > 0 {
+            in_code.push((file.as_str(), count));
+        }
+    }
+    in_code.sort_unstable();
+    let listed: Vec<(&str, usize)> = MENUS.iter().map(|(f, n, _)| (*f, *n)).collect();
+    assert_eq!(in_code, listed, "menus in the code differ from the list");
+    for (_, _, test) in MENUS {
+        let named = format!("fn {test}(");
+        assert!(
+            all.iter().any(|(_, code)| code.contains(&named)),
+            "no test {test}"
+        );
+    }
+}
+
 #[test]
 fn the_menus_of_the_main_window_fit() {
-    menus_fit("chat", 2, || {
+    let menus = menus_fit("chat", 2, || {
         let (model, _commands) = crate::test_support::chats();
         {
             let mut core = model.lock();
@@ -184,6 +373,10 @@ fn the_menus_of_the_main_window_fit() {
         let mut app = crate::app::UiApp::new(model);
         move |ui: &mut egui::Ui| app.draw(ui)
     });
+    // The composer's, the header's and the rail's Tools.
+    for words in ["Create poll", "Add members", "Auto reply"] {
+        assert_opens(&menus, words);
+    }
 }
 
 #[test]
@@ -193,4 +386,142 @@ fn the_menus_of_the_chat_list_fit() {
         let mut app = crate::app::UiApp::new(model);
         move |ui: &mut egui::Ui| app.draw(ui)
     });
+}
+/// The main window on each of the rail's sections: the screen itself and its menus. The match
+/// stops compiling when a section is added.
+#[test]
+fn every_section_of_the_main_window_fits() {
+    use crate::rail::Section;
+    for section in [
+        Section::Messages,
+        Section::Contacts,
+        Section::Starred,
+        Section::Cloud,
+        Section::Todo,
+    ] {
+        let what = match section {
+            Section::Messages => "messages section",
+            Section::Contacts => "contacts section",
+            Section::Starred => "starred section",
+            Section::Cloud => "cloud section",
+            Section::Todo => "to-do section",
+        };
+        let make = || {
+            let (model, commands) = crate::test_support::chats();
+            let mut app = crate::app::UiApp::new(model);
+            app.section = section;
+            move |ui: &mut egui::Ui| {
+                let _kept = &commands;
+                app.draw(ui);
+            }
+        };
+        crate::responsive_tests::fits_a_finger(what, make());
+        menus_fit(what, 0, make);
+    }
+}
+
+#[test]
+fn the_menus_of_the_photo_editor_fit() {
+    let menus = menus_fit("photo editor", 1, || {
+        let image = image::RgbaImage::new(400, 300);
+        let mut editor = crate::attach::editor::EditorDialog::new(image);
+        move |ui: &mut egui::Ui| {
+            editor.show(ui.ctx(), "Send");
+        }
+    });
+    assert_opens(&menus, "Sepia");
+}
+
+#[test]
+fn the_menus_of_the_to_do_board_fit() {
+    let menus = menus_fit("to-do", 1, || {
+        let (model, commands) = crate::test_support::chats();
+        let mut app = crate::app::UiApp::new(model);
+        app.section = crate::rail::Section::Todo;
+        move |ui: &mut egui::Ui| {
+            let _kept = &commands;
+            app.draw(ui);
+        }
+    });
+    assert_opens(&menus, "Next 7 days");
+}
+
+/// The main window with g:1 open, after `events`, set up by `set`.
+fn app_with(
+    events: &[zalor_model::ClientEvent],
+    set: fn(&mut crate::app::UiApp),
+) -> impl FnMut(&mut egui::Ui) + use<> {
+    let (model, commands) = crate::test_support::chats();
+    {
+        let mut core = model.lock();
+        for event in events {
+            core.apply(event.clone());
+        }
+        let follow = core
+            .state_mut()
+            .open_conversation(&zalor_model::ConvId::new("g:1"));
+        core.dispatch_all(follow);
+    }
+    let mut app = crate::app::UiApp::new(model);
+    set(&mut app);
+    move |ui| {
+        let _kept = &commands;
+        app.draw(ui);
+    }
+}
+
+#[test]
+fn the_menus_of_selected_chats_fit() {
+    let menus = menus_fit("selected chats", 1, || {
+        app_with(&[], |app| {
+            app.chat_list
+                .start_selection(zalor_model::ConvId::new("u:2"));
+        })
+    });
+    assert!(menus.len() > 1, "{menus:#?}");
+}
+
+#[test]
+fn the_menus_of_the_chat_folders_fit() {
+    let mut official = zalor_model::Conversation::new(
+        zalor_model::ConvId::new("u:9"),
+        zalor_model::ConversationKind::Direct {
+            peer: zalor_model::UserId::new("9"),
+        },
+        "Official account",
+    );
+    official.special = zalor_model::SpecialChat::Official { verified: true };
+    official.unread = 1;
+    let events = [zalor_model::ClientEvent::ConversationsLoaded(vec![
+        official,
+    ])];
+    // The folder's row, and the folder opened.
+    for open in [false, true] {
+        menus_fit("chat folders", 1, || {
+            let set: fn(&mut crate::app::UiApp) = if open {
+                |app| app.chat_list.open_media_box()
+            } else {
+                |_| {}
+            };
+            app_with(&events, set)
+        });
+    }
+}
+
+#[test]
+fn the_menus_of_the_pins_fit() {
+    let events = [zalor_model::ClientEvent::PinsLoaded {
+        conv: zalor_model::ConvId::new("g:1"),
+        pins: vec![zalor_model::PinnedMessage {
+            msg: zalor_model::MsgId::new("m1"),
+            sender: zalor_model::UserId::new("2"),
+            sender_name: "An".into(),
+            preview: "Lunch at noon".into(),
+            ts: zalor_model::Timestamp(1_700_000_000_000),
+            pinned_at: zalor_model::Timestamp(0),
+            pinned_by: None,
+        }],
+    }];
+    let menus = menus_fit("pins", 1, || app_with(&events, |_| {}));
+    assert_opens(&menus, "Unpin");
 }
