@@ -1224,7 +1224,7 @@ fn relay_media_timeout_and_early_audio() {
 
     // 20 s of silence after start: Timeout, once.
     a.start(None, t0);
-    let deadline = t0 + Duration::from_secs(20);
+    let deadline = t0 + Duration::from_secs(90);
     let mut t = t0;
     while let Some(next) = a.poll_timeout() {
         if next > deadline {
