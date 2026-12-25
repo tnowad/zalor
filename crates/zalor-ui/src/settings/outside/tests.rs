@@ -20,11 +20,6 @@ const CONNECTS: &[(&str, &str)] = &[
         "crates/zalor-backend/src/real/call/route.rs",
         "leaves.calls",
     ),
-    ("crates/zalor-backend/src/transfer/mod.rs", "leaves.move"),
-    (
-        "crates/zalor-backend/src/transfer/receive.rs",
-        "leaves.move",
-    ),
 ];
 
 /// How a connection is opened, in Rust and in Java.

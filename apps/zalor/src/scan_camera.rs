@@ -1,18 +1,15 @@
-//! The camera of the document scanner and of "Move to another device": the one picked in
-//! Settings > Calls, opened only while its picture is shown.
+//! The document scanner's camera: the one picked in Settings > Calls, opened only while the
+//! scanner shows its picture.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::video::{CameraIo as _, CaptureGuard, SystemCamera};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use zalor_backend::video::{CameraIo as _, CaptureGuard, SystemCamera};
 use zalor_ui::attach::scan::{CameraFeed, StillCamera};
 
 type Latest = Arc<Mutex<Option<image::RgbaImage>>>;
 
-/// Says why the camera may not be opened yet (Android's permission).
-type Gate = fn() -> Result<(), String>;
-
-struct Camera(Gate);
+struct Camera;
 
 struct Feed {
     latest: Latest,
@@ -23,7 +20,6 @@ struct Feed {
 
 impl StillCamera for Camera {
     fn open(&self) -> Result<Box<dyn CameraFeed>, String> {
-        (self.0)()?;
         let latest = Latest::default();
         let slot = latest.clone();
         let (tx, errors) = unbounded_channel();
@@ -57,6 +53,6 @@ impl CameraFeed for Feed {
 }
 
 /// Offers the scanner the system's camera.
-pub fn register(gate: fn() -> Result<(), String>) {
-    zalor_ui::attach::scan::set_still_camera(Arc::new(Camera(gate)));
+pub(crate) fn register() {
+    zalor_ui::attach::scan::set_still_camera(Arc::new(Camera));
 }
