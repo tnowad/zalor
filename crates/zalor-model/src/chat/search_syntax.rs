@@ -189,8 +189,7 @@ fn op(key: Key, value: &str) -> Option<Op> {
     Some(match key {
         Key::From => Op::From(value.to_owned()),
         Key::In => Op::In(value.to_owned()),
-        Key::Type => Op::Kind(Kind::parse(&folded)?),
-        Key::Has => Op::Kind(Kind::parse(&folded)?),
+        Key::Type | Key::Has => Op::Kind(Kind::parse(&folded)?),
         Key::Before => Op::Before(day(&folded)?),
         Key::After => Op::After(day(&folded)?),
         Key::On => Op::On(day(&folded)?),
