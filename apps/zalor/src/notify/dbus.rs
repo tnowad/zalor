@@ -259,7 +259,7 @@ mod imp {
         for message in signals {
             let message = message?;
             let header = message.header();
-            let member = header.member().map(|m| m.as_str());
+            let member = header.member().map(zbus::names::MemberName::as_str);
             if !matches!(member, Some("ActionInvoked" | "NotificationClosed")) {
                 continue;
             }

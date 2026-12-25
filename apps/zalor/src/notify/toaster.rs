@@ -518,11 +518,12 @@ impl SystemToaster {
     ) {
         // Starts the listeners.
         let _ = self.bus();
+        let id = handle.id();
         let waiter = Waiter {
             _handle: handle,
             on_action,
         };
-        lock(&self.waiting).insert(waiter._handle.id(), waiter);
+        lock(&self.waiting).insert(id, waiter);
     }
 
     /// Waits for a click or button. A replaced notification keeps its id, so what already
