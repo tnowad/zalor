@@ -10,7 +10,7 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
-use zalo_client::at_rest::kept::{self, Kept};
+use zalo_client::at_rest::kept::{self, Kept, Sealed};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{
@@ -246,19 +246,28 @@ pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
     let Some(path) = path(root, uid) else {
         return Ok(Vec::new());
     };
-    let stored = kept::load(root, uid, CONTEXT, &path).map(|kept| match kept {
+    let stored = kept::load(root, uid, CONTEXT, &path).and_then(|kept| match kept {
+        // Not to be opened now: nothing of the queue is sent or written.
+        Kept {
+            sealed: Sealed::Unreadable,
+            ..
+        } => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
         Kept {
             plain: Some(bytes),
             sealed,
         } => {
             // Written without the key, or by an older zalor, over a queue it could not see:
             // that one is not sent behind the user's back, and not thrown away either.
-            if sealed.is_some_and(|s| s != bytes) {
+            if matches!(sealed, Sealed::Content(s) if s != bytes) {
                 set_aside(&kept::sealed_path(&path));
             }
-            Some(bytes)
+            Ok(Some(bytes))
         }
-        Kept { sealed, .. } => sealed,
+        Kept {
+            sealed: Sealed::Content(bytes),
+            ..
+        } => Ok(Some(bytes)),
+        Kept { .. } => Ok(None),
     });
     match stored {
         Ok(None) => Ok(Vec::new()),
@@ -307,7 +316,7 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
         return true;
     };
     if items.is_empty() {
-        if let Err(e) = kept::remove(root, uid, &path) {
+        if let Err(e) = kept::remove(root, uid, CONTEXT, &path) {
             log::warn!("cannot remove the outbox: {}", e.kind());
             return false;
         }

@@ -25,11 +25,11 @@
 //! start anyway. Links are never followed, and nothing is logged
 //! about a file but the kind of error.
 
-use crate::real::data_key;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use zalo_client::at_rest::account as data_key;
 
 use zalo_client::accounts::{PER_ACCOUNT, account_entries};
 use zalo_client::session::{

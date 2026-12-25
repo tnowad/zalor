@@ -19,13 +19,25 @@ pub fn sealed_path(plain: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// What the sealed form of a file gives. Each reader has to say what it does with all three.
+#[must_use]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Sealed {
+    Content(Vec<u8>),
+    #[default]
+    Nothing,
+    /// There, and not to be opened now: the key is missing, late or another. It is never
+    /// written over, and nothing may report it as taken care of.
+    Unreadable,
+}
+
 /// What is stored of one file.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     /// What the plain file holds.
     pub plain: Option<Vec<u8>>,
     /// What the sealed file holds.
-    pub sealed: Option<Vec<u8>>,
+    pub sealed: Sealed,
 }
 
 fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -43,34 +55,30 @@ fn gone(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Reads both forms. `PermissionDenied` when the sealed one cannot be opened now: it is left as
-/// it is, and must not be written over. A damaged one is set aside (`.damaged`).
-pub fn load(root: &Path, uid: &str, context: &str, plain: &Path) -> io::Result<Kept> {
-    let sealed = sealed_path(plain);
-    let opened = match read(&sealed)? {
-        None => None,
-        Some(file) => match open_blob(root, uid, context, file) {
-            Blob::Bytes {
-                bytes,
-                sealed: true,
-            } => Some(bytes),
-            Blob::Locked => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "sealed, and no key",
-                ));
-            }
-            Blob::Bytes { .. } | Blob::Damaged => {
-                let mut aside = sealed.clone().into_os_string();
-                aside.push(".damaged");
-                fs::rename(&sealed, aside)?;
-                None
-            }
-        },
+fn open_sealed(root: &Path, uid: &str, context: &str, sealed: &Path) -> io::Result<Sealed> {
+    let Some(file) = read(sealed)? else {
+        return Ok(Sealed::Nothing);
     };
+    Ok(match open_blob(root, uid, context, file) {
+        Blob::Bytes {
+            bytes,
+            sealed: true,
+        } => Sealed::Content(bytes),
+        Blob::Locked => Sealed::Unreadable,
+        Blob::Bytes { .. } | Blob::Damaged => {
+            let mut aside = sealed.as_os_str().to_owned();
+            aside.push(".damaged");
+            fs::rename(sealed, aside)?;
+            Sealed::Nothing
+        }
+    })
+}
+
+/// Reads both forms. A damaged sealed one is set aside (`.damaged`).
+pub fn load(root: &Path, uid: &str, context: &str, plain: &Path) -> io::Result<Kept> {
     Ok(Kept {
+        sealed: open_sealed(root, uid, context, &sealed_path(plain))?,
         plain: read(plain)?,
-        sealed: opened,
     })
 }
 
@@ -85,7 +93,10 @@ pub fn save(
 ) -> io::Result<()> {
     let write =
         |path: &Path, bytes: &[u8]| write_private_with(path, bytes, sync).map_err(io::Error::other);
-    if key(root, uid).is_none() {
+    // Without the key, or over what it does not open: beside, never over.
+    if key(root, uid).is_none()
+        || open_sealed(root, uid, context, &sealed_path(plain))? == Sealed::Unreadable
+    {
         return write(plain, bytes);
     }
     let changing = plain.exists();
@@ -99,10 +110,12 @@ pub fn save(
     Ok(())
 }
 
-/// Removes it: the sealed form only with the key at hand.
-pub fn remove(root: &Path, uid: &str, plain: &Path) -> io::Result<()> {
-    if key(root, uid).is_some() {
-        gone(&sealed_path(plain))?;
+/// Removes it: the sealed form only when it can be opened, so that what was never seen is not
+/// dropped by whoever believes the file empty.
+pub fn remove(root: &Path, uid: &str, context: &str, plain: &Path) -> io::Result<()> {
+    let sealed = sealed_path(plain);
+    if open_sealed(root, uid, context, &sealed)? != Sealed::Unreadable {
+        gone(&sealed)?;
     }
     gone(plain)
 }

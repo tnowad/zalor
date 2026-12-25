@@ -179,14 +179,14 @@ fn what_was_collected_is_not_exported() {
 fn what_is_only_in_the_history_is_exported() {
     let local = LocalData {
         history: |_, _| {
-            vec![IncomingMessage {
+            Ok(vec![IncomingMessage {
                 server_id: zalor_model::MsgId::new("9"),
                 local_id: None,
                 sender: UserId::new("2"),
                 ts: zalor_model::Timestamp(1),
                 body: MessageBody::Text("only in the history".into()),
                 reactions: zalor_model::Reactions::default(),
-            }]
+            }])
         },
         file: |_, _| None,
         locked: |_, _| false,

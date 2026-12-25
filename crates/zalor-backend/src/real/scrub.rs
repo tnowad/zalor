@@ -72,7 +72,8 @@ pub(crate) fn at_start(root: &Path, uid: &str) {
     }
     let now = map::now().millis();
     let (past, _) = crate::cache::files(root).with_pauses(|pause| {
-        history.enforce_pausing(Limits::default(), now, pause)?;
+        // What cannot be read makes `removed_from` fail below, so it is done again.
+        let _ = history.enforce_pausing(Limits::default(), now, pause)?;
         history.removed_from(pause)
     });
     let others = expire_synced(root, uid, u64::try_from(now).unwrap_or(0));

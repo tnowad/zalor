@@ -39,24 +39,24 @@ fn drafts_change_over_and_are_not_lost_without_the_key() {
     fs::write(&path, draft("u:1", "secret one")).unwrap();
 
     lock_with(d.path(), Some(1));
-    let drafts = draft_store::load(d.path(), "7");
+    let drafts = draft_store::load(d.path(), "7").map;
     assert_eq!(drafts.len(), 1);
-    draft_store::save(d.path(), "7", &drafts);
+    draft_store::save(d.path(), "7", &drafts, false);
     assert!(!path.exists());
     assert!(!text_on_disk(d.path(), "secret"));
-    assert_eq!(draft_store::load(d.path(), "7"), drafts);
+    assert_eq!(draft_store::load(d.path(), "7").map, drafts);
     let sealed = fs::read(sealed_path(&path)).unwrap();
 
     for key in [None, Some(2)] {
         lock_with(d.path(), key);
-        assert!(draft_store::load(d.path(), "7").is_empty());
+        assert!(draft_store::load(d.path(), "7").map.is_empty());
         assert_eq!(fs::read(sealed_path(&path)).unwrap(), sealed);
     }
     // Written without the key, then with it again: both are there.
     lock_with(d.path(), None);
     fs::write(&path, draft("u:2", "plain two")).unwrap();
     lock_with(d.path(), Some(1));
-    assert_eq!(draft_store::load(d.path(), "7").len(), 2);
+    assert_eq!(draft_store::load(d.path(), "7").map.len(), 2);
     lock_with(d.path(), None);
 }
 
@@ -84,4 +84,78 @@ fn the_queue_changes_over_and_is_left_alone_without_the_key() {
     outbox_store::save_ok(d.path(), "7", &[]);
     assert!(!path.exists() && !sealed_path(&path).exists());
     lock_with(d.path(), None);
+}
+
+fn typed(text: &str) -> zalor_model::StoredDraft {
+    let json = draft("x", text);
+    serde_json::from_str::<std::collections::BTreeMap<String, _>>(&json)
+        .unwrap()
+        .remove("x")
+        .unwrap()
+}
+
+fn with_picture(text: &str) -> zalor_model::StoredDraft {
+    let mut d = typed(text);
+    d.images.push(zalor_model::DraftImage::new(
+        1,
+        1,
+        vec![9, 8, 7, 255].into(),
+    ));
+    d
+}
+
+/// The key comes after the drafts were loaded without it: 20 s or minutes late is the same to
+/// the store. Nothing typed before or after is lost, pictures included.
+#[tokio::test]
+async fn a_key_that_comes_late_costs_no_draft() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().to_owned();
+    lock_with(&root, Some(1));
+    let old = [("u:1".to_owned(), with_picture("secret old"))].into();
+    draft_store::save(&root, "7", &old, false);
+
+    for wrong in [None, Some(2)] {
+        lock_with(&root, wrong);
+        let loaded = draft_store::load(&root, "7");
+        assert!(loaded.unreadable && loaded.map.is_empty());
+        // Typed, and cleared again, without the key.
+        let store = draft_store::Store::with(loaded);
+        let writer = store.writer();
+        let conv = zalor_model::ConvId::new("u:2");
+        store.set(Some(root.clone()), "7", &conv, Some(typed("meanwhile")));
+        store.set(Some(root.clone()), "7", &conv, None);
+        store.set(Some(root.clone()), "7", &conv, Some(typed("meanwhile")));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        drop(writer);
+
+        // The key arrives during the sign-in; the next change joins the two.
+        lock_with(&root, Some(1));
+        let third = zalor_model::ConvId::new("u:3");
+        store.set(Some(root.clone()), "7", &third, Some(typed("after")));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let all = draft_store::load(&root, "7").map;
+        assert_eq!(all.len(), 3, "{wrong:?}");
+        assert_eq!(all["u:1"].images[0].rgba.as_ref(), [9, 8, 7, 255]);
+    }
+    lock_with(&root, None);
+}
+
+#[test]
+fn a_backup_holds_the_drafts_and_their_pictures_or_fails() {
+    let d = tempfile::tempdir().unwrap();
+    lock_with(d.path(), Some(1));
+    let drafts = [("u:1".to_owned(), with_picture("secret words"))].into();
+    draft_store::save(d.path(), "7", &drafts, false);
+    let dirs = crate::backup::archive::Dirs {
+        data: Some(d.path().to_owned()),
+        config: None,
+    };
+    let files = crate::backup::archive::collect_files(&dirs, "7").unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(String::from_utf8_lossy(&files[0].1).contains("secret words"));
+    assert!(files[1].0.starts_with("drafts/7/"));
+    assert!(crate::backup::archive::place_of(&files[1].0).is_some());
+
+    lock_with(d.path(), None);
+    assert!(crate::backup::archive::collect_files(&dirs, "7").is_err());
 }

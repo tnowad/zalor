@@ -205,6 +205,12 @@ impl Outbox {
         }
         if readable && let Some(root) = &root {
             store::sweep(root, uid, &items);
+            // A queue still plain does not wait for its next change to be sealed.
+            if zalo_client::at_rest::key(root, uid).is_some()
+                && store::path(root, uid).is_some_and(|p| p.exists())
+            {
+                store::save(root, uid, &items);
+            }
         }
         // A file that cannot even be set aside is left as it is.
         if !readable

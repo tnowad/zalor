@@ -4,6 +4,7 @@
 use zalo_client::at_rest::{self, DataKey};
 use zalor_model::Timestamp;
 
+use super::archive::export;
 use super::tests::{all, conv, files, id, msg, on_disk, open, put, put_in};
 use super::*;
 
@@ -135,8 +136,15 @@ fn without_the_key_and_with_a_wrong_one_the_sealed_files_are_left_alone() {
 
     lock_with(d.path(), Some(2));
     let history = open(d.path());
-    assert!(history.page(&conv(), None, 10, NOW).is_err());
-    assert!(history.apply(&[put(9000, "other")]).is_err());
+    assert!(
+        history
+            .page(&conv(), None, 10, NOW)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    // Kept beside the sealed files, never over them.
+    history.apply(&[put(9000, "other")]).unwrap();
     let _ = history.enforce(Limits::default(), NOW);
     let _ = history.encrypt_all(&mut no_pause);
     assert_eq!(snapshot(d.path()), kept);
@@ -149,7 +157,9 @@ fn without_the_key_and_with_a_wrong_one_the_sealed_files_are_left_alone() {
     assert_eq!(snapshot(d.path()), kept);
 
     lock_with(d.path(), Some(1));
-    assert_eq!(all(&open(d.path())), before);
+    let got = all(&open(d.path()));
+    assert_eq!(got[..before.len()], before);
+    assert_eq!(got[before.len()..], ["other"]);
     lock_with(d.path(), None);
 }
 
@@ -248,5 +258,31 @@ fn writing_while_it_changes_over_loses_nothing() {
     history.encrypt_all(&mut no_pause).unwrap();
     assert_eq!(all(&history).len(), 1540);
     assert!(!on_disk(d.path(), "secret"));
+    lock_with(d.path(), None);
+}
+
+#[test]
+fn without_the_key_nothing_passes_for_done_and_delete_history_still_deletes() {
+    let d = tempfile::tempdir().unwrap();
+    lock_with(d.path(), Some(1));
+    filled(d.path(), 20);
+    for key in [None, Some(2)] {
+        lock_with(d.path(), key);
+        let history = open(d.path());
+        assert_eq!(history.convs().unwrap().1, Unread(1));
+        assert!(history.messages_size() > 0);
+        assert!(export(d.path(), "me", 1 << 20).is_err());
+        assert!(history.removed_from(&mut no_pause).is_err());
+        assert!(history.conv_unreadable(&conv()).unwrap());
+        // What comes now is kept beside, and read.
+        history.apply(&[put(9000, "beside")]).unwrap();
+        assert_eq!(all(&history), ["beside"]);
+    }
+    lock_with(d.path(), None);
+    let history = open(d.path());
+    history.remove_unread(i64::MAX / 2_000_000).unwrap();
+    assert!(!extensions(d.path()).iter().any(|x| x == "sseg" || x == "s"));
+    lock_with(d.path(), Some(1));
+    assert_eq!(history.convs().unwrap().1, Unread(0));
     lock_with(d.path(), None);
 }

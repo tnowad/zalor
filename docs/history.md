@@ -150,8 +150,9 @@ so no counter can go back after a crash or a restored copy. A record is bound to
 `messages/<conversation folder>/<file>` and to its offset. One append is one record; a cut one at
 the end is an interrupted append; a record that does not open costs what it held and nothing
 else. `meta.s`, `NNNNNNNNNN.sseg` and `.sidx` take the place of `meta`, `.seg` and `.idx`, in the
-same folders: a zalor that does not know them neither reads nor rewrites them, and its "Delete
-history" and sign-out still remove them. `salt`, `cleared` (folder names and times), `limits`,
+same folders: a zalor that does not know them neither reads nor rewrites them. Its sign-out
+removes them; its "Delete history" goes conversation by conversation over what it can read and
+**leaves them** (and they come back when a newer zalor starts). `salt`, `cleared` (folder names and times), `limits`,
 `seeded` and `lock` stay plain. Folder names are salted hashes as before; file sizes and times
 show how much was written when.
 
@@ -174,6 +175,19 @@ Measured (release, a million messages in 200 chats, 170 MB, loaded machine, plai
 newest page of every chat 404 / 404 ms, 100 pages back 193 / 207 ms, 200 messages stored one by
 one 99 / 106 ms, index build 3.9 / 4.1 s, searches the same within the noise; changing over 1 s.
 `ZALOR_SEARCH_BENCH_SEALED=1` with `measure_a_million` measures the sealed side.
+
+**What cannot be read now** (no key, a late one, another one) is a third answer beside "content"
+and "nothing" (`kept::Sealed::Unreadable`, `history::Unread`), and each reader says what it does
+with it: nothing is written over it (new messages and drafts go to plain files beside it); a
+backup, a move to another device and an export of such a chat fail instead of leaving it out;
+"Delete history" removes the sealed files, which needs no key; `zalor` (the command line) asks
+the keyring for the key when something is sealed, and says so when it cannot have it. Backups
+hold drafts and their pictures opened, so the backup's password alone reads them.
+
+Not noticed: a whole file put back from an older copy, or one cut at a record's boundary. A
+damaged length in the middle of a file reads as an interrupted append, and the rest of that
+segment goes at the next one. A key the secret store has lost for good leaves the history
+unreadable and new messages plain; there is no way yet to start a new sealed history.
 
 Limits: a recall written without the key of a message that is already sealed removes the message
 instead of leaving "recalled" in its place, and a reaction written then is lost. A conversation

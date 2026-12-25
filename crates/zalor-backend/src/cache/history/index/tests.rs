@@ -141,7 +141,7 @@ fn what_was_recalled_deleted_or_expired_is_not_found_and_leaves_the_index() {
             .hits
             .is_empty()
     );
-    history
+    let _ = history
         .enforce(super::super::Limits::default(), 1_000)
         .unwrap();
     assert!(files(dir.path(), "idx").is_empty());
@@ -286,7 +286,7 @@ fn the_index_finds_what_reading_everything_finds() {
                 all: true,
             };
             let mut all = Vec::new();
-            history
+            let _ = history
                 .scan(0, |c, m, _| {
                     if score(&wanted, c, m).is_some() {
                         all.push(m.server_id.clone());
@@ -432,7 +432,7 @@ fn measure_a_million() {
     let start = Instant::now();
     let mut count = 0_u64;
     let query = Query::new("xylophone").unwrap();
-    history
+    let _ = history
         .scan(0, |_, m, _| {
             count += u64::from(searchable_text(&m.body).is_some_and(|t| query.score(&t).is_some()));
         })

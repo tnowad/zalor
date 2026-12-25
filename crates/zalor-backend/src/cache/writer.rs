@@ -708,7 +708,8 @@ impl Unstored {
                     // Only what has disappeared goes.
                     Limits::default()
                 };
-                history.enforce_pausing(limits, super::now_ms(), pause)?;
+                // Limits wait for the key where they cannot be read: applied again at the next start.
+                let _ = history.enforce_pausing(limits, super::now_ms(), pause)?;
                 Ok(agreed)
             });
             match done {

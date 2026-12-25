@@ -11,8 +11,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
-use zalo_client::at_rest::{self, Blob, kept};
+use zalo_client::at_rest::kept::{self, Sealed};
+use zalo_client::at_rest::{self, Blob};
 
 use zalor_model::{ConvId, DraftImage, StoredDraft};
 
@@ -55,7 +57,7 @@ fn picture_context(image: &DraftImage) -> String {
     format!("draft-picture/{}", image.hash)
 }
 
-fn write_image(root: &Path, uid: &str, path: &Path, image: &DraftImage) -> Result<(), String> {
+fn png_of(image: &DraftImage) -> Result<Vec<u8>, String> {
     let mut png = io::Cursor::new(Vec::new());
     image::write_buffer_with_format(
         &mut png,
@@ -66,25 +68,35 @@ fn write_image(root: &Path, uid: &str, path: &Path, image: &DraftImage) -> Resul
         image::ImageFormat::Png,
     )
     .map_err(|e| e.to_string())?;
-    let png = png.into_inner();
-    let bytes = match at_rest::key(root, uid) {
-        Some(_) => at_rest::seal_blob(root, uid, &picture_context(image), &png)
-            .map_err(|e| e.to_string())?,
-        None => png,
+    Ok(png.into_inner())
+}
+
+fn write_image(
+    root: &Path,
+    uid: &str,
+    path: &Path,
+    image: &DraftImage,
+    sealing: bool,
+) -> Result<(), String> {
+    let png = png_of(image)?;
+    let bytes = if sealing {
+        at_rest::seal_blob(root, uid, &picture_context(image), &png).map_err(|e| e.to_string())?
+    } else {
+        png
     };
     zalo_client::session::write_private_with(path, &bytes, false).map_err(|e| e.to_string())
 }
 
 /// Writes the pictures not on disk yet and removes those no draft holds any more.
-fn save_images(root: &Path, uid: &str, drafts: &Map) {
+/// Writes the pictures not on disk yet and removes those no draft holds any more. `beside`:
+/// sealed drafts that cannot be read are there, so pictures go to the plain folder and no
+/// sealed one is touched.
+fn save_images(root: &Path, uid: &str, drafts: &Map, beside: bool) {
     let (Some(plain), Some(sealed)) = (files_dir(root, uid), sealed_files_dir(root, uid)) else {
         return;
     };
-    let dir = if at_rest::key(root, uid).is_some() {
-        &sealed
-    } else {
-        &plain
-    };
+    let sealing = !beside && at_rest::key(root, uid).is_some();
+    let dir = if sealing { &sealed } else { &plain };
     let mut kept = Vec::new();
     for image in drafts.values().flat_map(|d| &d.images) {
         let Some(path) = image_path(dir, image) else {
@@ -94,26 +106,30 @@ fn save_images(root: &Path, uid: &str, drafts: &Map) {
         if !path.exists()
             && size <= MAX_PIXELS
             && !image.rgba.is_empty()
-            && let Err(e) = write_image(root, uid, &path, image)
+            && let Err(e) = write_image(root, uid, &path, image, sealing)
         {
             log::warn!("cannot keep a picture of a draft: {e}");
         }
         kept.push(path);
     }
-    // With a key, the plain folder holds nothing that is not sealed by now. Without one, the
-    // sealed pictures belong to drafts that cannot be read: they stay.
-    let emptied = (dir == &sealed).then(|| fs::read_dir(&plain));
-    let stale = emptied.into_iter().flatten().flatten();
-    for entry in stale.flatten() {
-        if let Err(e) = fs::remove_file(entry.path()) {
+    let remove = |path: &Path| {
+        if let Err(e) = fs::remove_file(path) {
             log::warn!("cannot remove a picture of a draft: {e}");
+        }
+    };
+    // A plain picture goes once its sealed copy is there, or no draft holds it: never for a
+    // copy that could not be written.
+    if sealing {
+        for entry in fs::read_dir(&plain).into_iter().flatten().flatten() {
+            let copy = sealed.join(entry.file_name());
+            if copy.exists() || !kept.contains(&copy) {
+                remove(&entry.path());
+            }
         }
     }
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        if !kept.contains(&entry.path())
-            && let Err(e) = fs::remove_file(entry.path())
-        {
-            log::warn!("cannot remove a picture of a draft: {e}");
+        if !kept.contains(&entry.path()) {
+            remove(&entry.path());
         }
     }
 }
@@ -144,10 +160,19 @@ fn load_images(root: &Path, uid: &str, draft: &mut StoredDraft) {
     });
 }
 
-/// The stored drafts; empty when the file is missing or unreadable.
-pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
+/// What is stored of an account's drafts.
+#[must_use]
+#[derive(Default)]
+pub(in crate::real) struct Loaded {
+    pub map: Map,
+    /// Sealed drafts are there that cannot be opened now: `map` is not all of them.
+    pub unreadable: bool,
+}
+
+/// The stored drafts.
+pub(in crate::real) fn load(root: &Path, uid: &str) -> Loaded {
     let Some(path) = path(root, uid) else {
-        return Map::new();
+        return Loaded::default();
     };
     let stored = match kept::load(root, uid, CONTEXT, &path) {
         Ok(stored) => stored,
@@ -156,7 +181,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
                 "cannot read the drafts {}: {e}",
                 zalo_redact::file_label(&path)
             );
-            return Map::new();
+            return Loaded::default();
         }
     };
     let parse = |bytes: Vec<u8>| {
@@ -169,35 +194,88 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
             Map::new()
         })
     };
+    let (mut map, unreadable) = match stored.sealed {
+        Sealed::Content(bytes) => (parse(bytes), false),
+        Sealed::Nothing => (Map::new(), false),
+        Sealed::Unreadable => (Map::new(), true),
+    };
     // A plain file beside the sealed one is the newer: its drafts replace those of their chats.
-    let mut map = stored.sealed.map(parse).unwrap_or_default();
     map.extend(stored.plain.map(parse).unwrap_or_default());
     for draft in map.values_mut() {
         load_images(root, uid, draft);
     }
-    map
+    Loaded { map, unreadable }
 }
 
-pub(in crate::real) fn save(root: &Path, uid: &str, drafts: &Map) {
+/// The drafts as one document with their pictures.
+type Exported = (Vec<u8>, Vec<(String, Vec<u8>)>);
+
+/// The drafts and their pictures as plain bytes, when some of them are sealed or have
+/// pictures: for a backup or a move to another device. `None` when the plain file alone says
+/// it all; `PermissionDenied` when some cannot be opened now.
+pub(crate) fn export(root: &Path, uid: &str) -> io::Result<Option<Exported>> {
+    let Some(path) = path(root, uid) else {
+        return Ok(None);
+    };
+    let sealed = kept::sealed_path(&path).exists();
+    if !sealed && files_dir(root, uid).is_none_or(|dir| !dir.exists()) {
+        return Ok(None);
+    }
+    let stored = load(root, uid);
+    if stored.unreadable {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the drafts are encrypted and cannot be read now",
+        ));
+    }
+    if stored.map.is_empty() {
+        return Ok(None);
+    }
+    let mut pictures = Vec::new();
+    for image in stored.map.values().flat_map(|d| &d.images) {
+        if !image.rgba.is_empty() {
+            let png = png_of(image).map_err(io::Error::other)?;
+            pictures.push((format!("{}.png", image.hash), png));
+        }
+    }
+    Ok(Some((serde_json::to_vec(&stored.map)?, pictures)))
+}
+
+pub(in crate::real) fn save(root: &Path, uid: &str, drafts: &Map, beside: bool) {
     let Some(path) = path(root, uid) else {
         return;
     };
-    save_images(root, uid, drafts);
-    if drafts.is_empty() {
-        if let Err(e) = kept::remove(root, uid, &path) {
-            log::warn!(
-                "cannot remove the drafts {}: {e}",
-                zalo_redact::file_label(&path)
-            );
+    let beside = beside
+        || matches!(
+            kept::load(root, uid, CONTEXT, &path).map(|k| k.sealed),
+            Ok(Sealed::Unreadable) | Err(_)
+        );
+    save_images(root, uid, drafts, beside);
+    let written = if beside {
+        // Plain, beside what cannot be read: joined with it once it can.
+        if drafts.is_empty() {
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            }
+        } else {
+            serde_json::to_vec(drafts)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    zalo_client::session::write_private_with(&path, &bytes, false)
+                        .map_err(|e| e.to_string())
+                })
         }
-        return;
-    }
-    let result = serde_json::to_vec(drafts)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| {
-            kept::save(root, uid, CONTEXT, &path, &bytes, false).map_err(|e| e.to_string())
-        });
-    if let Err(e) = result {
+    } else if drafts.is_empty() {
+        kept::remove(root, uid, CONTEXT, &path).map_err(|e| e.to_string())
+    } else {
+        serde_json::to_vec(drafts)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                kept::save(root, uid, CONTEXT, &path, &bytes, false).map_err(|e| e.to_string())
+            })
+    };
+    if let Err(e) = written {
         log::warn!(
             "cannot write the drafts {}: {e}",
             zalo_redact::file_label(&path)
@@ -210,14 +288,35 @@ pub(in crate::real) fn save(root: &Path, uid: &str, drafts: &Map) {
 pub(in crate::real) struct Store {
     map: Mutex<Map>,
     writer: Writer,
+    /// The sealed drafts could not be opened at sign-in: they are joined in, and nothing is
+    /// written over them, until they can.
+    unjoined: AtomicBool,
 }
 
 impl Store {
-    pub(in crate::real) fn with(map: Map) -> Self {
+    pub(in crate::real) fn with(loaded: Loaded) -> Self {
         Self {
-            map: Mutex::new(map),
+            map: Mutex::new(loaded.map),
             writer: Writer::default(),
+            unjoined: AtomicBool::new(loaded.unreadable),
         }
+    }
+
+    /// Takes in the sealed drafts once the key is there; what was written meanwhile stays.
+    /// Whether they are still out of reach.
+    fn join(&self, root: &Path, uid: &str, map: &mut Map) -> bool {
+        if !self.unjoined.load(Ordering::SeqCst) {
+            return false;
+        }
+        let stored = load(root, uid);
+        if stored.unreadable {
+            return true;
+        }
+        for (conv, draft) in stored.map {
+            map.entry(conv).or_insert(draft);
+        }
+        self.unjoined.store(false, Ordering::SeqCst);
+        false
     }
 
     /// What was stored, as the model's event wants it.
@@ -246,8 +345,13 @@ impl Store {
         conv: &ConvId,
         draft: Option<StoredDraft>,
     ) {
+        let mut beside = false;
         let (ticket, snapshot) = {
             let mut map = self.lock();
+            // Before the change, so that a draft cleared now stays cleared.
+            if let Some(root) = &root {
+                beside = self.join(root, uid, &mut map);
+            }
             match draft {
                 Some(d) => {
                     map.insert(conv.as_str().to_owned(), d);
@@ -263,7 +367,7 @@ impl Store {
         };
         let (uid, writer) = (uid.to_owned(), self.writer.clone());
         drop(tokio::task::spawn_blocking(move || {
-            writer.run(ticket, || save(&root, &uid, &snapshot));
+            writer.run(ticket, || save(&root, &uid, &snapshot, beside));
         }));
     }
 }
@@ -286,12 +390,12 @@ mod tests {
     fn round_trip_per_account_and_removal() {
         let dir = std::env::temp_dir().join(format!("zalor-drafts-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        assert!(load(&dir, "1").is_empty());
+        assert!(load(&dir, "1").map.is_empty());
         let mut map = Map::new();
         map.insert("u:7".into(), draft("xin chào"));
-        save(&dir, "1", &map);
-        assert_eq!(load(&dir, "1"), map);
-        assert!(load(&dir, "2").is_empty(), "per account");
+        save(&dir, "1", &map, false);
+        assert_eq!(load(&dir, "1").map, map);
+        assert!(load(&dir, "2").map.is_empty(), "per account");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -302,10 +406,10 @@ mod tests {
             assert_eq!(mode & 0o077, 0, "private");
         }
         fs::write(path(&dir, "1").unwrap(), b"{broken").unwrap();
-        assert!(load(&dir, "1").is_empty());
-        save(&dir, "1", &map);
+        assert!(load(&dir, "1").map.is_empty());
+        save(&dir, "1", &map, false);
         // An empty map removes the file.
-        save(&dir, "1", &Map::new());
+        save(&dir, "1", &Map::new(), false);
         assert!(!path(&dir, "1").unwrap().exists());
         assert!(path(&dir, "../x").is_none());
         let _ = fs::remove_dir_all(dir);
@@ -320,13 +424,13 @@ mod tests {
         d.images.push(DraftImage::new(2, 1, pixels.clone().into()));
         let mut map = Map::new();
         map.insert("u:7".into(), d);
-        save(&dir, "1", &map);
-        let read = load(&dir, "1");
+        save(&dir, "1", &map, false);
+        let read = load(&dir, "1").map;
         assert_eq!(read, map);
         assert_eq!(&read["u:7"].images[0].rgba[..], &pixels[..]);
         let folder = files_dir(&dir, "1").unwrap();
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
-        save(&dir, "1", &Map::new());
+        save(&dir, "1", &Map::new(), false);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         let _ = fs::remove_dir_all(dir);
     }
@@ -335,7 +439,10 @@ mod tests {
     fn the_store_lists_what_it_holds() {
         let mut map = Map::new();
         map.insert("g:3".into(), draft("a"));
-        let store = Store::with(map);
+        let store = Store::with(Loaded {
+            map,
+            unreadable: false,
+        });
         let list = store.list();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].0, ConvId::new("g:3"));

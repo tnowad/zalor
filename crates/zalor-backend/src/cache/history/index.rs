@@ -616,6 +616,10 @@ impl History {
     /// A conversation as a search reads it. One whose files are all still plain is read as it
     /// is: a search does not wait for the whole history to be encrypted.
     fn open_for_search(&self, dir: &Path) -> io::Result<Option<Conv>> {
+        if self.unreadable(dir) {
+            // Said at sign-in; a search shows what it can read.
+            return Conv::read(dir.to_path_buf(), None, &Codec::default());
+        }
         if !self.has_plain(dir) {
             return Conv::read(dir.to_path_buf(), None, &self.codec);
         }

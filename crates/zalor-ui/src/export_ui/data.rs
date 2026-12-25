@@ -154,7 +154,7 @@ impl<'a> AppSource<'a> {
         }
         let history = self
             .local
-            .map(|l| (l.history)(&self.loaded.uid, conv))
+            .and_then(|l| (l.history)(&self.loaded.uid, conv).ok())
             .unwrap_or_default();
         let window = self.loaded.windows.get(conv).map_or(&[][..], Vec::as_slice);
         let messages = Rc::new(merge(history, window, &self.loaded.vanishing));
@@ -169,6 +169,9 @@ impl Source for AppSource<'_> {
         chat: &ConvId,
         each: &mut dyn FnMut(&IncomingMessage) -> io::Result<()>,
     ) -> io::Result<()> {
+        if let Some(local) = self.local {
+            (local.history)(&self.loaded.uid, chat)?;
+        }
         self.chat(chat).iter().try_for_each(each)
     }
 

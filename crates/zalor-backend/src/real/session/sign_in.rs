@@ -1,6 +1,5 @@
 //! Signing in, and what starts with it.
 
-use crate::real::data_key;
 use crate::real::files::sign_out;
 use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
@@ -11,6 +10,7 @@ use crate::real::{
     versions_live, voice_text, watch,
 };
 use zalo_client::at_rest::NoKey;
+use zalo_client::at_rest::account as data_key;
 
 /// How long a sign-in waits for the secret store.
 const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -221,7 +221,7 @@ impl<P: Platform> Runner<P> {
                     .await
                     .unwrap_or_default()
             }
-            None => std::collections::BTreeMap::default(),
+            None => draft_store::Loaded::default(),
         };
         let limits = self.platform.outbox_limits();
         let limits_ttl = limits.ttl;

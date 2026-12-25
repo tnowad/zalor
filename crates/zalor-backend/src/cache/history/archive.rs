@@ -46,7 +46,7 @@ fn each_record(
     mut f: impl FnMut(i64, &[u8]),
 ) -> io::Result<()> {
     let mut record = Vec::new();
-    history.each_conv(false, pause, |mut open, pause| {
+    let unread = history.each_conv(false, pause, |mut open, pause| {
         for at in 0..open.segments.len() {
             pause()?;
             let conv = open.meta.conv.clone();
@@ -73,7 +73,12 @@ fn each_record(
             open.segments[at].unload();
         }
         Ok(())
-    })
+    })?;
+    // A copy without them would be taken for all of it.
+    if unread.0 > 0 {
+        return Err(super::locked());
+    }
+    Ok(())
 }
 
 /// The newest messages of `uid`, at most about `budget` bytes of them. `None` when there are none.

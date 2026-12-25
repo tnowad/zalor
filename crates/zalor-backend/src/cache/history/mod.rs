@@ -728,7 +728,7 @@ impl History {
             bytes += held.map(|s| s.info.len).sum::<u64>();
             Ok(())
         });
-        if done.is_err() {
+        if !matches!(done, Ok(Unread(0))) {
             // In doubt there is something to delete.
             return self.size();
         }
@@ -771,6 +771,57 @@ impl History {
             .join(name.split_once('.').map_or(name.as_str(), |n| n.0))
     }
 
+    /// Whether `dir` holds a sealed history that cannot be opened now: no key, or another.
+    /// Without its `meta` a sealed one is a change that was not finished, and the plain files
+    /// have all of it.
+    fn unreadable(&self, dir: &Path) -> bool {
+        let meta = dir.join(codec::SEALED_META);
+        if !meta.exists() {
+            return false;
+        }
+        self.codec.0.is_none()
+            || Codec::read(&self.codec, &meta)
+                .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+    }
+
+    /// Whether messages of `conv` are stored that cannot be read now.
+    pub(crate) fn conv_unreadable(&self, conv: &ConvId) -> io::Result<bool> {
+        if !self.exists() {
+            return Ok(false);
+        }
+        Ok(self.unreadable(&self.folder(&self.salt()?, conv)))
+    }
+
+    /// Removes the sealed files that cannot be opened and were last written by `up_to` (ms):
+    /// deleting needs no key. What they held is not stored again.
+    pub(crate) fn remove_unread(&self, up_to: i64) -> io::Result<()> {
+        let until = std::time::UNIX_EPOCH
+            + std::time::Duration::from_millis(u64::try_from(up_to).unwrap_or(0));
+        let _lock = self.lock()?;
+        for entry in fs::read_dir(&self.dir)? {
+            let dir = entry?.path();
+            if !dir.is_dir() || !self.unreadable(&dir) {
+                continue;
+            }
+            // Said first: a crash between leaves files that are removed the next time.
+            let mut cleared = read_cleared(&self.dir).unwrap_or_default();
+            let marks = cleared.entry(folder_name(&dir)).or_default();
+            *marks = (marks.0.max(up_to), marks.1.max(up_to));
+            let bytes = serde_json::to_vec(&cleared).map_err(io::Error::other)?;
+            write_file(&self.dir.join(CLEARED), &bytes)?;
+            for file in fs::read_dir(&dir)? {
+                let path = file?.path();
+                let sealed = path.file_name().is_some_and(|n| n == codec::SEALED_META)
+                    || path.extension().is_some_and(|x| x == "sseg" || x == "sidx");
+                if sealed && fs::symlink_metadata(&path)?.modified()? <= until {
+                    fs::remove_file(&path)?;
+                }
+            }
+            sync_dir(&dir)?;
+        }
+        Ok(())
+    }
+
     /// Whether `dir` holds plain files that belong in sealed ones.
     fn has_plain(&self, dir: &Path) -> bool {
         self.codec.0.is_some() && codec::holds(dir, false)
@@ -780,6 +831,10 @@ impl History {
     /// ones. The caller holds the lock when there are any. When that cannot be done now (a full
     /// disk), the plain files stay and are read, or the sealed ones where both are there.
     fn open_absorbed(&self, dir: PathBuf, conv: Option<&ConvId>) -> io::Result<Option<Conv>> {
+        // Never over what cannot be read: what is new goes to plain files beside it.
+        if self.unreadable(&dir) {
+            return Conv::read(dir, conv, &Codec::default());
+        }
         if self.has_plain(&dir)
             && let Err(e) = self.absorb(&dir)
         {
@@ -968,7 +1023,7 @@ impl History {
         if !store::is_real_dir(&dir) {
             return Ok(None);
         }
-        if self.has_plain(&dir) {
+        if self.unreadable(&dir) || self.has_plain(&dir) {
             let _lock = self.lock()?;
             return self.open_absorbed(dir, Some(conv));
         }
@@ -993,10 +1048,11 @@ impl History {
         locked: bool,
         pause: Pause,
         mut f: impl FnMut(Conv, Pause) -> io::Result<()>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Unread> {
+        let mut unread = 0;
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Unread(0)),
             Err(e) => return Err(e),
         };
         let mut dirs = Vec::new();
@@ -1011,13 +1067,15 @@ impl History {
                 pause()?;
             }
             // Released before the next pause: whoever is let in may want it.
-            let plain = self.has_plain(&dir);
+            let unreadable = self.unreadable(&dir);
+            unread += usize::from(unreadable);
+            let plain = unreadable || self.has_plain(&dir);
             let _lock = (locked || plain).then(|| self.lock()).transpose()?;
             if let Some(conv) = self.open_absorbed(dir, None)? {
                 f(conv, pause)?;
             }
         }
-        Ok(())
+        Ok(Unread(unread))
     }
 
     /// Applies `ops` in order. What they add or change is on the disk when this returns `Ok`;
@@ -1257,7 +1315,11 @@ impl History {
     }
 
     /// Calls `f` with every stored message.
-    pub fn scan(&self, now: i64, f: impl FnMut(&ConvId, &IncomingMessage, bool)) -> io::Result<()> {
+    pub fn scan(
+        &self,
+        now: i64,
+        f: impl FnMut(&ConvId, &IncomingMessage, bool),
+    ) -> io::Result<Unread> {
         self.scan_pausing(now, &mut no_pause, f)
     }
 
@@ -1267,7 +1329,7 @@ impl History {
         now: i64,
         pause: Pause,
         mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
-    ) -> io::Result<()> {
+    ) -> io::Result<Unread> {
         self.each_conv(false, pause, |mut open, pause| {
             open.visit(now, pause, &mut f)
         })
@@ -1289,15 +1351,15 @@ impl History {
     }
 
     /// The conversations that have messages stored.
-    pub fn convs(&self) -> io::Result<Vec<ConvId>> {
+    pub fn convs(&self) -> io::Result<(Vec<ConvId>, Unread)> {
         let mut found = Vec::new();
-        self.each_conv(false, &mut no_pause, |open, _| {
+        let unread = self.each_conv(false, &mut no_pause, |open, _| {
             if open.segments.iter().any(|s| s.info.lines > 0) {
                 found.push(open.meta.conv);
             }
             Ok(())
         })?;
-        Ok(found)
+        Ok((found, unread))
     }
 
     /// Calls `f` with every stored message of `conv`.
@@ -1382,7 +1444,7 @@ impl History {
     /// The conversations something was removed from.
     pub(crate) fn removed_from(&self, pause: Pause) -> io::Result<Vec<ConvId>> {
         let mut found = Vec::new();
-        self.each_conv(false, pause, |open, _| {
+        let unread = self.each_conv(false, pause, |open, _| {
             if open.meta.deleted_before != 0
                 || open.segments.iter().any(|s| !s.info.gone.is_empty())
             {
@@ -1390,6 +1452,10 @@ impl History {
             }
             Ok(())
         })?;
+        // Not all of them: whoever acts on this has to come back.
+        if unread.0 > 0 {
+            return Err(locked());
+        }
         Ok(found)
     }
 
@@ -1458,14 +1524,19 @@ impl History {
 
     /// Removes what has disappeared and what is over the limits, oldest first. What a limit
     /// removed is not stored again; ids removed before are still remembered.
-    pub fn enforce(&self, limits: Limits, now: i64) -> io::Result<()> {
+    pub fn enforce(&self, limits: Limits, now: i64) -> io::Result<Unread> {
         self.enforce_pausing(limits, now, &mut no_pause)
     }
 
     /// [`Self::enforce`], letting others in between two conversations.
-    pub(crate) fn enforce_pausing(&self, limits: Limits, now: i64, pause: Pause) -> io::Result<()> {
+    pub(crate) fn enforce_pausing(
+        &self,
+        limits: Limits,
+        now: i64,
+        pause: Pause,
+    ) -> io::Result<Unread> {
         if !self.exists() {
-            return Ok(());
+            return Ok(Unread(0));
         }
         let cutoff = if limits.max_age_ms > 0 {
             now.saturating_sub(limits.max_age_ms)
@@ -1475,7 +1546,7 @@ impl History {
         // (newest time, bytes, segment file) of everything with messages.
         let mut all: Vec<(i64, u64, PathBuf)> = Vec::new();
         let mut total = 0;
-        self.each_conv(true, pause, |mut open, _| {
+        let unread = self.each_conv(true, pause, |mut open, _| {
             let due = open.segments.iter().any(|s| {
                 (s.info.messages > 0 && s.info.min_ts < cutoff)
                     || s.info.expires.is_some_and(|at| at <= now)
@@ -1513,7 +1584,7 @@ impl History {
             Ok(())
         })?;
         if limits.max_bytes == 0 || total <= limits.max_bytes {
-            return Ok(());
+            return Ok(unread);
         }
         all.sort();
         for (max_ts, len, path) in all {
@@ -1546,8 +1617,22 @@ impl History {
                 .map_or(0, |s| s.info.len);
             total = total.saturating_sub(len.saturating_sub(left));
         }
-        Ok(())
+        Ok(unread)
     }
+}
+
+/// How many conversations could not be read, for lack of their key. Whoever walks the history
+/// says what it does about them.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unread(pub usize);
+
+/// The error for what needed all of the history.
+pub(crate) fn locked() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "the message history is encrypted and cannot be read now",
+    )
 }
 
 /// Whether `body` shows a live location that is over.

@@ -16,14 +16,23 @@ use crate::cache::history::History;
 /// The messages of `conv` this device keeps, oldest first: the message history, and of the
 /// history synced from the phone what the message history does not have. What was removed here
 /// is left out, and so are disappearing messages: a copy would outlive them.
-pub fn device_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<IncomingMessage> {
+///
+/// An error when the history of the chat is encrypted and cannot be opened now.
+pub fn device_messages(
+    data_dir: &Path,
+    uid: &str,
+    conv: &ConvId,
+) -> std::io::Result<Vec<IncomingMessage>> {
     let synced = synced_messages(data_dir, uid, conv);
     let Some(history) = History::open(data_dir, uid) else {
-        return synced;
+        return Ok(synced);
     };
     let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
     let read = {
         let _files = crate::cache::files(data_dir);
+        if history.conv_unreadable(conv)? {
+            return Err(crate::cache::history::locked());
+        }
         history
             .page(conv, None, usize::MAX / 2, now)
             .and_then(|page| Ok((page, history.removal(conv)?)))
@@ -33,7 +42,7 @@ pub fn device_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<Incomin
         Err(e) => {
             // What was removed is not known, so the synced copy cannot be shown either.
             log::warn!("cannot read the message history: {}", e.kind());
-            return Vec::new();
+            return Ok(Vec::new());
         }
     };
     let timed: HashSet<&MsgId> = page.ttls.iter().map(|(id, _)| id).collect();
@@ -52,19 +61,23 @@ pub fn device_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<Incomin
     }
     let mut all: Vec<_> = all.into_values().collect();
     all.sort_by_cached_key(|m| (m.ts, m.server_id.as_str().len(), m.server_id.clone()));
-    all
+    Ok(all)
 }
 
-/// The chats the message history keeps something of.
-pub fn kept_chats(data_dir: &Path, uid: &str) -> Vec<ConvId> {
+/// The chats the message history keeps something of, and how many more it holds that are
+/// encrypted and cannot be opened now.
+pub fn kept_chats(data_dir: &Path, uid: &str) -> (Vec<ConvId>, usize) {
     let Some(history) = History::open(data_dir, uid) else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
     let _files = crate::cache::files(data_dir);
-    history.convs().unwrap_or_else(|e| {
-        log::warn!("cannot read the message history: {}", e.kind());
-        Vec::new()
-    })
+    match history.convs() {
+        Ok((chats, unread)) => (chats, unread.0),
+        Err(e) => {
+            log::warn!("cannot read the message history: {}", e.kind());
+            (Vec::new(), 0)
+        }
+    }
 }
 
 fn synced_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<IncomingMessage> {
@@ -129,10 +142,9 @@ fn cached_locked(url: &str, cached: impl FnOnce(&str) -> Option<PathBuf>) -> boo
 /// The above, for the app's export dialog.
 pub fn local_data() -> LocalData {
     LocalData {
-        history: |uid, conv| {
-            zalo_client::session::data_dir()
-                .map(|dir| device_messages(&dir, uid, conv))
-                .unwrap_or_default()
+        history: |uid, conv| match zalo_client::session::data_dir() {
+            Ok(dir) => device_messages(&dir, uid, conv),
+            Err(_) => Ok(Vec::new()),
         },
         file: |uid, url| {
             let dir = zalo_client::session::data_dir().ok()?;
@@ -242,10 +254,11 @@ mod device_tests {
             ])
             .unwrap();
         let ids: Vec<_> = device_messages(data, "100", &conv)
+            .unwrap()
             .into_iter()
             .map(|m| m.server_id.as_str().to_owned())
             .collect();
         assert_eq!(ids, ["2", "4"]);
-        assert_eq!(kept_chats(data, "100"), [conv]);
+        assert_eq!(kept_chats(data, "100"), (vec![conv], 0));
     }
 }

@@ -71,6 +71,11 @@ impl Local {
             ));
         };
         let dir = data_dir().context("finding the data directory")?;
+        // The app's key, only when something is sealed: the CLI never makes one.
+        if zalo_client::at_rest::account::has_sealed(&dir, &session.uid) {
+            let store = zalo_client::session::KeyringBackend::default();
+            let _ = zalo_client::at_rest::account::open(&dir, &session.uid, Some(&store));
+        }
         let snapshot = zalor_backend::cache::path_for(&dir, &session.uid)
             .and_then(|folder| zalor_backend::cache::load(&folder));
         let mut local = Self::from_parts(session.uid, dir, snapshot);
@@ -211,7 +216,14 @@ impl Local {
                 });
             }
         }
-        for id in zalor_backend::real::kept_chats(&self.dir, &self.uid) {
+        let (kept, unread) = zalor_backend::real::kept_chats(&self.dir, &self.uid);
+        if unread > 0 {
+            eprintln!(
+                "{unread} chats of the message history are encrypted and cannot be read here: \
+                 unlock the system keyring."
+            );
+        }
+        for id in kept {
             if seen.insert(id.clone()) {
                 chats.push(Known {
                     name: self.chat_name(&id),
@@ -271,7 +283,11 @@ impl Local {
         {
             return messages.clone();
         }
-        let mut all = zalor_backend::real::device_messages(&self.dir, &self.uid, id);
+        let mut all = zalor_backend::real::device_messages(&self.dir, &self.uid, id)
+            .unwrap_or_else(|e| {
+                eprintln!("the stored history of this chat is left out: {e}");
+                Vec::new()
+            });
         if let Some(s) = &self.snapshot {
             let timed: HashSet<_> = s.vanish.messages.iter().map(|(m, _)| m).collect();
             if let Some(cached) = s.messages.iter().find(|m| m.conv == *id) {

@@ -292,7 +292,7 @@ fn a_lost_meta_is_rebuilt() {
     }
     assert_eq!(all(&history), ["one"]);
     let mut found = Vec::new();
-    history
+    let _ = history
         .scan(0, |c, m, _| found.push((c.clone(), m.server_id.clone())))
         .unwrap();
     assert_eq!(found, [(conv(), id(1))]);
@@ -329,7 +329,7 @@ fn disappearing_messages_are_not_read_and_are_removed() {
             .len(),
         1
     );
-    history.enforce(Limits::default(), 1_500).unwrap();
+    let _ = history.enforce(Limits::default(), 1_500).unwrap();
     assert!(!on_disk(d.path(), "vanishes"));
     assert!(on_disk(d.path(), "stays"));
 }
@@ -345,10 +345,10 @@ fn limits_remove_the_oldest_first() {
         .collect();
     history.apply(&ops).unwrap();
     let whole = history.size();
-    history.enforce(Limits::default(), 1_000_000).unwrap();
+    let _ = history.enforce(Limits::default(), 1_000_000).unwrap();
     assert_eq!(history.size(), whole, "keep everything");
 
-    history
+    let _ = history
         .enforce(
             Limits {
                 max_bytes: whole / 2,
@@ -368,7 +368,7 @@ fn limits_remove_the_oldest_first() {
     history.apply(&[put(1000, "t1000")]).unwrap();
     assert_eq!(all(&history), left);
 
-    history
+    let _ = history
         .enforce(
             Limits {
                 max_bytes: 0,
@@ -588,7 +588,7 @@ fn a_size_limit_remembers_what_was_deleted() {
         max_bytes: 1,
         max_age_ms: 0,
     };
-    history.enforce(limits, 0).unwrap();
+    let _ = history.enforce(limits, 0).unwrap();
     assert!(all(&history).is_empty());
     // From the phone or a backup: the deleted one is newer than all the limit removed.
     history
@@ -606,7 +606,7 @@ fn an_age_limit_does_not_store_again_what_it_removed_and_stored_messages_still_c
         max_bytes: 0,
         max_age_ms: 60,
     };
-    history.enforce(limits, 100).unwrap();
+    let _ = history.enforce(limits, 100).unwrap();
     assert_eq!(all(&history), ["kept"]);
     history.apply(&[put(1, "too old")]).unwrap();
     assert!(!on_disk(d.path(), "too old"));
