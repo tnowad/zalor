@@ -22,9 +22,7 @@ impl UiApp {
         else {
             // Signed out: nothing of the account is to be kept. A place that still waits to be
             // restored stays.
-            if self.resume.is_none() {
-                keep(None);
-            }
+            keep(self.resume.as_ref());
             return;
         };
         // Behind the lock nothing is opened.
@@ -56,7 +54,8 @@ impl UiApp {
             core.dispatch_all(command);
         }
         if self.resume.is_some() {
-            // The saved place stays until it has been gone back to.
+            // Published again: the app may be ended once more before it has been gone back to.
+            keep(self.resume.as_ref());
             return;
         }
         keep(

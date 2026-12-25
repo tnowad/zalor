@@ -187,6 +187,8 @@ pub struct State {
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,
+    /// The chat that was opened while nobody was looking: still to be read as an opening.
+    opened_unseen: Option<ConvId>,
     /// See [`State::set_watched`].
     watched: Option<ConvId>,
     last_error: Option<String>,

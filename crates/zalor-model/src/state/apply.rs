@@ -437,6 +437,7 @@ impl State {
         self.opened_lately.clear();
         self.trimmed_calls.clear();
         self.trimmed_reacted.clear();
+        self.opened_unseen = None;
         self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();
