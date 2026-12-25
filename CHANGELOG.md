@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Sending
+- On Windows, files copied in Explorer can be pasted into a chat (asked about first).
 - Files, photos and folders chosen in the system's file dialog are asked about before they are
   sent, and a picture taken of the other side of a call waits in the message box.
 - A sticker, GIF, like or reaction no longer goes twice for a double click, or from a tap that

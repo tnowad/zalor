@@ -13,6 +13,7 @@
 pub mod annotate;
 pub mod capture;
 pub(crate) mod dialogs;
+mod explorer;
 mod reach;
 pub(crate) use reach::input_reaches_chat;
 mod edit_ops;
@@ -114,6 +115,11 @@ pub struct AttachUi {
     asked: Option<Asked>,
     /// Answers of file dialogs that came while a question was up.
     later: std::collections::VecDeque<Asked>,
+    /// The keys of a paste whose press has not been seen: see [`explorer::pasted`].
+    paste_keys: explorer::PasteKeys,
+    /// Reads the files copied in Explorer; replaced in tests.
+    #[cfg(not(target_arch = "wasm32"))]
+    files_copied: fn() -> Vec<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
     video_edit: Option<video_edit::VideoEdit>,
     /// Trimmed copies of videos on their way out, removed once nothing is uploading them.
@@ -180,6 +186,9 @@ impl AttachUi {
             editing: None,
             asked: None,
             later: std::collections::VecDeque::new(),
+            paste_keys: explorer::PasteKeys::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            files_copied: explorer::files_copied,
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -213,6 +222,9 @@ impl AttachUi {
             editing: None,
             asked: None,
             later: std::collections::VecDeque::new(),
+            paste_keys: explorer::PasteKeys::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            files_copied: explorer::files_copied,
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -442,6 +454,10 @@ impl AttachUi {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if ctx.input(|i| self.paste_keys.pasted(&i.events)) && reaches && copied.is_empty() {
+            copied = (self.files_copied)();
+        }
         // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
         let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
         if modal_open {
