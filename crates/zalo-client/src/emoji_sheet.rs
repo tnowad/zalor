@@ -367,7 +367,7 @@ pub async fn load_with_fallback<F: Fetch>(
     {
         log::warn!(
             "cannot cache the emoji sheet in {}: {e}",
-            cache.dir().display()
+            zalo_redact::file_label(cache.dir())
         );
     }
     Ok(sheet)

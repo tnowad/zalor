@@ -24,6 +24,8 @@ struct Disk {
     queues: Arc<MemoryQueueStore>,
     cache: Option<Snapshot>,
     e2ee: Option<E2eeStore>,
+    /// A folder where the store's lock goes: it cannot be opened.
+    unlockable: bool,
 }
 
 /// A run over `disk`, online, keeping the save marks as the cache saver does.
@@ -45,6 +47,9 @@ fn run(disk: &Disk) -> (Harness, ServerConn) {
         |dir| {
             if let Some(store) = &disk.e2ee {
                 store.save(&store_path(dir, UID)).unwrap();
+            }
+            if disk.unlockable {
+                std::fs::create_dir_all(store_path(dir, UID).with_extension("lock")).unwrap();
             }
         },
     );
@@ -361,6 +366,89 @@ fn a_cursor_waits_for_the_key_store() {
     }
     assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
     assert_eq!(kept(&h, &envelope), None);
+}
+
+/// The lock of the key store, held as a stuck second process would.
+fn hold_store(h: &Harness) -> std::fs::File {
+    let path = store_path(h.dir.path(), UID).with_extension("lock");
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    file.lock().unwrap();
+    file
+}
+
+/// Another process wrote the store while this one could not: what this one read is dropped for
+/// that, so the server is not told, and sends it again after a restart.
+#[test]
+fn a_message_whose_key_state_was_dropped_is_never_acknowledged() {
+    use std::io::Write as _;
+    let (mine, message, _) = encrypted_message();
+    let disk = Disk {
+        e2ee: Some(mine),
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    let mut held = hold_store(&h);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    for mark in &marks {
+        mark.0.on_disk();
+        assert!(!mark.0.saved(), "held: it waits");
+    }
+    // The other process's write: a new stamp. Then it lets go.
+    held.write_all(&[7; 8]).unwrap();
+    drop(held);
+    for mark in &marks {
+        assert!(mark.0.saved(), "given up, not tried for ever");
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
+}
+
+/// The store was never opened, so there are no keys to read a message with: it stays on the
+/// server.
+#[test]
+fn an_encrypted_message_to_a_store_that_is_not_open_is_never_acknowledged() {
+    let (mine, message, _) = encrypted_message();
+    let disk = Disk {
+        e2ee: Some(mine),
+        unlockable: true,
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    for mark in &marks {
+        mark.0.on_disk();
+        mark.0.saved();
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
+}
+
+/// A sender key or a session init that arrives then is not read either: the queue's position
+/// must not move past it.
+#[test]
+fn a_session_item_to_a_store_that_is_not_open_holds_the_cursor() {
+    let disk = Disk {
+        e2ee: Some(encrypted_message().0),
+        unlockable: true,
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    let extra = json!({"tId": "g1", "type": 2, "data": "x"});
+    assert!(conn.push(
+        561,
+        0,
+        &super::e2ee::session_push(561, "5", "u2", 0, &extra)
+    ));
+    push_messages(&conn, &[text("71", "một")], "900");
+    for mark in &received(&mut h, "71") {
+        mark.0.on_disk();
+        mark.0.saved();
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
 }
 
 #[test]

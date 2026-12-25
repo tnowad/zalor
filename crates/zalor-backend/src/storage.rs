@@ -31,6 +31,7 @@ use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
 
 use crate::cache::history::{History, Limits};
+use crate::lock_order::{self, Rank};
 use crate::real::download_index;
 
 /// Finds a history imported by an earlier desktop version that is not `account`'s: whose it is
@@ -203,7 +204,9 @@ pub(crate) fn finish_history_deletion(data: &Path, account: &str) {
     let Some(note) = pending_history_deletion(data, account) else {
         return;
     };
-    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut tried = lock_order::ranked(Rank::Deletions, || {
+        TRIED.lock().unwrap_or_else(PoisonError::into_inner)
+    });
     if tried.contains(&note) {
         return;
     }

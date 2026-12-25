@@ -84,6 +84,7 @@ pub(in crate::real) fn by_reason(reason: &str) -> Outcome {
         crate::real::e2ee::attach::TURNED_ON,
         crate::real::e2ee::trust::OFF_UNCONFIRMED,
         crate::real::e2ee::trust::NOT_LISTED_YET,
+        crate::real::e2ee::trust::STATE_UNKNOWN,
         t("err.no_such_conv"),
     ];
     if ours.contains(&reason) {

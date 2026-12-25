@@ -11,6 +11,7 @@ use zalor_model::{MessageBody, UserId, VanishCommand};
 
 use super::outbox::{acks, offline, online, say};
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const HOUR: i64 = 3_600_000;
 
@@ -291,16 +292,20 @@ fn acked(h: &mut Harness, conv: &ConvId, n: usize) {
 
 /// A text of `u3`'s that arrives, with or without a time.
 pub(super) fn arrives(h: &mut Harness, conn: &ServerConn, ttl: i64) {
+    // A new id each time: the ttl of a message is noted by id for the whole process, so tests
+    // running side by side would hand each other's times over.
+    static NEXT: AtomicU64 = AtomicU64::new(7_700_000);
     let now = super::super::map::now().millis().to_string();
+    let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
     assert!(conn.push(
         501,
         0,
-        &json!({"msgs": [{"msgId": "77", "cliMsgId": "77", "uidFrom": "u3", "idTo": UID,
+        &json!({"msgs": [{"msgId": id, "cliMsgId": id, "uidFrom": "u3", "idTo": UID,
             "msgType": "webchat", "content": "mới", "ts": now, "ttl": ttl}]}),
     ));
     h.run_until("the message", |s, _| {
         s.messages(&u3())
-            .is_some_and(|w| w.by_server_id(&MsgId::new("77")).is_some())
+            .is_some_and(|w| w.by_server_id(&MsgId::new(id.as_str())).is_some())
     });
 }
 
@@ -309,6 +314,9 @@ fn with_no_sign_of_a_time_messages_go_within_the_bound() {
     for how in BROKEN {
         let mut t = unreadable(how, None);
         let h = &mut t.h;
+        // The read that follows the chat list, first: asked after a send's own, it would cut
+        // the pause and be a second one.
+        h.requests_to(&url::<GetAutoDeleteConvers>(), 1);
         let _conn = online(h);
         say(h, &u3(), "một");
         say(h, &u3(), "hai");

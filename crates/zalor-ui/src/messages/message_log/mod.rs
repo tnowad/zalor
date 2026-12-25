@@ -37,6 +37,8 @@ mod header;
 mod hover;
 mod layout;
 mod menu;
+#[cfg(test)]
+mod menu_tests;
 mod metrics;
 mod notice;
 mod paint;

@@ -2,8 +2,10 @@
 //! (`history/<uid>/`) and the search index built from it (docs/history.md). The message history
 //! says what was removed.
 
+use crate::lock_order::{self, Rank, Ranked};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 use std::sync::{Mutex, PoisonError};
 
 use zalo_client::sync2::HistoryStore;
@@ -19,7 +21,13 @@ static STARTED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// Held while a file of the synced copy is read and written again: a sync must not write
 /// between the two.
-pub(super) static SYNCED: Mutex<()> = Mutex::new(());
+static SYNCED: Mutex<()> = Mutex::new(());
+
+pub(crate) fn synced() -> Ranked<MutexGuard<'static, ()>> {
+    lock_order::ranked(Rank::Synced, || {
+        SYNCED.lock().unwrap_or_else(PoisonError::into_inner)
+    })
+}
 
 /// How often each account's history was deleted by hand since the start, by data folder.
 static DELETIONS: Mutex<BTreeMap<(PathBuf, String), u64>> = Mutex::new(BTreeMap::new());
@@ -35,11 +43,6 @@ pub(crate) fn history_deleting(root: &Path, uid: &str) {
     let key = (root.to_path_buf(), uid.to_owned());
     let mut all = DELETIONS.lock().unwrap_or_else(PoisonError::into_inner);
     *all.entry(key).or_default() += 1;
-}
-
-/// Held while the synced copy is removed or rewritten.
-pub(crate) fn synced() -> std::sync::MutexGuard<'static, ()> {
-    SYNCED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Removes the search index of `uid`, on disk and in memory: it holds the messages' text.
@@ -62,7 +65,9 @@ pub(crate) fn at_start(root: &Path, uid: &str) {
     ) else {
         return;
     };
-    let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut started = lock_order::ranked(Rank::Started, || {
+        STARTED.lock().unwrap_or_else(PoisonError::into_inner)
+    });
     if started.contains(&folder) {
         return;
     }
@@ -91,7 +96,7 @@ fn expire_synced(root: &Path, uid: &str, now: u64) -> bool {
     let mut done = true;
     for c in stored {
         // One conversation at a time: others get the files in between.
-        let _synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
+        let _synced = synced();
         let files = crate::cache::files(root);
         if crate::cache::path_for(root, uid).is_none_or(|folder| files.signed_out(&folder)) {
             return true;
@@ -140,7 +145,7 @@ pub(crate) fn removed(root: &Path, uid: &str, convs: &[ConvId]) -> bool {
         };
         let group = kind == ThreadKind::Group;
         // One conversation at a time: others get the files in between.
-        let _synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
+        let _synced = synced();
         let files = crate::cache::files(root);
         if crate::cache::path_for(root, uid).is_none_or(|folder| files.signed_out(&folder)) {
             return true;
