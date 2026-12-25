@@ -10,6 +10,11 @@
 - What lies behind a dialog or a picture or video viewer can no longer be read or pressed with a
   screen reader, on the desktop, the web and Android alike.
 
+### Keys
+- With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
+  microphone. Ctrl+Tab, Ctrl+1 to 9 and the other global keys no longer act behind a dialog or a
+  viewer, and the keys of the picture and video viewers no longer act under a dialog.
+
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
 

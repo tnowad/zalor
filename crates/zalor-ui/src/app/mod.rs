@@ -1349,6 +1349,8 @@ mod a11y_walk_tests;
 #[cfg(test)]
 mod covered_tests;
 #[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
 mod paste_tests;
 #[cfg(test)]
 mod tests;
