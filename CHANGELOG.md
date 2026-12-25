@@ -12,6 +12,8 @@
 - Desktop notification clicks, buttons and replies arrive (GNOME, dunst, KDE), and a silent
   notification service no longer stops the app's notifications and ringing.
 - New: "Lock after a time without use" (off, 1 to 60 minutes) in Zalo Lock's settings.
+- The Flatpak can use the camera through the system's camera portal (not yet tried with a real
+  camera).
 - "Lock zalor with the screen" now works in the Flatpak, and says so where zalor cannot see the
   screen lock. The Flatpak also says when it has no camera, no tray or may not start at login.
 

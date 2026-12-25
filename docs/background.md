@@ -196,5 +196,6 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-video/src/clip.rs` | 1 | Video trimming | A new file | Editor dropped | - | - |
 | `crates/zalo-call-media/src/video/camera.rs` | 1 | Camera capture | Frames | Ends with the call | - | - |
 | `crates/zalor-backend/src/transfer/mod.rs` | 1 | One "Move to another device", sending or receiving | A port on the local network; the staging folder; on the receiving side history, downloads, drafts and stickers under the sign-in check | Stops at once, at app lock too, and the staging folder goes | Ends with the process; the staging folder goes at the next start | Stops |
+| `crates/zalo-call-media/src/video/portal.rs` | 1 | Camera through the portal: asks, then captures over PipeWire | Frames | Told to quit when the camera is switched off; with the system's question still open it opens nothing afterwards | Released with the process | - |
 | `crates/zalor-fake/src/rt.rs` | 2 | Demo backend | Fake events | - | - | - |
 | `apps/zalor-web/src/lib.rs` | 2 | Web demo backend | Fake events | - | Tab closed | - |

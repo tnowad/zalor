@@ -21,6 +21,10 @@ pub mod yuv420;
 
 #[cfg(feature = "camera")]
 pub mod camera;
+#[cfg(all(target_os = "linux", feature = "camera"))]
+pub mod portal;
+#[cfg(feature = "camera")]
+pub mod raw;
 
 pub use codec::{EncodedFrame, EncoderSettings, H264Decoder, H264Encoder, VideoError};
 pub use frame::{I420Frame, RgbaImage};

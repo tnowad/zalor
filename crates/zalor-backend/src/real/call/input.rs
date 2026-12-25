@@ -193,7 +193,7 @@ impl<A: AudioIo> CallDriver<A> {
                     connected: false,
                 });
                 if video {
-                    self.start_preview();
+                    self.start_ring_preview();
                 }
                 self.emit(ClientEvent::CallIncoming {
                     call_id: inc.call_id,

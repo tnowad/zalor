@@ -200,12 +200,13 @@ fn pictures_are_decoded_only_in_the_picture_module() {
         "JpegDecoder::new",
         "WebPDecoder::new",
     ];
-    const ALLOWED: [&str; 3] = [
+    const ALLOWED: [&str; 4] = [
         "zalor-ui/src/picture.rs",
         // Pictures built into the app.
         "zalor-ui/src/style/zalo_icons/mod.rs",
         // Frames of this computer's own camera.
         "zalo-call-media/src/video/camera.rs",
+        "zalo-call-media/src/video/raw.rs",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut folders = vec![root.join("crates"), root.join("apps")];

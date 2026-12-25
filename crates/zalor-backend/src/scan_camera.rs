@@ -46,7 +46,12 @@ impl StillCamera for Camera {
 impl CameraFeed for Feed {
     fn frame(&mut self) -> Option<Result<image::RgbaImage, String>> {
         if let Ok(error) = self.errors.try_recv() {
-            return Some(Err(error));
+            let refused = error == crate::platform_media::CAMERA_DENIED;
+            return Some(Err(if refused {
+                zalor_ui::i18n::t("sec_fp.camera_denied").to_owned()
+            } else {
+                error
+            }));
         }
         self.latest
             .lock()

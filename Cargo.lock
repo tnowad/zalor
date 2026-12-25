@@ -7963,12 +7963,15 @@ dependencies = [
 name = "zalo-call-media"
 version = "0.1.1-nightly.20261225.2"
 dependencies = [
+ "ashpd",
  "cpal",
  "image",
  "nnnoiseless",
  "nokhwa",
  "openh264",
  "opus-pure",
+ "pipewire",
+ "pollster",
  "serde_json",
  "thiserror 2.0.21",
  "zalo-call",
