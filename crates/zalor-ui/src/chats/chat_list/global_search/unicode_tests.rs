@@ -71,7 +71,7 @@ impl Random {
     }
 
     fn text(&mut self, most: usize) -> String {
-        (0..1 + self.below(most))
+        (0..=self.below(most))
             .map(|_| PIECES[self.below(PIECES.len())])
             .collect()
     }
