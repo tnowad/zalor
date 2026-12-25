@@ -240,6 +240,90 @@ fn an_encrypted_message_that_arrived_is_never_shown_as_failed() {
     }
 }
 
+/// An encrypted 1-1 text to `u3` whose send's answer is held, to be lost.
+fn encrypted_under_way() -> (
+    Harness,
+    ServerConn,
+    LocalId,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, server) = ready(&mine, &phone);
+    let answer = h.http.hold(&url::<SendE2eeText>());
+    h.http
+        .push_err(&url::<SendE2eeText>(), TransportError::Timeout);
+    let id = send_now(&mut h, &u3(), "bí mật");
+    h.requests_to(&url::<SendE2eeText>(), 1);
+    (h, server, id, answer)
+}
+
+/// What the server sends this computer of its own encrypted message to `to`.
+fn own_echo(id: LocalId, to: &str, ts: u64) -> Value {
+    json!({"msgs": [{"msgId": "950", "cliMsgId": id.0.to_string(), "uidFrom": "0",
+        "idTo": to, "msgType": "webchat", "content": "unreadable here", "ts": ts.to_string(),
+        "cmd": 551, "e2ee": "{\"version\":0}", "paramsExt": {"platformType": 2}}]})
+}
+
+fn from_peer(msg: &str, ts: u64) -> Value {
+    json!({"msgs": [{"msgId": msg, "cliMsgId": msg, "uidFrom": PEER, "idTo": UID,
+        "msgType": "webchat", "content": msg, "ts": ts.to_string()}]})
+}
+
+fn shown(h: &mut Harness, msg: &str) {
+    h.run_until("the message", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new(msg)).is_some())
+    });
+}
+
+#[test]
+fn an_echo_in_another_chat_with_the_same_id_settles_nothing() {
+    let (mut h, server, id, _answer) = encrypted_under_way();
+    assert!(server.push(551, 0, &own_echo(id, "u2", 1_800_000_000_000)));
+    // Taken in turn: the echo is done once this one is shown.
+    assert!(server.push(501, 0, &from_peer("951", 1_800_000_060_000)));
+    shown(&mut h, "951");
+    assert!(
+        !h.seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::SendAcked { .. }))
+    );
+    assert!(h.state.outbox().iter().any(|e| e.has(id)));
+}
+
+#[test]
+fn a_late_echo_leaves_the_message_at_its_own_time() {
+    let (mut h, server, id, answer) = encrypted_under_way();
+    assert!(server.push(501, 0, &from_peer("951", 1_800_000_060_000)));
+    assert!(server.push(501, 0, &from_peer("952", 1_800_000_600_000)));
+    shown(&mut h, "952");
+    answer.send(()).unwrap();
+    h.run_until("the lost answer", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SendFailed { .. }))
+    });
+    assert!(server.push(551, 0, &own_echo(id, PEER, 1_800_000_090_000)));
+    h.run_until("settled", |s, _| s.outbox().is_empty());
+    h.run_until("sent", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(id))
+            .is_some_and(|m| m.status == DeliveryStatus::Sent)
+    });
+    let window = h.state.messages(&u3()).unwrap();
+    let order: Vec<_> = window.iter().map(|m| (m.local_id, m.ts)).collect();
+    assert_eq!(
+        order,
+        [
+            (None, Timestamp(1_800_000_060_000)),
+            (Some(id), Timestamp(1_800_000_090_000)),
+            (None, Timestamp(1_800_000_600_000)),
+        ]
+    );
+}
+
 fn waiting(h: &Harness, what: &str) -> usize {
     h.state
         .outbox()
