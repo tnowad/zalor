@@ -10,6 +10,7 @@ use super::library;
 use crate::components::button::Button;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
 use crate::components::list_row::ListRow;
+use crate::components::note;
 use crate::components::tabs;
 use crate::components::text_area::TextArea;
 use crate::components::text_field::{FieldStyle, TextField};
@@ -22,7 +23,10 @@ use crate::tokens::space;
 const WIDTH: f32 = 440.0;
 
 /// What was done in a window.
-#[allow(clippy::large_enum_variant, reason = "a handful at most, for one frame")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a handful at most, for one frame"
+)]
 pub(crate) enum Done {
     Op(WritingOp),
     /// Put this quick message into the input.
@@ -144,7 +148,7 @@ pub(crate) fn planned(ctx: &Context, state: &State, out: &mut Vec<Done>) -> (boo
             crate::components::dialog::body(ui, |ui| {
                 ui.add(egui::Label::new(t("writing.later_explains")).wrap());
                 if all.is_empty() {
-                    ui.weak(t("writing.nothing_planned"));
+                    note::muted(ui, t("writing.nothing_planned"));
                 }
                 for p in &all {
                     ui.separator();
@@ -276,8 +280,8 @@ impl Library {
                 self.note = None;
             }
         });
-        if let Some(note) = self.note {
-            ui.label(t(note));
+        if let Some(key) = self.note {
+            say(ui, key);
         }
         let query = zalor_model::text::fold_vietnamese(self.search.trim());
         let matches = |q: &&LocalQuick| {
@@ -304,7 +308,7 @@ impl Library {
             }
         }
         if items.is_empty() {
-            ui.weak(t("writing.no_quick"));
+            note::muted(ui, t("writing.no_quick"));
         }
         if edit.is_some() {
             self.form = edit;
@@ -388,8 +392,8 @@ impl Library {
                 self.note = None;
             }
         });
-        if let Some(note) = self.note {
-            ui.label(t(note));
+        if let Some(key) = self.note {
+            say(ui, key);
         }
         if done {
             self.import = None;
@@ -452,6 +456,14 @@ impl Library {
                 *import = text;
             }
         }
+    }
+}
+
+fn say(ui: &mut Ui, key: &'static str) {
+    if key == "writing.import_failed" {
+        note::error(ui, t(key));
+    } else {
+        note::muted(ui, t(key));
     }
 }
 

@@ -236,6 +236,15 @@ impl UiApp {
             effects.extend(more);
             open = conv.or(open);
         }
+        // The daily summary is of no chat: it opens the page.
+        if open
+            .as_ref()
+            .is_some_and(|c| c.as_str() == crate::catch_up_notice::CATCH_UP_NOTICE)
+        {
+            open = None;
+            let model = self.model.clone();
+            self.open_catch_up(&mut model.lock());
+        }
         if let Some(conv) = open {
             self.held_open = Some(HeldOpen {
                 conv,

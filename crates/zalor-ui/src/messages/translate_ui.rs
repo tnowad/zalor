@@ -138,7 +138,7 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
                             ui.add(egui::Label::new(text).wrap());
                         }
                         TranslationStatus::Failed(_) => {
-                            ui.colored_label(p.error, t("translate.failed"));
+                            crate::components::note::error(ui, t("translate.failed"));
                         }
                     }
                     // The translation comes first: a long original would push it out of view.

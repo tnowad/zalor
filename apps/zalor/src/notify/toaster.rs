@@ -334,7 +334,7 @@ impl Toaster for SystemToaster {
                     "x-canonical-private-synchronous".into(),
                     conv.as_str().to_owned(),
                 ));
-                if !toast.is_request() && !toast.is_private() && !locked {
+                if !toast.is_request() && !toast.is_private() && !toast.is_catch_up() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }

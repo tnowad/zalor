@@ -191,3 +191,71 @@ fn snapshot_writing_tools() {
         });
     }
 }
+
+#[test]
+fn the_writing_windows_fit_a_finger() {
+    for (name, tool) in [
+        ("writing editor", Tool::Editor),
+        ("planned messages", Tool::Planned),
+        ("own quick messages", Tool::Library),
+        ("send later", Tool::Later),
+    ] {
+        let mut rig = rig();
+        let conv = ConvId::new("u:2");
+        rig.state.writing_op(
+            WritingOp::Plan {
+                conv: conv.clone(),
+                text: RichText::plain("Chúc mừng sinh nhật"),
+                quote: None,
+                at: 4_102_444_800_000,
+            },
+            Timestamp(0),
+        );
+        let mut composer = Composer::default();
+        let state = &rig.state;
+        crate::ui_tests::responsive_tests::fits_a_finger(name, |ui| {
+            if ui.ctx().cumulative_frame_nr() == 0 {
+                composer = Composer::default();
+                composer.type_text(&conv, "mai nhé");
+                let draft = composer.drafts.entry(conv.clone()).or_default();
+                composer.writing.run(tool, state, &conv, draft);
+            }
+            let mut ops = Vec::new();
+            composer.writing.windows(
+                ui.ctx(),
+                state,
+                &conv,
+                composer.drafts.entry(conv.clone()).or_default(),
+                Timestamp(0),
+                &mut ops,
+            );
+        });
+    }
+}
+
+#[test]
+fn a_held_enter_does_not_answer_the_question_about_everybody() {
+    let mut rig = rig();
+    rig.state
+        .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("g:1"),
+            ConversationKind::Group { member_count: 50 },
+            "Nhóm",
+        )]));
+    let conv = ConvId::new("g:1");
+    let mut draft = Draft::default();
+    draft.insert_mention(0..0, "All", zalor_model::Mention::ALL_UID, MentionKind::All);
+    rig.composer.drafts.insert(conv, draft);
+    rig.frame("g:1", vec![]);
+    rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    for repeat in [true, true, false] {
+        let mut enter = key(Key::Enter, Modifiers::NONE);
+        if let Event::Key { repeat: r, .. } = &mut enter {
+            *r = repeat;
+        }
+        let out = rig.frame("g:1", vec![enter]);
+        if repeat {
+            assert!(sent(&out).is_none(), "a held key");
+        }
+    }
+}

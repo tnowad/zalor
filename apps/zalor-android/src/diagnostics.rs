@@ -23,7 +23,7 @@ pub(crate) fn install(app: &AndroidApp) {
     if let Some(files) = app.internal_data_path() {
         zalor_ui::diagnostics::install(&files.join(zalo_redact::report::FOLDER));
     }
-    let exit = with_activity(app, |env, activity| last_exit(env, activity));
+    let exit = with_activity(app, last_exit);
     if let Some(Some((reason, at_ms))) = exit {
         let (name, serious) = reason_name(reason);
         crash::system_exit(name, at_ms, serious);

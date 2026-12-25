@@ -337,7 +337,7 @@ fn menu(ui: &Ui, id: Id, text: &str, opening: bool) -> Option<Choice> {
                     }
                 }
                 if menu.options.is_empty() {
-                    ui.weak(crate::i18n::t("writing.no_suggestions"));
+                    crate::components::note::muted(ui, crate::i18n::t("writing.no_suggestions"));
                 }
                 ui.separator();
                 if row(ui, crate::i18n::t("writing.add_word")) {

@@ -106,6 +106,10 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
+Also beyond the PC client, worked out on the device by plain rules (`zalor-model/src/state/catchup/`,
+`zalor-ui/src/chats/catch_up/`): the "Catch up" page, open questions in both directions, the
+"since you were away" bar, a daily summary notification and chats suggested by own use.
+
 Beyond the PC client, and kept on this device only (nothing is sent to Zalo): filters (unread,
 mentions, groups, people, "their message is last", waiting to be sent) combined with labels, own
 folders, an archive apart from the "Other" tab, snooze for chats and messages, and "Undo" for

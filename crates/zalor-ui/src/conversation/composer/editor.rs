@@ -169,7 +169,7 @@ impl Editor {
             return;
         }
         if !composing {
-            format::bar(ui, draft, &sel);
+            format::bar_wrapped(ui, draft, &sel);
         }
         if ui.memory(|m| m.has_focus(id)) && !composing {
             ui.input_mut(|i| {
@@ -243,10 +243,13 @@ impl Editor {
             ctx.request_repaint();
         }
         ui.add_space(space::S);
-        ui.weak(crate::i18n::tf(
-            "writing.characters",
-            &[("n", &draft.text.chars().count().to_string())],
-        ));
+        crate::components::note::muted(
+            ui,
+            crate::i18n::tf(
+                "writing.characters",
+                &[("n", &draft.text.chars().count().to_string())],
+            ),
+        );
     }
 
     fn versions_list(
@@ -265,7 +268,7 @@ impl Editor {
             .rev()
             .collect();
         if versions.is_empty() {
-            ui.weak(t("writing.no_versions"));
+            crate::components::note::muted(ui, t("writing.no_versions"));
         }
         for v in versions {
             let at = Local

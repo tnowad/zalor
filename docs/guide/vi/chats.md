@@ -96,6 +96,16 @@ Mọi thứ ở đây chỉ nằm trên máy này: Zalo và điện thoại củ
   **Nhắc lại tin nhắn…** nhắc bạn về một tin. zalor phải đang chạy.
 - **Chọn nhiều trò chuyện** để làm một việc với nhiều cuộc cùng lúc, có **Hoàn tác**.
 
+## Xem lại sau khi vắng mặt
+
+Nút tia chớp phía trên danh sách trò chuyện mở "Xem lại": những gì mới, quan trọng nhất trước,
+kèm lý do. Dấu tích đánh dấu đã đọc; "Hoàn tác" còn hiện vài giây. Người gửi không được báo trừ
+khi bạn bật trong "Tùy chọn". "Đang chờ" hiện các câu hỏi chưa được trả lời, của bạn và của họ.
+"Tùy chọn" cũng có tóm tắt hằng ngày (chỉ số lượng) và trò chuyện gợi ý, có thể xóa hoặc tắt.
+
+Trò chuyện có nhiều tin mới hiện thanh "Trong lúc bạn vắng" với nút đến tin chưa đọc đầu tiên,
+lượt nhắc tên, trả lời, bình chọn, tệp, và tóm tắt ai đã nhắn, có liên kết nào.
+
 ## Chỉnh cho dễ dùng
 
 Trong **Cài đặt** > **Cài đặt chung** bạn đổi được **Chủ đề**, **Ngôn ngữ**,

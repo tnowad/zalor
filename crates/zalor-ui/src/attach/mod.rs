@@ -599,7 +599,7 @@ impl AttachUi {
                 if let Some(n) = &self.notice {
                     let mut dismiss = false;
                     ui.horizontal(|ui| {
-                        ui.colored_label(p.error, n);
+                        crate::components::note::error(ui, n);
                         dismiss = Button::text("OK").show(ui).clicked();
                     });
                     if dismiss {
@@ -693,7 +693,7 @@ impl AttachUi {
             }
             if files.len() > PASTE_LISTED {
                 let more = (files.len() - PASTE_LISTED).to_string();
-                ui.weak(tf("attach.paste_more", &[("n", &more)]));
+                crate::components::note::muted(ui, tf("attach.paste_more", &[("n", &more)]));
             }
         });
         match choice {

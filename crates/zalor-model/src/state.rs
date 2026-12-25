@@ -4,6 +4,7 @@ mod apply;
 mod arrange;
 pub use arrange::DueSnooze;
 mod calls;
+pub mod catchup;
 mod chat;
 mod composer;
 mod conversations;
