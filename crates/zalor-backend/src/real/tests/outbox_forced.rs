@@ -71,6 +71,9 @@ fn an_echo_before_the_answer_keeps_one_line_and_is_told_first() {
         });
         told_before_let_go(&h.seen[from..], &conv, id);
         answer.send(()).unwrap();
+        // The fake server's answers are one queue: the next is put in only once this send
+        // has taken its own.
+        answered(&mut h, id);
         h.http.push_ok(&path, 200, &ok(&json!({"msgId": "952"})));
         say(&mut h, &conv, "sau");
         h.run_until("the next, after the failed answer", |s, _| {
@@ -80,6 +83,16 @@ fn an_echo_before_the_answer_keeps_one_line_and_is_told_first() {
         });
         assert_eq!(h.status(&conv, "950"), Some(DeliveryStatus::Sent));
     }
+}
+
+/// Until the send of `id` has heard how it ended.
+fn answered(h: &mut Harness, id: LocalId) {
+    h.run_until("the answer", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::SendAcked { local_id, .. }
+                | ClientEvent::SendFailed { local_id, .. } if *local_id == id)
+        })
+    });
 }
 
 /// The message is told as arrived before an announced queue no longer has it.
@@ -349,6 +362,7 @@ fn the_echo_before_the_answer_settles_it_whatever_the_answer_says() {
         assert!(conn.push(501, 0, &echo(id, "950", "chào")));
         h.run_until("the echo", |s, _| s.outbox().is_empty());
         answer.send(()).unwrap();
+        answered(&mut h, id);
         h.http
             .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "951"})));
         say(&mut h, &u3(), "sau");
