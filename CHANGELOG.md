@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Screen readers
+
+- What lies behind a dialog or a picture or video viewer can no longer be read or pressed with a
+  screen reader, on the desktop, the web and Android alike.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy
