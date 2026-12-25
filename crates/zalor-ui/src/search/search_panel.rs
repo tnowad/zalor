@@ -68,6 +68,8 @@ pub struct Told {
     pub scope: Option<SearchScope>,
     /// The words and filters, as the user would say them.
     pub asked: String,
+    /// The last page of results is shown: scrolling gets no more.
+    pub capped: bool,
 }
 
 /// Which sections the user expanded, and where the keys are.
@@ -311,12 +313,14 @@ impl SearchPanel {
             .sum();
         let total = if self.files { shown } else { total.max(shown) };
         let more = told.scope.is_some_and(|s| s.more);
-        let key = match (more, shown < total) {
-            (true, _) => "find.count_least",
-            (false, true) => "find.count_some",
-            (false, false) => "find.count",
+        let left = more || shown < total;
+        let key = match (left, told.capped, more) {
+            (false, _, _) => "find.count",
+            (true, true, _) => "find.count_capped",
+            (true, false, true) => "find.count_least",
+            (true, false, false) => "find.count_some",
         };
-        let at_end = more || shown < total;
+        let at_end = left && !told.capped;
         let (shown, total) = (shown.to_string(), total.to_string());
         let top = ui.cursor().top();
         line(ui, &tf(key, &[("shown", &shown), ("n", &total)]));

@@ -173,6 +173,7 @@ impl ChatList {
                 || (scope.is_none() && (!words.is_empty() || filter.is_active())),
             scope,
             asked: self.said(state, &words, &chips),
+            capped: filter.more >= MAX_MORE_PAGES,
         };
         let results = &cached.results;
         let pick = self.panel.show(ui, state, results, &told, self.result_keys);

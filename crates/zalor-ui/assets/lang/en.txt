@@ -3240,6 +3240,7 @@ find.searching = Searching…
 find.count = {n} messages found
 find.count_some = {shown} of {n} messages shown. Scroll down for more.
 find.count_least = {shown} messages shown, at least {n} found. Scroll down for more.
+find.count_capped = {shown} of at least {n} messages shown. Add a filter to narrow them.
 find.looked_for = Looked for {what}.
 find.looked_back = Searched {chats} chats kept on this device, back to {date}. Messages that are only on your phone are not included.
 find.looked_loaded = Searched the messages loaded on this device. Messages that are only on your phone are not included.
