@@ -482,7 +482,7 @@ pub(super) fn row(
             Pos2::new(text_left + 7.0, line2),
             Align2::CENTER_CENTER,
             glyph,
-            FontId::proportional(text::BODY),
+            crate::theme::regular(text::BODY),
             color,
         );
         text_left += 20.0;
@@ -492,7 +492,7 @@ pub(super) fn row(
             Pos2::new(text_left + 7.0, line2),
             Align2::CENTER_CENTER,
             icons::ALARM,
-            FontId::proportional(text::BODY),
+            crate::theme::regular(text::BODY),
             p.primary,
         );
         text_left += 20.0;
@@ -583,7 +583,7 @@ pub(super) fn row(
             &format(theme::regular(text::BODY), color),
         );
         if let Some(icon) = icon {
-            job.append(icon, 0.0, format(FontId::proportional(text::BODY), color));
+            job.append(icon, 0.0, format(crate::theme::regular(text::BODY), color));
             job.append(" ", 0.0, format(theme::regular(text::BODY), color));
         }
         crate::emoji_art::append_text(

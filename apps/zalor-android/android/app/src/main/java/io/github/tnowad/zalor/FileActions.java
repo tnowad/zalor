@@ -300,8 +300,12 @@ public final class FileActions {
     // ---- Drag and drop from other apps (split screen, freeform windows) ----
 
     boolean drag(DragEvent event) {
+        // What was dragged out of zalor is not dropped back into it.
+        if (event.getLocalState() != null) {
+            return false;
+        }
         if (event.getAction() != DragEvent.ACTION_DROP) {
-            return event.getLocalState() == null;
+            return true;
         }
         ClipData clip = event.getClipData();
         if (clip == null) {
@@ -690,6 +694,35 @@ public final class FileActions {
         });
     }
 
+    // ---- Out to other apps (Outward.java) ----
+
+    /** Called from the Rust thread. */
+    public void dragFile(String path) {
+        worker.execute(() -> drag(expose(new File(path))));
+    }
+
+    /** Called from the Rust thread. */
+    public void dragText(String text) {
+        activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, null, text));
+    }
+
+    private void drag(Uri uri) {
+        if (uri != null) {
+            activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, uri, null));
+        }
+    }
+
+    /** Called from the Rust thread. */
+    public int textActions() {
+        return Outward.textActions((ZalorActivity) activity);
+    }
+
+    /** Called from the Rust thread. */
+    public void textAction(int action, String text) {
+        activity.runOnUiThread(
+                () -> Outward.textAction((ZalorActivity) activity, action, text));
+    }
+
     /** A copy of {@code source} under shared/out, as a URI another app can be granted. */
     private Uri expose(File source) {
         expireOut();
@@ -781,6 +814,11 @@ public final class FileActions {
             throw new IOException("no space");
         }
         return directory;
+    }
+
+    /** Called from the Rust thread, at sign-out. */
+    public void forgetOut() {
+        worker.execute(() -> delete(new File(shared(), "out")));
     }
 
     private void expireOut() {

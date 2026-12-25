@@ -205,12 +205,12 @@ pub fn session_expired(ctx: &Context) -> Option<Expired> {
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(t("expired_session.text"))
-                            .size(text::BODY)
+                            .size(crate::theme::scaled(text::BODY))
                             .color(p.text),
                     );
                     ui.label(
                         RichText::new(t("expired_session.kept"))
-                            .size(text::CAPTION)
+                            .size(crate::theme::scaled(text::CAPTION))
                             .color(p.text_secondary),
                     );
                     ui.add_space(space::L);
@@ -755,7 +755,7 @@ fn about(ui: &mut Ui) {
                 ui.label(RichText::new(t("about.desc")).color(p.text_secondary));
                 ui.label(
                     RichText::new(t("about.licence"))
-                        .size(text::CAPTION)
+                        .size(crate::theme::scaled(text::CAPTION))
                         .color(p.text_secondary),
                 );
             });

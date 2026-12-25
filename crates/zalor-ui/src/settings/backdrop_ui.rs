@@ -232,7 +232,7 @@ fn body(ui: &mut Ui, one_chat: bool, chosen: &mut Option<Backdrop>) {
     let p = theme::palette(ui);
     ui.label(
         egui::RichText::new(t("look.only_here"))
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }

@@ -27,6 +27,49 @@
   and a pause; nothing is downloaded for it. The words are kept on this device (sealed when the
   account has a key), go with the message and with sign-out, and are never taken from
   disappearing messages or chats with block sharing.
+### Android, more like an Android app (not tried on a real phone)
+- TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
+  for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.
+- A mouse highlights, right-clicks and scrolls.
+- The window reaches the screen's edges (Android 11 and later); Back from the chat list
+  keeps messages arriving, however zalor was opened.
+- All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
+  on selected text in other apps, headset buttons for a playing voice message.
+- A voice message goes on when you leave zalor, under a media notification (play, pause, stop,
+  seek) that names no chat or person and goes away by itself. A call takes precedence.
+- An unfolded phone or small tablet shows the chat list beside the conversation, and the two
+  meet at the hinge where the phone says where it is.
+- A screen reader walking past the end of a list scrolls it on.
+- A mouse drags a picture, a downloaded file or selected text to another app; selected text
+  offers Android's Translate and Define.
+- Settings, Notifications says what runs in the background and what the phone is sparing. The
+  app no longer redraws four times a second while idle (Android 11 and later).
+- Starred messages, search results and dialog rows grow with large text instead of
+  overlapping.
+- Every menu is made of the same entries: an icon each, removals in the error colour.
+- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
+  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
+  call-problem button that were too small for a finger.
+
+### Pasting
+- Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
+  pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
+
+### Privacy
+- With notification previews off, a snoozed message's notification no longer shows its words.
+
+### Calls (tested on a made-up network, never on a live call)
+- Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
+  encoder follows the loss, and a call now survives 90 seconds without audio.
+- **Sound and notes** during a call: volume per person, mute everyone for me, push to talk, what
+  the connection is doing and what to do, and notes kept on this device and shown in the call
+  history.
+- A warning when you talk while muted; who is speaking is shown.
+- Changing the microphone or speaker no longer leaves a gap; a pulled-out headset is picked up
+  faster.
+- Your own picture is mirrored; group video asks for sizes that fit the tiles; a slow computer
+  sends smaller, fewer pictures.
+- A shared screen turns black while a password field, hidden chats or the app lock are on screen.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of
@@ -48,6 +91,18 @@
 - The chat list's row menu has icons; unfriend and report are in the error colour like delete.
 - Error messages say what failed and what to do; errors and remarks look alike everywhere.
 - Button labels are centred. The to-do month view fits a phone with large text.
+### Requests to Zalo, compared with Zalo PC
+- Receipts after a long absence go 50 messages at a time with a short pause, and group and
+  profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
+- Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
+- `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
+### Web demo
+- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
+- Installable, starts offline and updates itself; shared text, opened pictures and an unread
+  badge where the browser supports them.
+- Paste or drop a picture into the message box; screen readers can read and use the app; the
+  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
+- A strict content security policy; browser zoom is no longer blocked.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;

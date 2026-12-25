@@ -113,7 +113,7 @@ pub(super) fn paint_guarded(
         .rect_filled(rect, egui::CornerRadius::ZERO, ui.visuals().panel_fill);
     let line = ui.painter().layout(
         t("msg.cannot_show").to_owned(),
-        egui::FontId::proportional(text::CAPTION),
+        crate::theme::regular(text::CAPTION),
         p.text_secondary,
         rect.width() - 2.0 * space::M,
     );

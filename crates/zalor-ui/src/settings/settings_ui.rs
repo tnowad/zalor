@@ -172,7 +172,7 @@ fn note(ui: &mut Ui, note: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(note)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }

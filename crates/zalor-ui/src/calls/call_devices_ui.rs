@@ -239,7 +239,7 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState, feed: &VideoFeed) {
     state.test.show(ui, feed, has);
     ui.label(
         RichText::new(t("calls.note"))
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
     if d != before {

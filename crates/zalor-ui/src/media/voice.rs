@@ -124,6 +124,18 @@ impl Deck {
         })
     }
 
+    /// The audio of what [`Deck::now_playing`] offers, for another thread.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn remote(&self) -> Option<zalor_audio::Remote> {
+        self.now_playing().and(self.player.remote())
+    }
+
+    /// The address of the message in the player, and the chat it was started from.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn playing_from(&self) -> Option<(&str, Option<&zalor_model::ConvId>)> {
+        Some((self.active.as_deref()?, self.origin.as_ref()))
+    }
+
     /// Pauses what plays (a call started).
     pub fn pause(&mut self) {
         // Nor does one still being fetched start by itself later.
@@ -458,6 +470,11 @@ pub fn after_frame(
         }
         for url in taken {
             state.take_media(&url);
+        }
+        // What ended while nobody drew does not lead on to the next now.
+        #[cfg(any(target_os = "android", test))]
+        if crate::voice_remote::take_left() {
+            deck.was_playing = None;
         }
         if let Some(ended) = deck.take_ended()
             && crate::chat_prefs::get(ctx).play_voices_in_sequence

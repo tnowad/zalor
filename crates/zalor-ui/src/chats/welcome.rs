@@ -104,16 +104,22 @@ pub fn show(ui: &mut Ui) {
         .id_salt("zalor-welcome")
         .auto_shrink(false)
         .show(ui, |ui| {
-            let size = vec2(ui.available_width(), ui.available_height().max(HEIGHT));
+            let size = vec2(
+                ui.available_width(),
+                ui.available_height().max(theme::scaled(HEIGHT)),
+            );
             let (area, _) = ui.allocate_exact_size(size, Sense::hover());
             carousel(ui, area);
         });
     finger_scroll(ui, &scrolled);
 }
 
+#[expect(clippy::too_many_lines, reason = "one page, top to bottom")]
 fn carousel(ui: &mut Ui, area: Rect) {
     let p = theme::palette(ui);
     let (cx, cy) = (area.center().x, area.center().y);
+    // The offsets grow with the system's text size, as the text between them does.
+    let k = theme::scaled(1.0);
     let room = (area.width() - 2.0 * space::XL).max(120.0);
     let now = ui.input(|i| i.time);
     let id = egui::Id::NULL.with("zalor-welcome-carousel");
@@ -141,31 +147,36 @@ fn carousel(ui: &mut Ui, area: Rect) {
             .join(". ")
     });
     let title = rich(ui, t("welcome.title"), 23.0, p.text, room.min(560.0));
-    centered(ui, title, cx, cy + TITLE_Y - 14.0);
+    centered(ui, title, cx, cy + TITLE_Y * k - 14.0);
     let intro = rich(ui, t("welcome.intro"), text::BODY, p.text, room.min(420.0));
-    centered(ui, intro, cx, cy + INTRO_Y - 10.0);
+    centered(ui, intro, cx, cy + INTRO_Y * k - 10.0);
 
     // The illustration, then the page's title, text and button.
     if area.width() >= ART_WIDTH {
-        paint_art(ui, p, Pos2::new(cx, cy + ART_TOP), turn.page);
+        paint_art(ui, p, Pos2::new(cx, cy + ART_TOP * k), turn.page);
     }
     let heading = p.primary;
     let galley = rich(ui, t(title_key), text::HEADLINE, heading, room);
-    centered(ui, galley, cx, cy + CARD_TITLE_Y - 13.0);
+    centered(ui, galley, cx, cy + CARD_TITLE_Y * k - 13.0);
     let blurb = rich(ui, t(text_key), text::BODY, p.text, room.min(760.0));
-    let blurb_bottom = cy + CARD_TEXT_Y - 11.0 + blurb.size().y;
-    centered(ui, blurb, cx, cy + CARD_TEXT_Y - 11.0);
+    let blurb_bottom = cy + CARD_TEXT_Y * k - 11.0 + blurb.size().y;
+    centered(ui, blurb, cx, cy + CARD_TEXT_Y * k - 11.0);
     let side = input_mode::target(ui.ctx(), 32.0);
     let button = Rect::from_center_size(
-        Pos2::new(cx, (cy + BUTTON_Y + 16.0).max(blurb_bottom + side / 2.0)),
+        Pos2::new(
+            cx,
+            (cy + BUTTON_Y * k + 16.0).max(blurb_bottom + side / 2.0),
+        ),
         vec2(116.0, side),
     );
     // Nothing to open yet.
-    ui.put(button, Button::secondary(t("welcome.learn_more")));
+    let button = ui
+        .put(button, Button::secondary(t("welcome.learn_more")))
+        .rect;
 
     // The dots, then the chevrons.
     let dot = input_mode::target(ui.ctx(), 22.0);
-    let dots_y = (cy + DOTS_Y).max(button.max.y + dot / 2.0);
+    let dots_y = (cy + DOTS_Y * k).max(button.max.y + dot / 2.0);
     for (i, (title, _)) in PAGES.iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "six dots")]
         let at = Pos2::new(cx + (i as f32 - 2.5) * dot, dots_y);
@@ -205,7 +216,7 @@ fn carousel(ui: &mut Ui, area: Rect) {
             1,
         ),
     ] {
-        let at = Pos2::new(cx + dx, cy + ARROW_Y);
+        let at = Pos2::new(cx + dx, cy + ARROW_Y * k);
         let hit = Rect::from_center_size(at, Vec2::splat(input_mode::target(ui.ctx(), 40.0)));
         let arrow = IconButton::new(icon, t(hint))
             .size(40.0)

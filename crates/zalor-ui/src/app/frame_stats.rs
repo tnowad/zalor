@@ -114,7 +114,7 @@ impl FrameStats {
                             ui.label(
                                 RichText::new(text)
                                     .monospace()
-                                    .size(text::BADGE)
+                                    .size(crate::theme::scaled(text::BADGE))
                                     .color(crate::tokens::overlay::FG),
                             );
                         };

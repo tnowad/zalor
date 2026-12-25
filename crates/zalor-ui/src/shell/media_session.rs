@@ -74,8 +74,36 @@ impl MediaSession {
             }
         }
         hub.publish(now_playing(ctx, state, locked));
+        #[cfg(any(target_os = "android", test))]
+        offer_voice(ctx, state, locked);
         commands
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn offer_voice(ctx: &Context, state: &State, locked: bool) {
+    let now = crate::voice::with_deck(ctx, |d| {
+        let id = d.now_playing()?.id;
+        let audio = d.remote()?;
+        let (url, origin) = d.playing_from()?;
+        let conv = origin.or_else(|| state.active())?;
+        let message = state.messages(conv)?.iter().find_map(|m| match &m.body {
+            zalor_model::MessageBody::Attachment(a) if a.url.as_deref() == Some(url) => {
+                Some(m.server_id.clone())
+            }
+            _ => None,
+        })?;
+        Some(crate::voice_remote::Offered {
+            audio,
+            id,
+            locked,
+            account: state.account()?.user_id.clone(),
+            conv: conv.clone(),
+            message,
+            url: url.to_owned(),
+        })
+    });
+    crate::voice_remote::offer(now);
 }
 
 /// A media key during a call.

@@ -337,14 +337,53 @@ pub fn palette(ui: &Ui) -> &'static Palette {
     palette_in(ui.ctx(), ui.visuals().dark_mode)
 }
 
+thread_local! {
+    /// What text is enlarged by for the system's text size, past what the zoom gives
+    /// ([`crate::layout::set_system_text_rest`]). Per thread: the UI has one, each test its own.
+    static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// `size` as text of that size is drawn. Icons keep theirs.
+pub(crate) fn scaled(size: f32) -> f32 {
+    size * TEXT_SCALE.get()
+}
+
+pub(crate) fn text_scale() -> f32 {
+    TEXT_SCALE.get()
+}
+
+/// Sets the factor of [`scaled`], egui's own text styles with it.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_text_scale(ctx: &egui::Context, scale: f32) {
+    let id = egui::Id::unique("zalor-text-scale");
+    let styled: f32 = ctx.data(|d| d.get_temp(id)).unwrap_or(1.0);
+    TEXT_SCALE.set(scale);
+    if (styled - scale).abs() < 0.001 {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, scale));
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut style = (*ctx.style_of(theme)).clone();
+        style.text_styles = egui::style::default_text_styles();
+        for font in style.text_styles.values_mut() {
+            font.size *= scale;
+        }
+        ctx.set_style_of(theme, style);
+    }
+    ctx.request_repaint();
+}
+
 /// Inter Regular at `size`.
 pub fn regular(size: f32) -> FontId {
-    FontId::proportional(size)
+    FontId::proportional(scaled(size))
 }
 
 /// `Inter-SemiBold` at `size`, for names and titles. Needs [`fonts::install`].
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(fonts::SEMIBOLD_FAMILY.into()))
+    FontId::new(
+        scaled(size),
+        FontFamily::Name(fonts::SEMIBOLD_FAMILY.into()),
+    )
 }
 
 /// egui visuals built on the stock light or dark ones.

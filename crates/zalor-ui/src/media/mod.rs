@@ -19,6 +19,12 @@ pub(crate) mod qr_scan;
 pub(crate) mod video_viewer;
 pub(crate) mod voice;
 pub(crate) mod voice_rec;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "read by the Android app only")
+)]
+pub mod voice_remote;
 pub(crate) mod voice_text_ui;
 
 use std::collections::HashMap;
@@ -378,7 +384,7 @@ pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
     );
     let icon = ui.painter().layout_no_wrap(
         crate::icons::IMAGE.to_owned(),
-        egui::FontId::proportional(crate::tokens::text::HERO),
+        crate::theme::regular(crate::tokens::text::HERO),
         p.text_secondary,
     );
     let font = crate::theme::regular(crate::tokens::text::CAPTION);

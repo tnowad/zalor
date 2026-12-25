@@ -115,7 +115,7 @@ fn note(ui: &mut Ui, words: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(words)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }
@@ -250,7 +250,9 @@ fn report_card(ui: &mut Ui, state: &State, page: &mut HelpState) {
             .min_scrolled_height(REPORT_HEIGHT)
             .show_rows(ui, height, lines.len(), |ui, rows| {
                 for line in &lines[rows] {
-                    let line = RichText::new(line).monospace().size(text::CAPTION);
+                    let line = RichText::new(line)
+                        .monospace()
+                        .size(crate::theme::scaled(text::CAPTION));
                     ui.add(egui::Label::new(line).extend().selectable(true));
                 }
             });

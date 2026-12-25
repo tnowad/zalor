@@ -494,7 +494,12 @@ impl UiApp {
     /// The resizable left column of the medium and wide layouts. Its width is remembered
     /// ([`UiPrefs::chat_list_width`]) once a drag ends.
     fn left_column(&mut self, ui: &mut Ui, id: &str, mode: LayoutMode) -> egui::Panel {
-        let range = layout::list_range(mode, ui.max_rect().width());
+        let mut range = layout::list_range(mode, ui.max_rect().width());
+        // Over a hinge the panes meet at it.
+        if let Some(fold) = layout::fold(ui.ctx()) {
+            let at = range.clamp(fold - crate::rail::WIDTH);
+            range = egui::Rangef::point(at);
+        }
         egui::Panel::left(id.to_owned())
             .resizable(true)
             .default_size(self.prefs.chat_list_width.clamp(range.min, range.max))
@@ -504,7 +509,9 @@ impl UiApp {
 
     /// Remembers the left column's width, unless the user is still dragging it.
     fn note_column_width(&mut self, ui: &Ui, width: f32) {
-        if !ui.input(|i| i.pointer.any_down()) && (width - self.prefs.chat_list_width).abs() >= 1.0
+        if layout::fold(ui.ctx()).is_none()
+            && !ui.input(|i| i.pointer.any_down())
+            && (width - self.prefs.chat_list_width).abs() >= 1.0
         {
             self.prefs.chat_list_width = width.round();
         }

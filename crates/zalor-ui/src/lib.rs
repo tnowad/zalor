@@ -92,7 +92,16 @@ use conversation::{
 use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
 #[cfg(not(target_arch = "wasm32"))]
 use media::video_viewer;
+#[cfg(any(target_os = "android", test))]
+use media::voice_remote;
+#[cfg(target_os = "android")]
+pub use media::voice_remote::{Offered, left_alone, offered};
 use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
+/// What a voice message is called outside the app: never whose it is.
+#[cfg(target_os = "android")]
+pub fn voice_title() -> String {
+    i18n::t("chat.voice_message").to_owned()
+}
 use messages::{
     card_actions, describe, forward_dialog, log_extras, log_geometry, message_log, message_parts,
     msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
@@ -150,6 +159,7 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform::outward;
 pub use settings::auto_backup;
 pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use shell::link_intent;

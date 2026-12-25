@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::AndroidApp;
+use zalor_ui::outward::{Dragged, TextAction};
 use zalor_ui::platform::system_config::{self, SystemConfig};
 use zalor_ui::platform::{
     ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri, deliver,
@@ -196,6 +197,55 @@ impl Platform for Android {
 
     fn share_file(&self, file: &Path) {
         self.with_path(jni_str!("shareFile"), file);
+    }
+
+    fn forget_handed_out(&self) {
+        self.with_files(|env, files| {
+            env.call_method(files, jni_str!("forgetOut"), jni_sig!(() -> void), &[])?;
+            Ok(())
+        });
+    }
+
+    fn drags_out(&self) -> bool {
+        true
+    }
+
+    fn drag_out(&self, what: Dragged) {
+        match what {
+            Dragged::File(path) => self.with_path(jni_str!("dragFile"), &path),
+            Dragged::Text(text) => self.with_string(jni_str!("dragText"), &text),
+        }
+    }
+
+    fn text_actions(&self) -> Vec<TextAction> {
+        let mut found = 0;
+        self.with_files(|env, files| {
+            found = env
+                .call_method(files, jni_str!("textActions"), jni_sig!(() -> jint), &[])?
+                .i()?;
+            Ok(())
+        });
+        let each = [(1, TextAction::Translate), (2, TextAction::Define)];
+        each.iter()
+            .filter(|(bit, _)| found & bit != 0)
+            .map(|(_, action)| *action)
+            .collect()
+    }
+
+    fn text_action(&self, action: TextAction, text: &str) {
+        self.with_files(|env, files| {
+            let text = env.new_string(text)?;
+            env.call_method(
+                files,
+                jni_str!("textAction"),
+                jni_sig!((jint, java.lang.String) -> void),
+                &[
+                    JValue::Int(i32::from(action == TextAction::Define)),
+                    JValue::Object(&text),
+                ],
+            )?;
+            Ok(())
+        });
     }
 
     fn open_url(&self, url: &str) {

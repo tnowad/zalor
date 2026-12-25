@@ -202,6 +202,9 @@ impl eframe::App for AndroidShell {
             self.told = Some(now);
             android_window::tell(&self.android_app, now);
         }
+        #[expect(clippy::cast_precision_loss, reason = "pixels of a screen")]
+        let fold = android_window::fold_px().map(|at| at as f32 / ctx.pixels_per_point());
+        crate::layout::set_fold(ctx, fold);
         // Last, so that nothing else of this frame reads a zoom that is about to change.
         if let Some(system) = system_config::current() {
             system_config::follow_font_scale(ctx, system);

@@ -580,7 +580,7 @@ impl StickerPanel {
                 rect.center(),
                 Align2::CENTER_CENTER,
                 glyph,
-                egui::FontId::proportional(text::BODY),
+                crate::theme::regular(text::BODY),
                 color,
             );
             if enabled && r.clicked() {
@@ -641,7 +641,7 @@ impl StickerPanel {
                         icon.center(),
                         Align2::CENTER_CENTER,
                         "\u{2764}",
-                        egui::FontId::proportional(text::HEADLINE),
+                        crate::theme::regular(text::HEADLINE),
                         if active { p.primary } else { p.text_secondary },
                     );
                 }

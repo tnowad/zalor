@@ -14,4 +14,8 @@
     <string name="call_camera_off">Tắt camera</string>
     <string name="call_hang_up">Kết thúc</string>
     <string name="process_text">Gửi bằng zalor</string>
+    <string name="playback_channel">Phát tin nhắn thoại</string>
+    <string name="playback_play">Phát</string>
+    <string name="playback_pause">Tạm dừng</string>
+    <string name="playback_stop">Dừng</string>
 </resources>

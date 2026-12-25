@@ -250,7 +250,7 @@ fn hint(ui: &mut Ui, words: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(words)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }

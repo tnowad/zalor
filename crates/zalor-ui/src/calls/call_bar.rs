@@ -461,6 +461,10 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
                     );
                 }
                 if let Some(what) = sending(call) {
+                    // A box does not wrap as words do: give it a line of its own.
+                    if theme::text_scale() > 1.0 {
+                        ui.end_row();
+                    }
                     sending_mark(ui, what);
                 }
             },
@@ -570,7 +574,12 @@ fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: imp
         ui.horizontal_wrapped(text);
         let row = egui::vec2(ui.available_width(), input_mode::target(ui.ctx(), 30.0));
         let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
-        ui.allocate_ui_with_layout(row, layout, buttons);
+        // Enlarged text: right to left wraps past the edge, so the buttons go left to right.
+        if theme::text_scale() > 1.0 {
+            ui.horizontal_wrapped(buttons);
+        } else {
+            ui.allocate_ui_with_layout(row, layout, buttons);
+        }
     } else {
         // The buttons first: the words have what they leave, and are cut to it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -581,6 +590,57 @@ fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: imp
             });
         });
     }
+}
+
+/// Accept, decline and the like: a row, or one above another where the words of one do not
+/// fit its share of the row (large text in a narrow window).
+fn answer_buttons(
+    ui: &mut Ui,
+    buttons: Vec<(&str, egui::Color32, CallAction)>,
+) -> Option<CallAction> {
+    let count = f32::from(u8::try_from(buttons.len()).unwrap_or(1));
+    // A narrow window squeezes the three of a video call, inside a margin.
+    let room = ui.available_width() - 24.0;
+    let gap = if room < count * 96.0 + (count - 1.0) * 16.0 {
+        8.0
+    } else {
+        16.0
+    };
+    let each = ((room - (count - 1.0) * gap) / count).min(96.0);
+    let font = theme::semibold(text::BODY);
+    let fits = buttons.iter().all(|(words, ..)| {
+        let galley = ui.painter().layout_no_wrap(
+            (*words).to_owned(),
+            font.clone(),
+            egui::Color32::PLACEHOLDER,
+        );
+        galley.size().x + 2.0 * ui.spacing().button_padding.x <= each
+    });
+    let height = input_mode::target(ui.ctx(), 32.0);
+    let mut pressed = None;
+    let draw = |ui: &mut Ui, size: egui::Vec2| {
+        for (words, fill, action) in buttons {
+            let mut response = ui.add(filled(words, fill).min_size(size));
+            if action == CallAction::AnswerVoiceOnly {
+                response = response.on_hover_text(t("call.voice_only_tip"));
+            }
+            if response.clicked() {
+                pressed = Some(action);
+            }
+        }
+    };
+    if fits {
+        ui.horizontal(|ui| {
+            let width = count * each + (count - 1.0) * gap;
+            ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
+            ui.spacing_mut().item_spacing.x = gap;
+            draw(ui, vec2(each, height));
+        });
+    } else {
+        ui.spacing_mut().item_spacing.y = space::S;
+        draw(ui, vec2(room, height));
+    }
+    pressed
 }
 
 /// The incoming-call prompt: who calls (for a group call: the group, who invites and who is in
@@ -678,41 +738,25 @@ fn incoming(
                     ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
                 }
                 ui.add_space(space::PAGE);
-                ui.horizontal(|ui| {
-                    let buttons = if call.video { 3.0 } else { 2.0 };
-                    // A narrow window squeezes the three of a video call, inside a margin.
-                    let room = ui.available_width() - 24.0;
-                    let gap = if room < buttons * 96.0 + (buttons - 1.0) * 16.0 {
-                        8.0
-                    } else {
-                        16.0
-                    };
-                    let each = ((room - (buttons - 1.0) * gap) / buttons).min(96.0);
-                    let width = buttons * each + (buttons - 1.0) * gap;
-                    ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
-                    ui.spacing_mut().item_spacing.x = gap;
-                    let size = vec2(each, input_mode::target(ui.ctx(), 32.0));
-                    let button = |text: &str, fill| filled(text, fill).min_size(size);
-                    if ui.add(button(t("call.decline"), status::DECLINE)).clicked() {
-                        action = Some(CallAction::Decline);
-                    }
-                    if call.video
-                        && ui
-                            .add(button(t("call.voice_only"), status::NEUTRAL))
-                            .on_hover_text(t("call.voice_only_tip"))
-                            .clicked()
-                    {
-                        action = Some(CallAction::AnswerVoiceOnly);
-                    }
-                    let accept = if call.group.is_some() {
-                        t("group_call.join")
-                    } else {
-                        t("call.accept")
-                    };
-                    if ui.add(button(accept, status::ACCEPT)).clicked() {
-                        action = Some(CallAction::Answer);
-                    }
-                });
+                let accept = if call.group.is_some() {
+                    t("group_call.join")
+                } else {
+                    t("call.accept")
+                };
+                let buttons: Vec<(&str, _, CallAction)> = [
+                    Some((t("call.decline"), status::DECLINE, CallAction::Decline)),
+                    call.video.then(|| {
+                        let words = t("call.voice_only");
+                        (words, status::NEUTRAL, CallAction::AnswerVoiceOnly)
+                    }),
+                    Some((accept, status::ACCEPT, CallAction::Answer)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if let Some(pressed) = answer_buttons(ui, buttons) {
+                    action = Some(pressed);
+                }
                 ui.add_space(space::PAGE);
             });
         },
