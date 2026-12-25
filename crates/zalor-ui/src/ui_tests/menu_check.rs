@@ -303,6 +303,7 @@ fn check(
         }
     }
     assert!(wrong.is_empty(), "{place}: {wrong:#?}");
+    assert!(!entries.is_empty(), "{place}: a menu with no entries");
     entries
         .iter()
         .map(|(name, ..)| name.as_str())
@@ -326,6 +327,65 @@ const OPENERS: [&str; 4] = [
     ".menu_button(",
 ];
 
+/// `code` up to the test module written out at its end; `mod tests;` is only a line of it. Fails
+/// where more than test modules follows, as that would be left unread.
+fn before_tests<'a>(file: &str, code: &'a str) -> &'a str {
+    let cut = code.match_indices("#[cfg(test)]\n").find(|(at, _)| {
+        let item = code[*at..].lines().find(|line| !line.starts_with("#["));
+        item.is_some_and(|line| {
+            (line.starts_with("mod ") || line.starts_with("pub(crate) mod ")) && line.ends_with('{')
+        })
+    });
+    let Some((at, _)) = cut else { return code };
+    // At the left margin: only what opens and closes test modules.
+    let unread = code[at..].lines().find(|line| {
+        [
+            "fn ",
+            "pub fn ",
+            "impl",
+            "struct ",
+            "enum ",
+            "pub struct ",
+            "pub(crate) fn ",
+            "pub(super) fn ",
+        ]
+        .iter()
+        .any(|item| line.starts_with(item))
+    });
+    assert_eq!(
+        unread, None,
+        "{file}: more than tests after its first test module"
+    );
+    &code[..at]
+}
+
+#[test]
+fn only_a_test_module_written_out_ends_what_is_read() {
+    let declared = "#[cfg(test)]\nmod tests;\nfn menu() {}\n";
+    assert_eq!(before_tests("a.rs", declared), declared);
+    let inline = "fn menu() {}\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    fn t() {}\n}\n";
+    assert_eq!(before_tests("a.rs", inline), "fn menu() {}\n");
+}
+
+#[test]
+#[should_panic(expected = "more than tests")]
+fn code_after_a_test_module_is_not_skipped() {
+    before_tests("a.rs", "#[cfg(test)]\nmod tests {\n}\nfn menu() {}\n");
+}
+
+#[test]
+#[should_panic(expected = "a menu with no entries")]
+fn a_popup_with_nothing_to_choose_is_not_a_menu() {
+    menus_fit("empty popup", 1, || {
+        |ui: &mut egui::Ui| {
+            let more = ui.add_sized(vec2(100.0, 48.0), egui::Button::new("More"));
+            egui::Popup::menu(&more).show(|ui| {
+                ui.label("Nothing here");
+            });
+        }
+    });
+}
+
 #[test]
 fn every_menu_in_the_code_is_listed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -337,8 +397,7 @@ fn every_menu_in_the_code_is_listed() {
         if file.starts_with("components/") || file.contains("tests") {
             continue;
         }
-        // What comes before the file's tests.
-        let code = code.split("#[cfg(test)]\nmod ").next().unwrap_or(code);
+        let code = before_tests(file, code);
         let count = OPENERS
             .iter()
             .map(|o| code.matches(o).count())
@@ -381,11 +440,12 @@ fn the_menus_of_the_main_window_fit() {
 
 #[test]
 fn the_menus_of_the_chat_list_fit() {
-    menus_fit("chat list", 1, || {
+    let menus = menus_fit("chat list", 1, || {
         let (model, _commands) = crate::test_support::chats();
         let mut app = crate::app::UiApp::new(model);
         move |ui: &mut egui::Ui| app.draw(ui)
     });
+    assert_opens(&menus, "Pin conversation");
 }
 /// The main window on each of the rail's sections: the screen itself and its menus. The match
 /// stops compiling when a section is added.
@@ -408,6 +468,15 @@ fn every_section_of_the_main_window_fits() {
         };
         let make = || {
             let (model, commands) = crate::test_support::chats();
+            {
+                // Something to have a menu in the Starred section.
+                let mut core = model.lock();
+                let conv = zalor_model::ConvId::new("g:1");
+                let state = core.state_mut();
+                let uid = state.messages(&conv).and_then(|w| w.last()).map(|m| m.uid);
+                let at = zalor_model::Timestamp(1_700_000_000_000);
+                assert!(state.set_starred(&conv, uid.expect("a message"), true, at));
+            }
             let mut app = crate::app::UiApp::new(model);
             app.section = section;
             move |ui: &mut egui::Ui| {
@@ -416,7 +485,7 @@ fn every_section_of_the_main_window_fits() {
             }
         };
         crate::responsive_tests::fits_a_finger(what, make());
-        menus_fit(what, 0, make);
+        menus_fit(what, 1, make);
     }
 }
 
@@ -479,6 +548,7 @@ fn the_menus_of_selected_chats_fit() {
         })
     });
     assert!(menus.len() > 1, "{menus:#?}");
+    assert_opens(&menus, "For 1 hour");
 }
 
 #[test]
@@ -497,7 +567,7 @@ fn the_menus_of_the_chat_folders_fit() {
     ])];
     // The folder's row, and the folder opened.
     for open in [false, true] {
-        menus_fit("chat folders", 1, || {
+        let menus = menus_fit("chat folders", 1, || {
             let set: fn(&mut crate::app::UiApp) = if open {
                 |app| app.chat_list.open_media_box()
             } else {
@@ -505,6 +575,7 @@ fn the_menus_of_the_chat_folders_fit() {
             };
             app_with(&events, set)
         });
+        assert_opens(&menus, "Turn off Media Box");
     }
 }
 

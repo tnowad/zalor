@@ -240,6 +240,7 @@ mod tests {
                 bar(ui, &mut draft, &(0..0));
             }
         });
-        assert!(menus.len() >= 2, "{menus:#?}");
+        crate::menu_check::assert_opens(&menus, "Extra large");
+        crate::menu_check::assert_opens(&menus, "Yellow");
     }
 }

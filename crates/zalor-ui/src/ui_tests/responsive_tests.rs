@@ -693,7 +693,10 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             "{what} {width}x{height} {os:?}: {wrong:#?}"
         );
         let mut seen = 0;
-        for (_, node, at) in pressables(&update) {
+        let tabs: std::collections::HashSet<egui::accesskit::NodeId> = ctx
+            .data(|d| d.get_temp(egui::Id::unique(crate::components::tabs::STRIPS)))
+            .unwrap_or_default();
+        for (id, node, at) in pressables(&update) {
             let name = node.label().unwrap_or_default();
             seen += 1;
             let place = format!(
@@ -703,10 +706,8 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             // Narrower than 320 is a phone zoomed by its text size: its points are larger.
             let least = if width < 320.0 { 43.5 / 1.3 } else { 43.5 };
             assert!(at.width() >= least && at.height() >= least, "{place}");
-            // Unless it is along a strip that scrolls sideways.
-            let along = strips
-                .iter()
-                .any(|s| f64::from(s.min.y) <= at.y0 + 0.5 && at.y1 <= f64::from(s.max.y) + 0.5);
+            // Unless it is a tab of a strip that scrolls sideways.
+            let along = tabs.contains(&id);
             assert!(
                 along || at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5,
                 "{place}"
@@ -727,6 +728,22 @@ fn a_button_below_a_window_that_does_not_scroll_is_reported() {
     fits_a_finger("tall column", |ui| {
         ui.add_space(1100.0);
         ui.add_sized(vec2(100.0, 48.0), egui::Button::new("OK"));
+    });
+}
+
+#[test]
+#[should_panic(expected = "Beside")]
+fn a_button_past_the_side_at_the_height_of_a_strip_is_reported() {
+    let mut tab = 0;
+    fits_a_finger("beside a strip", |ui| {
+        let strip = ui.cursor().min;
+        let tabs = [(0, "x", "One", false), (1, "x", "Two", false)];
+        crate::components::tabs::show_scrolling(ui, "strip", &tabs, &mut tab);
+        let past = egui::Rect::from_min_size(
+            Pos2::new(ui.ctx().content_rect().max.x + 10.0, strip.y),
+            vec2(60.0, 48.0),
+        );
+        ui.put(past, egui::Button::new("Beside"));
     });
 }
 

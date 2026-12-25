@@ -137,7 +137,7 @@ fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32, wrap: bool) -> Vec<(usize,
     out
 }
 
-/// Where [`show_scrolling`] notes its strips, in tests.
+/// Where [`show_scrolling`] notes its strips and their tabs, in tests.
 #[cfg(test)]
 pub(crate) const STRIPS: &str = "zalor-sideways-strips";
 
@@ -176,6 +176,13 @@ where
                 let response = ui
                     .interact(rect, ui.scope_id().with((id, i)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                #[cfg(test)]
+                ui.data_mut(|d| {
+                    d.get_temp_mut_or_default::<std::collections::HashSet<egui::accesskit::NodeId>>(
+                        egui::Id::unique(STRIPS),
+                    )
+                    .insert(response.id.accesskit_id());
+                });
                 let selected = tab == *current;
                 response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
                 if response.clicked() {
@@ -219,8 +226,10 @@ where
     // The screen checks let words be cut at the end of a strip that scrolls sideways.
     #[cfg(test)]
     ui.data_mut(|d| {
-        d.get_temp_mut_or_default::<Vec<egui::Rect>>(egui::Id::unique(STRIPS))
-            .push(scrolled.inner_rect);
+        let strips: &mut Vec<egui::Rect> = d.get_temp_mut_or_default(egui::Id::unique(STRIPS));
+        if !strips.contains(&scrolled.inner_rect) {
+            strips.push(scrolled.inner_rect);
+        }
     });
     finger_scroll(ui, &scrolled);
     ui.data_mut(|d| d.insert_temp(shown, *current));

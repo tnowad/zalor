@@ -695,12 +695,13 @@ mod tests {
 
     #[test]
     fn the_menus_of_the_emoji_picker_fit() {
-        crate::menu_check::menus_fit("emoji picker", 1, || {
+        let menus = crate::menu_check::menus_fit("emoji picker", 1, || {
             let mut state = Picker::default();
             move |ui: &mut Ui| {
                 picker(ui, &mut state);
             }
         });
+        crate::menu_check::assert_opens(&menus, "Add to favourites");
     }
 }
 

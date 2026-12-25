@@ -656,7 +656,7 @@ mod tests {
     #[test]
     fn the_menus_of_the_poll_form_fit() {
         let now = zalor_model::Timestamp(1_700_000_000_000);
-        crate::menu_check::menus_fit("poll form", 1, || {
+        let menus = crate::menu_check::menus_fit("poll form", 1, || {
             let mut form = PollForm {
                 settings_open: true,
                 has_deadline: true,
@@ -666,5 +666,6 @@ mod tests {
                 egui::ScrollArea::vertical().show(ui, |ui| show(ui, &mut form, now));
             }
         });
+        crate::menu_check::assert_opens(&menus, "In 15 minutes");
     }
 }
