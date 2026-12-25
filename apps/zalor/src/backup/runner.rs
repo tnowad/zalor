@@ -454,6 +454,39 @@ impl BackupRunner {
         }
     }
 
+    /// The chat cache and what is kept for writing go into the running app, if it is this
+    /// account's: no restart needed.
+    fn add_to_running_app(&self, uid: &str, files: &[(String, Vec<u8>)]) {
+        for (name, data) in files {
+            if name.starts_with("writing/") {
+                self.merge_writing(uid, data);
+            }
+            if name.starts_with("chat-cache/") {
+                let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => {
+                        log::warn!(
+                            "the restored chat cache cannot be read: {}",
+                            zalo_redact::scrub(&e.to_string())
+                        );
+                        continue;
+                    }
+                };
+                let mut core = self.model.lock();
+                if core
+                    .state()
+                    .account()
+                    .is_some_and(|a| a.user_id.as_str() == uid)
+                {
+                    let follow_ups = core
+                        .state_mut()
+                        .apply(ClientEvent::Restored(Box::new(snapshot)));
+                    core.dispatch_all(follow_ups);
+                }
+            }
+        }
+    }
+
     fn run_restore(
         &self,
         path: &Path,
@@ -537,35 +570,7 @@ impl BackupRunner {
             }
         }
         self.step("backup.step_restore", 0.8);
-        // Into the running app: no restart needed.
-        for (name, data) in &scoped.files {
-            if name.starts_with("writing/") {
-                self.merge_writing(&uid, data);
-            }
-            if name.starts_with("chat-cache/") {
-                let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
-                    Ok(snapshot) => snapshot,
-                    Err(e) => {
-                        log::warn!(
-                            "the restored chat cache cannot be read: {}",
-                            zalo_redact::scrub(&e.to_string())
-                        );
-                        continue;
-                    }
-                };
-                let mut core = self.model.lock();
-                if core
-                    .state()
-                    .account()
-                    .is_some_and(|a| a.user_id.as_str() == uid)
-                {
-                    let follow_ups = core
-                        .state_mut()
-                        .apply(ClientEvent::Restored(Box::new(snapshot)));
-                    core.dispatch_all(follow_ups);
-                }
-            }
-        }
+        self.add_to_running_app(&uid, &scoped.files);
         self.reload_stickers(&uid);
         self.restore_settings(who, scoped.settings, scoped.prefs)
             .ok_or_else(signed_out)?;
