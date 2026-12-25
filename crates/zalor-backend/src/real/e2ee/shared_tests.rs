@@ -282,8 +282,16 @@ fn sign_out_does_not_count_a_held_store_as_cleaned() {
     }
     let mut other = Other::start(dir.path());
     assert_eq!(other.ask("hold"), "held");
-    assert!(!super::super::purge_journal(dir.path(), UID, Some(&FixedKey)));
+    assert!(!super::super::purge_journal(
+        dir.path(),
+        UID,
+        Some(&FixedKey)
+    ));
     assert_eq!(other.ask(""), "released");
-    assert!(super::super::purge_journal(dir.path(), UID, Some(&FixedKey)));
+    assert!(super::super::purge_journal(
+        dir.path(),
+        UID,
+        Some(&FixedKey)
+    ));
     assert_eq!(open(dir.path()).store().kept_plaintext("envelope"), None);
 }
