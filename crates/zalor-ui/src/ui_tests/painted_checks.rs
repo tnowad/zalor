@@ -162,7 +162,9 @@ pub(crate) fn crowded(shapes: &[ClippedShape], window: Rect) -> Vec<String> {
         for pair in text.galley.rows.windows(2) {
             let (above, below) = (pair[0].rect(), pair[1].rect());
             if below.min.y - above.max.y > above.height() {
-                found.push(format!("rows torn apart {words:?}: {above:?} and {below:?}"));
+                found.push(format!(
+                    "rows torn apart {words:?}: {above:?} and {below:?}"
+                ));
                 break;
             }
         }
@@ -263,7 +265,9 @@ mod tests {
         let window = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
         assert_eq!(crowded(&output.shapes, window).len(), 1);
         let layer = LayerId::background();
-        let found = past_its_row(&output.shapes, &[("row".into(), layer, row)], |_| Some(layer));
+        let found = past_its_row(&output.shapes, &[("row".into(), layer, row)], |_| {
+            Some(layer)
+        });
         assert_eq!(found.len(), 1, "{found:?}");
     }
 }

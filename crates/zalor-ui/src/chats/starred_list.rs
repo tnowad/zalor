@@ -255,7 +255,11 @@ impl StarredList {
         );
         foot.wrap = egui::text::TextWrapping::truncate_at_width(width);
         let foot = painter.layout_job(foot);
-        painter.galley(egui::pos2(left, rect.max.y - caption - 6.0), foot, p.text_secondary);
+        painter.galley(
+            egui::pos2(left, rect.max.y - caption - 6.0),
+            foot,
+            p.text_secondary,
+        );
 
         let unstarred = unstar_button(ui, rect, &response);
         if unstarred {

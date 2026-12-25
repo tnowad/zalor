@@ -338,7 +338,10 @@ fn line_heights(ui: &Ui, two: bool) -> (f32, Option<f32>) {
 /// How far above and below the row's middle the centres of two lines sit: 11 points each at
 /// the usual text size.
 fn apart(title: f32, second: f32) -> (f32, f32) {
-    ((second / 2.0 + 1.0).max(11.0), (title / 2.0 + 1.0).max(11.0))
+    (
+        (second / 2.0 + 1.0).max(11.0),
+        (title / 2.0 + 1.0).max(11.0),
+    )
 }
 
 /// One line of text cut with an ellipsis to `width`, its left edge and vertical centre at `at`.

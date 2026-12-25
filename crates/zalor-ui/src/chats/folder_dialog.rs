@@ -346,7 +346,11 @@ fn chat_choices(ui: &mut Ui, state: &State, draft: &mut Draft) {
                     let font = theme::regular(text::BODY);
                     let wide = |words: &str| {
                         ui.painter()
-                            .layout_no_wrap(words.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+                            .layout_no_wrap(
+                                words.to_owned(),
+                                font.clone(),
+                                egui::Color32::PLACEHOLDER,
+                            )
                             .size()
                             .x
                     };

@@ -72,7 +72,8 @@ pub(crate) fn take_left() -> bool {
 #[cfg(test)]
 mod tests {
     use zalor_model::{
-        Account, Attachment, AttachmentKind, ClientEvent, IncomingMessage, ListEvent, Reactions, Timestamp,
+        Account, Attachment, AttachmentKind, ClientEvent, IncomingMessage, ListEvent, Reactions,
+        Timestamp,
     };
 
     use super::*;

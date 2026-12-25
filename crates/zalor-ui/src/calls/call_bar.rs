@@ -618,7 +618,7 @@ fn answer_buttons(
     });
     let height = input_mode::target(ui.ctx(), 32.0);
     let mut pressed = None;
-    let mut draw = |ui: &mut Ui, size: egui::Vec2| {
+    let draw = |ui: &mut Ui, size: egui::Vec2| {
         for (words, fill, action) in buttons {
             let mut response = ui.add(filled(words, fill).min_size(size));
             if action == CallAction::AnswerVoiceOnly {
