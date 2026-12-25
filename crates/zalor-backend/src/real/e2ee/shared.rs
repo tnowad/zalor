@@ -20,6 +20,10 @@ use super::{E2ee, E2eeStore, OsRng, PoisonError, REPLACED, RngCore, SetupStep, V
 pub(super) const WAIT: Duration = Duration::from_secs(1);
 /// The wait once a wait was in vain, so that receiving does not stop for every message.
 const WAIT_AGAIN: Duration = Duration::from_millis(5);
+/// What a process that has just written leaves free before it takes the lock again, so that
+/// one writing without pause cannot keep another out; a waiting one looks more often.
+const GAP: Duration = Duration::from_millis(3);
+const LOOK: Duration = Duration::from_millis(1);
 /// The wait when the store is opened: the other process may be asking the keyring.
 pub(super) const WAIT_OPEN: Duration = Duration::from_secs(10);
 
@@ -28,6 +32,10 @@ pub(super) const WAIT_OPEN: Duration = Duration::from_secs(10);
 pub(super) struct Gate {
     file: Option<File>,
     stuck: bool,
+    /// A write was made under the lock that is held.
+    wrote: Cell<bool>,
+    /// When the lock was let go after a write.
+    released: Option<Instant>,
 }
 
 impl Gate {
@@ -46,6 +54,9 @@ impl Gate {
             return false;
         };
         let wait = if self.stuck { WAIT_AGAIN } else { wait };
+        if let Some(since) = self.released.take() {
+            std::thread::sleep(GAP.saturating_sub(since.elapsed()));
+        }
         let from = Instant::now();
         let mut pause = Duration::from_micros(200);
         loop {
@@ -53,7 +64,7 @@ impl Gate {
                 Ok(()) => break,
                 Err(TryLockError::WouldBlock) if from.elapsed() < wait => {
                     std::thread::sleep(pause);
-                    pause = (pause * 2).min(Duration::from_millis(10));
+                    pause = (pause * 2).min(LOOK);
                 }
                 Err(TryLockError::WouldBlock) => {
                     if !self.stuck {
@@ -73,9 +84,12 @@ impl Gate {
         true
     }
 
-    pub(super) fn unlock(&self) {
+    pub(super) fn unlock(&mut self) {
         if let Some(file) = &self.file {
             let _ = file.unlock();
+        }
+        if self.wrote.take() {
+            self.released = Some(Instant::now());
         }
     }
 
@@ -97,6 +111,7 @@ impl Gate {
         let Some(mut file) = self.file.as_ref() else {
             return Err(io::ErrorKind::NotFound.into());
         };
+        self.wrote.set(true);
         file.seek(SeekFrom::Start(0))?;
         file.write_all(&stamp.to_le_bytes())
     }
