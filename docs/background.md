@@ -50,6 +50,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/e2ee/mod.rs` | 4 | Key refreshes and lookups; the key store stays at sign-out by design | Key store, requests, events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/e2ee/off.rs` | 1 | Turning encryption off | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/e2ee/sessions.rs` | 1 | Prekey actions | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
+| `crates/zalor-backend/src/real/e2ee/shared.rs` | 1 | Waits for another zalor process to let the key store go | Wakes the sender of held messages; takes the lock only to free it | What is held goes under the fence | Ends with the process | Per sign-in |
 | `crates/zalor-backend/src/real/e2ee/setup.rs` | 1 | Encryption setup | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/live.rs` | 4 | Name lookups, list cache write (writer closed at sign-out) | List cache, requests, events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 
@@ -186,6 +187,7 @@ the row, or update it, after thinking through the three columns.
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
 | `crates/zalo-realtime/src/client.rs` | 1 | The connection driver | Events; queue cursors under the fence | `shutdown` | Same | New client per sign-in |
+| `crates/zalor-ui/src/ocr/mod.rs` | 2 | Looks for a text recognition engine; reads one picture | Words of one picture, to who asked | A late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/engine.rs` | 1 | Text recognition by the system's engine, with a time limit | Words of one picture, to who asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/tesseract.rs` | 2 | Feeds and reads the `tesseract` program | Same | Cancelled: the program is killed | Ends with the process | Same |
 | `crates/zalor-audio/src/remote.rs` | 1 | Carries a voice message on while no frame is drawn | Sound | Ends when the playback stops | Ends with the process | Same |
@@ -194,5 +196,6 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-video/src/clip.rs` | 1 | Video trimming | A new file | Editor dropped | - | - |
 | `crates/zalo-call-media/src/video/camera.rs` | 1 | Camera capture | Frames | Ends with the call | - | - |
 | `crates/zalor-backend/src/transfer/mod.rs` | 1 | One "Move to another device", sending or receiving | A port on the local network; the staging folder; on the receiving side history, downloads, drafts and stickers under the sign-in check | Stops at once, at app lock too, and the staging folder goes | Ends with the process; the staging folder goes at the next start | Stops |
+| `crates/zalo-call-media/src/video/portal.rs` | 1 | Camera through the portal: asks, then captures over PipeWire | Frames | Told to quit when the camera is switched off; with the system's question still open it opens nothing afterwards | Released with the process | - |
 | `crates/zalor-fake/src/rt.rs` | 2 | Demo backend | Fake events | - | - | - |
 | `apps/zalor-web/src/lib.rs` | 2 | Web demo backend | Fake events | - | Tab closed | - |

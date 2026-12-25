@@ -509,7 +509,18 @@ pub(crate) fn spelling(ctx: &Context, state: &State, conv: &ConvId, out: &mut Ve
                     .show_row(
                         ui,
                         t("writing.check_here"),
-                        Some(t("writing.set_spellcheck_hint")),
+                        Some(t(
+                            if cfg!(any(
+                                target_arch = "wasm32",
+                                target_os = "android",
+                                target_os = "windows"
+                            )) {
+                                // No system dictionary to read there.
+                                "writing.set_spellcheck_hint_vi"
+                            } else {
+                                "writing.set_spellcheck_hint"
+                            },
+                        )),
                     )
                     .clicked()
                 {

@@ -63,6 +63,14 @@ fn state() -> State {
             },
         });
     }
+    // The history here has answered, with nothing that is not loaded.
+    s.apply(ClientEvent::List(
+        zalor_model::list_actions::ListEvent::StoredHits {
+            query: "báo cáo".into(),
+            hits: Vec::new(),
+            scope: zalor_model::list_actions::SearchScope::default(),
+        },
+    ));
     s
 }
 
@@ -114,4 +122,60 @@ fn saved_and_recent_searches_fit_a_finger() {
         list.focus_search();
         egui::CentralPanel::default().show(ui, |ui| list.show(ui, &state));
     });
+}
+
+#[test]
+fn the_end_of_the_results_brings_more_of_them() {
+    let mut state = state();
+    for n in 0..130 {
+        state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("u"),
+            message: IncomingMessage {
+                server_id: MsgId::new(format!("x{n}")),
+                local_id: None,
+                sender: UserId::new("an"),
+                ts: Timestamp(1_700_001_000_000 + n * 1000),
+                body: MessageBody::Text("trùng khớp".into()),
+                reactions: Reactions::default(),
+            },
+        });
+    }
+    let answered = |state: &mut State| {
+        state.apply(ClientEvent::List(
+            zalor_model::list_actions::ListEvent::StoredHits {
+                query: "trùng khớp".into(),
+                hits: Vec::new(),
+                scope: zalor_model::list_actions::SearchScope::default(),
+            },
+        ));
+    };
+    let mut list = ChatList {
+        search: "trùng khớp".to_owned(),
+        ..ChatList::default()
+    };
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    // A screen so tall that the end of the results is on it.
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 30_000.0));
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        answered(&mut state);
+        for _ in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                list.show(ui, &state);
+            });
+            out.textures_delta.clear();
+            let now = list.cached.as_ref().map_or(0, |c| c.results.messages.len());
+            if shown.last() != Some(&now) {
+                shown.push(now);
+            }
+        }
+    }
+    assert_eq!(shown.last(), Some(&130), "{shown:?}");
+    assert!(shown.contains(&50) && shown.contains(&100), "{shown:?}");
 }

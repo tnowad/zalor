@@ -309,6 +309,16 @@ you are signed in, and one chat and one setting. No step needs a second person e
 8. **Lock with the screen.** With a passcode set and the setting on, lock the screen (GNOME, then
    KDE): zalor is locked when you return. On a desktop without a screen saver service the setting
    is off and says why.
-9. **What says it cannot.** Start a video call: a message says the Flatpak has no camera. On GNOME
+9. **What says it cannot.** On GNOME
    without the tray extension, Settings says closing quits. Turn "Start at login" on and refuse the
    system's question: Settings says it was not allowed.
+10. **Camera through the portal** (never tried with a real camera). In the Flatpak: start zalor and
+    a voice call, no camera question appears. Switch the camera on: the system asks; answer no,
+    the call goes on and says zalor may not use the camera. Allow it in the system's settings,
+    switch on again: your picture shows and the other side sees it. Switch off: the camera's
+    light goes out at once. Repeat with a camera that only gives MJPEG, then the document scanner,
+    then pick a second camera in Settings > Calls (listed after the first use). On a desktop
+    without the camera portal the call says there is no camera. Outside the Flatpak with a camera
+    under `/dev/video*`, the system must not ask anything. A video call that rings here must not
+    ask either; the question comes on "Answer".
+

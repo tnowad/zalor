@@ -33,9 +33,20 @@ pub struct Filter {
     pub convs: Option<Vec<(ConvId, Timestamp)>>,
     /// Never these conversations: the hidden ones.
     pub exclude: Vec<ConvId>,
+    /// No condition: how many further pages of messages are wanted, up to
+    /// [`MAX_MORE_PAGES`].
+    pub more: u16,
 }
 
+/// The most further pages of results a search gives.
+pub const MAX_MORE_PAGES: u16 = 19;
+
 impl Filter {
+    /// How many pages of results: the first and the further ones.
+    pub fn pages(&self) -> usize {
+        usize::from(self.more.min(MAX_MORE_PAGES)) + 1
+    }
+
     /// Whether any condition is set.
     pub fn is_active(&self) -> bool {
         self.sender.is_some()

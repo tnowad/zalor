@@ -454,15 +454,22 @@ pub struct NetworkGate {
     current: Option<i64>,
     /// A network has been reported: the next different one is a change.
     started: bool,
-    asked: Option<Instant>,
+    /// The last reconnect asked for: when, and for which reason.
+    asked: Option<(Instant, Option<i64>)>,
 }
 
 impl NetworkGate {
     /// The default network is now `id`. The first report is the network the app started on.
     pub fn available(&mut self, id: i64, now: Instant) -> bool {
         let changed = self.started && self.current != Some(id);
+        let returned = self.offline();
         (self.current, self.started) = (Some(id), true);
-        changed && self.ask(now)
+        if returned {
+            // Whatever was asked for before found no network.
+            self.asked = Some((now, Some(id)));
+            return true;
+        }
+        changed && self.ask(Some(id), now)
     }
 
     pub fn lost(&mut self, id: i64) {
@@ -471,17 +478,24 @@ impl NetworkGate {
         }
     }
 
-    /// The device left Doze.
-    pub fn woke(&mut self, now: Instant) -> bool {
-        self.ask(now)
+    /// Whether the last network that was reported is gone.
+    pub fn offline(&self) -> bool {
+        self.started && self.current.is_none()
     }
 
-    fn ask(&mut self, now: Instant) -> bool {
+    /// The device left Doze.
+    pub fn woke(&mut self, now: Instant) -> bool {
+        self.ask(None, now)
+    }
+
+    /// `reason` is the new network, or `None` for waking. Only a repeat of the same reason is
+    /// held back.
+    fn ask(&mut self, reason: Option<i64>, now: Instant) -> bool {
         let due = self
             .asked
-            .is_none_or(|at| now.duration_since(at) >= RECONNECT_GAP);
+            .is_none_or(|(at, last)| last != reason || now.duration_since(at) >= RECONNECT_GAP);
         if due {
-            self.asked = Some(now);
+            self.asked = Some((now, reason));
         }
         due
     }
@@ -774,13 +788,19 @@ mod tests {
         assert!(!gate.available(1, t), "the network the app started on");
         assert!(!gate.available(1, t));
         assert!(gate.available(2, t));
-        assert!(!gate.available(3, t + Duration::from_secs(1)), "too soon");
+        assert!(
+            gate.available(3, t + Duration::from_secs(1)),
+            "another network"
+        );
         gate.lost(3);
         assert!(gate.available(3, t + RECONNECT_GAP), "back after a loss");
         gate.lost(99);
         assert!(!gate.available(3, t + RECONNECT_GAP * 2));
         assert!(gate.woke(t + RECONNECT_GAP * 3));
         assert!(!gate.woke(t + RECONNECT_GAP * 3 + Duration::from_secs(1)));
+        // Gone and back within the gap: the network returning is a reason of its own.
+        gate.lost(3);
+        assert!(gate.available(3, t + RECONNECT_GAP * 3 + Duration::from_secs(2)));
     }
 
     #[test]

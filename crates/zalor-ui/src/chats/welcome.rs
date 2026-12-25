@@ -114,6 +114,24 @@ pub fn show(ui: &mut Ui) {
     finger_scroll(ui, &scrolled);
 }
 
+/// The page turns only for somebody to see it: behind another window it rests, and asks for no
+/// frames.
+fn turn_when_watched(ui: &Ui, now: f64, turn: &mut Turn) {
+    let watched = crate::gif_anim::window_shown(ui.ctx())
+        && ui.input(|i| i.viewport().focused) != Some(false);
+    if !watched {
+        return;
+    }
+    if now - turn.since >= TURN_AFTER {
+        *turn = Turn {
+            page: (turn.page + 1) % PAGES.len(),
+            since: now,
+        };
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(TURN_AFTER));
+}
+
 #[expect(clippy::too_many_lines, reason = "one page, top to bottom")]
 fn carousel(ui: &mut Ui, area: Rect) {
     let p = theme::palette(ui);
@@ -127,14 +145,7 @@ fn carousel(ui: &mut Ui, area: Rect) {
         page: 0,
         since: now,
     });
-    if now - turn.since >= TURN_AFTER {
-        turn = Turn {
-            page: (turn.page + 1) % PAGES.len(),
-            since: now,
-        };
-    }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs_f64(TURN_AFTER));
+    turn_when_watched(ui, now, &mut turn);
     // Under the buttons, so they keep their clicks.
     let swipe = ui.interact(area, id.with("swipe"), Sense::DRAG);
     let mut next = swiped(ui, &swipe, id).map(|step| (turn.page + step) % PAGES.len());

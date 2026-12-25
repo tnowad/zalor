@@ -58,11 +58,14 @@ type PageFn = Box<dyn Fn(ToPage<'_>)>;
 #[derive(Default)]
 struct Bridge {
     inbox: VecDeque<FromPage>,
-    /// Pictures not yet in a box, each with the chat that was open when it came.
+    /// Pictures not yet in a box, each with the chat that was open when it came: the box that
+    /// takes one of another chat says so.
     held: Vec<(Option<ConvId>, Arc<egui::ColorImage>)>,
     /// The open chat, and whether its message box is on screen.
     chat: Option<ConvId>,
     shown: bool,
+    /// The open chat's box takes a picture now.
+    takes: bool,
     ctx: Option<Context>,
 }
 
@@ -202,16 +205,30 @@ pub(crate) fn before_pass(ctx: &Context, raw: &mut RawInput) {
     let held = if crate::attach::input_reaches_chat(ctx) {
         BRIDGE.with(|b| {
             let b = &mut *b.borrow_mut();
-            if b.shown {
-                std::mem::take(&mut b.held)
-            } else {
-                Vec::new()
+            if !b.shown {
+                return Vec::new();
             }
+            // One of another chat waits on for a box that takes it; this chat's own goes in
+            // and is answered there.
+            let (takes, chat) = (b.takes, b.chat.clone());
+            let (held, waits) = std::mem::take(&mut b.held)
+                .into_iter()
+                .partition(|(of, _)| takes || *of == chat);
+            b.held = waits;
+            held
         })
     } else {
         Vec::new()
     };
     if !held.is_empty() {
+        // The box says where they are from, if that is another chat than its own.
+        let chat = BRIDGE.with(|b| b.borrow().chat.clone());
+        if let Some(from) = held
+            .iter()
+            .find_map(|(of, _)| of.clone().filter(|of| Some(of) != chat.as_ref()))
+        {
+            ctx.data_mut(|d| d.insert_temp(crate::front::pasted_from(), from));
+        }
         raw.events
             .extend(held.into_iter().map(|(_, p)| egui::Event::PasteImage(p)));
         pictures.get_or_insert(false);
@@ -222,23 +239,12 @@ pub(crate) fn before_pass(ctx: &Context, raw: &mut RawInput) {
     }
 }
 
-/// After the model took its events: the open chat, the badge, and the sign-out. A picture held
-/// for a chat that is no longer the open one is dropped.
-pub(crate) fn follow(signed_in: bool, unread: u32, chat: Option<ConvId>, shown: bool) {
-    let dropped = BRIDGE.with(|b| {
+/// After the model took its events: the open chat, the badge, and the sign-out.
+pub(crate) fn follow(signed_in: bool, unread: u32, chat: Option<ConvId>, shown: bool, takes: bool) {
+    BRIDGE.with(|b| {
         let b = &mut *b.borrow_mut();
-        let before = b.held.len();
-        b.held
-            .retain(|(of, _)| of.is_none() || of.as_ref() == chat.as_ref());
-        (b.chat, b.shown) = (chat, shown);
-        (before != b.held.len()).then_some(b.held.len())
+        (b.chat, b.shown, b.takes) = (chat, shown, takes);
     });
-    if let Some(held) = dropped {
-        tell(ToPage::Pictures {
-            held,
-            refused: false,
-        });
-    }
     if SIGNED_IN.replace(signed_in) && !signed_in {
         BRIDGE.with(|b| {
             let mut b = b.borrow_mut();
@@ -290,7 +296,7 @@ mod tests {
     }
 
     fn open(chat: &str, shown: bool) {
-        follow(false, 0, Some(ConvId::new(chat)), shown);
+        follow(false, 0, Some(ConvId::new(chat)), shown, true);
     }
 
     #[test]
@@ -310,8 +316,8 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_stays_with_the_chat_that_was_open() {
-        let said = record();
+    fn a_picture_waits_for_any_chat_and_says_where_it_is_from() {
+        let _said = record();
         let ctx = Context::default();
         open("a", false);
         send(FromPage::Picture(png()));
@@ -321,20 +327,39 @@ mod tests {
         open("b", true);
         let mut raw = RawInput::default();
         before_pass(&ctx, &mut raw);
+        assert_eq!(pasted(&raw), 1);
+        let from = ctx.data(|d| d.get_temp::<ConvId>(crate::front::pasted_from()));
+        assert_eq!(from, Some(ConvId::new("a")));
+    }
+
+    #[test]
+    fn a_picture_of_another_chat_waits_for_a_box_that_takes_it() {
+        let _said = record();
+        let ctx = Context::default();
+        open("a", false);
+        send(FromPage::Picture(png()));
+        let mut raw = RawInput::default();
+        before_pass(&ctx, &mut raw);
+        follow(false, 0, Some(ConvId::new("locked")), true, false);
+        let mut raw = RawInput::default();
+        before_pass(&ctx, &mut raw);
         assert_eq!(pasted(&raw), 0);
-        assert_eq!(*said.borrow(), ["pictures 1 false", "pictures 0 false"]);
+        open("b", true);
+        let mut raw = RawInput::default();
+        before_pass(&ctx, &mut raw);
+        assert_eq!(pasted(&raw), 1);
     }
 
     #[test]
     fn signing_out_drops_what_waited_and_clears_the_badge() {
         let said = record();
         let ctx = Context::default();
-        follow(true, 3, None, false);
-        follow(true, 3, None, false);
+        follow(true, 3, None, false, true);
+        follow(true, 3, None, false, true);
         send(FromPage::Picture(png()));
         before_pass(&ctx, &mut RawInput::default());
         send(FromPage::Share("for the old account".into()));
-        follow(false, 3, None, false);
+        follow(false, 3, None, false, true);
         assert_eq!(
             *said.borrow(),
             ["badge 3", "pictures 1 false", "signed out", "badge 0"]

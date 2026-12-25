@@ -22,6 +22,10 @@ unicode-segmentation = "1.12"
 [features]
 # Lets tests make a message panic while it is applied.
 panic-seam = []
+# Lets tests find a chat that was changed without being moved in the list: every listing
+# checks the whole order.
+order-check = []
+
 # Lets tests of the crates that write received files see which ones were marked (`origin`).
 mark-probe = []
 

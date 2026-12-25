@@ -226,11 +226,19 @@ impl MyDocs {
         );
         ui.add_space(space::S);
         let gap = 12.0;
-        // Four in a row, two rows of two when narrow.
-        let per_row = if ui.available_width() < 520.0 {
+        // Four in a row, two rows of two when narrow, one under the other where a name does
+        // not fit half of the width.
+        let widest = DocKind::MEDIA.iter().fold(0.0_f32, |widest, kind| {
+            let font = theme::semibold(text::SMALL);
+            let name = t(kind_key(*kind)).to_owned();
+            widest.max(ui.painter().layout_no_wrap(name, font, p.text).size().x)
+        });
+        let per_row = if ui.available_width() >= 520.0 {
+            4.0
+        } else if widest + 28.0 <= (ui.available_width() - gap) / 2.0 {
             2.0
         } else {
-            4.0
+            1.0
         };
         let width = ((ui.available_width() - (per_row - 1.0) * gap) / per_row).floor();
         ui.horizontal_wrapped(|ui| {

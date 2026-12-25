@@ -443,7 +443,9 @@ fn poll_details(
             {
                 outcome = Outcome::Then(super::cards::poll_intent(conv, poll, PollAction::Unvote));
             }
-            if !p.closed && Button::secondary(t("tools.send_again")).show(ui).clicked() {
+            if !p.closed
+                && crate::front::one_press(&Button::secondary(t("tools.send_again")).show(ui))
+            {
                 outcome = Outcome::Then(Intent::Share {
                     conv: conv.clone(),
                     poll,

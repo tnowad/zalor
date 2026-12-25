@@ -207,6 +207,13 @@ fn diagnostics(ui: &mut Ui, state: &State, page: &mut HelpState) {
             note(ui, &text.lines().take(4).collect::<Vec<_>>().join("\n"));
         });
     }
+    let vitals = super::vitals::lines();
+    if !vitals.is_empty() {
+        card(ui, t("diag.vitals"), |ui| {
+            note(ui, t("diag.vitals_hint"));
+            note(ui, &vitals.join("\n"));
+        });
+    }
     card(ui, t("diag.log"), |ui| {
         let until = ring::detailed_until();
         let mut on = until.is_some();

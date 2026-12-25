@@ -375,7 +375,7 @@ impl State {
         }
         self.drop_stars_of(conv);
         self.windows.remove(conv);
-        self.order.retain(|id| id != conv);
+        self.reposition(conv);
         self.list.mentions.remove(conv);
         if self.active.as_ref() == Some(conv) {
             self.active = None;

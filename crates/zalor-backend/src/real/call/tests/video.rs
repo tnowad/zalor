@@ -1,6 +1,9 @@
 //! Video, camera and screen of a 1-1 call.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
+use crate::video::{CameraIo, CaptureGuard, FrameSink};
 
 /// A video call with the test-pattern camera: 401 says video, the camera state goes out with
 /// 12006, our pictures go up as H.264 and come back down through the echoing relay, decoded into
@@ -165,6 +168,47 @@ async fn camera_preview_while_ringing_closes_on_decline() {
         .await
     );
     rig.until(phase_is(CallPhase::Connected)).await;
+    rig.inputs.send(CallInput::HangUp).unwrap();
+    rig.until(is_ended).await;
+}
+
+/// A camera behind a question of the system's (the camera portal).
+struct AskingCamera(Arc<AtomicUsize>);
+
+impl CameraIo for AskingCamera {
+    fn start(
+        &mut self,
+        frames: FrameSink,
+        errors: UnboundedSender<String>,
+    ) -> Box<dyn CaptureGuard> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PatternCamera {
+            width: 640,
+            height: 360,
+            fps: 15,
+            tint: 0,
+        }
+        .start(frames, errors)
+    }
+
+    fn asks_first(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_incoming_ring_does_not_open_a_camera_that_asks() {
+    let opened = Arc::new(AtomicUsize::new(0));
+    let mut rig = Rig::with_camera(AskingCamera(opened.clone())).await;
+    incoming_video(&rig, 1_500_000_011);
+    rig.until(|e| matches!(e, ClientEvent::CallIncoming { video: true, .. }))
+        .await;
+    // Inputs are taken in turn: once this one is, the ring was handled in full.
+    rig.inputs.send(CallInput::Mute(false)).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0);
+    rig.inputs.send(CallInput::Answer).unwrap();
+    assert!(wait_for(&mut rig, 10, |_| opened.load(Ordering::SeqCst) == 1).await);
     rig.inputs.send(CallInput::HangUp).unwrap();
     rig.until(is_ended).await;
 }

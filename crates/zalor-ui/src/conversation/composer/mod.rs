@@ -378,6 +378,8 @@ enum OpenPicker {
 
 #[derive(Default)]
 pub struct Composer {
+    /// The chat the notice is about.
+    notice_for: Option<ConvId>,
     /// The list drawn last frame, and its conversation.
     picker: Option<(ConvId, OpenPicker)>,
     drafts: HashMap<ConvId, Draft>,
@@ -417,6 +419,18 @@ pub struct Composer {
     command_dismissed: bool,
     /// The text each conversation's link preview last saw.
     link_seen: HashMap<ConvId, String>,
+}
+
+impl Composer {
+    /// Lets go of the inputs of other chats that hold nothing: after a message is sent there
+    /// is still its undo history. What has text, a quote or a picture stays.
+    fn drop_blank_drafts(&mut self) {
+        let persist = &self.persist;
+        self.drafts
+            .retain(|conv, d| !persist.settled_blank(conv, d));
+        let drafts = &self.drafts;
+        self.link_seen.retain(|conv, _| drafts.contains_key(conv));
+    }
 }
 
 fn prefill_id() -> egui::Id {
@@ -490,6 +504,31 @@ impl Composer {
     }
 
     /// The pictures waiting in `conv`'s box.
+    /// Whether a pasted picture can go into `conv`'s box now: not where only admins write, nor
+    /// under a recording.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn takes_pictures(&self, state: &State, conv: &ConvId) -> bool {
+        let locked = state
+            .conversation(conv)
+            .is_some_and(zalor_model::Conversation::is_group)
+            && !state.may(conv, zalor_model::group_admin::Action::SendMessage);
+        !locked && !self.voice.is_active(conv)
+    }
+
+    /// Puts a picture into `conv`'s box, to wait there for Send.
+    pub(crate) fn add_picture(&mut self, conv: &ConvId, image: egui::ColorImage) {
+        self.next_image += 1;
+        let id = self.next_image;
+        self.drafts
+            .entry(conv.clone())
+            .or_default()
+            .attachments
+            .push(PastedImage {
+                id,
+                image: std::sync::Arc::new(image),
+            });
+    }
+
     #[cfg(test)]
     pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
         self.drafts.get(conv).map_or(0, |d| d.attachments.len())
@@ -504,7 +543,11 @@ impl Composer {
     pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
         // Pictures keep their ids, so the other composer numbers its own after them.
         to.next_image = to.next_image.max(self.next_image);
-        if let Some(draft) = self.drafts.remove(conv) {
+        if let Some(mut draft) = self.drafts.remove(conv) {
+            // What was put into the other box meanwhile (a snapshot of a call) stays with it.
+            if let Some(there) = to.drafts.remove(conv) {
+                draft.attachments.extend(there.attachments);
+            }
             to.drafts.insert(conv.clone(), draft);
         }
         self.persist.move_to(&mut to.persist, conv);

@@ -51,6 +51,20 @@ on a phone too. Downloaded files are not in a file. The computer's "Restore" ope
 as well. Backups made elsewhere (the Sync page's own, the automatic ones) open here too; their
 settings are only offered when the file was saved from this card.
 
+Without a password the file is not encrypted, and the card says that anyone with it can read the
+messages. The file is read a part at a time, with the limits per part of the network way; one with
+a password is opened in memory and may be 256 MiB at most.
+
+## What has arrived and is not added yet
+
+It lies in `move-in/<uid>`, a folder only this user can read (0700). "Delete history" and signing
+out remove it, and so does a day, at a start or while zalor runs. It is not encrypted: the key
+would have to be kept in memory only (nothing of a move's keys goes on disk), and then a move
+could not be taken up after zalor was closed, which is what keeping the parts is for.
+
+A restored backup that had an app lock leaves a note in `ask-lock/<uid>` until the question is
+answered, so that closing zalor at the question asks again.
+
 ## The app lock
 
 The lock and its hash never go into a backup or a move. A backup only notes that there was one.

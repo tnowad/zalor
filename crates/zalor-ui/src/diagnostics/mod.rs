@@ -15,6 +15,7 @@ pub(crate) mod report;
 pub mod ring;
 #[cfg(test)]
 mod tests;
+pub mod vitals;
 pub(crate) mod welcome;
 
 use std::fs::{self, OpenOptions};

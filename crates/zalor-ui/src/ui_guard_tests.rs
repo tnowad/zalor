@@ -200,12 +200,13 @@ fn pictures_are_decoded_only_in_the_picture_module() {
         "JpegDecoder::new",
         "WebPDecoder::new",
     ];
-    const ALLOWED: [&str; 3] = [
+    const ALLOWED: [&str; 4] = [
         "zalor-ui/src/picture.rs",
         // Pictures built into the app.
         "zalor-ui/src/style/zalo_icons/mod.rs",
         // Frames of this computer's own camera.
         "zalo-call-media/src/video/camera.rs",
+        "zalo-call-media/src/video/raw.rs",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut folders = vec![root.join("crates"), root.join("apps")];
@@ -246,4 +247,114 @@ fn pictures_are_decoded_only_in_the_picture_module() {
         }
     }
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// Calls through which something leaves for other people.
+const SENDS: [&str; 38] = [
+    ".send_text(",
+    ".send_rich(",
+    ".send_sticker(",
+    ".send_gif(",
+    ".send_photos(",
+    ".send_files(",
+    ".send_videos(",
+    ".send_video_files(",
+    ".send_video_with_cover(",
+    ".send_voice(",
+    ".send_contact_card(",
+    ".send_bank_card(",
+    ".send_with_link(",
+    ".send_marked(",
+    ".send_from_my_docs(",
+    ".send_friend_request(",
+    ".send_paths(",
+    ".send_as_files(",
+    ".send_videos_at(",
+    ".send_with_time(",
+    ".send_held(",
+    ".retry_send(",
+    ".forward(",
+    ".forward_many(",
+    ".react(",
+    ".vote(",
+    ".add_option(",
+    ".respond(",
+    ".remind_task(",
+    ".accept_friend_request(",
+    ".accept_invite(",
+    ".start_call(",
+    ".start_video_call(",
+    ".answer_call(",
+    ".invite_to_group_call(",
+    ".share_screen(",
+    "ToolCommand::SharePoll",
+    "Command::Send",
+];
+
+/// The lines of `source` before its test module that send. Each file that has some is listed,
+/// with how many and why it may (docs/sending.md has what the user sees before each).
+const SENDERS: &[(&str, usize)] = &[
+    // Buttons that answer or ring, and the source picker of a shared screen.
+    ("app/actions.rs", 3),
+    // "Send to...": the files and the text, after its Send.
+    ("app/desktop.rs", 2),
+    // The call buttons, retry, a reaction, "Save to My Documents" and the forward dialog's Send.
+    ("app/screens.rs", 10),
+    // The picture and video editors' Send.
+    ("attach/editing.rs", 3),
+    // Behind the question (pasted, dropped, picked) and behind each dialog's own Send.
+    ("attach/mod.rs", 15),
+    // What the video look found, of files already confirmed, and its question's answer.
+    ("attach/videos.rs", 7),
+    // `self.forward` hands on what the list asked for; it sends nothing itself.
+    ("chats/chat_list.rs", 1),
+    // Friend request (dialog), accept, accept an invitation.
+    ("contacts/mod.rs", 3),
+    // The box's pasted pictures, on its Send.
+    ("conversation/composer/action.rs", 1),
+    // The box's Send, a sticker, GIF or own sticker pressed, a voice message's Send, the queue.
+    ("conversation/composer/mod.rs", 8),
+    // The box's Send with an urgency mark.
+    ("conversation/composer/urgency.rs", 1),
+    // The group link, after its dialog's Send.
+    ("groups/group_invite.rs", 1),
+    // A vote, an added option, "Send again", join or decline.
+    ("groups/group_tools/mod.rs", 4),
+    // A task's "Remind".
+    ("groups/todo_ui.rs", 1),
+    // A card's button: official accounts at once, people behind a question.
+    ("messages/card_actions.rs", 1),
+    // The reply typed in a notification.
+    ("shell/mod.rs", 1),
+    // Asks for a verification code; nothing to another person.
+    ("account/password_ui.rs", 1),
+];
+
+fn send_uses(source: &str) -> Vec<(usize, String)> {
+    let mut uses = Vec::new();
+    let mut testing = false;
+    for (number, line) in source.lines().enumerate() {
+        let line = line.trim();
+        if testing && line.starts_with("mod ") && line.ends_with('{') {
+            break;
+        }
+        testing = line == "#[cfg(test)]";
+        if !line.starts_with("//") && SENDS.iter().any(|send| line.contains(send)) {
+            uses.push((number + 1, line.to_owned()));
+        }
+    }
+    uses
+}
+
+#[test]
+fn every_call_that_sends_is_on_the_list() {
+    let found = without_values_allowed(sources(), SENDERS, send_uses);
+    assert!(
+        found.is_empty(),
+        "The calls that send and the list in src/ui_guard_tests.rs differ. Content chosen in a \
+         picker or dialog waits for Send; a sticker, GIF, like or reaction goes through \
+         `front::one_press`. Set the file's count in SENDERS with the reason, and add a new \
+         place to docs/sending.md.\n{}",
+        found.join("\n")
+    );
 }

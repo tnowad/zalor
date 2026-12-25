@@ -27,6 +27,11 @@ for abi in "${abis[@]}"; do targets+=(-t "$abi"); done
 features=()
 [[ ${DEMO:-} == 1 ]] && features=(--features demo)
 cd "$root"
+# What is published is optimised over the whole library: about a quarter smaller, for a build
+# three times as long (docs/android-build.md).
+if [[ ${RELEASE:-} == 1 ]]; then
+    export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+fi
 # --platform is minSdk; libc++_shared.so is for OpenH264's C++.
 cargo ndk "${targets[@]}" --platform 26 --link-libcxx-shared -o "$jni" \
     build --locked --release -p zalor-android "${features[@]}"

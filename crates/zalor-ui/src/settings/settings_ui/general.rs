@@ -327,7 +327,18 @@ fn messages_card(
             ui,
             &mut prefs.chat.spellcheck,
             t("writing.set_spellcheck"),
-            Some(t("writing.set_spellcheck_hint")),
+            Some(t(
+                if cfg!(any(
+                    target_arch = "wasm32",
+                    target_os = "android",
+                    target_os = "windows"
+                )) {
+                    // No system dictionary to read there.
+                    "writing.set_spellcheck_hint_vi"
+                } else {
+                    "writing.set_spellcheck_hint"
+                },
+            )),
             true,
         );
         switch::setting(
@@ -342,20 +353,6 @@ fn messages_card(
             &mut prefs.chat.ask_mention_all,
             t("writing.set_ask_mention_all"),
             Some(t("writing.set_ask_mention_all_hint")),
-            true,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.chat.ask_many_files,
-            t("writing.set_ask_many_files"),
-            Some(t("writing.set_ask_many_files_hint")),
-            true,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.chat.ask_rare_file,
-            t("writing.set_ask_rare_file"),
-            Some(t("writing.set_ask_rare_file_hint")),
             true,
         );
         ui.label(t("settings.text_size"));

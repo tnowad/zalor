@@ -19,6 +19,23 @@ use crate::perf_tests::Bench;
 use crate::rail::Section;
 use crate::{icons, layout};
 
+/// Both desktops' keys, so that a Mac's are tried without a Mac: a test of keys runs for each,
+/// on a context set to it.
+pub(crate) const SYSTEMS: [egui::os::OperatingSystem; 2] = [
+    egui::os::OperatingSystem::Nix,
+    egui::os::OperatingSystem::Mac,
+];
+
+/// What the window system reports with the command key held: Control, or Command.
+pub(crate) fn command(os: egui::os::OperatingSystem) -> egui::Modifiers {
+    egui::Modifiers {
+        ctrl: !os.is_mac(),
+        mac_cmd: os.is_mac(),
+        command: true,
+        ..egui::Modifiers::NONE
+    }
+}
+
 /// The centre of the last painted text equal to `want` (the header's sidebar icon is painted
 /// after the rail's identical one).
 fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
@@ -240,28 +257,31 @@ fn info_drawer_in_medium_layout() {
 /// The list's width and the zoom reach the desktop hooks as preferences; saved ones apply.
 #[test]
 fn prefs_are_applied_and_reported() {
-    let (model, _commands) = model(0, 0);
-    let mut bench = Bench::new(model, vec2(1200.0, 800.0));
-    let saved = UiPrefs {
-        zoom: 1.0,
-        chat_list_width: 400.0,
-        sidebar_collapsed: true,
-        info_open: false,
-    };
-    bench.app = crate::UiApp::new(bench.app.model().clone()).with_prefs(saved);
-    frames(&mut bench, 2);
-    assert_eq!(bench.app.prefs(), saved);
-    let ctrl_plus = Event::Key {
-        key: egui::Key::Plus,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    };
-    bench.run(vec![ctrl_plus]);
-    frames(&mut bench, 1);
-    assert!((bench.app.prefs().zoom - 1.1).abs() < 1e-4);
-    assert!((bench.ctx.zoom_factor() - 1.1).abs() < 1e-4);
+    for os in SYSTEMS {
+        let (model, _commands) = model(0, 0);
+        let mut bench = Bench::new(model, vec2(1200.0, 800.0));
+        bench.ctx.set_os(os);
+        let saved = UiPrefs {
+            zoom: 1.0,
+            chat_list_width: 400.0,
+            sidebar_collapsed: true,
+            info_open: false,
+        };
+        bench.app = crate::UiApp::new(bench.app.model().clone()).with_prefs(saved);
+        frames(&mut bench, 2);
+        assert_eq!(bench.app.prefs(), saved);
+        let ctrl_plus = Event::Key {
+            key: egui::Key::Plus,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: command(os),
+        };
+        bench.run(vec![ctrl_plus]);
+        frames(&mut bench, 1);
+        assert!((bench.app.prefs().zoom - 1.1).abs() < 1e-4);
+        assert!((bench.ctx.zoom_factor() - 1.1).abs() < 1e-4);
+    }
 }
 
 fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> Event {
@@ -277,54 +297,55 @@ fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> Event {
 /// Ctrl+Shift+B folds the chat list away and back; the choice is part of the saved prefs.
 #[test]
 fn ctrl_shift_b_toggles_the_sidebar_and_updates_the_prefs() {
-    let (model, _commands) = model(3, 5);
-    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
-    frames(&mut bench, 2);
-    assert!(!bench.app.prefs().sidebar_collapsed);
-    let shortcut = || {
-        key_event(
-            egui::Key::B,
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-        )
-    };
-    bench.run(vec![shortcut()]);
-    frames(&mut bench, 2);
-    assert!(bench.app.prefs().sidebar_collapsed);
-    bench.run(vec![shortcut()]);
-    frames(&mut bench, 2);
-    assert!(!bench.app.prefs().sidebar_collapsed);
+    for os in SYSTEMS {
+        let (model, _commands) = model(3, 5);
+        let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+        bench.ctx.set_os(os);
+        frames(&mut bench, 2);
+        assert!(!bench.app.prefs().sidebar_collapsed);
+        let shortcut = || key_event(egui::Key::B, command(os) | egui::Modifiers::SHIFT);
+        bench.run(vec![shortcut()]);
+        frames(&mut bench, 2);
+        assert!(bench.app.prefs().sidebar_collapsed);
+        bench.run(vec![shortcut()]);
+        frames(&mut bench, 2);
+        assert!(!bench.app.prefs().sidebar_collapsed);
+    }
 }
 
 /// Plain Ctrl+B in the focused composer makes the text bold and leaves the sidebar alone.
 #[test]
 fn ctrl_b_in_the_composer_is_bold_not_the_sidebar() {
-    let (model, commands) = model(3, 5);
-    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
-    open(&bench, "g:1");
-    frames(&mut bench, 2);
-    bench
-        .ctx
-        .memory_mut(|m| m.request_focus(crate::composer::input_id()));
-    frames(&mut bench, 1);
-    bench.run(vec![Event::Text("a ".into())]);
-    bench.run(vec![key_event(egui::Key::B, egui::Modifiers::COMMAND)]);
-    bench.run(vec![Event::Text("bold".into())]);
-    bench.run(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]);
-    frames(&mut bench, 2);
-    assert!(
-        !bench.app.prefs().sidebar_collapsed,
-        "Ctrl+B is not the sidebar"
-    );
-    let styles = commands
-        .try_iter()
-        .find_map(|c| match c {
-            Command::SendRich { text, .. } => Some(text.styles),
-            _ => None,
-        })
-        .expect("a styled send");
-    assert_eq!(styles.len(), 1);
-    assert_eq!(styles[0].kind, zalor_model::StyleKind::Bold);
-    assert_eq!((styles[0].start, styles[0].len), (2, 4));
+    for os in SYSTEMS {
+        let (model, commands) = model(3, 5);
+        let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+        bench.ctx.set_os(os);
+        open(&bench, "g:1");
+        frames(&mut bench, 2);
+        bench
+            .ctx
+            .memory_mut(|m| m.request_focus(crate::composer::input_id()));
+        frames(&mut bench, 1);
+        bench.run(vec![Event::Text("a ".into())]);
+        bench.run(vec![key_event(egui::Key::B, command(os))]);
+        bench.run(vec![Event::Text("bold".into())]);
+        bench.run(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]);
+        frames(&mut bench, 2);
+        assert!(
+            !bench.app.prefs().sidebar_collapsed,
+            "Ctrl+B is not the sidebar"
+        );
+        let styles = commands
+            .try_iter()
+            .find_map(|c| match c {
+                Command::SendRich { text, .. } => Some(text.styles),
+                _ => None,
+            })
+            .expect("a styled send");
+        assert_eq!(styles.len(), 1);
+        assert_eq!(styles[0].kind, zalor_model::StyleKind::Bold);
+        assert_eq!((styles[0].start, styles[0].len), (2, 4));
+    }
 }
 
 /// Older history arriving above keeps the message the user is reading where it was.
@@ -1038,7 +1059,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     for open in [Dialog::Settings(Page::General), Dialog::Account] {
         let what = format!("{open:?}");
         let mut dialog = Some(open);
-        fits_a_finger_at(&SIDEWAYS, 1.0, &what, &mut |ui: &mut egui::Ui| {
+        fits_a_finger_at(&SIDEWAYS, 2.0 / 1.125, &what, &mut |ui: &mut egui::Ui| {
             let mut extra = crate::dialogs::DialogContext {
                 video: &zalor_model::VideoFeed::new(),
                 desktop: &crate::desktop_prefs::DesktopInfo::default(),
@@ -1053,7 +1074,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     let mut signing_in = zalor_model::State::new();
     let _ = signing_in.start_qr_login();
     let mut login = crate::login::LoginScreen::default();
-    fits_a_finger_at(&SIDEWAYS, 1.0, "login", &mut |ui: &mut egui::Ui| {
+    fits_a_finger_at(&SIDEWAYS, 2.0 / 1.125, "login", &mut |ui: &mut egui::Ui| {
         login.show(ui, &signing_in, Timestamp(0));
     });
 }

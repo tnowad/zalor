@@ -239,7 +239,7 @@ fn grid(
             continue;
         }
         let response = tile(ui, state, gif, rect);
-        if response.clicked() {
+        if crate::front::one_press(&response) {
             *picked = Some(gif.clone());
         }
         favorite(ui, state, gif, &response, requests);

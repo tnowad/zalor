@@ -9,7 +9,7 @@
 //! With a finger a drag scrolls the log, so dragging selects only in the bubble the message
 //! menu's "Select text" opened ([`text_mode`]), which a bar with Copy and Done ends.
 
-use crate::platform::outward::{Dragged, TextAction, drag_started};
+use crate::platform::outward::{Dragged, TextAction, pulled};
 use crate::tokens::{radius, text};
 use std::ops::Range;
 use std::sync::Arc;
@@ -186,9 +186,9 @@ fn outward_buttons(ui: &mut Ui, text: &str) {
             platform.text_action(action, text);
         }
     }
-    if platform.drags_out() && !crate::input_mode::is_touch(ui.ctx()) {
+    if platform.drags_out() {
         let handle = ui.add(Button::secondary(t("msg.drag_out")));
-        if drag_started(ui, handle.rect) {
+        if pulled(ui, handle.rect) {
             platform.drag_out(Dragged::Text(text.to_owned()));
         }
     }

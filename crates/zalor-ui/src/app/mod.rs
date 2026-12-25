@@ -7,11 +7,14 @@
 
 mod desktop;
 mod gallery;
+#[cfg(any(target_os = "android", test))]
+mod resume;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
-use desktop::{discard_copies, send_snapshot};
+use desktop::{discard_copies, keep_snapshot};
+pub(crate) mod account_watch;
 mod actions;
 mod announce;
 pub(crate) mod frame_stats;
@@ -185,6 +188,9 @@ pub struct UiApp {
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
+    /// Where to take the user back to after the system ended the app.
+    #[cfg(any(target_os = "android", test))]
+    resume: Option<crate::resume::Place>,
     contacts: ContactsView,
     info: InfoPanel,
     /// Photos, files, cards and screenshots for the open conversation.
@@ -376,6 +382,8 @@ impl UiApp {
             collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
+            #[cfg(any(target_os = "android", test))]
+            resume: None,
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
             // The composer toolbar drives the attachments and draws the upload chips.
@@ -641,7 +649,10 @@ impl UiApp {
 
     /// Whether an account is signed in, and the unread count its badge shows.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn web_status(&self, ctx: &egui::Context) -> (bool, u32, Option<ConvId>, bool) {
+    pub(crate) fn web_status(
+        &self,
+        ctx: &egui::Context,
+    ) -> (bool, u32, Option<ConvId>, bool, bool) {
         let core = self.model.lock();
         let state = core.state();
         let now = time_fmt::now().millis();
@@ -650,6 +661,9 @@ impl UiApp {
             counted_unread(state, &self.app_prefs.mutes, now).0,
             state.active().cloned(),
             self.chat_on_screen(ctx, &core).is_some(),
+            state
+                .active()
+                .is_some_and(|conv| self.conversation.composer().takes_pictures(state, conv)),
         )
     }
 
@@ -911,6 +925,7 @@ impl UiApp {
             return;
         }
         if self.restored_lock_gate(ui, &mut core) {
+            core.set_in_view(false);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -932,6 +947,8 @@ impl UiApp {
             self.main_notices(ui.ctx(), &core);
             // After every dialog and viewer, so that a password field in one is seen at once.
             self.call_tools(ui.ctx(), &mut core);
+            let in_view = self.chat_in_view(ui.ctx(), &core);
+            core.set_in_view(in_view);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
@@ -1393,5 +1410,7 @@ mod keys_tests;
 mod paste_tests;
 #[cfg(test)]
 mod search_app_tests;
+#[cfg(test)]
+mod sends_tests;
 #[cfg(test)]
 mod tests;

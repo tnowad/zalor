@@ -356,7 +356,7 @@ fn held_picture(ui: &Ui, url: &str, rect: Rect) {
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))
         .galley(at, galley, color);
-    if response.clicked() {
+    if crate::front::one_press(&response) {
         allow(url);
         crate::media::allow(ui.ctx(), url);
         ui.ctx().request_repaint();

@@ -203,12 +203,11 @@ impl State {
         self.vanish
             .due()
             .keep(self.windows.values().map(MessageWindow::stamp));
-        let loaded = self
-            .windows
+        self.windows
             .values()
             .filter_map(|w| self.window_due(w))
-            .min();
-        loaded.into_iter().chain(found).min()
+            .chain(found)
+            .min()
     }
 
     /// When the first message of `window` disappears.

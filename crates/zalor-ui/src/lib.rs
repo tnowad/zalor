@@ -167,7 +167,12 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform::budget::set_low_memory;
 pub use platform::outward;
+#[cfg(target_os = "android")]
+pub use platform::resume;
+#[cfg(all(test, not(target_os = "android")))]
+pub(crate) use platform::resume;
 pub use settings::auto_backup;
 pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use settings::{move_api, move_prefs};
@@ -405,8 +410,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
-        let (signed_in, unread, chat, shown) = self.inner.web_status(ctx);
-        web_bridge::follow(signed_in, unread, chat, shown);
+        let (signed_in, unread, chat, shown, takes) = self.inner.web_status(ctx);
+        web_bridge::follow(signed_in, unread, chat, shown, takes);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

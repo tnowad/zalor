@@ -16,7 +16,7 @@ audio-processing = ["dep:nnnoiseless"]
 cpal = ["dep:cpal"]
 # Camera capture through nokhwa (V4L2 on Linux, Media Foundation on Windows, AVFoundation on
 # macOS). Off by default so tests and CI never need or open a camera.
-camera = ["dep:nokhwa", "dep:image"]
+camera = ["dep:nokhwa", "dep:image", "dep:pipewire", "dep:ashpd", "dep:pollster"]
 
 [dependencies]
 # Pure-Rust Opus (no C, no build script), BSD-3-Clause.
@@ -33,6 +33,14 @@ image = { workspace = true, features = ["jpeg"], optional = true }
 thiserror.workspace = true
 # RNNoise port (BSD-3-Clause), no C and no build script; default features off (they add a CLI).
 nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
+
+# The camera through the portal (src/video/portal.rs), for where no camera can be opened
+# directly. pipewire is the very version xcap brings in for screen sharing; ashpd and its flavour
+# are the app's.
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire = { version = "=0.10.1", optional = true }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "camera"], optional = true }
+pollster = { version = "1.0", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

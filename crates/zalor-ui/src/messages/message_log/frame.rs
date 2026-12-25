@@ -163,6 +163,21 @@ impl MessageLog {
         let restore = std::mem::take(&mut self.to_last_pos)
             .then(|| self.last_pos.take_offset(conv, &rows.geometry, &rows.uids))
             .flatten();
+        let restore = restore.or_else(|| {
+            let (_, id, delta) = self.resume.as_ref().filter(|r| r.0 == *conv)?;
+            if rows.uids.is_empty() {
+                return None;
+            }
+            // Past what the cache kept, the view stays at the newest.
+            let uid = messages
+                .iter()
+                .find(|m| m.server_id.as_ref().is_some_and(|s| s.as_str() == id))
+                .map(|m| m.uid);
+            let row = uid.and_then(|uid| rows.uids.iter().position(|u| *u == uid));
+            let offset = row.map(|row| (rows.geometry.top(row) + delta).max(0.0));
+            self.resume = None;
+            offset
+        });
         let view = self.views.entry(conv.clone()).or_default();
         // The rows at the bottom are what a view at the bottom shows: measure them whatever the
         // budget, so their heights are exact before the first paint and nothing visible moves
@@ -372,6 +387,7 @@ impl MessageLog {
             #[cfg(not(test))]
             let _ = shown;
         });
+        crate::components::scroll::note_glide(ui.ctx(), &output);
 
         if !self.finger_ready {
             hand_drag_to_log(ui, &output);

@@ -112,6 +112,8 @@ pub struct AttachUi {
     editing: Option<editing::Editing>,
     /// Files pasted or dropped, waiting for the go-ahead.
     asked: Option<Asked>,
+    /// Answers of file dialogs that came while a question was up.
+    later: std::collections::VecDeque<Asked>,
     #[cfg(not(target_arch = "wasm32"))]
     video_edit: Option<video_edit::VideoEdit>,
     /// Trimmed copies of videos on their way out, removed once nothing is uploading them.
@@ -140,10 +142,18 @@ struct Asked {
     account: Option<zalor_model::UserId>,
     conv: ConvId,
     files: Vec<PathBuf>,
-    /// Dropped on the window, not pasted.
-    dropped: bool,
-    /// Picked as files: a picture goes as a file, not as a photo.
-    as_files: bool,
+    how: How,
+}
+
+/// Where the files of a question came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum How {
+    Pasted,
+    Dropped,
+    /// The system's file dialog, as photos and videos (or a folder).
+    Picked,
+    /// The system's file dialog, as files.
+    PickedFiles,
 }
 
 impl Default for AttachUi {
@@ -169,6 +179,7 @@ impl AttachUi {
             bank: None,
             editing: None,
             asked: None,
+            later: std::collections::VecDeque::new(),
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -201,6 +212,7 @@ impl AttachUi {
             bank: None,
             editing: None,
             asked: None,
+            later: std::collections::VecDeque::new(),
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -220,6 +232,11 @@ impl AttachUi {
     #[cfg(test)]
     pub(crate) fn asking_to_send(&self) -> bool {
         self.asked.is_some()
+    }
+
+    /// Shows `notice` over the chat.
+    pub(crate) fn say(&mut self, notice: String) {
+        self.notice = Some(notice);
     }
 
     /// Takes over the account and the saved choices of `other`, the other window's.
@@ -251,6 +268,7 @@ impl AttachUi {
         self.contacts = None;
         self.docs = None;
         self.asked = None;
+        self.later.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;
@@ -441,8 +459,11 @@ impl AttachUi {
                 account: core.state().account().map(|a| a.user_id.clone()),
                 conv: conv.clone(),
                 files,
-                dropped: was_dropped,
-                as_files: false,
+                how: if was_dropped {
+                    How::Dropped
+                } else {
+                    How::Pasted
+                },
             });
         }
         if crate::front::window_covered(ctx) {
@@ -518,33 +539,12 @@ impl AttachUi {
             let Some((conv, kind, paths)) = answer else {
                 continue;
             };
-            // Many at once, or to a chat rarely written to: the files are listed first.
-            let sends = matches!(kind, PickKind::Photos | PickKind::Media | PickKind::Files);
-            let now = time_fmt::now();
-            if sends
-                && self.asked.is_none()
-                && crate::writing::checks::files(ctx, core.state(), &conv, paths.len(), now)
-            {
-                self.sent.add(&conv, &paths);
-                self.asked = Some(Asked {
-                    account: core.state().account().map(|a| a.user_id.clone()),
-                    conv,
-                    files: paths,
-                    dropped: false,
-                    as_files: kind == PickKind::Files,
-                });
-                continue;
-            }
             match kind {
                 PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
                 PickKind::Photos | PickKind::Media | PickKind::Folder => {
-                    self.send_paths(core, &conv, paths.clone());
-                    self.sent.add(&conv, &paths);
+                    self.ask_about(core, conv, paths, How::Picked);
                 }
-                PickKind::Files => {
-                    self.sent.add(&conv, &paths);
-                    self.send_as_files(core, &conv, paths);
-                }
+                PickKind::Files => self.ask_about(core, conv, paths, How::PickedFiles),
             }
         }
         if let Shot::Capturing(rx) = &self.shot.1 {
@@ -554,6 +554,19 @@ impl AttachUi {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
+    }
+
+    /// Nothing chosen in a dialog leaves before Send: it waits behind the question.
+    fn ask_about(&mut self, core: &ModelCore, conv: ConvId, files: Vec<PathBuf>, how: How) {
+        if files.is_empty() {
+            return;
+        }
+        self.later.push_back(Asked {
+            account: core.state().account().map(|a| a.user_id.clone()),
+            conv,
+            files,
+            how,
+        });
     }
 
     /// The capture thread's answer: the crop dialog, or a notice and back to idle (a failed,
@@ -649,6 +662,9 @@ impl AttachUi {
     }
 
     fn asked_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        if self.asked.is_none() {
+            self.asked = self.later.pop_front();
+        }
         let Some(asked) = &self.asked else {
             return;
         };
@@ -661,12 +677,11 @@ impl AttachUi {
             .conversation(&asked.conv)
             .map(|c| c.name.clone())
             .unwrap_or_default();
-        let title = if asked.as_files {
-            t("writing.files_title")
-        } else if asked.dropped {
-            t("attach.drop_title")
-        } else {
-            t("attach.paste_title")
+        let title = match asked.how {
+            How::Dropped => t("attach.drop_title"),
+            How::Pasted => t("attach.paste_title"),
+            How::Picked => t("attach.pick_title"),
+            How::PickedFiles => t("writing.files_title"),
         };
         let files = &asked.files;
         let (choice, ()) = crate::components::dialog::ConfirmDialog::new(
@@ -695,14 +710,24 @@ impl AttachUi {
         match choice {
             Some(crate::components::dialog::Choice::Confirm) => {
                 if let Some(asked) = self.asked.take() {
-                    if asked.as_files {
+                    if matches!(asked.how, How::Picked | How::PickedFiles) {
+                        self.sent.add(&asked.conv, &asked.files);
+                    }
+                    if asked.how == How::PickedFiles {
                         self.send_as_files(core, &asked.conv, asked.files);
                     } else {
                         self.send_paths(core, &asked.conv, asked.files);
                     }
                 }
             }
-            Some(crate::components::dialog::Choice::Cancel) => self.asked = None,
+            Some(crate::components::dialog::Choice::Cancel) => {
+                // Copies a phone's picker made are thrown away with the answer.
+                if let Some(asked) = self.asked.take()
+                    && matches!(asked.how, How::Picked | How::PickedFiles)
+                {
+                    self.sent.add(&asked.conv, &asked.files);
+                }
+            }
             None => {}
         }
     }

@@ -79,6 +79,13 @@ mod native {
     }
 
     /// Asks where to keep `text`.
+    #[cfg_attr(
+        target_os = "android",
+        expect(
+            clippy::needless_pass_by_value,
+            reason = "the desktop's dialog thread takes the text"
+        )
+    )]
     fn save(text: String) {
         #[cfg(not(target_os = "android"))]
         {

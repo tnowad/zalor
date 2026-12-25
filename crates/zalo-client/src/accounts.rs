@@ -79,6 +79,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("move-in", Holds::Data, true, false),
     // A backup a phone wrote, until the user has said where it goes.
     dir("move-out", Holds::Data, true, false),
+    // A restored backup had an app lock and the question about a new one is not answered.
+    dir("ask-lock", Holds::Data, true, false),
     // The sticker sets kept, and the stickers made here.
     dir("my-stickers", Holds::Data, true, true),
     // The words read in photos, for search.

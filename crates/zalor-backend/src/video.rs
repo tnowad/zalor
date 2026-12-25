@@ -43,6 +43,12 @@ pub trait CameraIo: Send + 'static {
         frames: FrameSink,
         errors: UnboundedSender<String>,
     ) -> Box<dyn CaptureGuard>;
+
+    /// Whether starting it may put a question of the system's in front of the user, so that only
+    /// something the user did may start it: not a call that somebody else makes ring.
+    fn asks_first(&self) -> bool {
+        false
+    }
 }
 
 /// The default camera through nokhwa.
@@ -50,6 +56,12 @@ pub struct SystemCamera;
 
 #[cfg(feature = "call-camera")]
 impl CameraIo for SystemCamera {
+    #[cfg(target_os = "linux")]
+    fn asks_first(&self) -> bool {
+        use zalo_call_media::video::camera::list_cameras;
+        crate::platform_media::camera().is_none() && list_cameras().is_empty()
+    }
+
     fn start(
         &mut self,
         frames: FrameSink,
@@ -62,8 +74,15 @@ impl CameraIo for SystemCamera {
         let errs = errors.clone();
         // The camera picked in Settings > Calls; the default one when it is not plugged in.
         let wanted = zalor_audio::devices::current().camera;
+        let cameras = list_cameras();
+        #[cfg(target_os = "linux")]
+        if cameras.is_empty() {
+            // The portal, only where no camera can be opened directly (the Flatpak): every
+            // other install opens its camera as before.
+            return open_portal_camera(wanted, frames, errors);
+        }
         let choice = CameraChoice {
-            index: index_of(wanted.as_deref(), &list_cameras()),
+            index: index_of(wanted.as_deref(), &cameras),
             ..CameraChoice::default()
         };
         let (frames, running) = note_frames(frames);
@@ -113,10 +132,36 @@ fn camera_error(running: &AtomicBool, e: &str) -> String {
 /// Camera names for the Settings > Calls picker (registered at start-up).
 #[cfg(feature = "call-camera")]
 pub fn camera_names() -> Vec<String> {
-    zalo_call_media::video::camera::list_cameras()
-        .into_iter()
-        .map(|(_, n)| n)
-        .collect()
+    let direct = zalo_call_media::video::camera::list_cameras();
+    #[cfg(target_os = "linux")]
+    if direct.is_empty() {
+        // What was seen when the camera was last switched on: listing does not ask.
+        return zalo_call_media::video::portal::known_cameras();
+    }
+    direct.into_iter().map(|(_, n)| n).collect()
+}
+
+#[cfg(all(target_os = "linux", feature = "call-camera"))]
+fn open_portal_camera(
+    wanted: Option<String>,
+    frames: FrameSink,
+    errors: UnboundedSender<String>,
+) -> Box<dyn CaptureGuard> {
+    use zalo_call_media::video::portal::{DesktopPortal, PortalCapture, Trouble};
+    let report = move |trouble| {
+        let _ = errors.send(match trouble {
+            // The call says it in the user's language, like a phone's refusal.
+            Trouble::Refused => crate::platform_media::CAMERA_DENIED.to_owned(),
+            Trouble::Failed(e) => format!("cannot open the camera: {e}"),
+        });
+    };
+    match PortalCapture::start(DesktopPortal, wanted, frames, report.clone()) {
+        Ok(capture) => Box::new(capture),
+        Err(trouble) => {
+            report(trouble);
+            Box::new(())
+        }
+    }
 }
 
 /// Lean dev build (`cargo dev`): no camera capture is compiled in.

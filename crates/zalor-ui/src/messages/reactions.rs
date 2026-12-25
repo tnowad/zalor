@@ -147,7 +147,7 @@ fn grid(ui: &mut Ui) -> Option<Pick> {
             ui.spacing_mut().item_spacing.x = space::XXS;
             for emoji in row {
                 let cell = emoji_cell(ui, emoji, t("react.pick_hint"));
-                if cell.clicked() {
+                if crate::front::one_press(&cell) {
                     pick = Some(Pick::Icon((*emoji).to_owned()));
                 }
                 if cell.secondary_clicked() {
@@ -194,10 +194,10 @@ fn row(ui: &mut Ui, has_mine: bool, more: Option<Id>) -> Option<Pick> {
             ui.spacing_mut().item_spacing.x = space::XXS;
             for entry in line {
                 if let Some(emoji) = entry {
-                    if emoji_cell(ui, emoji, t("react.react")).clicked() {
+                    if crate::front::one_press(&emoji_cell(ui, emoji, t("react.react"))) {
                         pick = Some(Pick::Icon((*emoji).to_owned()));
                     }
-                } else if remove_cell(ui, side).clicked() {
+                } else if crate::front::one_press(&remove_cell(ui, side)) {
                     pick = Some(Pick::Remove);
                 }
             }
@@ -292,7 +292,7 @@ pub fn react_button(
     crate::components::focus_ring(ui, &button, rect, CornerRadius::same(u8::MAX), p.primary);
 
     let mut pick = None;
-    if button.clicked() {
+    if crate::front::one_press(&button) {
         pick = Some(Pick::Icon(current.unwrap_or(&quick).to_owned()));
     }
     if open {

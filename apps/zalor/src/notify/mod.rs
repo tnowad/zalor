@@ -1,7 +1,7 @@
 //! Desktop notifications for new messages.
 //!
 //! The model thread hands [`MessageNotice`]s to a [`Notifier`] thread ([`NoticeSink`]), whether or
-//! not the window exists. That thread decides whether to show them ([`should_notify`]), coalesces
+//! not the window exists. That thread decides whether to show them (`should_notify`), coalesces
 //! bursts ([`Coalescer`]) and shows them through `notify-rust`. Showing never runs on the UI or
 //! model thread, because a D-Bus round trip (or its timeout when no notification daemon runs)
 //! must not stall either.

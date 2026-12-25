@@ -50,11 +50,10 @@ impl State {
             }
             return;
         };
-        let mine = self
-            .windows
-            .get(conv)
-            .and_then(|w| w.by_server_id(msg))
-            .is_some_and(|m| m.outgoing);
+        let mine = self.windows.get(conv).is_some_and(|w| {
+            w.by_server_id(msg)
+                .map_or_else(|| w.forgot(msg) == Some(true), |m| m.outgoing)
+        });
         let Some(c) = self.conversations.get(conv).filter(|_| mine) else {
             return;
         };

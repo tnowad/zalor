@@ -381,12 +381,12 @@ struct Rig {
 }
 
 /// The test pattern, or a camera that does not open.
-struct TestCameraIo {
+struct TestCameraIo<C> {
     broken: Arc<AtomicBool>,
-    pattern: crate::video::PatternCamera,
+    pattern: C,
 }
 
-impl crate::video::CameraIo for TestCameraIo {
+impl<C: crate::video::CameraIo> crate::video::CameraIo for TestCameraIo<C> {
     fn start(
         &mut self,
         frames: crate::video::FrameSink,
@@ -407,6 +407,23 @@ impl Rig {
 
     /// The same, with `relay` as the address of the 1-1 relay.
     async fn over(relay: SocketAddr) -> Self {
+        Self::build(relay, Self::pattern()).await
+    }
+
+    async fn with_camera(camera: impl crate::video::CameraIo) -> Self {
+        Self::build(fake_relay().await, camera).await
+    }
+
+    fn pattern() -> crate::video::PatternCamera {
+        crate::video::PatternCamera {
+            width: 640,
+            height: 360,
+            fps: 15,
+            tint: 0,
+        }
+    }
+
+    async fn build(relay: SocketAddr, camera: impl crate::video::CameraIo) -> Self {
         let sfu = FakeSfu::start().await;
         let (sink, events) = zalor_ui::event_channel();
         let (inputs, rx) = mpsc::unbounded_channel();
@@ -421,12 +438,6 @@ impl Rig {
         });
         let audio = FakeAudio::default();
         let feed = VideoFeed::new();
-        let camera = crate::video::PatternCamera {
-            width: 640,
-            height: 360,
-            fps: 15,
-            tint: 0,
-        };
         let camera_broken = Arc::new(AtomicBool::new(false));
         let camera = TestCameraIo {
             broken: camera_broken.clone(),

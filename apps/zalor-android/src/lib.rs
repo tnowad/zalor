@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use zalor_backend::cache;
 use zalor_model::{Command, VideoFeed};
+use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
     AndroidApp, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
     launch_android, set_qr_saver,
@@ -54,6 +55,7 @@ extern "Rust" fn android_main(app: AndroidApp) {
     // Panic messages can quote message text: scrubbed, and to logcat (stderr is discarded).
     zalo_redact::install_panic_hook_to(|text| log::error!("{text}"));
     zalor_ui::diagnostics::crash::install_hook();
+    vitals::mark("main");
     let status = match run(app) {
         Ok(()) => {
             zalor_ui::diagnostics::crash::clean_exit();
@@ -151,12 +153,14 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
         migrate_account_data(app.internal_data_path().as_deref());
     }
 
+    vitals::mark("folders and keys");
     let waker = Waker::new();
     let video = VideoFeed::new();
     let wake = waker.clone();
     video.set_notify(move || wake.wake());
     let (events, events_rx) = event_channel();
     let (client, commands) = live::spawn_client(events, &video)?;
+    vitals::mark("backend started");
     // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
     // login. The fake one waits to be asked.
     let model = SharedModel::new(
@@ -176,6 +180,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
             .ok()
     });
+    vitals::mark("chat list from cache");
     backups::install(&app, &model, &waker);
     alarms::install(&app, &model);
     // A paused app may be ended without another word: save at once.

@@ -77,7 +77,7 @@ chrono = { workspace = true, features = ["clock", "std"] }
 open = "5"
 
 [dev-dependencies]
-zalor-model = { workspace = true, features = ["panic-seam", "mark-probe"] }
+zalor-model = { workspace = true, features = ["panic-seam", "mark-probe", "order-check"] }
 zalo-client = { workspace = true, features = ["testing"] }
 zalo-realtime = { workspace = true, features = ["testing"] }
 # The phone side of Sync V2 for the end-to-end sync test.

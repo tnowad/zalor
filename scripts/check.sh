@@ -280,6 +280,7 @@ def wanted(kind):
 
 
 aside("fmt", ["cargo", "fmt", "--all", "--check"])
+aside("changelog", [sys.executable, "-I", ".github/scripts/changelog-guard.py"])
 
 if wanted("deny"):
     if shutil.which("cargo-deny"):
