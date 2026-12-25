@@ -891,15 +891,21 @@ pub fn outcomes(ui: &mut Ui, state: &State) -> Option<CallAction> {
 // ([`zalor_model::CallProblem`]), as Zalo PC's `STR_CALL_NO_*` / `STR_CALL_CRASH` alerts.
 
 fn problem_text(problem: CallProblem) -> &'static str {
-    t(match problem {
+    t(problem_key(problem, crate::desktop_facts::in_flatpak()))
+}
+
+fn problem_key(problem: CallProblem, flatpak: bool) -> &'static str {
+    match problem {
         CallProblem::NoMicrophone => "call.no_mic",
         CallProblem::NoSpeaker => "call.no_speaker",
         CallProblem::NoMicrophoneNorSpeaker => "call.no_mic_speaker",
+        // The Flatpak has no access to cameras: none being found is not the user's to check.
+        CallProblem::NoCamera if flatpak => "sec_fp.camera",
         CallProblem::NoCamera => "call.no_camera",
         CallProblem::DeviceFailed => "call.device_failed",
         CallProblem::MicrophoneDenied => "call.mic_denied",
         CallProblem::CameraDenied => "call.camera_denied",
-    })
+    }
 }
 
 /// Draws the dialog. Returns whether the user closed it.
@@ -1012,5 +1018,17 @@ mod incoming_screen_tests {
         fits_a_finger("zalor-incoming-call", |ui| {
             incoming(ui.ctx(), core.state(), &call, Timestamp(2_000), None);
         });
+    }
+}
+
+#[cfg(test)]
+mod sandbox_camera_tests {
+    use super::*;
+
+    #[test]
+    fn the_flatpak_says_that_it_has_no_camera() {
+        assert_eq!(problem_key(CallProblem::NoCamera, true), "sec_fp.camera");
+        assert_eq!(problem_key(CallProblem::NoCamera, false), "call.no_camera");
+        assert!(crate::i18n::t("sec_fp.camera").contains("Flatpak"));
     }
 }

@@ -20,6 +20,9 @@ struct Feed {
 
 impl StillCamera for Camera {
     fn open(&self) -> Result<Box<dyn CameraFeed>, String> {
+        if zalor_ui::desktop_facts::in_flatpak() {
+            return Err(zalor_ui::i18n::t("sec_fp.camera").to_owned());
+        }
         let latest = Latest::default();
         let slot = latest.clone();
         let (tx, errors) = unbounded_channel();
