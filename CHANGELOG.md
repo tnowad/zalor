@@ -33,6 +33,8 @@
   looked up for a typed link, stickers are suggested only from what is already here, and the
   sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
   yet known whether a chat is encrypted.
+- "Voice to text" is offered only in chats known not to be encrypted: the recording would go to
+  Zalo, and failed there anyway.
 
 ### Desktop
 - A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
@@ -250,6 +252,7 @@
 - A recalled, deleted or disappeared message no longer stays in its notification or bubble.
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
+- A folder's "Mark all as read" leaves the chats a filter hides alone, as its "Delete all" does.
 - The export dialog says why its button is off, leaves pictures and videos out while it cannot
   tell where sharing is blocked, and never copies a still encrypted picture. `zalor chats`
   no longer shows a disappearing message as a chat's preview.
