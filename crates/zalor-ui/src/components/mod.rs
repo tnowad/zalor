@@ -12,6 +12,7 @@ pub mod empty_state;
 pub mod icon_button;
 pub mod list_row;
 pub mod loading;
+pub mod menu;
 pub mod radio;
 pub mod scroll;
 pub mod section;
