@@ -198,6 +198,7 @@ impl State {
         let had_unread = unread_now > 0;
         // Behind the lock or in a window nobody looks at, being open is not being read.
         let reading = !self.away || self.watched.as_ref() == Some(conv);
+        self.opened_unseen = (!reading).then(|| conv.clone());
         let mut read = reading && self.list.mentions.remove(conv);
         if reading && c.has_unread() {
             c.unread = 0;
@@ -271,14 +272,18 @@ impl State {
         let Some(conv) = self.active.clone() else {
             return Vec::new();
         };
+        let opened = self.opened_unseen.take().as_ref() == Some(&conv);
         let Some(c) = self.conversations.get_mut(&conv) else {
             return Vec::new();
         };
-        if !c.has_unread() {
+        if c.unread == 0 && !(opened && c.has_unread()) {
             return Vec::new();
         }
         c.unread = 0;
-        c.marked_unread = false;
+        // A mark set by hand on the chat that was already open stays.
+        if opened {
+            c.marked_unread = false;
+        }
         c.rev += 1;
         self.list.mentions.remove(&conv);
         self.notices.read_conv(&conv);

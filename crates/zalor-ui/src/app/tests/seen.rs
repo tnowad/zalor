@@ -145,6 +145,7 @@ fn a_restored_chat_waits_for_the_unlock() {
     assert_eq!(rig.app.model().lock().state().active(), None);
     assert_eq!((seen(&rig), unread(&rig)), (0, 2));
     assert_ne!(rig.app.resume, None, "kept for after the unlock");
+    assert!(!saved().is_empty(), "and should the app be ended again");
 
     unlock(&mut rig);
     rig.app.resume_frame(&ctx);
@@ -217,5 +218,27 @@ fn the_lock_ends_the_reading_of_a_chat_in_its_own_window() {
     assert_eq!((seen(&rig), unread(&rig)), (0, 1), "before any frame");
     h.frame(&mut rig, Vec::new());
     arrives(&rig, "4");
+    assert_eq!(seen(&rig), 0);
+}
+
+/// "Mark as unread" on the chat that is open: looking away and back does not undo it.
+#[test]
+fn a_hand_set_mark_stays_after_looking_away() {
+    let (rig, _h) = reading();
+    let model = rig.app.model();
+    model
+        .lock()
+        .state_mut()
+        .mark_unread(&ConvId::new("a"), true);
+    model.lock().set_presence(true, false);
+    model.lock().set_presence(true, true);
+    assert!(
+        model
+            .lock()
+            .state()
+            .conversation(&ConvId::new("a"))
+            .expect("the chat")
+            .marked_unread
+    );
     assert_eq!(seen(&rig), 0);
 }
