@@ -272,7 +272,11 @@ fn choose(
                 t("backup.password_again"),
             );
         }
-        note::muted(ui, t("backup.password_warning"));
+        if form.password.is_empty() {
+            note::error(ui, t("move.password_none"));
+        } else {
+            note::muted(ui, t("backup.password_warning"));
+        }
     }
     let opened = form.hidden && state.is_hidden_pin(&form.pin);
     note::muted(ui, t("move.stays"));

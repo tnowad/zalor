@@ -78,7 +78,7 @@ impl UiApp {
             return false;
         }
         if set {
-            crate::restored_lock::answered();
+            crate::restored_lock::answered(&user);
             return false;
         }
         self.dialog = None;
@@ -90,7 +90,9 @@ impl UiApp {
             Some(crate::restored_lock::Answer::Set) => {
                 self.lock.open_dialog(&user, &self.app_prefs.app_lock);
             }
-            Some(crate::restored_lock::Answer::NotNow) => crate::restored_lock::answered(),
+            Some(crate::restored_lock::Answer::NotNow) => {
+                crate::restored_lock::answered(&user);
+            }
             None => {}
         }
         let time = ui.input(|i| i.time);

@@ -310,6 +310,13 @@ fn delete_history(data: &Path, account: &str, deletion: Deletion) -> io::Result<
         || zalo_client::session::write_private_with(&note, now_ms.to_string().as_bytes(), true);
     // On a full disk there may be no room for the note: what goes first makes it.
     let noted = note_it().is_ok();
+    // What a move has brought and not added yet, and a file written for one.
+    for dir in [crate::transfer::DIR, crate::transfer::OUT_DIR] {
+        match fs::remove_dir_all(data.join(dir).join(account)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
     // A sync or a search that started before this must not write what it read.
     crate::real::scrub::history_deleting(data, account);
     let before = history_size(data, account);

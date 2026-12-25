@@ -29,8 +29,9 @@ use zalor_ui::{Password, SharedModel, Waker};
 /// The directory of what has arrived and is not merged yet, in the data directory.
 pub const DIR: &str = "move-in";
 pub use file::OUT_DIR;
-/// What an interrupted move left is removed at a start once it is this old.
+/// What an interrupted move left is removed once it is this old.
 const KEPT_FOR: Duration = Duration::from_hours(24);
+const SWEEP_EVERY: Duration = Duration::from_mins(15);
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// How long one side waits for the other. Tests make them short.
@@ -81,6 +82,8 @@ impl Transfer {
         // What a closed or killed run left of a move: nothing of it was merged. It waits for
         // the move to be taken up again, a day at most.
         receive::sweep(&data, KEPT_FOR);
+        // A question a restore left unanswered.
+        zalor_ui::restored_lock::keep_in(&data);
         let _ = std::fs::remove_dir_all(data.join(OUT_DIR));
         Self {
             model,
@@ -270,10 +273,11 @@ impl Transfer {
             .name("zalor-move".into())
             .spawn(move || {
                 let shared = watch.shared.clone();
-                if let Err(failure) = work(watch) {
+                if let Err(failure) = work(watch.clone()) {
                     log::info!("move ended: {failure:?}");
                     shared.set(Stage::Failed(failure));
                 }
+                receive::linger(&watch.transfer.data, &watch.uid, KEPT_FOR, SWEEP_EVERY);
             });
         if let Err(e) = spawned {
             log::warn!("cannot start a move: {e}");
