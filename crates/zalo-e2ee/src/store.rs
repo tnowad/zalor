@@ -430,7 +430,12 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)
+    use std::io::Write as _;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    // Before the rename, through the handle that wrote it (Windows flushes no read-only one):
+    // a power loss must not leave the keys' name on an empty file.
+    f.sync_all()
 }
 
 #[cfg(test)]
