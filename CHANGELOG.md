@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Speed with large accounts
+- Messages arriving with thousands of chats are applied about 100 times faster: only the chat
+  that moved is moved in the list.
+- With disappearing messages on, only chats that changed are looked through for the next one due.
+- Filtering the chat list by label, the birthday reminder and the Android home widget do less
+  work with many chats and friends. Android keeps less picture memory.
+
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or

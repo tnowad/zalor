@@ -97,3 +97,35 @@ fn the_next_disappearing_message_does_not_look_through_unchanged_windows() {
     }
     assert_eq!(SCANNED.with(std::cell::Cell::get), 10);
 }
+
+/// The set the chat list's label filter uses says what asking chat by chat would.
+#[test]
+fn the_chats_of_a_label_are_those_that_show_it() {
+    let mut s = large();
+    let labels = (1..5i64)
+        .map(|id| crate::list_actions::Label {
+            id,
+            text: "label".into(),
+            text_key: String::new(),
+            color: String::new(),
+            emoji: String::new(),
+            offset: id,
+            create_time: 0,
+            // Overlapping: a chat shows the first label it is in.
+            conversations: (0..CHATS)
+                .step_by(usize::try_from(id).unwrap() + 1)
+                .map(conv)
+                .collect(),
+        })
+        .collect();
+    s.apply(ClientEvent::List(
+        crate::list_actions::ListEvent::LabelsLoaded { labels, version: 1 },
+    ));
+    for id in 0..6 {
+        let set = s.chats_labelled(id);
+        for i in 0..CHATS {
+            let shows = s.label_of(&conv(i)).is_some_and(|l| l.id == id);
+            assert_eq!(set.contains(&conv(i)), shows, "label {id}, chat {i}");
+        }
+    }
+}

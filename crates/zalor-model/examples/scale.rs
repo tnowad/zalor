@@ -6,14 +6,17 @@
 use std::time::Instant;
 
 use zalor_model::{
-    Account, ChatTab, ClientEvent, Conversation, ConversationKind, ConvId, IncomingMessage,
+    Account, ChatTab, ClientEvent, ConvId, Conversation, ConversationKind, IncomingMessage,
     MessageBody, MsgId, Preview, Reactions, Snapshot, State, Timestamp, UserId,
 };
 
 fn timed<R>(what: &str, f: impl FnOnce() -> R) -> R {
     let start = Instant::now();
     let out = f();
-    println!("{what:<44} {:>10.3} ms", start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "{what:<44} {:>10.3} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     out
 }
 
@@ -75,7 +78,10 @@ fn signed_in() -> State {
 fn memory(what: &str) {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     if let Some(line) = status.lines().find(|l| l.starts_with("VmRSS:")) {
-        println!("{what:<44} {:>10}", line.trim_start_matches("VmRSS:").trim());
+        println!(
+            "{what:<44} {:>10}",
+            line.trim_start_matches("VmRSS:").trim()
+        );
     }
 }
 
@@ -144,11 +150,12 @@ fn main() {
             std::hint::black_box(s.mark_conversation_read(c));
         }
     });
-    let snapshot: Snapshot = timed("snapshot", || s.snapshot(zalor_model::CACHED_MESSAGES).unwrap());
-    s.apply(ClientEvent::Vanish(zalor_model::vanish::VanishEvent::MessageTtls(vec![(
-        MsgId::new("1000000"),
-        3_600_000,
-    )])));
+    let snapshot: Snapshot = timed("snapshot", || {
+        s.snapshot(zalor_model::CACHED_MESSAGES).unwrap()
+    });
+    s.apply(ClientEvent::Vanish(
+        zalor_model::vanish::VanishEvent::MessageTtls(vec![(MsgId::new("1000000"), 3_600_000)]),
+    ));
     timed("disappearing: next due and sweep, x100", || {
         for _ in 0..100 {
             std::hint::black_box((s.next_vanish_ms(), s.sweep_vanished(0).len()));

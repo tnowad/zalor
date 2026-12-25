@@ -168,7 +168,16 @@ impl ChatList {
     /// The lines of the list, top to bottom.
     pub(super) fn lines<'a>(&self, state: &'a State) -> Vec<Line<'a>> {
         let filters = self.filters;
-        let wanted = |c: &&Conversation| filters.passes(state, c);
+        // A label's chats are looked up once: asking each chat for its label would search
+        // every label's list for every chat.
+        let labelled = filters.label.map(|id| state.chats_labelled(id));
+        let rest = Filters {
+            label: None,
+            ..filters
+        };
+        let wanted = |c: &&Conversation| {
+            labelled.as_ref().is_none_or(|set| set.contains(&c.id)) && rest.passes(state, c)
+        };
         let conv = |c| Line::Conv(c);
         if let Some(folder) = self.folder {
             return folder

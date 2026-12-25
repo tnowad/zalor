@@ -3,7 +3,6 @@
 //!
 //! Block sharing on [`State`] ([`crate::sharing`]).
 
-use crate::window::MessageWindow;
 use super::State;
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview};
 use crate::event::Command;
@@ -16,6 +15,7 @@ use crate::vanish::{
     DURATIONS_MS, Denied, TtlChange, Vanish, VanishCommand, VanishEvent, VanishSnapshot, event_id,
     expired, parse_event_id,
 };
+use crate::window::MessageWindow;
 
 /// An expired row: its row id and server id.
 type Dead = (u64, Option<MsgId>);

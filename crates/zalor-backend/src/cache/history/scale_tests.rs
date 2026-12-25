@@ -32,7 +32,10 @@ fn put(conv: &ConvId, id: u32) -> HistoryOp {
 fn timed<R>(what: &str, f: impl FnOnce() -> R) -> R {
     let start = Instant::now();
     let out = f();
-    eprintln!("scale {what:<40} {:>10.3} ms", start.elapsed().as_secs_f64() * 1000.0);
+    eprintln!(
+        "scale {what:<40} {:>10.3} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     out
 }
 
@@ -65,7 +68,11 @@ fn scale_history() {
     }
     let page = |conv: &ConvId, before: Option<u32>| {
         let before = before.map(|b| MsgId::new(b.to_string()));
-        history.page(conv, before.as_ref(), 30, 0).unwrap().messages.len()
+        history
+            .page(conv, before.as_ref(), 30, 0)
+            .unwrap()
+            .messages
+            .len()
     };
     timed("open a small chat", || page(&small(17), None));
     timed("open the big chat", || page(&big, None));
@@ -78,9 +85,13 @@ fn scale_history() {
         }
     });
     let one = |conv: &ConvId, id: u32| history.apply(&[put(conv, id)]).unwrap();
-    timed("one message into a small chat", || one(&small(18), TOTAL + 1));
+    timed("one message into a small chat", || {
+        one(&small(18), TOTAL + 1)
+    });
     timed("one message into the big chat", || one(&big, TOTAL + 2));
     timed("size", || history.size());
-    timed("enforce, nothing due", || history.enforce(Limits::default(), 0).unwrap());
+    timed("enforce, nothing due", || {
+        history.enforce(Limits::default(), 0).unwrap()
+    });
     timed("conversations", || history.convs().unwrap().len());
 }

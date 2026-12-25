@@ -34,22 +34,28 @@ fn model() -> SharedModel {
 fn timed<R>(what: &str, f: impl FnOnce() -> R) -> R {
     let start = Instant::now();
     let out = f();
-    eprintln!("scale {what:<40} {:>10.3} ms", start.elapsed().as_secs_f64() * 1000.0);
+    eprintln!(
+        "scale {what:<40} {:>10.3} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     out
 }
 
 fn receive(model: &SharedModel, chat: usize, n: usize) {
-    model.lock().state_mut().apply(ClientEvent::MessageReceived {
-        conv: ConvId::new(format!("u:{chat}")),
-        message: IncomingMessage {
-            server_id: MsgId::new(format!("{n}")),
-            local_id: None,
-            sender: UserId::new(format!("{chat}")),
-            ts: Timestamp(1_700_000_000_000 + n as i64),
-            body: MessageBody::Text("một tin nhắn thử, không có gì đặc biệt".to_owned()),
-            reactions: Reactions::default(),
-        },
-    });
+    model
+        .lock()
+        .state_mut()
+        .apply(ClientEvent::MessageReceived {
+            conv: ConvId::new(format!("u:{chat}")),
+            message: IncomingMessage {
+                server_id: MsgId::new(format!("{n}")),
+                local_id: None,
+                sender: UserId::new(format!("{chat}")),
+                ts: Timestamp(1_700_000_000_000 + n as i64),
+                body: MessageBody::Text("một tin nhắn thử, không có gì đặc biệt".to_owned()),
+                reactions: Reactions::default(),
+            },
+        });
 }
 
 #[test]

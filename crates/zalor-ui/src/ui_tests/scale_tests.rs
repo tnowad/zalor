@@ -131,12 +131,10 @@ fn scale_frames() {
         for n in 0..21 {
             let chat = conv((n * 911) % CHATS);
             let model = bench.app.model().clone();
-            model
-                .lock()
-                .apply(ClientEvent::MessageReceived {
-                    conv: chat,
-                    message: message(10_000 + n),
-                });
+            model.lock().apply(ClientEvent::MessageReceived {
+                conv: chat,
+                message: message(10_000 + n),
+            });
             times.push(bench.frame(Vec::new()));
         }
         times.sort_unstable();
