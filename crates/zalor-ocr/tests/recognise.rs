@@ -45,6 +45,16 @@ impl OutlinePen for Pen<'_> {
 
 /// `lines` in `size` pixel letters, dark on light.
 fn draw(lines: &[&str], size: f32, width: u32) -> (Vec<u8>, u32, u32) {
+    paint(lines, size, width, (255, 20, 0.0))
+}
+
+/// The same with the greys of paper and ink, and the page turned by `degrees`.
+fn paint(
+    lines: &[&str],
+    size: f32,
+    width: u32,
+    (paper, ink, degrees): (u8, u8, f32),
+) -> (Vec<u8>, u32, u32) {
     let font = FontRef::new(FONT).unwrap();
     let outlines = font.outline_glyphs();
     let metrics = font.glyph_metrics(Size::new(size), LocationRef::default());
@@ -52,7 +62,7 @@ fn draw(lines: &[&str], size: f32, width: u32) -> (Vec<u8>, u32, u32) {
     let step = size * 1.6;
     let height = (step * (lines.len() as f32 + 0.6)) as u32;
     let mut picture = Pixmap::new(width, height).unwrap();
-    picture.fill(Color::WHITE);
+    picture.fill(Color::from_rgba8(paper, paper, paper, 255));
     let mut path = PathBuilder::new();
     for (i, line) in lines.iter().enumerate() {
         let mut x = size;
@@ -72,13 +82,13 @@ fn draw(lines: &[&str], size: f32, width: u32) -> (Vec<u8>, u32, u32) {
         assert!(x < width as f32, "the line does not fit");
     }
     let mut paint = Paint::default();
-    paint.set_color_rgba8(20, 20, 20, 255);
+    paint.set_color_rgba8(ink, ink, ink, 255);
     paint.anti_alias = true;
     picture.fill_path(
         &path.finish().unwrap(),
         &paint,
         FillRule::Winding,
-        Transform::identity(),
+        Transform::from_rotate_at(degrees, width as f32 / 2.0, height as f32 / 2.0),
         None,
     );
     (picture.take(), width, height)
@@ -161,4 +171,23 @@ fn words_come_with_their_places() {
 fn a_picture_without_text_gives_no_words() {
     let Some(engine) = engine() else { return };
     assert!(read(&engine, &(vec![200; 320 * 200 * 4], 320, 200)).is_empty());
+}
+
+/// Pictures less kind than a screenshot. The bounds are loose: they catch a broken pipeline,
+/// and the figures printed are the ones `docs/ocr.md` gives.
+#[test]
+fn harder_pictures() {
+    let Some(engine) = engine() else { return };
+    let want = VIETNAMESE.join("\n");
+    for (what, size, look, most) in [
+        ("light on dark", 28.0, (25, 230, 0.0), 80),
+        ("grey on grey", 28.0, (170, 90, 0.0), 80),
+        ("turned 2 degrees", 28.0, (255, 20, 2.0), 150),
+        ("11 px letters", 11.0, (255, 20, 0.0), 300),
+    ] {
+        let picture = paint(&VIETNAMESE, size, (size * 28.0) as u32, look);
+        let errors = errors_per_thousand(&want, &read(&engine, &picture).text());
+        eprintln!("{what}: {errors} per 1000 wrong");
+        assert!(errors <= most, "{what}: {errors} per 1000");
+    }
 }
