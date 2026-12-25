@@ -580,7 +580,10 @@ mod rights_tests {
         let dir = std::env::temp_dir().join(format!("zalor-ics-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a folder");
         let path = super::write_calendar(&dir, "made up").expect("written");
-        let mode = std::fs::metadata(&path).expect("it exists").permissions().mode();
+        let mode = std::fs::metadata(&path)
+            .expect("it exists")
+            .permissions()
+            .mode();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(mode & 0o077, 0, "{mode:o}");
     }

@@ -656,7 +656,9 @@ mod tests {
             shell,
         };
         assert_eq!(backend.search("nguyen van an")[0].subtitle, "");
-        backend.settings.update(|s| s.desktop_search_previews = true);
+        backend
+            .settings
+            .update(|s| s.desktop_search_previews = true);
         assert_eq!(backend.search("nguyen van an")[0].subtitle, "hẹn mai nhé");
     }
 

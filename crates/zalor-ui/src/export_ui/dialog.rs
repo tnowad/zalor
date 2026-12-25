@@ -686,50 +686,6 @@ fn strength(password: &str) -> Strength {
     }
 }
 
-#[cfg(test)]
-mod strength_tests {
-    use super::*;
-
-    #[test]
-    fn the_dialog_shows_the_strength_of_a_zip_password() {
-        crate::i18n::set_language(crate::i18n::Lang::En);
-        let ctx = egui::Context::default();
-        crate::fonts::install(&ctx);
-        crate::theme::apply(&ctx);
-        let state = State::default();
-        let mut form = Form::new(None);
-        form.zip = true;
-        form.password = "short".into();
-        let mut shown = String::new();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(600.0, 2000.0),
-            )),
-            ..Default::default()
-        };
-        let mut output = ctx.run_ui(input, |ui| form_ui(ui, &state, &mut form));
-        output.textures_delta.clear();
-        for clipped in &output.shapes {
-            if let egui::Shape::Text(text) = &clipped.shape {
-                shown.push_str(&text.galley.job.text);
-                shown.push('\n');
-            }
-        }
-        assert!(shown.contains("Password strength: weak"), "{shown}");
-    }
-
-    #[test]
-    fn short_and_repeated_passwords_are_weak() {
-        for weak in ["a", "12345678", "Tr0ub4dor&3", "aaaaaaaaaaaaaaaaaaaaaaaa"] {
-            assert_eq!(strength(weak), Strength::Weak, "{weak}");
-        }
-        assert_eq!(strength("lanhuongbien"), Strength::Weak);
-        assert_eq!(strength("lanhuongbienxanh"), Strength::Fair);
-        assert_eq!(strength("four unrelated common words"), Strength::Strong);
-    }
-}
-
 /// The chats to pick from; hidden ones only once their PIN is typed.
 fn chat_list(ui: &mut Ui, state: &State, form: &mut Form) {
     let unlocked = state.is_hidden_pin(&form.pin);
@@ -868,5 +824,49 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
             &mut form.unencrypted_ok,
             t("export.e2ee_ok"),
         );
+    }
+}
+
+#[cfg(test)]
+mod strength_tests {
+    use super::*;
+
+    #[test]
+    fn the_dialog_shows_the_strength_of_a_zip_password() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let state = State::default();
+        let mut form = Form::new(None);
+        form.zip = true;
+        form.password = "short".into();
+        let mut shown = String::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 2000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| form_ui(ui, &state, &mut form));
+        output.textures_delta.clear();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                shown.push_str(&text.galley.job.text);
+                shown.push('\n');
+            }
+        }
+        assert!(shown.contains("Password strength: weak"), "{shown}");
+    }
+
+    #[test]
+    fn short_and_repeated_passwords_are_weak() {
+        for weak in ["a", "12345678", "Tr0ub4dor&3", "aaaaaaaaaaaaaaaaaaaaaaaa"] {
+            assert_eq!(strength(weak), Strength::Weak, "{weak}");
+        }
+        assert_eq!(strength("lanhuongbien"), Strength::Weak);
+        assert_eq!(strength("lanhuongbienxanh"), Strength::Fair);
+        assert_eq!(strength("four unrelated common words"), Strength::Strong);
     }
 }
