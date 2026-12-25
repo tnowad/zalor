@@ -11,6 +11,7 @@ impl Composer {
         crate::e2ee::set_search_line(ui.ctx(), !state.may_look_up(conv));
         let mut out = Vec::new();
         self.picker = None;
+        let top = ui.cursor().top();
         let group = state
             .conversation(conv)
             .is_some_and(zalor_model::Conversation::is_group);
@@ -68,7 +69,9 @@ impl Composer {
         }
         let focused = ui.memory(|m| m.has_focus(id));
         let te = TextEditState::load(&ctx, id);
-        let composing = te.as_ref().is_some_and(|s| s.preedit().is_some());
+        // A frame in which the input method wrote is one of composing too: the Enter that
+        // ends a composition may come with it and never sends.
+        let composing = te.as_ref().is_some_and(|s| s.preedit().is_some()) || ime_wrote(ui);
         let n = draft.text.chars().count();
         let sel = te
             .as_ref()
@@ -408,11 +411,16 @@ impl Composer {
                     &[("name", conv_name)],
                 )
             };
-            let output = egui::ScrollArea::vertical()
+            let tallest = max_lines * row_height + f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM);
+            // The row this is in is one line tall, so the input would never grow past that: it
+            // is given the height its text had, up to the tallest.
+            let grown = id.with("grown");
+            let had: f32 = ui.data(|d| d.get_temp(grown)).unwrap_or(INPUT_HEIGHT);
+            let scrolled = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
                 .content_margin(egui::Margin::ZERO)
-                .min_scrolled_height(INPUT_HEIGHT)
-                .max_height(max_lines * row_height + f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM))
+                .min_scrolled_height(had.clamp(INPUT_HEIGHT, tallest))
+                .max_height(tallest)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     let mut layouter = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
@@ -450,8 +458,13 @@ impl Composer {
                         .desired_width(ui.available_width() - buttons)
                         .layouter(&mut layouter)
                         .show(ui)
-                })
-                .inner;
+                });
+            let has = scrolled.content_size.y;
+            if (has - had).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(grown, has));
+                ui.ctx().request_repaint();
+            }
+            let output = scrolled.inner;
             crate::keyboard::set(&output.response, crate::keyboard::Kind::Message);
             let mut ops = Vec::new();
             writing::spelling(ui, state, conv, &output, draft, id, &mut ops);
@@ -578,10 +591,13 @@ impl Composer {
                     .map(|r| r.primary.index.0)
             })
             .flatten();
-        if let Some(e) =
-            self.writing
-                .offers(ui, &draft.text, at_caret, &self.emoji.recent, input_rect)
-        {
+        if let Some(e) = self.writing.offers(
+            ui,
+            &draft.text,
+            at_caret,
+            &self.emoji.recent,
+            egui::pos2(input_rect.right(), top),
+        ) {
             let at = at_caret.unwrap_or_else(|| draft.text.chars().count());
             let gap = if draft.text.chars().nth(at.wrapping_sub(1)) == Some(' ') {
                 ""
@@ -765,4 +781,16 @@ impl Composer {
         self.emoji.store(&ctx);
         out
     }
+}
+
+/// Whether the input method composed or committed text this frame.
+pub(super) fn ime_wrote(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Ime(egui::ImeEvent::Preedit { .. } | egui::ImeEvent::Commit(_))
+            )
+        })
+    })
 }

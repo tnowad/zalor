@@ -3,7 +3,7 @@
 
 use egui::text::CCursorRange;
 use egui::text_edit::{TextEditOutput, TextEditState};
-use egui::{Context, Id, Rect, Ui};
+use egui::{Context, Id, Pos2, Ui};
 use zalor_model::writing::{MAX_PLANNED, MAX_TEXT, PlanState, WritingOp};
 use zalor_model::{ConvId, State, Timestamp};
 
@@ -123,14 +123,15 @@ impl Tools {
         }
     }
 
-    /// The emoji for the word at `caret`, in a strip above `input`. Returns the one clicked.
+    /// The emoji for the word at `caret`, in a strip ending at `corner`, the top right of the
+    /// composer, so that it covers none of its buttons. Returns the one clicked.
     pub(super) fn offers(
         &mut self,
         ui: &Ui,
         text: &str,
         caret: Option<usize>,
         recent: &[String],
-        input: Rect,
+        corner: Pos2,
     ) -> Option<&'static str> {
         self.offered = None;
         let caret = caret.filter(|_| crate::chat_prefs::get(ui.ctx()).emoji_suggest)?;
@@ -145,7 +146,7 @@ impl Tools {
         egui::Area::new(Id::unique("zalor-emoji-offers"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_BOTTOM)
-            .fixed_pos(input.right_top())
+            .fixed_pos(corner)
             .constrain(true)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
