@@ -24,6 +24,7 @@ Code: `crates/zalor-backend/src/transfer/`, the card in `crates/zalor-ui/src/set
 | Folders, collections, archive, snoozes, notes about people | yes | what is here stays; folders and collections are taken only where this device has none |
 | Imported Zalo PC history | yes | added by message id |
 | Drafts | text only | added where there is none here |
+| Own quick messages, spelling words, planned messages | yes | added; a planned one arrives switched off, so that the two devices never both send it |
 | Own stickers, GIF favourites, hidden sticker sets | yes | added |
 | Downloaded files | with "everything" | added under a free name; one already here is kept |
 | Favourites, muted callers, chat backgrounds | yes | added |

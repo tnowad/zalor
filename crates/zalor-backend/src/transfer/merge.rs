@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use zalor_model::{ClientEvent, Command, ConvId, Snapshot, StoredDraft};
+use zalor_model::writing::{WritingData, WritingOp};
+use zalor_model::{ClientEvent, Command, ConvId, Snapshot, StoredDraft, Timestamp};
 use zalor_ui::move_api::{Failure, Parts};
 
 use super::Watch;
@@ -31,10 +32,14 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
     // all.
     let mut chats = None;
     let mut unsent = None;
+    let mut writing = None;
     for (i, part) in manifest.items.iter().enumerate() {
         match part.kind {
             Kind::Snapshot => chats = Some(snapshot_of(read(i)?, uid, has_history)?),
             Kind::Drafts => unsent = Some(read_drafts(&read(i)?)?),
+            Kind::Writing => {
+                writing = Some(WritingData::from_file(&read(i)?).map_err(|_| Failure::Damaged)?);
+            }
             Kind::Imported => {
                 serde_json::from_slice::<Value>(&read(i)?).map_err(|_| Failure::Damaged)?;
                 // As is the one here that theirs are added to.
@@ -83,9 +88,9 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
                     })?;
                     added.stickers = true;
                 }
-                // The settings are the user's to decide: the window merges them. The chats and
-                // drafts go into the running app, below.
-                Kind::Prefs | Kind::Snapshot | Kind::Drafts => {}
+                // The settings are the user's to decide: the window merges them. The chats,
+                // drafts and writing data go into the running app, below.
+                Kind::Prefs | Kind::Snapshot | Kind::Drafts | Kind::Writing => {}
                 Kind::File => {
                     write(&|| file(data, uid, &item(i), part))?;
                     added.files += 1;
@@ -106,6 +111,9 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
     }
     if let Some(drafts) = unsent {
         add_drafts(watch, drafts);
+    }
+    if let Some(writing) = writing {
+        add_writing(watch, writing);
     }
     transfer.dispatch(Command::MyStickers(
         zalor_model::my_stickers::MyStickersCommand::Load,
@@ -187,6 +195,16 @@ fn imported(path: &Path, new: &[u8]) -> Result<(), Failure> {
     let bytes = serde_json::to_vec(&here).map_err(|_| Failure::Damaged)?;
     fs::create_dir_all(path.parent().ok_or(Failure::Disk)?).map_err(|_| Failure::Disk)?;
     zalo_client::session::write_private_with(path, &bytes, true).map_err(|_| Failure::Disk)
+}
+
+/// Own quick messages and words are added; planned messages arrive switched off, so that
+/// the two devices never both send one.
+fn add_writing(watch: &Watch, theirs: WritingData) {
+    let mut core = watch.transfer.model.lock();
+    let now = Timestamp(chrono::Utc::now().timestamp_millis());
+    let merge = WritingOp::Merge(Box::new(theirs));
+    let save = core.state_mut().writing_op(merge, now);
+    core.dispatch_all(save);
 }
 
 fn read_drafts(bytes: &[u8]) -> Result<Drafts, Failure> {

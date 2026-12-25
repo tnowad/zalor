@@ -40,6 +40,10 @@ pub(crate) struct Schedule {
     time: TimeInput,
 }
 
+zalo_redact::redacted_debug!(
+    struct Schedule { replan }
+);
+
 impl Schedule {
     pub(crate) fn new(replan: Option<u64>) -> Self {
         Self {
@@ -117,7 +121,7 @@ fn when(at: i64) -> String {
         .map_or_else(String::new, |d| d.format("%H:%M %d/%m/%Y").to_string())
 }
 
-fn status(state: &State, p: &Planned) -> String {
+pub(crate) fn status(state: &State, p: &Planned) -> String {
     let left = state
         .group_admin()
         .info(&p.conv)
@@ -138,6 +142,7 @@ fn status(state: &State, p: &Planned) -> String {
         PlanState::Unchecked => "writing.unchecked",
         PlanState::QuoteUnknown => "writing.quote_unknown",
         PlanState::EncryptionChanged => "writing.encryption_changed",
+        PlanState::Moved => "writing.moved",
     };
     tf(key, &[("time", &when(p.at))])
 }

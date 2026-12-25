@@ -16,6 +16,8 @@ hmac = "0.12.1"
 sha2 = "0.10.9"
 serde.workspace = true
 log.workspace = true
+# What is kept for writing holds on to what a newer version wrote.
+serde_json.workspace = true
 # Long file names are cut between letters as a reader sees them.
 unicode-segmentation = "1.12"
 
@@ -32,9 +34,6 @@ mark-probe = []
 # The quarantine mark on received files (MIT / Apache-2.0, safe API over rustix).
 [target.'cfg(target_os = "macos")'.dependencies]
 xattr = "1.6"
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

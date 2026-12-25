@@ -118,7 +118,7 @@ impl Rig {
         let app = App {
             changes: Mutex::new(None),
             account: Box::new(move || signed_in.lock().unwrap().clone()),
-            restore: Box::new(move |_, _, drafts| given.lock().unwrap().extend(drafts)),
+            restore: Box::new(move |_, _, drafts, _| given.lock().unwrap().extend(drafts)),
             wake: Box::new(|| {}),
             shown: Box::new(|convs| {
                 Some(

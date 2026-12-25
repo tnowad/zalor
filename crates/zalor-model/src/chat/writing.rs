@@ -64,6 +64,15 @@ pub enum PlanState {
     QuoteUnknown,
     /// The chat became encrypted since it was planned.
     EncryptionChanged,
+    /// Came from a backup or another device: switched off, so that two devices never both
+    /// send it.
+    Moved,
+}
+
+/// A state this version does not know (a newer one wrote it) is one to ask about.
+fn read_state<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PlanState, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or(PlanState::Unsure))
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,8 +90,18 @@ pub struct Planned {
     pub encrypted: bool,
     /// The chat's disappearing time (ms) when this was planned.
     pub ttl: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_state")]
     pub state: PlanState,
+    /// The person was notified that it is held.
+    #[serde(default)]
+    pub told: bool,
+}
+
+impl Planned {
+    /// Waits for the person: it will not go by itself.
+    pub fn is_held(&self) -> bool {
+        !matches!(self.state, PlanState::Waiting | PlanState::Going)
+    }
 }
 
 zalo_redact::redacted_debug!(struct Planned { id, at, state });
@@ -108,6 +127,57 @@ pub struct WritingData {
     pub spell_off: Vec<ConvId>,
     pub versions: Vec<DraftVersion>,
     pub next_id: u64,
+    /// What the file holds and this version cannot read: entries by their list, and unknown
+    /// parts under their own name. Written back as it was.
+    #[serde(skip)]
+    pub unread: Vec<(String, serde_json::Value)>,
+}
+
+/// The lists of the file, read entry by entry.
+const LISTS: [&str; 5] = ["quick", "planned", "words", "spell_off", "versions"];
+
+impl WritingData {
+    /// Reads the file's text: what cannot be read is kept, not lost with the rest.
+    pub fn from_file(bytes: &[u8]) -> serde_json::Result<Self> {
+        let mut file: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes)?;
+        let mut unread = Vec::new();
+        let mut known = serde_json::Map::new();
+        for name in LISTS {
+            let Some(serde_json::Value::Array(entries)) = file.remove(name) else {
+                continue;
+            };
+            let (good, bad): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
+                let alone = serde_json::json!({ name: [entry] });
+                serde_json::from_value::<Self>(alone).is_ok()
+            });
+            unread.extend(bad.into_iter().map(|e| (name.to_owned(), e)));
+            known.insert(name.to_owned(), good.into());
+        }
+        if let Some(next) = file.remove("next_id") {
+            known.insert("next_id".to_owned(), next);
+        }
+        unread.extend(file);
+        let mut data: Self = serde_json::from_value(known.into())?;
+        data.unread = unread;
+        Ok(data)
+    }
+
+    /// The file's text.
+    pub fn to_file(&self) -> serde_json::Result<Vec<u8>> {
+        let mut file = serde_json::to_value(self)?;
+        if let Some(file) = file.as_object_mut() {
+            for (name, value) in &self.unread {
+                if LISTS.contains(&name.as_str()) {
+                    if let Some(list) = file.get_mut(name).and_then(|l| l.as_array_mut()) {
+                        list.push(value.clone());
+                    }
+                } else {
+                    file.insert(name.clone(), value.clone());
+                }
+            }
+        }
+        serde_json::to_vec(&file)
+    }
 }
 
 zalo_redact::redacted_debug!(struct WritingData { next_id });
@@ -167,6 +237,8 @@ pub enum WritingOp {
     CancelPlan(u64),
     /// The person says: send it now, whatever held it.
     SendPlanNow(u64),
+    /// What a restored backup holds ([`WritingData::merge_moved`]).
+    Merge(Box<WritingData>),
     /// The history is deleted: no planned text or draft version stays.
     ForgetHistory,
     KeepVersion {
@@ -187,6 +259,7 @@ zalo_redact::redacted_debug!(
         Replan,
         CancelPlan,
         SendPlanNow,
+        Merge,
         ForgetHistory,
         KeepVersion,
     }
@@ -196,6 +269,46 @@ impl WritingData {
     fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+
+    /// Adds what a backup or another device had of the own quick messages, planned messages
+    /// and words. What is here stays; a planned one arrives switched off.
+    pub fn merge_moved(&mut self, other: WritingData) {
+        for mut quick in other.quick.into_iter().take(MAX_LOCAL_QUICK) {
+            let known = self
+                .quick
+                .iter()
+                .any(|q| q.keyword.eq_ignore_ascii_case(&quick.keyword));
+            if !known {
+                quick.id = 0;
+                self.put_quick(quick);
+            }
+        }
+        for mut planned in other.planned {
+            let known = self.planned.iter().any(|p| {
+                (&p.conv, p.at, &p.account) == (&planned.conv, planned.at, &planned.account)
+                    && p.text == planned.text
+            });
+            if !known
+                && self.planned.len() < MAX_PLANNED
+                && planned.text.text.chars().count() <= MAX_TEXT
+            {
+                planned.id = self.id();
+                planned.state = PlanState::Moved;
+                planned.told = true;
+                self.planned.push(planned);
+            }
+        }
+        for word in other.words {
+            if self.words.len() < MAX_WORDS && !self.words.contains(&word) {
+                self.words.push(word);
+            }
+        }
+        for conv in other.spell_off {
+            if !self.spell_off.contains(&conv) {
+                self.spell_off.push(conv);
+            }
+        }
     }
 
     fn put_quick(&mut self, mut item: LocalQuick) {
@@ -275,6 +388,23 @@ impl State {
             dirty,
             ..Writing::default()
         };
+    }
+
+    /// The planned messages that became held since the last call, once that is on disk (or
+    /// cannot be), for a notification each.
+    pub fn take_held_planned(&mut self) -> Vec<Planned> {
+        if !(self.writing_on_disk() || self.writing.failed) {
+            return Vec::new();
+        }
+        let mut held = Vec::new();
+        for p in &mut self.writing.data.planned {
+            if p.is_held() && !p.told {
+                p.told = true;
+                held.push(p.clone());
+            }
+        }
+        self.writing.dirty |= !held.is_empty();
+        held
     }
 
     /// The save of what is kept for writing, if something changed. Whoever sends commands
@@ -417,6 +547,7 @@ impl State {
                         text,
                         quote,
                         state: PlanState::Waiting,
+                        told: false,
                     };
                     self.writing.data.planned.push(planned);
                 }
@@ -437,14 +568,20 @@ impl State {
                     if let Some(p) = self.writing.data.planned.iter_mut().find(|p| p.id == id) {
                         (p.at, p.encrypted, p.ttl) = (at, secure, ttl);
                         p.state = PlanState::Waiting;
+                        p.told = false;
                     }
                 }
             }
             WritingOp::CancelPlan(id) => self.writing.data.planned.retain(|p| p.id != id),
             WritingOp::SendPlanNow(id) => check = self.take_planned(id, now, true),
+            WritingOp::Merge(other) => self.writing.data.merge_moved(*other),
             WritingOp::ForgetHistory => {
                 self.writing.data.versions.clear();
                 self.writing.data.planned.clear();
+                self.writing
+                    .data
+                    .unread
+                    .retain(|(list, _)| !matches!(list.as_str(), "planned" | "versions"));
             }
             WritingOp::KeepVersion { conv, text } => {
                 // Nothing of a chat with disappearing messages is kept past them.
@@ -481,6 +618,16 @@ impl State {
             .map(|p| p.id)
             .collect();
         let before = self.writing.data.clone();
+        // A save or a block list that is never answered does not hold the others up for ever.
+        if let Some(going) = &self.writing.going
+            && now.0.saturating_sub(going.at.0) > LATE_MS
+        {
+            let id = going.id;
+            self.writing.going = None;
+            if let Some(p) = self.writing.data.planned.iter_mut().find(|p| p.id == id) {
+                p.state = PlanState::Unchecked;
+            }
+        }
         // One at a time: the queue keeps their order and its own pace.
         let mut check = None;
         for id in due {
@@ -521,8 +668,8 @@ impl State {
         if self.writing.dirty {
             return Some(0);
         }
-        if self.writing.going.is_some() {
-            return None;
+        if let Some(going) = &self.writing.going {
+            return Some(going.at.0 + LATE_MS + 1);
         }
         self.writing
             .data
@@ -598,6 +745,7 @@ impl State {
         let blocked_before = direct.then(|| self.contacts.blocked_reads());
         let check = direct.then(|| Command::Contacts(self.contacts.reload_blocked()));
         self.writing.data.planned[at].state = PlanState::Going;
+        self.writing.data.planned[at].told = false;
         self.writing.dirty = true;
         self.writing.going = Some(Going {
             id,

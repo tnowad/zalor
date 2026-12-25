@@ -28,14 +28,18 @@ use chrono::NaiveDate;
 use egui::text::LayoutJob;
 use egui::{Align2, CornerRadius, Pos2, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
 use zalor_model::notices::{MENTION_PAGE, MentionNotice, NoticeKind, ReactionNotice};
+use zalor_model::writing::WritingOp;
 use zalor_model::{ConvId, MsgId, State, Timestamp, UserId};
 
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
+use crate::components::list_row::ListRow;
 use crate::components::{focus_ring, menu_body, tabs};
+use crate::composer::Draft;
 use crate::i18n::t;
 use crate::input_mode;
 use crate::tokens::{radius, size, space, text};
+use crate::writing::panel::{self, Done, Schedule};
 use crate::{avatar, emoji_art, icons, theme, time_fmt};
 
 const ROW_HEIGHT: f32 = 64.0;
@@ -61,6 +65,8 @@ pub enum NotiAction {
     MarkReactionRead(ConvId, MsgId),
     /// Delete the message for the account only, and drop its rows.
     Delete(ConvId, MsgId),
+    /// Something done in the list of planned messages.
+    Writing(Box<WritingOp>),
     /// The back arrow.
     Back,
 }
@@ -72,6 +78,9 @@ pub struct NotiCenter {
     /// Rows of the Mention tab shown so far.
     visible: usize,
     selected: Option<(ConvId, MsgId)>,
+    /// The list of planned messages is open, and the one given a new time.
+    planned: bool,
+    schedule: Option<Schedule>,
 }
 
 /// Runs of `times` (newest first) that fall on one local day, in order. A time without a local
@@ -186,6 +195,7 @@ impl NotiCenter {
         ui.add_space(space::S);
         self.tabs(ui);
         ui.add_space(space::XS);
+        self.planned_windows(ui.ctx(), state, now, &mut out);
         match self.tab {
             NotiTab::Mention => self.mention_tab(ui, state, &mut out),
             NotiTab::Emotion => self.emotion_tab(ui, state, now, &mut out),
@@ -211,6 +221,7 @@ impl NotiCenter {
             .iter()
             .filter(|n| !state.is_hidden(&n.conv))
             .collect();
+        self.held_rows(ui, state);
         if items.is_empty() {
             empty(ui, "noti.empty_mention", icons::CHAT_CIRCLE_TEXT);
             return;
@@ -241,6 +252,57 @@ impl NotiCenter {
             self.visible = more;
             ui.ctx().request_repaint();
         }
+    }
+
+    /// The planned messages that wait for the person, above the mentions.
+    fn held_rows(&mut self, ui: &mut Ui, state: &State) {
+        let held: Vec<_> = panel::listed(state).filter(|p| p.is_held()).collect();
+        if held.is_empty() {
+            return;
+        }
+        ui.label(
+            RichText::new(t("writing.held_heading"))
+                .font(theme::semibold(text::SMALL))
+                .color(theme::palette(ui).text_secondary),
+        );
+        // A few; the rest are in the list they open.
+        for p in held.iter().take(3) {
+            let name = state.conversation(&p.conv).map_or("", |c| c.name.as_str());
+            let why = panel::status(state, p);
+            let id = egui::Id::unique(("noti-planned", p.id));
+            if ListRow::new(id, name).subtitle(&why).show(ui).clicked() {
+                self.planned = true;
+            }
+        }
+        ui.separator();
+    }
+
+    fn planned_windows(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        now: Timestamp,
+        out: &mut Vec<NotiAction>,
+    ) {
+        let mut done = Vec::new();
+        if self.planned {
+            let (open, reschedule) = panel::planned(ctx, state, &mut done);
+            self.planned = open;
+            if let Some(id) = reschedule {
+                self.schedule = Some(Schedule::new(Some(id)));
+            }
+        }
+        if let Some(schedule) = &mut self.schedule {
+            // A new time for a planned one: the draft is not touched.
+            let (conv, mut draft) = (ConvId::new(""), Draft::default());
+            if !schedule.show(ctx, &conv, &mut draft, now, false, &mut done) {
+                self.schedule = None;
+            }
+        }
+        out.extend(done.into_iter().filter_map(|d| match d {
+            Done::Op(op) => Some(NotiAction::Writing(Box::new(op))),
+            Done::Insert(_) => None,
+        }));
     }
 
     fn emotion_tab(

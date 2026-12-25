@@ -3757,6 +3757,9 @@ words.export_since = From {from}
 words.export_until = Up to {to}
 words.f_gallery = Gallery of photos and files
 words.f_gallery_how = Photos, videos, files, links and voice messages of all your chats in one place.
+writing.notice_title = Planned message
+writing.held_heading = Planned messages not sent
+writing.moved = From a backup or another device, so it is switched off. Send it now or choose a new time.
 
 # Move to another device (move.*)
 move.title = Move to another device

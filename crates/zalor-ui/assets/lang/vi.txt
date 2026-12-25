@@ -3757,6 +3757,9 @@ words.export_since = Từ {from}
 words.export_until = Đến {to}
 words.f_gallery = Thư viện ảnh và file
 words.f_gallery_how = Ảnh, video, file, link và tin nhắn thoại của mọi trò chuyện ở một nơi.
+writing.notice_title = Tin hẹn giờ
+writing.held_heading = Tin hẹn giờ chưa gửi
+writing.moved = Tin từ bản sao lưu hoặc thiết bị khác nên đang tắt. Hãy gửi ngay hoặc chọn giờ mới.
 
 # Move to another device (move.*)
 move.title = Chuyển sang thiết bị khác

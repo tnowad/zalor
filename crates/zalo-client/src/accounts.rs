@@ -95,7 +95,7 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("sticker-store", Holds::Cache, true, false),
     dir("todo", Holds::Data, true, false),
     // Own quick messages, planned messages, own words.
-    dir("writing", Holds::Data, true, false),
+    dir("writing", Holds::Data, true, true),
 ];
 
 /// What `folder` holds of `uid`: `<uid>` and everything named `<uid>.…` (the file, its lock, a

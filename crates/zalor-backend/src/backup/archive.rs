@@ -24,7 +24,7 @@ use zalor_ui::account_prefs::FIELDS;
 
 use super::{
     CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR, MY_STICKERS_DIR,
-    OWN_STICKERS_DIR,
+    OWN_STICKERS_DIR, WRITING_DIR,
 };
 
 const ARCHIVE_FORMAT: &str = "zalor-backup";
@@ -80,6 +80,7 @@ pub fn place_of(name: &str) -> Option<Place> {
         .strip_prefix(CACHE_DIR)
         .or_else(|| name.strip_prefix(PREFS_DIR))
         .or_else(|| name.strip_prefix(DRAFTS_DIR))
+        .or_else(|| name.strip_prefix(WRITING_DIR))
         .or_else(|| name.strip_prefix(HISTORY_DIR))
         .or_else(|| name.strip_prefix(MY_STICKERS_DIR))
         .or_else(|| name.strip_prefix(OWN_STICKERS_DIR))
@@ -330,13 +331,14 @@ impl Dirs {
 }
 
 /// The per-account folders an archive holds, and where each keeps the file of `uid`.
-pub fn account_files(uid: &str) -> [String; 5] {
+pub fn account_files(uid: &str) -> [String; 6] {
     [
         CACHE_DIR,
         DRAFTS_DIR,
         HISTORY_DIR,
         MY_STICKERS_DIR,
         OWN_STICKERS_DIR,
+        WRITING_DIR,
     ]
     .map(|dir| format!("{dir}/{uid}.json"))
 }
@@ -503,6 +505,14 @@ pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
         let own = name.starts_with(OWN_STICKERS_DIR);
         if own || name.starts_with(MY_STICKERS_DIR) {
             crate::real::restore_stickers(&path, own, data)?;
+            continue;
+        }
+        if let Some(uid) = name
+            .strip_prefix(WRITING_DIR)
+            .and_then(|n| n.strip_prefix('/')?.strip_suffix(".json"))
+        {
+            // Added, never written over: planned messages arrive switched off.
+            crate::real::restore_writing(dir, uid, data)?;
             continue;
         }
         zalo_client::session::write_private_with(&path, data, true).map_err(io::Error::other)?;

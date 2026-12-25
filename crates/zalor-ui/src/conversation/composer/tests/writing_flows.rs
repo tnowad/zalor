@@ -154,6 +154,7 @@ fn snapshot_writing_tools() {
         ("writing-planned", Some(Tool::Planned)),
         ("writing-library", Some(Tool::Library)),
         ("writing-later", Some(Tool::Later)),
+        ("writing-spelling", Some(Tool::Spelling)),
     ] {
         let mut rig = rig();
         let conv = ConvId::new("u:2");
@@ -184,10 +185,8 @@ fn snapshot_writing_tools() {
                     m.request_focus(input_id());
                 }
             });
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    composer.show(ui, state, &conv);
-                });
+            egui::Panel::bottom("writing-snapshot-composer").show(ui, |ui| {
+                composer.show(ui, state, &conv);
             });
         });
     }
@@ -267,4 +266,82 @@ fn the_question_before_mentioning_everybody_fits_a_finger() {
     crate::ui_tests::responsive_tests::fits_a_finger("ask before @All", |ui| {
         crate::writing::panel::ask_mention_all(ui.ctx(), 200);
     });
+}
+
+/// The height of the composer in its panel, settled, with `text` in the input.
+fn composer_height(text: &str) -> f32 {
+    let rig = rig();
+    let conv = ConvId::new("u:2");
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    let mut composer = Composer::default();
+    composer.type_text(&conv, text);
+    let mut height = 0.0;
+    for _ in 0..8 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            let panel = egui::Panel::bottom("grows").show(ui, |ui| {
+                composer.show(ui, &rig.state, &conv);
+            });
+            height = panel.response.rect.height();
+        });
+        output.textures_delta.clear();
+    }
+    height
+}
+
+#[test]
+fn the_input_grows_with_the_draft_and_only_as_far() {
+    let [one, four, many] = ["một", "một\nhai\nba\nbốn", &"x\n".repeat(40)].map(composer_height);
+    eprintln!("heights {one} {four} {many}");
+    assert!(four > one + 40.0, "{one} {four}");
+    assert!(
+        four - one < 70.0,
+        "three more lines, not more: {one} {four}"
+    );
+    assert!(many < 300.0, "{many}");
+}
+
+fn commit(text: &str) -> Event {
+    Event::Ime(egui::ImeEvent::Commit(text.into()))
+}
+
+/// Telex, VNI, ibus, fcitx and Android keyboards may hand over the word and the Enter that
+/// ended it in one frame.
+#[test]
+fn the_enter_that_ends_a_composition_never_sends() {
+    let enter = || key(Key::Enter, Modifiers::NONE);
+    for events in [
+        vec![commit("chào"), enter()],
+        vec![preedit("chào"), enter()],
+        vec![preedit(""), commit("chào"), enter()],
+    ] {
+        let mut rig = rig();
+        rig.type_text("u:2", "xin ");
+        let out = rig.frame("u:2", events.clone());
+        assert!(sent(&out).is_none(), "{events:?}");
+        rig.frame("u:2", vec![]);
+    }
+    // The next Enter is the person's.
+    let mut rig = rig();
+    rig.type_text("u:2", "xin ");
+    rig.frame("u:2", vec![preedit("chào")]);
+    rig.frame("u:2", vec![commit("chào")]);
+    let out = rig.frame("u:2", vec![enter()]);
+    assert!(sent(&out).is_some());
+}
+
+#[test]
+fn no_list_goes_on_while_a_word_is_composed() {
+    let mut rig = rig();
+    rig.type_text("u:2", "1. a");
+    rig.frame("u:2", vec![preedit("ơ")]);
+    rig.frame("u:2", vec![shift_enter()]);
+    assert!(!rig.text("u:2").contains("2."), "{}", rig.text("u:2"));
 }

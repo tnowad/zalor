@@ -43,7 +43,9 @@ want one, and press **Back up…**. To get it back press **Restore…**, pick th
 
 A backup holds this account's chats on this device, unsent drafts, imported messages and the
 settings; the message history if you include it. It holds no login, no encryption keys and no
-messages still waiting to be sent. Without a password anyone who has the file can read your
+messages still waiting to be sent. Own quick messages, your spelling words and planned messages are
+in it too; a planned one comes back switched off, so that two devices never both send it: send it
+yourself or choose a new time. Without a password anyone who has the file can read your
 messages.
 
 ## Move to another device

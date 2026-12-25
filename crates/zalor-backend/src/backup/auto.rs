@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
+use zalor_model::writing::{WritingData, WritingOp};
 use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft, Timestamp};
 use zalor_ui::auto_backup::{Checked, Look, Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
@@ -28,6 +29,7 @@ use zalor_ui::{Password, SharedModel, Waker};
 use super::archive::{self, Dirs, Key};
 use super::{
     CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR,
+    WRITING_DIR,
 };
 use crate::cache::history::History;
 
@@ -53,7 +55,7 @@ const CHECK: Duration = Duration::from_secs(60);
 /// The drafts of an archive, by conversation.
 pub type Drafts = BTreeMap<String, StoredDraft>;
 
-type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts) + Send + Sync>;
+type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts, Option<WritingData>) + Send + Sync>;
 type Shown = Box<dyn Fn(Vec<ConvId>) -> Option<Vec<ConvId>> + Send + Sync>;
 
 /// The running app, as far as backups need it.
@@ -62,7 +64,7 @@ pub struct App {
     pub account: Box<dyn Fn() -> Option<String> + Send + Sync>,
     /// A signal for every sign-in and sign-out, for [`AutoBackup::follow`].
     pub changes: Mutex<Option<Receiver<()>>>,
-    /// Puts a restored chat cache and drafts into the running app. Only adds: what the app has
+    /// Puts a restored chat cache, drafts and writing tools into the running app. Only adds: what the app has
     /// now is newer than any backup.
     pub restore: Restore,
     /// Those of the chats that are not hidden; `None` while it is not known which are.
@@ -90,7 +92,7 @@ impl App {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned())
             }),
-            restore: Box::new(move |uid, snapshot, drafts| {
+            restore: Box::new(move |uid, snapshot, drafts, writing| {
                 let mut core = model.lock();
                 if core
                     .state()
@@ -106,6 +108,12 @@ impl App {
                     core.dispatch(zalor_model::Command::MyStickers(
                         zalor_model::my_stickers::MyStickersCommand::Load,
                     ));
+                    if let Some(writing) = writing {
+                        let now = Timestamp(chrono::Utc::now().timestamp_millis());
+                        let merge = WritingOp::Merge(Box::new(writing));
+                        let save = core.state_mut().writing_op(merge, now);
+                        core.dispatch_all(save);
+                    }
                     for (conv, draft) in drafts {
                         let conv = ConvId::new(conv);
                         if core.state().draft(&conv).is_some() {
@@ -866,7 +874,7 @@ impl AutoBackup {
 
     /// Adds what was read from a backup to what is here.
     fn put_back(&self, uid: &str, session: u64, contents: Contents) -> Outcome {
-        let (snapshot, drafts, messages, stickers, locked) = contents;
+        let (snapshot, drafts, messages, stickers, writing, locked) = contents;
         if self.gone(uid, session) {
             return Outcome::Data;
         }
@@ -901,7 +909,7 @@ impl AutoBackup {
         if locked {
             zalor_ui::restored_lock::ask(uid);
         }
-        (self.0.app.restore)(uid, snapshot, drafts);
+        (self.0.app.restore)(uid, snapshot, drafts, writing);
         Outcome::Restored
     }
 }
@@ -914,6 +922,7 @@ type Contents = (
     Drafts,
     Option<Vec<u8>>,
     Vec<(String, Vec<u8>)>,
+    Option<WritingData>,
     bool,
 );
 
@@ -987,8 +996,14 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
         .iter()
         .filter_map(|dir| find(&format!("{dir}/{uid}.json")).cloned())
         .collect();
+    let writing = format!("{WRITING_DIR}/{uid}.json");
+    let writing = match find(&writing).map(|(_, data)| WritingData::from_file(data)) {
+        Some(Ok(writing)) => Some(writing),
+        Some(Err(_)) => return Err(Outcome::Verify),
+        None => None,
+    };
     let locked = archive::had_app_lock(files, uid);
-    Ok((snapshot, drafts, messages, stickers, locked))
+    Ok((snapshot, drafts, messages, stickers, writing, locked))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.

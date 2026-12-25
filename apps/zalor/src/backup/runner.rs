@@ -428,6 +428,65 @@ impl BackupRunner {
         self.write_for(who, || drop(self.settings.update(restore)))
     }
 
+    /// Adds what the backup kept for writing to the running app; planned messages arrive
+    /// switched off.
+    fn merge_writing(&self, uid: &str, data: &[u8]) {
+        let other = match zalor_model::writing::WritingData::from_file(data) {
+            Ok(other) => other,
+            Err(e) => {
+                log::warn!(
+                    "the restored writing file cannot be read: {}",
+                    zalo_redact::scrub(&e.to_string())
+                );
+                return;
+            }
+        };
+        let mut core = self.model.lock();
+        if core
+            .state()
+            .account()
+            .is_some_and(|a| a.user_id.as_str() == uid)
+        {
+            let merge = zalor_model::writing::WritingOp::Merge(Box::new(other));
+            let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
+            let save = core.state_mut().writing_op(merge, now);
+            core.dispatch_all(save);
+        }
+    }
+
+    /// The chat cache and what is kept for writing go into the running app, if it is this
+    /// account's: no restart needed.
+    fn add_to_running_app(&self, uid: &str, files: &[(String, Vec<u8>)]) {
+        for (name, data) in files {
+            if name.starts_with("writing/") {
+                self.merge_writing(uid, data);
+            }
+            if name.starts_with("chat-cache/") {
+                let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => {
+                        log::warn!(
+                            "the restored chat cache cannot be read: {}",
+                            zalo_redact::scrub(&e.to_string())
+                        );
+                        continue;
+                    }
+                };
+                let mut core = self.model.lock();
+                if core
+                    .state()
+                    .account()
+                    .is_some_and(|a| a.user_id.as_str() == uid)
+                {
+                    let follow_ups = core
+                        .state_mut()
+                        .apply(ClientEvent::Restored(Box::new(snapshot)));
+                    core.dispatch_all(follow_ups);
+                }
+            }
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "the restore, step by step")]
     fn run_restore(
         &self,
@@ -494,7 +553,11 @@ impl BackupRunner {
             let files: Vec<(String, Vec<u8>)> = scoped
                 .files
                 .iter()
-                .filter(|(name, _)| !(signed_in && name.starts_with("chat-cache/")))
+                // And what is kept for writing, which the app saves itself.
+                .filter(|(name, _)| {
+                    !(signed_in
+                        && (name.starts_with("chat-cache/") || name.starts_with("writing/")))
+                })
                 .cloned()
                 .collect();
             self.write_for(who, || write_files(&self.dirs, &files))
@@ -514,32 +577,7 @@ impl BackupRunner {
             }
         }
         self.step("backup.step_restore", 0.8);
-        // Into the running app: no restart needed.
-        for (name, data) in &scoped.files {
-            if name.starts_with("chat-cache/") {
-                let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
-                    Ok(snapshot) => snapshot,
-                    Err(e) => {
-                        log::warn!(
-                            "the restored chat cache cannot be read: {}",
-                            zalo_redact::scrub(&e.to_string())
-                        );
-                        continue;
-                    }
-                };
-                let mut core = self.model.lock();
-                if core
-                    .state()
-                    .account()
-                    .is_some_and(|a| a.user_id.as_str() == uid)
-                {
-                    let follow_ups = core
-                        .state_mut()
-                        .apply(ClientEvent::Restored(Box::new(snapshot)));
-                    core.dispatch_all(follow_ups);
-                }
-            }
-        }
+        self.add_to_running_app(&uid, &scoped.files);
         self.reload_stickers(&uid);
         self.restore_settings(who, scoped.settings, scoped.prefs)
             .ok_or_else(signed_out)?;

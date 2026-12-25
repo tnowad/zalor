@@ -104,7 +104,7 @@ impl Chats {
 /// The part of a backup that is the chats `picked`: their rows, messages and drafts. What
 /// belongs to the account as a whole (settings, stickers, collections, folders) stays out.
 pub(super) fn only(contents: Contents, picked: &HashSet<ConvId>) -> Contents {
-    let (mut snapshot, mut drafts, mut messages, _, locked) = contents;
+    let (mut snapshot, mut drafts, mut messages, _, _, locked) = contents;
     if let Some(s) = &mut snapshot {
         s.conversations.retain(|c| picked.contains(&c.id));
         s.messages.retain(|m| picked.contains(&m.conv));
@@ -124,5 +124,5 @@ pub(super) fn only(contents: Contents, picked: &HashSet<ConvId>) -> Contents {
             .collect();
         *data = kept.concat();
     }
-    (snapshot, drafts, messages, Vec::new(), locked)
+    (snapshot, drafts, messages, Vec::new(), None, locked)
 }

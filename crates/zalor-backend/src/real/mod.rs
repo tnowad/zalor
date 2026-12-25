@@ -103,6 +103,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+pub(crate) use stores::writing_store::restore as restore_writing;
 use stores::{
     call_note_store, draft_store, list_store, recent_store, synced_search, versions_live,
     writing_store,

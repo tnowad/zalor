@@ -14,7 +14,7 @@ use zalor_ui::SharedModel;
 use zalor_ui::move_api::{Failure, Parts, SendOptions, What};
 
 use super::wire::VERSION;
-use crate::backup::{HISTORY_BUDGET, HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR};
+use crate::backup::{HISTORY_BUDGET, HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR, WRITING_DIR};
 use crate::real::download_index;
 
 /// The most files of one move.
@@ -39,6 +39,8 @@ pub(super) enum Kind {
     /// Messages imported from a Zalo PC backup.
     Imported,
     Drafts,
+    /// Own quick messages, planned messages and words.
+    Writing,
     OwnStickers,
     MyStickers,
     Prefs,
@@ -312,6 +314,23 @@ fn without(bytes: &[u8], hidden: &Hidden) -> Option<Vec<u8>> {
     serde_json::to_vec(&value).ok()
 }
 
+/// What is kept for writing. Planned messages of hidden chats are left out like the rest of
+/// those chats; earlier versions of drafts stay here.
+fn writing_part(path: &Path, hidden: &Hidden) -> Result<Option<Vec<u8>>, Failure> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => without(&bytes, hidden).ok_or(Failure::Damaged)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Failure::Disk),
+    };
+    let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Damaged)?;
+    if let Some(file) = value.as_object_mut() {
+        file.remove("versions");
+    }
+    serde_json::to_vec(&value)
+        .map(Some)
+        .map_err(|_| Failure::Damaged)
+}
+
 /// The history's records, a JSON line each, without the hidden chats'.
 fn history_lines(lines: &[u8], hidden: &Hidden, seen: &mut HashSet<String>) -> Vec<u8> {
     let mut out = Vec::with_capacity(lines.len());
@@ -494,6 +513,11 @@ pub(super) fn collect(
                 }
                 Err(Unreadable) => unread.push(kind),
             }
+        }
+        // Planned messages that cannot be read must not be left behind without a word.
+        let writing = data.join(WRITING_DIR).join(format!("{uid}.json"));
+        if let Some(bytes) = writing_part(&writing, &hidden)? {
+            add(Kind::Writing, bytes);
         }
     }
     if options.what == What::All {

@@ -1180,3 +1180,49 @@ fn what_was_stopped_is_asked_to_be_saved_before_anything_else() {
     ));
     assert!(matches!(rig.commands.try_recv(), Ok(Command::Contacts(_))));
 }
+
+#[test]
+fn a_held_planned_message_is_told_of_without_its_words_or_a_hidden_chats_name() {
+    for hidden in [false, true] {
+        let rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("2", 0)]));
+        rig.events.send(ClientEvent::WritingLoaded(Box::default()));
+        rig.pump();
+        let id = ConvId::new("2");
+        let plan = zalor_model::writing::WritingOp::Plan {
+            conv: id.clone(),
+            text: zalor_model::RichText::plain("bí mật"),
+            quote: None,
+            at: 1,
+        };
+        let mut core = rig.app.model().lock();
+        let commands = core.state_mut().writing_op(plan, Timestamp(0));
+        core.dispatch_all(commands);
+        if hidden {
+            core.state_mut().hide_conversation(&id, true);
+        }
+        assert!(core.due_notices(Timestamp(10_000_000)).is_empty());
+        let saves: Vec<u64> = std::iter::from_fn(|| rig.commands.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::SaveWriting { seq, .. } => Some(seq),
+                _ => None,
+            })
+            .collect();
+        let seq = *saves.last().unwrap();
+        let answer = core.state_mut().apply(ClientEvent::WritingSaved {
+            seq,
+            ok: true,
+            at: Timestamp(0),
+        });
+        core.dispatch_all(answer);
+        let notices = core.due_notices(Timestamp(10_000_000));
+        assert_eq!(notices.len(), 1);
+        let notice = &notices[0];
+        assert!(!notice.preview.contains("bí mật"));
+        assert_eq!(notice.private, hidden);
+        assert_eq!(notice.conv_name.is_empty(), hidden);
+        assert_eq!(notice.preview.is_empty(), hidden);
+    }
+}

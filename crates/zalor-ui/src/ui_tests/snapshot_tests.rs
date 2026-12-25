@@ -351,7 +351,8 @@ pub(super) fn render_with(
 }
 
 /// The window sizes new screens are looked at in.
-pub(crate) const LOOK_SIZES: [(f32, f32); 5] = [
+pub(crate) const LOOK_SIZES: [(f32, f32); 6] = [
+    (640.0, 400.0),
     (320.0, 568.0),
     (360.0, 800.0),
     (800.0, 360.0),

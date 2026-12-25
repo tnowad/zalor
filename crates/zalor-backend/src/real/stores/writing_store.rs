@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use zalor_model::writing::{PlanState, WritingData};
 
 /// The directory of the files, in the data directory.
-pub(crate) const DIR: &str = "writing";
+use crate::backup::WRITING_DIR as DIR;
 
 fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
@@ -22,7 +22,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> WritingData {
         return WritingData::default();
     };
     let mut data: WritingData = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+        Ok(bytes) => WritingData::from_file(&bytes).unwrap_or_else(|e| {
             log::warn!(
                 "the file {} is not valid: {}",
                 path.display(),
@@ -68,11 +68,9 @@ pub(in crate::real) fn save(root: &Path, uid: &str, data: &WritingData) -> bool 
         }
         sync_dir(&path);
     }
-    let result = serde_json::to_vec(data)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| {
-            zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
-        });
+    let result = data.to_file().map_err(|e| e.to_string()).and_then(|bytes| {
+        zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
+    });
     if let Err(e) = result {
         log::warn!("cannot write {}: {e}", path.display());
         return false;
@@ -89,6 +87,25 @@ pub(in crate::real) fn save(root: &Path, uid: &str, data: &WritingData) -> bool 
         log::warn!("cannot unmark {}: {e}", path.display());
     }
     true
+}
+
+/// Adds the file of a backup to the one at `root`: planned messages arrive switched off.
+pub(crate) fn restore(root: &Path, uid: &str, bytes: &[u8]) -> io::Result<()> {
+    let other = match WritingData::from_file(bytes) {
+        Ok(other) => other,
+        // The rest of the restore goes on.
+        Err(e) => {
+            log::warn!("the backup's writing file cannot be read: {e}");
+            return Ok(());
+        }
+    };
+    let mut data = load(root, uid);
+    data.merge_moved(other);
+    if save(root, uid, &data) {
+        Ok(())
+    } else {
+        Err(io::Error::other("cannot write what is kept for writing"))
+    }
 }
 
 fn sync_dir(path: &Path) {
@@ -140,6 +157,7 @@ mod tests {
                 encrypted: false,
                 ttl: 0,
                 state: PlanState::Waiting,
+                told: false,
             }],
             ..WritingData::default()
         };
