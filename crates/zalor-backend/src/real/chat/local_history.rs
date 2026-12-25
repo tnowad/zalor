@@ -11,8 +11,11 @@ use zalo_client::sync2::StoredConversation;
 use zalo_realtime::ThreadKind;
 use zalor_model::search_filter::Filter;
 use zalor_model::vanish::VanishEvent;
-use zalor_model::{ClientEvent, ConvId, HistoryOp, HistoryTarget, IncomingMessage, MsgId, search};
+use zalor_model::{
+    ClientEvent, ConvId, HistoryOp, HistoryTarget, IncomingMessage, MsgId, Timestamp, search,
+};
 
+use super::history::load_group_history;
 use super::{Live, map};
 use crate::cache::history::{History, Page};
 
@@ -182,6 +185,32 @@ pub(in crate::real) fn show<T: Transport + 'static>(live: &Live<T>, conv: ConvId
         messages: page.messages,
         has_older: page.has_older,
     });
+}
+
+/// The page before `before` of what a group's window let go of, down to `down_to`; the
+/// server is asked when the history here has none of it.
+pub(in crate::real) async fn load_trimmed<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    group: String,
+    before: MsgId,
+    down_to: Timestamp,
+    limit: u32,
+) {
+    let stored = page(&live, &conv, Some(&before), limit)
+        .await
+        .map(|mut page| {
+            page.messages.retain(|m| m.ts >= down_to);
+            page
+        });
+    match stored {
+        Some(mut page) if !page.messages.is_empty() => {
+            // There is what was here before, and the server may have older still.
+            page.has_older = true;
+            show(&live, conv, page);
+        }
+        _ => load_group_history(live, conv, group, Some(before), limit).await,
+    }
 }
 
 /// A jump to something that is not loaded: everything from it on, then what was found.

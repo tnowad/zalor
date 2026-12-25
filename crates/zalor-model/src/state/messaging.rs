@@ -175,6 +175,23 @@ impl State {
         // Without a server message there is no cursor; `before: None` would load the newest page
         // again rather than an older one.
         let before = window.oldest_server_id().cloned()?;
+        // A group's older pages come from the server, but not what was only let go of here:
+        // that is on this device. (A 1-1 chat's pages all are.)
+        let oldest = window
+            .iter()
+            .find(|m| m.server_id.as_ref() == Some(&before));
+        if let Some(down_to) = window.trimmed_to
+            && oldest.is_some_and(|m| m.ts > down_to)
+            && self.conversations.get(conv).is_some_and(|c| c.is_group())
+        {
+            self.windows.get_mut(conv)?.loading_older = true;
+            return Some(Command::LoadTrimmedHistory {
+                conv: conv.clone(),
+                before,
+                down_to,
+                limit: HISTORY_PAGE,
+            });
+        }
         if let Some(id) = crate::segments::numeric_id(&before) {
             let verdict = self.segments.check_scroll_top(conv, id, now);
             if verdict.nothing_older {

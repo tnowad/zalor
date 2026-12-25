@@ -41,6 +41,9 @@ pub struct MessageWindow {
     pub(crate) notice: Option<String>,
     /// The server ids [`Self::forget_oldest`] let go, hashed, and whether each was ours.
     forgotten: std::collections::VecDeque<(u64, bool)>,
+    /// How old the oldest message was before [`Self::forget_oldest`] first took some: down to
+    /// there the history on this device has what was here.
+    pub(crate) trimmed_to: Option<Timestamp>,
     /// Changes not known to be in that history yet: their number in the history's log and the
     /// row they changed.
     unsaved: Vec<(u64, u64)>,
@@ -231,6 +234,8 @@ impl MessageWindow {
             .len()
             .saturating_sub(crate::MAX_WINDOW_MESSAGES);
         self.forgotten.drain(..over);
+        let oldest = self.iter().next().map(|m| m.ts);
+        self.trimmed_to = self.trimmed_to.into_iter().chain(oldest).min();
         self.trim_oldest(self.items.len().saturating_sub(n))
     }
 

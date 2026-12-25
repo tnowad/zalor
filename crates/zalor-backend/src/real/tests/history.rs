@@ -262,6 +262,36 @@ fn trim(h: &mut Harness) -> usize {
     h.state.trim_idle_chats() + h.state.trim_idle_chats()
 }
 
+/// Scrolling up in a group that was trimmed costs the server nothing until it is past what was
+/// there before.
+#[test]
+fn scrolling_up_in_a_trimmed_group_asks_the_server_for_nothing_new() {
+    let (mut h, _conn) = a_long_group_left();
+    save_history(&mut h).unwrap();
+    assert_eq!(trim(&mut h), 200 - zalor_model::CACHED_MESSAGES);
+    let asked = |h: &Harness| h.http.requests_to(&url::<GetGroupRecent>()).len();
+    assert_eq!(asked(&h), 1);
+    open(&mut h, &g1());
+    while h.state.messages(&g1()).unwrap().len() < 200 {
+        let held = h.state.messages(&g1()).unwrap().len();
+        let older = h.state.request_older(&g1()).expect("an older page");
+        h.send(older);
+        h.run_until("an older page", |s, _| {
+            s.messages(&g1()).is_some_and(|w| w.len() > held)
+        });
+    }
+    assert_eq!(asked(&h), 1, "everything that was trimmed is on the device");
+    // Past that, the server, as before.
+    h.http.push_ok(
+        &url::<GetGroupRecent>(),
+        200,
+        &live_shaped_page(&old_items(0..0), 0, 0, "1"),
+    );
+    let older = h.state.request_older(&g1()).expect("the server's page");
+    h.send(older);
+    h.requests_to(&url::<GetGroupRecent>(), 2);
+}
+
 /// With a disk that takes nothing, nothing leaves memory, in a group or a 1-1 chat.
 #[test]
 fn nothing_is_trimmed_that_a_failing_disk_did_not_take() {
