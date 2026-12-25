@@ -82,6 +82,7 @@ impl State {
                 speaking: false,
             })
             .collect();
+        self.desk = Default::default();
         self.call = Some(group_call(
             None,
             conv.clone(),
@@ -115,6 +116,7 @@ impl State {
             .conversations
             .get(&o.conv)
             .map_or_else(|| o.title.clone(), |c| c.name.clone());
+        self.desk = Default::default();
         self.call = Some(group_call(
             Some(call_id),
             o.conv.clone(),
@@ -351,6 +353,7 @@ impl State {
                 }
                 Some(_) => {}
                 None => {
+                    self.desk = Default::default();
                     self.call = Some(group_call(
                         Some(call_id),
                         conv,
@@ -381,6 +384,7 @@ impl State {
                     .get(&conv)
                     .map_or(title, |c| c.name.clone());
                 let members = self.named(members);
+                self.desk = Default::default();
                 self.call = Some(group_call(
                     Some(call_id),
                     conv,

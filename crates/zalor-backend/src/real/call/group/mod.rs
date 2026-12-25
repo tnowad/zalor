@@ -605,6 +605,7 @@ impl<A: AudioIo> CallDriver<A> {
 
     /// One 20 ms step of a group call: our frame out, every member's mixed to the speaker.
     pub(super) fn group_audio_tick(&mut self, now: Instant) {
+        self.expire_talk(now);
         self.follow_network(now);
         let Some(g) = &mut self.group_state else {
             return;

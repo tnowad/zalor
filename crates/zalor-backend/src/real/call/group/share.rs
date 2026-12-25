@@ -68,13 +68,13 @@ impl<A: AudioIo> CallDriver<A> {
         self.ensure_video(camera_cfg);
         let kbps = self.group_state.as_ref().and_then(GroupState::share_kbps);
         let Some(v) = &mut self.video else { return };
-        v.screen = Some(Uplink::start_with(
+        v.screen = Some(Uplink::start_screen(
             (self.screen_io)(source).as_mut(),
             screen_config(kbps),
             self.feed.clone(),
             v.screen_tx.clone(),
             self.video_errors_tx.clone(),
-            true,
+            self.desk.share_paused,
         ));
         self.blank_share();
         self.emit(ClientEvent::CallUpdate(CallUpdate::Sharing {

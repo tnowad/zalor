@@ -106,6 +106,13 @@ impl State {
         Some(Command::Call(CallCommand::Talk { on }))
     }
 
+    /// Says again that the talk key is still held: the client mutes by itself otherwise.
+    pub fn keep_talking(&mut self) -> Option<Command> {
+        self.call_desk()
+            .talking
+            .then_some(Command::Call(CallCommand::Talk { on: true }))
+    }
+
     /// Closes the "you are muted" warning.
     pub fn dismiss_talking_muted(&mut self) {
         if let Some(desk) = self.desk_mut() {
@@ -159,5 +166,41 @@ impl State {
             self.notes.truncate(MAX_CALL_NOTES);
         }
         Some(Command::Call(CallCommand::SaveNotes(self.notes.clone())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Account;
+    use crate::call::OngoingGroupCall;
+    use crate::ids::{ConvId, UserId};
+
+    #[test]
+    fn a_call_rejoined_starts_with_a_fresh_desk() {
+        let mut s = State::default();
+        s.apply(crate::ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.ongoing_calls.push(OngoingGroupCall {
+            call_id: 9,
+            conv: ConvId::new("g:1"),
+            title: "G".into(),
+            video: false,
+            in_call: 1,
+        });
+        assert!(s.join_group_call(9, false).is_some());
+        assert!(s.set_call_deafened(true).is_some());
+        assert!(s.set_share_paused(true).is_some());
+        s.call = None;
+        assert!(s.join_group_call(9, false).is_some());
+        assert_eq!(s.call_desk(), CallDesk::default());
+        assert!(
+            s.set_share_paused(true).is_some(),
+            "the driver is told again"
+        );
     }
 }

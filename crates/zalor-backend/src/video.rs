@@ -166,6 +166,63 @@ impl CameraIo for PatternCamera {
     }
 }
 
+/// How long a shared screen's picture is held before it goes anywhere. A pause for something
+/// private throws away what is held, so what was captured before the pause arrived never leaves.
+const SCREEN_HOLD: Duration = Duration::from_millis(200);
+/// Pictures held at most (the hold times any capture rate we ask for, and some).
+const HELD_MAX: usize = 16;
+
+/// What goes on from the capture: the picture itself, an older one, black, or nothing yet.
+#[derive(Default)]
+struct Held {
+    delay: Duration,
+    queue: std::collections::VecDeque<(Instant, I420Frame)>,
+    blank: bool,
+    /// Just resumed: what is captured before this may still show the private thing.
+    clear_at: Option<Instant>,
+}
+
+impl Held {
+    fn new(delay: Duration, blank: bool) -> Self {
+        Self {
+            delay,
+            blank,
+            ..Self::default()
+        }
+    }
+
+    fn pass(&mut self, frame: I420Frame, now: Instant) -> Option<I420Frame> {
+        if self.blank || self.clear_at.is_some_and(|t| now < t) {
+            return Some(I420Frame::new(frame.width(), frame.height()));
+        }
+        if self.delay.is_zero() {
+            return Some(frame);
+        }
+        if self.queue.len() >= HELD_MAX {
+            self.queue.pop_front();
+        }
+        self.queue.push_back((now, frame));
+        let mut ready = None;
+        while self
+            .queue
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= self.delay)
+        {
+            ready = self.queue.pop_front().map(|(_, f)| f);
+        }
+        ready
+    }
+
+    fn set_blank(&mut self, on: bool, now: Instant) {
+        if on {
+            self.queue.clear();
+        } else if self.blank && !self.delay.is_zero() {
+            self.clear_at = Some(now + self.delay);
+        }
+        self.blank = on;
+    }
+}
+
 /// Our camera while it is on: preview into the feed, H.264 frames out.
 pub struct Uplink {
     force_key: Arc<AtomicBool>,
@@ -178,8 +235,8 @@ pub struct Uplink {
     /// Whether the pictures go to the local preview (a camera that runs next to a shared screen
     /// leaves the preview to the screen).
     show: Arc<AtomicBool>,
-    /// Black pictures go out instead of the captured ones (a paused screen share).
-    blank: Arc<AtomicBool>,
+    /// Holds back a shared screen, and sends black instead while it is paused.
+    held: Arc<std::sync::Mutex<Held>>,
     capture: Option<Box<dyn CaptureGuard>>,
 }
 
@@ -197,7 +254,6 @@ impl Uplink {
     }
 
     /// Like [`Self::start`]; `preview` says whether the pictures are shown locally.
-    #[expect(clippy::too_many_lines, reason = "the capture thread and its wiring")]
     pub fn start_with(
         camera: &mut dyn CameraIo,
         cfg: SenderConfig,
@@ -205,6 +261,34 @@ impl Uplink {
         out: UnboundedSender<EncodedFrame>,
         errors: UnboundedSender<String>,
         preview: bool,
+    ) -> Self {
+        let held = Held::new(Duration::ZERO, false);
+        Self::open(camera, cfg, feed, out, errors, preview, held)
+    }
+
+    /// A shared screen: held back a moment (see [`SCREEN_HOLD`]), and black from the first
+    /// picture when `paused`.
+    pub fn start_screen(
+        screen: &mut dyn CameraIo,
+        cfg: SenderConfig,
+        feed: VideoFeed,
+        out: UnboundedSender<EncodedFrame>,
+        errors: UnboundedSender<String>,
+        paused: bool,
+    ) -> Self {
+        let held = Held::new(SCREEN_HOLD, paused);
+        Self::open(screen, cfg, feed, out, errors, true, held)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "the capture thread and its wiring")]
+    fn open(
+        camera: &mut dyn CameraIo,
+        cfg: SenderConfig,
+        feed: VideoFeed,
+        out: UnboundedSender<EncodedFrame>,
+        errors: UnboundedSender<String>,
+        preview: bool,
+        held: Held,
     ) -> Self {
         log::info!(
             "call video: sending {}x{} at {} fps, {} kb/s, key frame at least every {:?}",
@@ -229,14 +313,14 @@ impl Uplink {
         let mut stats_at = Instant::now();
         let mut last = SenderStats::default();
         let mut first = true;
-        let blank = Arc::new(AtomicBool::new(false));
-        let blanked = blank.clone();
+        let held = Arc::new(std::sync::Mutex::new(held));
+        let holding = held.clone();
         let sink: FrameSink = Box::new(move |frame: I420Frame| {
-            let frame = if blanked.load(Ordering::Relaxed) {
-                I420Frame::new(frame.width(), frame.height())
-            } else {
-                frame
-            };
+            let passed = holding
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pass(frame, Instant::now());
+            let Some(frame) = passed else { return };
             if first {
                 first = false;
                 log::info!(
@@ -311,7 +395,7 @@ impl Uplink {
             feed,
             alive,
             show,
-            blank,
+            held,
             capture: Some(capture),
         }
     }
@@ -322,9 +406,12 @@ impl Uplink {
         self.show.store(on, Ordering::Relaxed);
     }
 
-    /// Sends black instead of what is captured, from the next picture on.
+    /// Sends black instead of what is captured, and drops what is held back.
     pub fn set_blank(&self, on: bool) {
-        self.blank.store(on, Ordering::Relaxed);
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_blank(on, Instant::now());
         self.request_key();
     }
 
@@ -632,20 +719,31 @@ fn screen_loop(
             }
             log::info!("call video: screen recording started");
             let mut next = Instant::now();
+            // The newest picture, said once more when the screen goes still: it is held back
+            // (see `SCREEN_HOLD`) until another one follows it.
+            let mut last = None;
             while !stop.load(Ordering::Relaxed) {
-                match rx.recv_timeout(Duration::from_millis(200)) {
+                match rx.recv_timeout(SCREEN_HOLD + Duration::from_millis(20)) {
                     Ok(frame) => {
                         let now = Instant::now();
-                        if now < next {
-                            continue;
+                        if now >= next {
+                            next = now + period;
+                            if let Some(f) =
+                                I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
+                            {
+                                frames(f);
+                            }
                         }
-                        next = now + period;
-                        if let Some(f) = I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
+                        last = Some(frame);
+                    }
+                    Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(frame) = last.take()
+                            && let Some(f) =
+                                I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
                         {
                             frames(f);
                         }
                     }
-                    Err(std_mpsc::RecvTimeoutError::Timeout) => {}
                     Err(std_mpsc::RecvTimeoutError::Disconnected) => {
                         let _ = errors.send("the screen recording stopped".to_owned());
                         break;
@@ -684,5 +782,43 @@ fn screen_loop(
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::{Held, I420Frame, SCREEN_HOLD};
+    use std::time::{Duration, Instant};
+
+    /// Told apart by width.
+    fn shot(width: u32) -> I420Frame {
+        I420Frame::new(width, 16)
+    }
+
+    #[test]
+    fn what_was_captured_before_a_pause_never_leaves() {
+        let (t0, ms) = (Instant::now(), Duration::from_millis(1));
+        let mut held = Held::new(SCREEN_HOLD, false);
+        assert!(held.pass(shot(32), t0).is_none(), "held");
+        let out = held.pass(shot(48), t0 + SCREEN_HOLD);
+        assert_eq!(out.map(|f| f.width()), Some(32));
+        // 64 is the private one; the pause arrives a few milliseconds later.
+        held.pass(shot(64), t0 + SCREEN_HOLD + 10 * ms);
+        held.set_blank(true, t0 + SCREEN_HOLD + 15 * ms);
+        held.set_blank(false, t0 + SCREEN_HOLD + 20 * ms);
+        for n in 1..40u32 {
+            let at = t0 + SCREEN_HOLD + (20 + 50 * n) * ms;
+            let out = held.pass(shot(80), at);
+            assert_ne!(out.map(|f| f.width()), Some(64));
+        }
+    }
+
+    #[test]
+    fn a_share_that_starts_paused_is_black_from_the_first_picture() {
+        let mut held = Held::new(SCREEN_HOLD, true);
+        let private = I420Frame::from_rgba(32, 16, &[200; 32 * 16 * 4]).unwrap();
+        let bright = private.y()[0];
+        let out = held.pass(private, Instant::now()).unwrap();
+        assert!(out.y().iter().all(|&p| p != bright));
     }
 }

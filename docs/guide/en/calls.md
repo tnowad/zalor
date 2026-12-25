@@ -41,7 +41,7 @@ Press **Sound and notes** during a call.
 ## Sharing your screen
 
 The shared picture turns black while a password field, hidden chats or the app lock are on
-screen. Other apps' windows and notifications are not hidden, and on Linux and Windows your
+screen. Others see your screen a fraction of a second late, so that the pause comes first. Other apps' windows and notifications are not hidden, and on Linux and Windows your
 mouse pointer is not shown to the others.
 
 ## Call history

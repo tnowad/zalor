@@ -401,6 +401,9 @@ impl UiApp {
             || crate::calls::call_tools::private_drawn(ctx);
         let private = private && self.video.shares_us();
         self.protect_window(ctx, core, private);
+        if core.state().call().is_none() {
+            self.video.forget_tile_widths();
+        }
         self.call_tools.show(ctx, core, time_fmt::now(), private);
         let widths = self.video.take_tile_widths();
         if let Some(widths) = widths {

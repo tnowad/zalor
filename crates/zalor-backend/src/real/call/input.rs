@@ -200,6 +200,19 @@ impl<A: AudioIo> CallDriver<A> {
                     video,
                 });
             }
+            CallEvent::Busy(inc) => {
+                log::info!("call {}: missed, another call runs", inc.call_id);
+                self.emit(ClientEvent::CallEnded {
+                    call_id: Some(inc.call_id),
+                    conv: (self.conv_for)(&inc.caller_id),
+                    peer: UserId::new(inc.caller_id.as_str()),
+                    outgoing: false,
+                    video: inc.kind() == CallKind::Video,
+                    outcome: CallOutcome::Missed,
+                    duration_s: 0,
+                    ts: super::super::map::now(),
+                });
+            }
             CallEvent::Phase { call_id, phase } => {
                 log::info!("call {call_id}: {phase:?}");
                 if phase == Phase::Connected

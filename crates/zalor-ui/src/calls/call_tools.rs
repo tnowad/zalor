@@ -69,6 +69,8 @@ struct Draft {
 pub(crate) struct CallTools {
     open: bool,
     draft: Option<Draft>,
+    /// When the held talk key was last said.
+    talk_said: Option<Instant>,
 }
 
 impl CallTools {
@@ -102,7 +104,7 @@ impl CallTools {
         }
         self.open |= asked;
         pause_for_privacy(core, &call, private);
-        push_to_talk(ctx, core, &call);
+        self.push_to_talk(ctx, core, &call);
         warnings(ctx, core, &call);
         if self.open {
             self.panel(ctx, core, &call, now);
@@ -125,6 +127,50 @@ impl CallTools {
             let note = draft.note.clone();
             core.call_intent(|state| state.save_call_note(note));
         }
+    }
+
+    /// While muted with push to talk on: hold Space (outside a text field) or the button.
+    fn push_to_talk(&mut self, ctx: &Context, core: &mut ModelCore, call: &Call) {
+        let desk = core.state().call_desk();
+        if !desk.push_to_talk || !call.muted {
+            if desk.talking {
+                core.call_intent(|state| state.set_talking(false));
+            }
+            return;
+        }
+        let held_key =
+            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::Space));
+        let mut held_button = false;
+        egui::Area::new(Id::unique("zalor-call-talk"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -96.0))
+            .show(ctx, |ui| {
+                let label = if desk.talking {
+                    t("calltools.talking")
+                } else {
+                    t("calltools.hold_to_talk")
+                };
+                let button = if desk.talking {
+                    Button::primary(label)
+                } else {
+                    Button::secondary(label)
+                };
+                let response = button.show(ui);
+                held_button = response.is_pointer_button_down_on();
+            });
+        let on = held_key || held_button;
+        if on != desk.talking {
+            core.call_intent(|state| state.set_talking(on));
+            self.talk_said = Some(Instant::now());
+        } else if on
+            && self
+                .talk_said
+                .is_none_or(|at| at.elapsed() >= Duration::from_millis(100))
+        {
+            core.call_intent(State::keep_talking);
+            self.talk_said = Some(Instant::now());
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
     }
 
     fn panel(&mut self, ctx: &Context, core: &mut ModelCore, call: &Call, now: Timestamp) {
@@ -263,41 +309,6 @@ fn pause_for_privacy(core: &mut ModelCore, call: &Call, private: bool) {
     if call.sharing {
         core.call_intent(|state| state.set_share_paused(private));
     }
-}
-
-/// While muted with push to talk on: hold Space (outside a text field) or the button.
-fn push_to_talk(ctx: &Context, core: &mut ModelCore, call: &Call) {
-    let desk = core.state().call_desk();
-    if !desk.push_to_talk || !call.muted {
-        if desk.talking {
-            core.call_intent(|state| state.set_talking(false));
-        }
-        return;
-    }
-    let held_key = !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::Space));
-    let mut held_button = false;
-    egui::Area::new(Id::unique("zalor-call-talk"))
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -96.0))
-        .show(ctx, |ui| {
-            let label = if desk.talking {
-                t("calltools.talking")
-            } else {
-                t("calltools.hold_to_talk")
-            };
-            let button = if desk.talking {
-                Button::primary(label)
-            } else {
-                Button::secondary(label)
-            };
-            let response = button.show(ui);
-            held_button = response.is_pointer_button_down_on();
-        });
-    let on = held_key || held_button;
-    if on != desk.talking {
-        core.call_intent(|state| state.set_talking(on));
-    }
-    ctx.request_repaint_after(Duration::from_millis(100));
 }
 
 /// Short lines at the top: "you are muted" and "screen share paused".

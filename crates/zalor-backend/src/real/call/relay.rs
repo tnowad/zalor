@@ -271,6 +271,9 @@ impl<A: AudioIo> CallDriver<A> {
         }
         m.sampled_at = now;
         let mut sample = m.relay.link_sample(now);
+        // A call that has been silent this long gives way to a new incoming one.
+        self.engine
+            .set_media_lost(!held && sample.silence.is_some_and(|d| d >= Duration::from_secs(20)));
         if let Some(a) = &mut m.audio
             && !held
         {
@@ -380,6 +383,7 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     pub(super) fn audio_tick(&mut self, now: Instant) {
+        self.expire_talk(now);
         self.link_tick(now);
         self.follow_network(now);
         let Some(m) = &mut self.media else { return };

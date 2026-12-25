@@ -224,6 +224,12 @@ impl VideoView {
         }
     }
 
+    /// A new call is told its tiles' widths again.
+    pub(crate) fn forget_tile_widths(&mut self) {
+        self.tile_widths.clear();
+        self.widths_changed = false;
+    }
+
     /// The group tiles' new widths, to ask for pictures that fit them.
     pub(crate) fn take_tile_widths(&mut self) -> Option<Vec<(u32, u32)>> {
         std::mem::take(&mut self.widths_changed).then(|| self.tile_widths.clone())

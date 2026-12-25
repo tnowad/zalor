@@ -3,12 +3,17 @@
 //! is signalled to anyone.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use zalo_call::group_media::pcm_level;
 use zalo_call_media::loudness::{SpeechWatch, gain};
 use zalo_call_media::{FRAME_SAMPLES, Frame};
 
 use super::{AudioIo, CallDriver, CallUpdate, ClientEvent, Instant};
+
+/// How long one "the talk key is held" lasts. The window says it again while it is held; if it
+/// stops (closed, in the background, gone), the microphone is muted again by itself.
+const TALK_LEASE: Duration = Duration::from_millis(500);
 
 /// What the user chose for the running call.
 #[derive(Default)]
@@ -18,6 +23,7 @@ pub(super) struct Desk {
     volumes: HashMap<u32, u16>,
     /// The talk key is held: our voice goes out although muted.
     pub(super) talking: bool,
+    talking_until: Option<Instant>,
     pub(super) share_paused: bool,
     /// Listens to the muted microphone.
     muted_speech: SpeechWatch,
@@ -63,6 +69,7 @@ impl<A: AudioIo> CallDriver<A> {
 
     pub(super) fn talk(&mut self, on: bool) {
         self.desk.talking = on;
+        self.desk.talking_until = on.then(|| Instant::now() + TALK_LEASE);
         let silent = self.silent();
         let group = self
             .group_state
@@ -71,6 +78,13 @@ impl<A: AudioIo> CallDriver<A> {
             .map(|g| &mut g.audio);
         if let Some(a) = self.media.as_mut().and_then(|m| m.audio.as_mut()).or(group) {
             a.sender.set_muted(silent);
+        }
+    }
+
+    /// Mutes again when the held talk key was not heard of for [`TALK_LEASE`].
+    pub(super) fn expire_talk(&mut self, now: Instant) {
+        if self.desk.talking && self.desk.talking_until.is_none_or(|t| now >= t) {
+            self.talk(false);
         }
     }
 

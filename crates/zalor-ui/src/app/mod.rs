@@ -728,6 +728,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
+                self.model
+                    .lock()
+                    .call_intent(|state| state.set_talking(false));
                 return;
             }
         }
@@ -832,6 +835,7 @@ impl UiApp {
             self.app_prefs.notify.muted_mentions,
         );
         if crate::calls::picture_in_picture() {
+            core.call_intent(|state| state.set_talking(false));
             self.picture_in_picture(ui, &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
@@ -871,6 +875,8 @@ impl UiApp {
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
             self.main_notices(ui.ctx(), &core);
+            // After every dialog and viewer, so that a password field in one is seen at once.
+            self.call_tools(ui.ctx(), &mut core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();

@@ -225,12 +225,13 @@ impl<A: AudioIo> CallDriver<A> {
         v.uplink = None;
         self.feed.clear(VideoSource::Local);
         v.uplink = match source {
-            Some(source) => Some(Uplink::start(
+            Some(source) => Some(Uplink::start_screen(
                 (self.screen_io)(source).as_mut(),
                 screen_config(None),
                 self.feed.clone(),
                 v.frames_tx.clone(),
                 self.video_errors_tx.clone(),
+                self.desk.share_paused,
             )),
             None if camera_on => Some(Uplink::start(
                 self.camera_io.as_mut(),

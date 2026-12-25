@@ -865,6 +865,11 @@ zalor's own in-call tools use no new messages: per-person volume and "mute every
 the decoded audio here; push to talk mutes and unmutes our encoder without sending 12006 (others
 keep seeing us as muted); a shared screen is replaced by black frames while something private is
 on screen; call notes are a local file (`call-notes/<uid>.json`).
+A shared screen is held back 200 ms in the client, and a pause drops what is held, so the pictures
+captured between the first draw of a private thing and the pause are not sent (a capture or compositor
+slower than that is not covered). A call that rings while another runs is recorded as missed. The held talk key is a 500 ms lease that the window renews; without
+it the microphone is muted again. A connected 1-1 call with nothing from the peer for 20 s gives way
+to a new incoming call.
 
 ### 10.11 Voice to video, and other Android in-call signals
 
