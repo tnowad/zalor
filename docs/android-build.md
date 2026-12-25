@@ -375,8 +375,9 @@ screen, the permission prompt, and Back leaving the app running.
 - **Mouse** (`pointer.rs`): the same window forwards hover, the three buttons and the wheel.
 - **Edge to edge** (`SystemUi.java`): from Android 11, with the bars', cut-outs' and keyboard's
   insets passed to egui. Before 11 the content rect is read four times a second, as before.
-- **Back**: from Android 13 an `OnBackInvokedCallback` is registered only while there is
-  something to close. Otherwise Back is Android's: predictive, and the app stays in recents.
+- **Back**: from Android 13 an `OnBackInvokedCallback` is always registered, so every Back,
+  the leaving one too, is zalor's: the system would finish an activity started by a share, a
+  link or a notification, and the process with it. So there is no predictive preview.
 - **Also**: per-app language (`res/xml/locales.xml`), a themed icon, "Send with zalor" for text
   selected elsewhere, message text up to Android's 200 % font size (the rest of the UI zooms as
   far as the window has room, at most 130 %), a media session for a playing voice message while

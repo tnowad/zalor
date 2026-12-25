@@ -163,7 +163,7 @@ impl UiApp {
     }
 
     /// How many times [`Self::back`] can act before it returns [`Back::Leave`].
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
         u32::try_from(self.layers(ctx).len()).unwrap_or(u32::MAX)
     }

@@ -117,8 +117,8 @@ struct AndroidShell {
     layer: Arc<Mutex<android_a11y::State>>,
     /// The modifiers last told to egui.
     modifiers: egui::Modifiers,
-    /// What the window was last told: whether Back closes something, and whether it is dark.
-    told: Option<(bool, bool)>,
+    /// Whether the window was last told the app is dark.
+    told: Option<bool>,
 }
 
 impl AndroidShell {
@@ -197,13 +197,10 @@ impl eframe::App for AndroidShell {
         if self.ime.has_pending() {
             ctx.request_repaint();
         }
-        let now = (
-            self.inner.back_depth(ctx) > 0,
-            ctx.global_style().visuals.dark_mode,
-        );
+        let now = ctx.global_style().visuals.dark_mode;
         if self.told != Some(now) {
             self.told = Some(now);
-            android_window::tell(&self.android_app, now.0, now.1);
+            android_window::tell(&self.android_app, now);
         }
         // Last, so that nothing else of this frame reads a zoom that is about to change.
         if let Some(system) = system_config::current() {

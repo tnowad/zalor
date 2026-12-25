@@ -23,10 +23,9 @@ pub(crate) fn take_back() -> bool {
     BACK.swap(false, Ordering::Relaxed)
 }
 
-/// Tells the activity whether Back has something to close, and whether the app is dark (the
-/// bars' icons go over it).
+/// Tells the activity whether the app is dark (the bars' icons go over it).
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(crate) fn tell(app: &AndroidApp, back: bool, dark: bool) {
+pub(crate) fn tell(app: &AndroidApp, dark: bool) {
     // Safety: both pointers come from android-activity, which keeps them (the activity as a
     // global reference) for as long as `app` lives.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
@@ -37,8 +36,8 @@ pub(crate) fn tell(app: &AndroidApp, back: bool, dark: bool) {
         env.call_method(
             activity.as_ref(),
             jni_str!("windowState"),
-            jni_sig!("(ZZ)V"),
-            &[JValue::Bool(back), JValue::Bool(dark)],
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(dark)],
         )?;
         Ok(())
     });

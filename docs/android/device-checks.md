@@ -22,8 +22,10 @@ For each: do the step, compare with "expect", note **ok**, **wrong** (what you s
 | # | Do | Expect |
 |---|---|---|
 | 6 | In a chat, open a picture, then use Back three times | Picture closes, chat closes, then zalor leaves the screen. It is still in the recent apps. |
-| 7 | On the chat list, swipe Back slowly and hold (Android 14 or later, with gesture navigation) | Android shows the home screen peeking behind. |
+| 7 | With background delivery on, share a picture to zalor from another app (close zalor first), send or cancel, use Back to the chat list, then Back again; have someone message you | zalor leaves the screen but stays in the recent apps, and the message still notifies. Do the same starting from a notification and from a zalo link. |
 | 8 | In a chat, swipe Back | The chat closes, not the app. |
+
+If a stylus or a sensor on your phone makes ordinary touches behave like a mouse (things highlight under the finger, a long press does nothing), say so in your report.
 
 ## TalkBack
 
