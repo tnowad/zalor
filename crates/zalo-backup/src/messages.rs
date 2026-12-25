@@ -111,6 +111,7 @@ fn extract_up_to(
     let tables = db.tables()?;
     let total = tables.len();
     let mut out = Extracted::default();
+    let mut budget = db.payload_budget();
     for (done, table) in tables.iter().enumerate() {
         progress(done, total);
         let Some(text) = find(table, TEXT) else {
@@ -124,7 +125,7 @@ fn extract_up_to(
         let time = find(table, TIME);
         let id = find(table, ID);
         let before = out.messages.len();
-        let (rows, cut) = db.rows_up_to(table, max_rows)?;
+        let (rows, cut) = db.rows_within(table, max_rows, &mut budget)?;
         out.cut |= cut;
         for (n, row) in rows.iter().enumerate() {
             let Some(body) = row.get(text).and_then(Value::as_text) else {
