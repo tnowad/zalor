@@ -201,3 +201,13 @@ fn coordinates_that_are_no_place_are_refused() {
         Some("geo:21.028511,105?q=21.028511,105")
     );
 }
+
+#[test]
+fn an_end_of_a_message_not_on_screen_goes_to_the_history() {
+    let mut s = state();
+    s.keep_history();
+    receive(&mut s, end("2", "lan", "1", "22"));
+    assert!(s.take_history_ops().iter().any(
+        |op| matches!(op, crate::HistoryOp::LiveEnd { end, .. } if end.target().as_str() == "1")
+    ));
+}

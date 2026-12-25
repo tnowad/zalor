@@ -3,6 +3,7 @@
 //! arrive, so none are applied.
 
 use super::State;
+use crate::HistoryOp;
 use crate::content::Location;
 use crate::domain::{IncomingMessage, MessageBody, Preview};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
@@ -11,8 +12,8 @@ use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 const MAX_EARLY_ENDS: usize = 64;
 
 /// An end that arrived before its message (history is paged newest first).
-#[derive(Clone)]
-pub(crate) struct LiveEnd {
+#[derive(Clone, PartialEq, Eq)]
+pub struct LiveEnd {
     target: MsgId,
     sender: UserId,
     lat: String,
@@ -23,9 +24,14 @@ pub(crate) struct LiveEnd {
 zalo_redact::redacted_debug!(struct LiveEnd { target, sender, at });
 
 impl LiveEnd {
+    /// The message whose sharing this ends.
+    pub fn target(&self) -> &MsgId {
+        &self.target
+    }
+
     /// Ends the sharing `body` shows, when it is `sender`'s live location: nobody else can end
     /// or move it.
-    fn apply(&self, sender: &UserId, body: &mut MessageBody) -> bool {
+    pub fn apply(&self, sender: &UserId, body: &mut MessageBody) -> bool {
         let MessageBody::Location(place) = body else {
             return false;
         };
@@ -78,6 +84,11 @@ impl State {
             .get_mut(conv)
             .and_then(|w| w.uid_for_server(target).map(|uid| (w, uid)));
         let Some((window, uid)) = loaded else {
+            // The message may be in the history without being on screen.
+            self.log_history(HistoryOp::LiveEnd {
+                conv: conv.clone(),
+                end: end.clone(),
+            });
             if !self
                 .live_ends
                 .iter()
