@@ -210,6 +210,24 @@
 - A chat counts as read only while it can be seen: not behind the app lock (also one that falls due with nobody there), under a viewer or a full-screen page, or while zalor is not in front. Before, the sender could be shown "seen".
 - A network that comes back is taken up at once, also within seconds of losing it.
 
+### A whole day open
+
+- Saving after a new message no longer compares every contact's profile: with a very large
+  account it holds up the window for a few milliseconds instead of about fifty.
+- Coming back after a long time offline, the names of senders who arrive without one are asked
+  for together instead of one request each.
+- Much less wakes up while nothing happens: the start page's pictures turn only while zalor is
+  the window in front, and the media keys, Do Not Disturb and power saving are followed only
+  when there is something to follow them for.
+- With more animations on screen than fit in memory, the ones furthest from the middle stand
+  still and move again when you scroll to them; before, some stopped for good.
+- Chats that have not been opened for half an hour keep only their newest messages in memory;
+  the older ones are read again from this device when you open or scroll up in them. Only what
+  is known to be saved is let go, search and the call history still find it, and where no
+  history is saved nothing is let go.
+- The automatic backup is told when you sign in or out instead of asking every five seconds.
+- Search results go on as you scroll to their end, and a line says how many there are.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

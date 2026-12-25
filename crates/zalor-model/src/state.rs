@@ -38,10 +38,12 @@ mod organizer;
 mod planner;
 pub use planner::{AgendaItem, AgendaRef, AgendaUndo, PlannerDue};
 pub(crate) mod presence;
+mod revised;
 mod snapshot;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+mod trim;
 mod unlisted;
 pub use guard::Rejected;
 pub use message::live_location::{LiveEnd, fold_live_updates};
@@ -172,8 +174,16 @@ pub struct State {
     /// What each chat of `order` was placed by ([`chat_order`]).
     sort_keys: HashMap<ConvId, chat_order::SortKey>,
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
-    profiles: HashMap<UserId, Profile>,
+    profiles: revised::Revised<HashMap<UserId, Profile>>,
     active: Option<ConvId>,
+    /// Opened since the last [`State::trim_idle_chats`].
+    opened_lately: HashSet<ConvId>,
+    /// Calls of messages no longer loaded ([`State::trim_idle_chats`]), newest first.
+    trimmed_calls: Vec<trim::TrimmedCall>,
+    /// Reactions to messages no longer loaded that were told of already, hashed.
+    trimmed_reacted: std::collections::BTreeSet<u64>,
+    /// The chats in windows of their own ([`State::set_shown_apart`]).
+    shown_apart: Vec<ConvId>,
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,
@@ -400,6 +410,8 @@ impl State {
 
     /// Conversations in chat-list order: pinned first, then by last activity, newest first.
     pub fn conversations(&self) -> impl ExactSizeIterator<Item = &Conversation> {
+        #[cfg(any(test, feature = "order-check"))]
+        self.check_order();
         self.order.iter().map(|id| &self.conversations[id])
     }
 

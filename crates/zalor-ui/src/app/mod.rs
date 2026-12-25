@@ -14,6 +14,7 @@ pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
 use desktop::{discard_copies, keep_snapshot};
+pub(crate) mod account_watch;
 mod actions;
 mod announce;
 pub(crate) mod frame_stats;

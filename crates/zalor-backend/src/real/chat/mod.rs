@@ -8,6 +8,7 @@ mod forward_e2ee;
 pub(in crate::real) mod gallery;
 pub(super) mod history;
 pub(super) mod local_history;
+pub(super) mod name_queue;
 pub(super) mod remote_delete;
 pub(super) mod row_sync;
 pub(super) mod social;

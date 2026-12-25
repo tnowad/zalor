@@ -222,7 +222,12 @@ impl State {
     /// The newest missed call of `c` that nothing of the account came after.
     fn missed_call(&self, c: &Conversation, now: i64) -> Option<&Message> {
         let visited = self.catch_up_data().visited;
-        for m in self.windows.get(&c.id)?.iter().rev() {
+        let trimmed = self
+            .trimmed_calls
+            .iter()
+            .filter(|t| t.conv == c.id && !t.answered)
+            .map(|t| &t.line);
+        for m in self.windows.get(&c.id)?.iter().rev().chain(trimmed) {
             if m.outgoing {
                 return None;
             }

@@ -2,11 +2,12 @@
 
 use std::cell::Cell;
 
+use super::chat::name_queue;
 use super::{
     Arc, ClientEvent, ConvId, GroupMsg, HistoryStore, Live, MsgId, MutexGuard, Names, PoisonError,
     Profile, RECENT_MESSAGES, StoredConversation, SyncPhase, SyncStatus, ThreadKind, Timestamp,
     Transport, UserId, WeakUnboundedSender, autodl, blocking, call, emit_to, group_cards, is_self,
-    look_up_users, map, resolve_users, social, text_now_for,
+    look_up_users, map, social, text_now_for,
 };
 use zalo_realtime::ChatMessage;
 
@@ -401,8 +402,8 @@ impl<T: Transport + 'static> Live<T> {
             self.group_call_cards(thread_id, std::slice::from_ref(&g));
         }
         let uid = g.uid_from.to_string();
-        if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
-            tokio::spawn(resolve_users(self.clone(), vec![uid]));
+        if !is_self(&uid, &self.uid) {
+            name_queue::want(self, &uid);
         }
         let message = self.to_incoming(&g);
         // A disappearing message that ran out while it waited (the queue is pulled again after

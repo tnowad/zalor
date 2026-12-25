@@ -19,8 +19,12 @@ pub(crate) fn reaction(
     if state.account().is_none_or(|a| &a.user_id == user) {
         return None;
     }
-    let message = state.messages(conv)?.by_server_id(msg)?;
-    if !message.outgoing || message.reactions.last_of(user) == Some(emoji) {
+    let news = match state.messages(conv)?.by_server_id(msg) {
+        Some(m) => m.outgoing && m.reactions.last_of(user) != Some(emoji),
+        // Let go of to save memory: still ours.
+        None => state.trimmed_reaction_is_news(conv, msg, user, emoji),
+    };
+    if !news {
         return None;
     }
     let c = state.conversation(conv);

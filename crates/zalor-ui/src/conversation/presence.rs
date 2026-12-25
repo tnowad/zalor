@@ -181,6 +181,7 @@ pub fn tick(ctx: &Context, core: &mut ModelCore) {
                 core.state().online_status(peer, now),
                 OnlineStatus::LastSeen(_)
             )
+            && crate::gif_anim::window_shown(ctx)
         {
             ctx.request_repaint_after(std::time::Duration::from_secs(30));
         }

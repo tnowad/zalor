@@ -421,6 +421,18 @@ pub struct Composer {
     link_seen: HashMap<ConvId, String>,
 }
 
+impl Composer {
+    /// Lets go of the inputs of other chats that hold nothing: after a message is sent there
+    /// is still its undo history. What has text, a quote or a picture stays.
+    fn drop_blank_drafts(&mut self) {
+        let persist = &self.persist;
+        self.drafts
+            .retain(|conv, d| !persist.settled_blank(conv, d));
+        let drafts = &self.drafts;
+        self.link_seen.retain(|conv, _| drafts.contains_key(conv));
+    }
+}
+
 fn prefill_id() -> egui::Id {
     egui::Id::unique("zalor-composer-prefill")
 }

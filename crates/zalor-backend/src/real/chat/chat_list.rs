@@ -684,7 +684,7 @@ fn search_disk(
     let wanted = Wanted {
         query,
         filter,
-        limit: STORED_LIMIT,
+        limit: STORED_LIMIT * filter.pages(),
         now: map::now().millis(),
         phrase: None,
         all: false,

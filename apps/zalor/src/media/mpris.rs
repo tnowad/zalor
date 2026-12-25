@@ -360,6 +360,11 @@ impl Service {
     }
 
     /// Brings the bus and the sleep inhibitor in line with the hub's snapshot.
+    /// Nothing is on and nothing is held for it: no time passing changes that.
+    fn idle(&self) -> bool {
+        self.connection.is_none() && self.awake.is_none() && self.hub.now().is_none()
+    }
+
     fn step(&mut self, at: Instant) {
         let now = self.hub.now();
         let new = View { now, at };
@@ -486,10 +491,17 @@ pub fn spawn(hub: &'static MediaHub) -> std::io::Result<()> {
         .name("zalor-mpris".into())
         .spawn(move || {
             let mut service = Service::new(hub);
-            // Also wakes once a second so a stuck video's inhibitor times out.
-            while let Ok(()) | Err(RecvTimeoutError::Timeout) =
-                pokes.recv_timeout(Duration::from_secs(1))
-            {
+            loop {
+                // With something on, also once a second so a stuck video's inhibitor times
+                // out; else only the hub's word wakes it.
+                let woken = if service.idle() {
+                    pokes.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                } else {
+                    pokes.recv_timeout(Duration::from_secs(1))
+                };
+                if woken == Err(RecvTimeoutError::Disconnected) {
+                    break;
+                }
                 while pokes.try_recv().is_ok() {}
                 service.step(Instant::now());
             }

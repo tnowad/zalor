@@ -304,7 +304,7 @@ fn main() -> ExitCode {
     zalor_backend::scan_camera::register(|| Ok(()));
     zalor_ui::call_devices_ui::load();
     #[cfg(target_os = "linux")]
-    saver::watch();
+    saver::watch(&waker);
     // Trimmed videos go where the other passing copies go.
     zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
     if loaded.autostart && autostart::sandbox().is_none() {
@@ -433,7 +433,7 @@ fn main() -> ExitCode {
             shell: shell.clone(),
         }));
     // Real runs only: the portal and the desktop's Do Not Disturb are read from the live session.
-    let system = (!fake).then(|| system::spawn(&waker, &settings));
+    let system = (!fake).then(|| system::spawn(&waker));
     let (shell_for_session, settings_for_session) = (shell.clone(), settings.clone());
     let global_keys = global_keys::system(shell.clone(), waker.clone());
     let update_notifier = notifier.clone();

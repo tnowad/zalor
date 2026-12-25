@@ -827,3 +827,15 @@ fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
 }
 
 mod writing_flows;
+
+#[test]
+fn only_inputs_that_hold_nothing_are_let_go() {
+    let mut composer = Composer::default();
+    let written = ConvId::new("written");
+    let sent = ConvId::new("sent");
+    composer.drafts.entry(written.clone()).or_default().text = "half a sentence".into();
+    composer.drafts.entry(sent.clone()).or_default();
+    composer.drop_blank_drafts();
+    assert!(composer.drafts.contains_key(&written));
+    assert!(!composer.drafts.contains_key(&sent));
+}
