@@ -311,7 +311,7 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
         }
         return;
     }
-    if let Some(why) = super::e2ee::trust::held(live, conv) {
+    if let Some(why) = super::e2ee::trust::plain_refusal(live, conv) {
         log::warn!("the note of a forward to {conv} was held: {why}");
         return;
     }

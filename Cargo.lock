@@ -7825,7 +7825,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-backup"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "aes 0.9.2",
  "cbc 0.2.1",
@@ -7836,7 +7836,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-call"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "aes 0.9.2",
  "cbc 0.2.1",
@@ -7851,7 +7851,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-call-media"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "cpal",
  "image",
@@ -7866,7 +7866,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-client"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "base64 0.22.1",
  "directories",
@@ -7891,7 +7891,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-e2ee"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
@@ -7915,7 +7915,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-proto"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
@@ -7932,7 +7932,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-realtime"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -7951,11 +7951,11 @@ dependencies = [
 
 [[package]]
 name = "zalo-redact"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 
 [[package]]
 name = "zalo-sync"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "base64 0.22.1",
  "chacha20 0.9.1",
@@ -7977,7 +7977,7 @@ dependencies = [
 
 [[package]]
 name = "zalor"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "ashpd",
  "base64 0.22.1",
@@ -8019,7 +8019,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-android"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "android_logger",
  "jni",
@@ -8037,7 +8037,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-audio"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "audio2mp3-core",
  "cpal",
@@ -8056,7 +8056,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-backend"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -8095,7 +8095,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-cli"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8125,7 +8125,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-export"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "chrono",
  "serde",
@@ -8137,7 +8137,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-fake"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "futures-util",
  "gloo-timers",
@@ -8152,7 +8152,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-model"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "hmac 0.12.1",
  "log",
@@ -8166,7 +8166,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-ui"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "arboard",
  "ashpd",
@@ -8205,7 +8205,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-video"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "bytes",
  "log",
@@ -8219,7 +8219,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-web"
-version = "0.1.1-nightly.20261224.2"
+version = "0.1.1-nightly.20261225.1"
 dependencies = [
  "console_error_panic_hook",
  "console_log",

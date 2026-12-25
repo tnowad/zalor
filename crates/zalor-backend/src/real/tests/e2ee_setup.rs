@@ -346,3 +346,26 @@ fn keys_are_not_sent_while_another_process_has_the_account() {
     });
     drop(held);
 }
+
+/// Keys taken, and the app gone before the phone was told: the next start tells it, once.
+#[test]
+fn a_phone_that_was_never_told_is_asked_once_by_itself() {
+    let (_, mut kept) = devices();
+    kept.setup.awaiting_phone = true;
+    kept.setup.ask_owed = true;
+    let phone = phone();
+    let (mut h, mut conn) = connected(Some(&kept));
+    expect(&h, &mut conn, 564, &json!({"err": 0, "keyId": reg(&kept)}));
+    reach_phone(&h, &mut conn, &phone);
+    until(&mut h, "the wait", |s| s.step == SetupStep::WaitingForPhone);
+    let now = stored(&h);
+    assert!(!now.setup.ask_owed && now.setup.awaiting_phone);
+    drop(h);
+
+    let (mut h, mut conn) = connected(Some(&now));
+    expect(&h, &mut conn, 564, &json!({"err": 0, "keyId": reg(&now)}));
+    press(&mut h, SetupCommand::AskPhone);
+    // The next request is the press's own: nothing was asked before it.
+    let (cmd, _) = next(&h, &mut conn, None);
+    assert_eq!(cmd, 541);
+}
