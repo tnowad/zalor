@@ -16,6 +16,10 @@ use crate::snapshot_tests::{Canvas, Textures};
 use crate::time_fmt;
 
 fn call(size: egui::Vec2) -> (Bench, mpsc::Receiver<Command>) {
+    call_of(size, false)
+}
+
+fn call_of(size: egui::Vec2, video: bool) -> (Bench, mpsc::Receiver<Command>) {
     let (tx, commands) = mpsc::channel();
     let model = SharedModel::new(
         Box::new(tx),
@@ -44,7 +48,7 @@ fn call(size: egui::Vec2) -> (Bench, mpsc::Receiver<Command>) {
             call_id: 5,
             conv: ConvId::new("u:lan"),
             peer: UserId::new("lan"),
-            video: false,
+            video,
         });
         core.apply(ClientEvent::CallPhase {
             call_id: 5,
@@ -141,7 +145,12 @@ fn a_shared_screen_pauses_while_a_password_is_on_screen() {
 }
 
 /// The last of a few frames, drawn on the CPU into `ZALOR_SNAPSHOT_DIR`.
-fn picture(model: SharedModel, size: egui::Vec2, name: &str, panel: bool) {
+fn picture(
+    model: SharedModel,
+    size: egui::Vec2,
+    name: &str,
+    open: impl Fn(&egui::Context, &mut crate::app::UiApp),
+) {
     let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
         return;
     };
@@ -152,8 +161,8 @@ fn picture(model: SharedModel, size: egui::Vec2, name: &str, panel: bool) {
     let mut textures = Textures::default();
     let mut shapes = Vec::new();
     for n in 0..30 {
-        if panel && n == 5 {
-            crate::calls::call_tools::request(&ctx);
+        if n == 5 {
+            open(&ctx, &mut app);
         }
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -183,7 +192,9 @@ fn picture(model: SharedModel, size: egui::Vec2, name: &str, panel: bool) {
 fn looks_at_the_call_tools() {
     for size in [vec2(360.0, 800.0), vec2(1280.0, 800.0)] {
         let (bench, _commands) = call(size);
-        picture(bench.app.model().clone(), size, "call-panel", true);
+        picture(bench.app.model().clone(), size, "call-panel", |ctx, _| {
+            crate::calls::call_tools::request(ctx);
+        });
         let (bench, _commands) = call(size);
         {
             let mut core = bench.app.model().lock();
@@ -191,6 +202,40 @@ fn looks_at_the_call_tools() {
             core.state_mut().set_push_to_talk(true);
             core.apply(ClientEvent::CallUpdate(CallUpdate::TalkingMuted { call_id: 5 }));
         }
-        picture(bench.app.model().clone(), size, "call-muted", false);
+        picture(bench.app.model().clone(), size, "call-muted", |_, _| {});
+
+        let (bench, _commands) = call(size);
+        add_note(bench.app.model());
+        picture(bench.app.model().clone(), size, "call-history", |ctx, _| {
+            crate::calls::history::request(ctx);
+        });
+
+        let (bench, _commands) = call_of(size, true);
+        picture(bench.app.model().clone(), size, "call-video", |_, _| {});
     }
+}
+
+fn add_note(model: &SharedModel) {
+    let note = zalor_model::CallNote {
+        conv: ConvId::new("u:lan"),
+        started: time_fmt::now().millis(),
+        outgoing: true,
+        video: false,
+        text: "Send the photos on Friday".into(),
+    };
+    model.lock().call_intent(|state| state.save_call_note(note));
+}
+
+#[test]
+fn a_note_shows_in_the_call_history() {
+    let (mut bench, commands) = call(vec2(360.0, 800.0));
+    add_note(bench.app.model());
+    assert!(
+        commands
+            .try_iter()
+            .any(|c| matches!(c, Command::Call(CallCommand::SaveNotes(n)) if n.len() == 1))
+    );
+    crate::calls::history::request(&bench.ctx);
+    let t = texts(&frames(&mut bench, 4));
+    assert!(t.iter().any(|x| x == "Send the photos on Friday"), "{t:?}");
 }
