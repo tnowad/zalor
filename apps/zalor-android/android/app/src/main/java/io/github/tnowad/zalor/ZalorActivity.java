@@ -24,6 +24,7 @@ public class ZalorActivity extends NativeActivity {
     private Guard guard;
     private InputLayer layer;
     private SystemUi systemUi;
+    private final Fold fold = new Fold();
     /** Made with the activity: the Rust thread may ask for it before the first frame. */
     private VoiceControls voiceControls;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
@@ -34,6 +35,7 @@ public class ZalorActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         report(getResources().getConfiguration());
         voiceControls = new VoiceControls(this);
+        fold.watch(this);
         files = new FileActions(this);
         backups = new BackupFolder(this);
         // Before the first frame: the recent apps must not see a locked app's window.
@@ -72,6 +74,7 @@ public class ZalorActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         layer.stop();
+        fold.stop();
         super.onDestroy();
     }
 

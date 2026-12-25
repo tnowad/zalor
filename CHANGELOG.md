@@ -12,6 +12,8 @@
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor, under a media notification (play, pause, stop,
   seek) that names no chat or person and goes away by itself. A call takes precedence.
+- An unfolded phone or small tablet shows the chat list beside the conversation, and the two
+  meet at the hinge where the phone says where it is.
 - A screen reader walking past the end of a list scrolls it on.
 - A mouse drags a picture, a downloaded file or selected text to another app; selected text
   offers Android's Translate and Define.

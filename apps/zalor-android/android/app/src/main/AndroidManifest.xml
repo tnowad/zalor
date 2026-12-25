@@ -47,6 +47,10 @@
         android:label="zalor"
         android:localeConfig="@xml/locales"
         android:theme="@style/Theme.Zalor">
+        <!-- Tells where a hinge is, on the phones that have one (Fold.java). -->
+        <uses-library
+            android:name="androidx.window.extensions"
+            android:required="false" />
 
         <!-- configChanges: the activity is not recreated (the event loop could not be). -->
         <activity
