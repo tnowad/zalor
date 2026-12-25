@@ -23,10 +23,12 @@ const DELIBERATE: &[(&str, usize)] = &[
 
 fn own_formats(code: &str) -> usize {
     // An inline test module ends the file; tests may spell out what they expect.
+    // A Windows checkout has "\r\n" endings.
+    let code = code.replace("\r\n", "\n");
     let code = code
         .split("#[cfg(test)]\nmod tests {")
         .next()
-        .unwrap_or(code);
+        .unwrap_or_default();
     code.lines()
         .map(str::trim_start)
         .filter(|line| !line.starts_with("//"))
@@ -59,4 +61,7 @@ fn a_screen_of_its_own_format_is_found() {
         own_formats("let x = at.format(\"%H\");\n// .format(\"\n"),
         1
     );
+    let with_tests = "let x = 1;\n#[cfg(test)]\nmod tests {\nlet y = at.format(\"%H\");\n}\n";
+    assert_eq!(own_formats(with_tests), 0);
+    assert_eq!(own_formats(&with_tests.replace('\n', "\r\n")), 0);
 }

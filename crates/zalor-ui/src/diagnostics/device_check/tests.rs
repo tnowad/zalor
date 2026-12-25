@@ -120,7 +120,8 @@ fn results_are_kept_and_reported_without_anything_else() {
 /// Every failed step the report points to has its entry.
 #[test]
 fn each_step_has_its_entry_in_the_live_checks() {
-    let doc = include_str!("../../../../../docs/live-checks.md");
+    // A Windows checkout has "\r\n" endings.
+    let doc = include_str!("../../../../../docs/live-checks.md").replace("\r\n", "\n");
     for step in Step::ALL {
         assert!(
             doc.contains(&format!("### {}\n", step.heading())),
