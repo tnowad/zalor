@@ -241,6 +241,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         desktop_search,
         desktop_search_previews,
         lock_with_screen,
+        lock_after_idle,
         pictures_from_anywhere,
         // This account's own only.
         app_lock,
@@ -312,6 +313,11 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         desktop_search: kept.desktop_search && desktop_search,
         desktop_search_previews: kept.desktop_search_previews && desktop_search_previews,
         lock_with_screen: kept.lock_with_screen || lock_with_screen,
+        // A backup never makes the lock come later: the shorter of the two times that are on.
+        lock_after_idle: match (kept.lock_after_idle, lock_after_idle) {
+            (0, other) | (other, 0) => other,
+            (here, there) => here.min(there),
+        },
         pictures_from_anywhere: kept.pictures_from_anywhere && pictures_from_anywhere,
         ..kept.clone()
     };

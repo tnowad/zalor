@@ -1382,6 +1382,8 @@ mod covered_tests;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
+mod idle_lock_tests;
+#[cfg(test)]
 mod paste_tests;
 #[cfg(test)]
 mod search_app_tests;

@@ -282,4 +282,9 @@ you are signed in, and one chat and one setting. No step needs a second person e
    and resumes. zalor shows in the desktop's media controls.
 7. **Screen sharing.** In a call, share the screen: the system's chooser appears and the other
    side sees the picture.
-
+8. **Lock with the screen.** With a passcode set and the setting on, lock the screen (GNOME, then
+   KDE): zalor is locked when you return. On a desktop without a screen saver service the setting
+   is off and says why.
+9. **What says it cannot.** Start a video call: a message says the Flatpak has no camera. On GNOME
+   without the tray extension, Settings says closing quits. Turn "Start at login" on and refuse the
+   system's question: Settings says it was not allowed.

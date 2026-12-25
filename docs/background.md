@@ -112,7 +112,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/startup/single_instance.rs` | 3 | Listens for other launches | - | Not of an account | Socket released | - |
 | `apps/zalor/src/system/mod.rs` | 2 | Appearance and do-not-disturb | Nothing of an account | - | - | - |
 | `apps/zalor/src/system/network.rs` | 1 | Network changes | `NetworkChanged` | Ignored without a connection | - | - |
-| `apps/zalor/src/system/session.rs` | 3 | logind sleep, lock and shutdown | Commands | Ignored without a session | - | - |
+| `apps/zalor/src/system/session.rs` | 5 | logind sleep, lock and shutdown; screen saver signals and which of those services run | Commands (lock) and whether a screen lock can be seen | Ignored without a session | - | - |
 | `apps/zalor/src/media/inhibit.rs` | 1 | Keeps the screen awake in calls | Nothing of an account | Ends with the call | Released with the process | - |
 | `apps/zalor/src/media/mod.rs` | 1 | Pauses other players in calls | Nothing of an account | Ends with the call | - | - |
 | `apps/zalor/src/media/mpris.rs` | 1 | Media keys and now playing | Title of what plays | Follows the status, emptied with the model | Name released | Same |

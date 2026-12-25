@@ -17,6 +17,9 @@
   sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
 - Flatpak: two permissions nothing needed are gone. It may now write to your Downloads folder, so
   that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
+- New: "Lock after a time without use" (off, 1 to 60 minutes) in Zalo Lock's settings.
+- "Lock zalor with the screen" now works in the Flatpak, and says so where zalor cannot see the
+  screen lock. The Flatpak also says when it has no camera, no tray or may not start at login.
 - After a restart of the notification service, a new message no longer replaces the notification
   of a ringing call.
 - Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to

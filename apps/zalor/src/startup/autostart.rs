@@ -306,7 +306,9 @@ pub fn apply(enabled: bool, minimized: bool, settings: SharedSettings) {
     match sandbox() {
         Some(Sandbox::Flatpak) => {
             std::thread::spawn(move || {
-                if let Err(e) = set_flatpak(enabled, minimized) {
+                let done = set_flatpak(enabled, minimized);
+                zalor_ui::desktop_facts::set_autostart_refused(enabled && done.is_err());
+                if let Err(e) = done {
                     log::warn!("cannot change start at login: {e}");
                     if enabled {
                         settings.update(|s| s.autostart = false);
@@ -318,6 +320,7 @@ pub fn apply(enabled: bool, minimized: bool, settings: SharedSettings) {
             log::warn!(
                 "cannot change start at login: start at login is not supported in the Snap package"
             );
+            zalor_ui::desktop_facts::set_autostart_refused(enabled);
             if enabled {
                 settings.update(|s| s.autostart = false);
             }

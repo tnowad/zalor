@@ -3797,3 +3797,20 @@ move.err_locked = Ứng dụng đã khoá nên việc chuyển đã dừng.
 move.err_damaged = Dữ liệu nhận được bị hỏng. Chưa thêm gì.
 move.err_disk = Không đủ dung lượng, hoặc không đọc ghi được tệp.
 move.err_hidden = Chưa biết trò chuyện nào đang ẩn. Hãy thử lại sau giây lát.
+
+sec_fp.no_screen_lock = zalor không biết được khi nào máy khoá màn hình, nên tuỳ chọn này không có tác dụng ở đây.
+sec_fp.no_tray = Máy không hiện biểu tượng ở khay hệ thống, nên đóng cửa sổ sẽ thoát zalor.
+sec_fp.autostart_refused = Hệ thống không cho phép zalor khởi động cùng máy.
+sec_fp.search = Trong bản Flatpak, tìm kiếm từ máy tính chỉ hoạt động trên GNOME.
+sec_fp.camera = Bản Flatpak của zalor không dùng được camera. Muốn dùng, hãy cài zalor theo cách khác.
+sec_fp.camera_empty = Bản Flatpak không dùng được
+
+sec_idle.title = Khoá sau một lúc không dùng
+sec_idle.hint = Cần đặt mã khoá Zalo. Đang gọi hoặc đang xem video được tính là đang dùng.
+sec_idle.suggest = Ở đây zalor không biết khi nào màn hình bị khoá: nên chọn một khoảng thời gian.
+sec_idle.off = Tắt
+sec_idle.m1 = 1 phút
+sec_idle.m5 = 5 phút
+sec_idle.m15 = 15 phút
+sec_idle.m30 = 30 phút
+sec_idle.h1 = 1 giờ

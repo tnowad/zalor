@@ -105,6 +105,8 @@ mod linux {
     use zbus::blocking::{Connection, MessageIterator};
     use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::{Actions, SessionEvent, locked_hint, sleep_event};
     use crate::system::sent_by_owner_of;
 
@@ -113,8 +115,77 @@ mod linux {
     const MANAGER: &str = "org.freedesktop.login1.Manager";
     const SESSION: &str = "org.freedesktop.login1.Session";
     const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+    const DBUS: &str = "org.freedesktop.DBus";
+    /// The screen saver services whose `ActiveChanged` is heard.
+    const SAVERS: [&str; 2] = ["org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver"];
+
+    /// Who can tell that the screen locked: the settings say when nobody can.
+    #[derive(Default)]
+    struct Watch {
+        logind: AtomicBool,
+        saver: AtomicBool,
+    }
+
+    impl Watch {
+        fn set(&self, source: &AtomicBool, there: bool) {
+            source.store(there, Ordering::SeqCst);
+            zalor_ui::desktop_facts::set_screen_lock_watched(
+                self.logind.load(Ordering::SeqCst) || self.saver.load(Ordering::SeqCst),
+            );
+        }
+    }
+
+    /// Tells `present` whether a screen saver service runs, now and whenever that changes.
+    fn follow_savers(conn: &Connection, mut present: impl FnMut(bool)) -> zbus::Result<()> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(DBUS)?
+            .member("NameOwnerChanged")?
+            .build();
+        let signals = MessageIterator::for_match_rule(rule, conn, None)?;
+        let queries = Connection::session()?;
+        let any = || {
+            SAVERS.iter().any(|&name| {
+                queries
+                    .call_method(
+                        Some(DBUS),
+                        "/org/freedesktop/DBus",
+                        Some(DBUS),
+                        "NameHasOwner",
+                        &(name,),
+                    )
+                    .and_then(|r| r.body().deserialize::<bool>())
+                    .unwrap_or(false)
+            })
+        };
+        present(any());
+        for message in signals {
+            let body = message?.body();
+            let changed = body.deserialize::<(String, String, String)>();
+            if changed.is_ok_and(|(name, ..)| SAVERS.contains(&name.as_str())) {
+                present(any());
+            }
+        }
+        Ok(())
+    }
 
     pub(super) fn spawn(actions: Arc<Actions>) {
+        let watch = Arc::new(Watch::default());
+        watch.set(&watch.logind, false);
+        let names = watch.clone();
+        let started = thread::Builder::new()
+            .name("zalor-screensaver-names".into())
+            .spawn(move || {
+                let followed = Connection::session()
+                    .and_then(|conn| follow_savers(&conn, |there| names.set(&names.saver, there)));
+                if let Err(e) = followed {
+                    log::debug!("not following the screen saver services: {e}");
+                }
+                names.set(&names.saver, false);
+            });
+        if let Err(e) = started {
+            log::debug!("cannot start the screen saver watcher: {e}");
+        }
         let login = actions.clone();
         let started = thread::Builder::new()
             .name("zalor-logind".into())
@@ -122,10 +193,15 @@ mod linux {
                 let followed = Connection::system()
                     .and_then(|conn| Ok((conn, Connection::system()?)))
                     .map_err(Into::into)
-                    .and_then(|(conn, queries)| logind_loop(&conn, &queries, &login));
+                    .and_then(|(conn, queries)| {
+                        logind_loop(&conn, &queries, &login, |there| {
+                            watch.set(&watch.logind, there);
+                        })
+                    });
                 if let Err(e) = followed {
                     log::debug!("not following logind (no systemd-logind or elogind?): {e}");
                 }
+                watch.set(&watch.logind, false);
             });
         if let Err(e) = started {
             log::debug!("cannot start the logind watcher: {e}");
@@ -198,6 +274,7 @@ mod linux {
         conn: &Connection,
         queries: &Connection,
         actions: &Actions,
+        watching: impl Fn(bool),
     ) -> Result<(), Box<dyn std::error::Error>> {
         // Subscribe before anything else so no signal slips by.
         let rule = zbus::MatchRule::builder()
@@ -226,6 +303,7 @@ mod linux {
                 "no login session found; the screen lock is followed only through the screen saver"
             ),
         }
+        watching(session.is_some());
         for message in signals {
             let message = message?;
             let header = message.header();
@@ -302,6 +380,31 @@ mod linux {
 
         use super::*;
 
+        /// Without a screen saver service (and no logind) the settings must not promise a
+        /// lock with the screen.
+        #[test]
+        fn screen_saver_services_are_noticed_as_they_come_and_go() {
+            crate::test_bus::on_a_private_bus(
+                "system::session::linux::tests::screen_saver_services_are_noticed_as_they_come_and_go",
+                || {
+                    let ours = Connection::session().unwrap();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    thread::spawn(move || {
+                        follow_savers(&ours, |there| {
+                            let _ = tx.send(there);
+                        })
+                    });
+                    let next = || rx.recv_timeout(Duration::from_secs(30)).unwrap();
+                    assert!(!next());
+                    let saver = Connection::session().unwrap();
+                    saver.request_name("org.gnome.ScreenSaver").unwrap();
+                    assert!(next());
+                    saver.release_name("org.gnome.ScreenSaver").unwrap();
+                    assert!(!next());
+                },
+            );
+        }
+
         /// Any user of the system bus can send a signal straight to our connection, whatever
         /// the match rule says: only logind's own may quit or lock the app.
         #[test]
@@ -332,7 +435,7 @@ mod linux {
             };
             let queries = Connection::session().unwrap();
             thread::spawn(move || {
-                logind_loop(&ours, &queries, &actions).map_err(|e| e.to_string())
+                logind_loop(&ours, &queries, &actions, |_| {}).map_err(|e| e.to_string())
             });
             thread::sleep(Duration::from_millis(500));
 

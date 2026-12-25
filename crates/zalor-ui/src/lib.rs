@@ -29,6 +29,7 @@ mod messages;
 mod ocr;
 pub mod picture;
 pub mod platform;
+pub use platform::desktop_facts;
 mod search;
 mod settings;
 mod shell;
@@ -44,6 +45,7 @@ mod writing;
 // Public modules keep their paths.
 pub use account::account_prefs;
 pub use account::app_lock_ui;
+pub(crate) use account::idle_lock;
 pub use app::keymap;
 pub use app::shortcuts;
 #[cfg(not(target_arch = "wasm32"))]
