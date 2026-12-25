@@ -918,6 +918,7 @@ impl UiApp {
             return;
         }
         if self.restored_lock_gate(ui, &mut core) {
+            core.set_in_view(false);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -939,6 +940,8 @@ impl UiApp {
             self.main_notices(ui.ctx(), &core);
             // After every dialog and viewer, so that a password field in one is seen at once.
             self.call_tools(ui.ctx(), &mut core);
+            let in_view = self.chat_in_view(ui.ctx(), &core);
+            core.set_in_view(in_view);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();

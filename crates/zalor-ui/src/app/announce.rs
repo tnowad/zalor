@@ -250,6 +250,18 @@ impl crate::app::UiApp {
             .then(|| core.state().active().cloned())
             .flatten()
     }
+
+    /// Whether the open chat's messages can be read: no other page instead of them, and no
+    /// viewer, call or (where it fills the window) dialog or drawer over them. A small dialog
+    /// leaves them in sight.
+    pub(super) fn chat_in_view(&self, ctx: &egui::Context, core: &ModelCore) -> bool {
+        let messages = matches!(
+            self.section,
+            Section::Messages | Section::Starred | Section::Todo
+        );
+        let filled = self.mode.single_pane() && (self.dialog.is_some() || self.info_drawer);
+        messages && !filled && !viewer_open(ctx) && !self.video.takes_window(core.state().call())
+    }
 }
 
 /// The picture or video viewer is over the window.

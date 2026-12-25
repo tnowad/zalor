@@ -3,6 +3,7 @@ mod first_steps;
 mod gallery;
 mod mutes;
 mod places;
+mod seen;
 use desktop::{conv, with_desktop};
 use std::cell::RefCell;
 use std::rc::Rc;

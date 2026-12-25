@@ -20,11 +20,16 @@ impl UiApp {
             .account()
             .map(|a| a.user_id.as_str().to_owned())
         else {
-            // Signed out: nothing of the account is to be kept.
-            keep(None);
+            // Signed out: nothing of the account is to be kept. A place that still waits to be
+            // restored stays.
+            if self.resume.is_none() {
+                keep(None);
+            }
             return;
         };
-        if let Some(place) = self.resume.take()
+        // Behind the lock nothing is opened.
+        if !self.lock.is_locked()
+            && let Some(place) = self.resume.take()
             && place.account == account
             && core.state().active().is_none()
         {
@@ -49,6 +54,10 @@ impl UiApp {
             let composer = self.conversation.composer_mut();
             let command = composer.save_now(&conv, core.state_mut());
             core.dispatch_all(command);
+        }
+        if self.resume.is_some() {
+            // The saved place stays until it has been gone back to.
+            return;
         }
         keep(
             active

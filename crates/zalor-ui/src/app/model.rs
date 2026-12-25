@@ -136,6 +136,9 @@ pub struct ModelCore {
     background: bool,
     /// It went there since the UI last asked: a frame may only be drawn once it is back.
     went_to_background: bool,
+    /// The open chat's messages are on the screen: no lock, page or viewer over them
+    /// ([`Self::set_in_view`]).
+    in_view: bool,
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
@@ -248,10 +251,34 @@ impl ModelCore {
         let visible = visible && !self.background;
         self.visible = visible;
         self.focused = visible && focused;
-        let attended = self.visible && self.focused;
+        self.attend();
+    }
+
+    /// The UI reports, after drawing, whether the open chat could be seen.
+    pub(crate) fn set_in_view(&mut self, in_view: bool) {
+        self.in_view = in_view;
+        self.attend();
+    }
+
+    /// The one place that says whether the open chat is being read: the window is shown, has the
+    /// focus, is not locked, and nothing covers the chat.
+    fn attend(&mut self) {
+        let locked = crate::app_lock_ui::is_locked();
+        let attended = self.visible && self.focused && self.in_view && !locked;
         if attended != self.state.is_attended() {
             let commands = self.state.set_attended(attended);
             self.dispatch_all(commands);
+        }
+    }
+
+    /// The lock can fall due with no frame drawn: nothing that arrives from then on is read.
+    fn attend_to_the_lock(&mut self) {
+        if crate::app_lock_ui::is_locked() {
+            self.set_watched(None);
+            if self.state.is_attended() {
+                let commands = self.state.set_attended(false);
+                self.dispatch_all(commands);
+            }
         }
     }
 
@@ -747,6 +774,7 @@ impl ModelCore {
             more_pending: false,
             disconnected: false,
         };
+        self.attend_to_the_lock();
         let cap = self.max_events_per_batch.max(1);
         let mut arrived = Vec::new();
         if let Some(event) = first {
@@ -809,6 +837,7 @@ impl SharedModel {
             focused: false,
             background: false,
             went_to_background: false,
+            in_view: true,
             call_notices: Vec::new(),
             video: options.video.clone(),
             watched: None,

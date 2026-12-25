@@ -172,7 +172,9 @@ impl State {
         }
     }
 
-    /// Opens `conv`: clears its unread count and asks for history and a read receipt as needed.
+    /// Opens `conv` and asks for its history. Its unread count and notices are cleared, and a
+    /// read receipt asked for, only if it is being read ([`State::reading`]); otherwise that is
+    /// left to [`State::set_attended`], when somebody looks.
     pub fn open_conversation(&mut self, conv: &ConvId) -> Vec<Command> {
         let mut commands = Vec::new();
         // Used up even when nothing opens: a pass must not wait for the chat to come back.
@@ -185,9 +187,6 @@ impl State {
             return commands;
         }
         self.see_woken(conv);
-        if self.notices.read_conv(conv) {
-            self.mark_changed();
-        }
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };
@@ -195,13 +194,18 @@ impl State {
             .active
             .replace(conv.clone())
             .filter(|left| left != conv);
-        let mut read = self.list.mentions.remove(conv);
         let unread_now = c.unread;
         let had_unread = unread_now > 0;
-        if c.has_unread() {
+        // Behind the lock or in a window nobody looks at, being open is not being read.
+        let reading = !self.away || self.watched.as_ref() == Some(conv);
+        let mut read = reading && self.list.mentions.remove(conv);
+        if reading && c.has_unread() {
             c.unread = 0;
             c.marked_unread = false;
             c.rev += 1;
+            read = true;
+        }
+        if reading && self.notices.read_conv(conv) {
             read = true;
         }
         if read {
@@ -224,7 +228,10 @@ impl State {
                 before: None,
                 limit: HISTORY_PAGE,
             });
-        } else if had_unread && let Some(up_to) = window.newest_server_id() {
+        } else if reading
+            && had_unread
+            && let Some(up_to) = window.newest_server_id()
+        {
             commands.push(Command::MarkRead {
                 conv: conv.clone(),
                 up_to: up_to.clone(),
@@ -267,12 +274,14 @@ impl State {
         let Some(c) = self.conversations.get_mut(&conv) else {
             return Vec::new();
         };
-        if c.unread == 0 {
+        if !c.has_unread() {
             return Vec::new();
         }
         c.unread = 0;
+        c.marked_unread = false;
         c.rev += 1;
         self.list.mentions.remove(&conv);
+        self.notices.read_conv(&conv);
         self.mark_changed();
         self.windows
             .get(&conv)

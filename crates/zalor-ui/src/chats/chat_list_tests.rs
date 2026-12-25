@@ -52,6 +52,8 @@ impl Rig {
             list: ChatList::default(),
             time: 0.0,
         };
+        // A window in front: what is opened is read.
+        rig.model.lock().set_presence(true, true);
         rig.apply(ClientEvent::LoggedIn(Account {
             user_id: UserId::new("me"),
             display_name: "Tôi".into(),

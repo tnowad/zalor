@@ -37,6 +37,7 @@ impl UiApp {
         self.popouts.close_all(&mut self.conversation, core);
         self.announcer.clear();
         core.set_watched(None);
+        core.set_in_view(false);
         self.lock_screen(ui, core);
         true
     }
