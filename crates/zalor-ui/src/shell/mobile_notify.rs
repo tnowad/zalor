@@ -67,6 +67,7 @@ pub struct StoredPrefs {
     #[serde(skip)]
     pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
+    pub lock_after_idle: u16,
     /// Auto-download and how much message history is kept.
     pub files: zalor_model::storage::FilePrefs,
     pub look: crate::look::LookPrefs,
@@ -90,6 +91,7 @@ impl StoredPrefs {
             accounts: prefs.all_accounts(),
             unowned: prefs.unowned.as_deref().cloned(),
             app_lock: (*prefs.app_lock).clone(),
+            lock_after_idle: prefs.lock_after_idle,
             files: prefs.files.clone(),
             look: prefs.look.clone(),
             access: prefs.access.clone(),
@@ -105,6 +107,7 @@ impl StoredPrefs {
             accounts: Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(Arc::new),
             app_lock: Arc::new(self.app_lock.clone()),
+            lock_after_idle: self.lock_after_idle,
             files: self.files.clone(),
             look: self.look.clone(),
             access: self.access.clone(),

@@ -3369,3 +3369,13 @@ sec_fp.autostart_refused = The system did not allow zalor to start at login.
 sec_fp.search = In the Flatpak, desktop search works in GNOME only.
 sec_fp.camera = The camera isn't available in the Flatpak version of zalor. To use it, install zalor another way.
 sec_fp.camera_empty = Not available in the Flatpak
+
+sec_idle.title = Lock after a time without use
+sec_idle.hint = Needs a Zalo Lock passcode. A call or a playing video counts as use.
+sec_idle.suggest = zalor can't tell when the screen locks here: a time without use is recommended.
+sec_idle.off = Off
+sec_idle.m1 = 1 minute
+sec_idle.m5 = 5 minutes
+sec_idle.m15 = 15 minutes
+sec_idle.m30 = 30 minutes
+sec_idle.h1 = 1 hour

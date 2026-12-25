@@ -44,6 +44,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.keyring", Page::General),
     ("applock.row", Page::General),
     ("applock.with_screen", Page::General),
+    ("sec_idle.title", Page::General),
     ("applock.biometric", Page::General),
     ("applock.hide_screen", Page::General),
     ("settings.messages", Page::General),

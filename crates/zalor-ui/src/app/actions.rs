@@ -27,6 +27,7 @@ impl UiApp {
             Session::SignedOut => crate::app_lock_ui::Who::Unknown,
         };
         self.lock.sync(who, &self.app_prefs.app_lock, time);
+        self.follow_idle(ui.ctx(), core.state());
         if !self.lock.is_locked() {
             self.answer_pending(core);
             return false;
@@ -38,6 +39,21 @@ impl UiApp {
         core.set_watched(None);
         self.lock_screen(ui, core);
         true
+    }
+
+    /// The lock after a time without use; also run with the window closed to the tray.
+    pub(super) fn follow_idle(&mut self, ctx: &egui::Context, state: &State) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let video = crate::video_viewer::now_playing().is_some_and(|video| video.playing);
+        #[cfg(target_arch = "wasm32")]
+        let video = false;
+        self.lock.follow_idle(
+            ctx,
+            state.account().map(|a| a.user_id.as_str()),
+            &self.app_prefs.app_lock,
+            self.app_prefs.lock_after_idle,
+            state.call().is_some() || video,
+        );
     }
 
     /// The lock screen in place of the window; "Log out" there is the way out of a forgotten

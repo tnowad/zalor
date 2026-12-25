@@ -3369,3 +3369,13 @@ sec_fp.autostart_refused = Hệ thống không cho phép zalor khởi động c�
 sec_fp.search = Trong bản Flatpak, tìm kiếm từ máy tính chỉ hoạt động trên GNOME.
 sec_fp.camera = Bản Flatpak của zalor không dùng được camera. Muốn dùng, hãy cài zalor theo cách khác.
 sec_fp.camera_empty = Bản Flatpak không dùng được
+
+sec_idle.title = Khoá sau một lúc không dùng
+sec_idle.hint = Cần đặt mã khoá Zalo. Đang gọi hoặc đang xem video được tính là đang dùng.
+sec_idle.suggest = Ở đây zalor không biết khi nào màn hình bị khoá: nên chọn một khoảng thời gian.
+sec_idle.off = Tắt
+sec_idle.m1 = 1 phút
+sec_idle.m5 = 5 phút
+sec_idle.m15 = 15 phút
+sec_idle.m30 = 30 phút
+sec_idle.h1 = 1 giờ

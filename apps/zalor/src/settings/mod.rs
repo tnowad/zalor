@@ -103,6 +103,8 @@ pub struct Settings {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (`crate::system::session`).
     pub lock_with_screen: bool,
+    /// Lock after this many minutes without use; 0 is off.
+    pub lock_after_idle: u16,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
     /// Friends' typing indicators are shown.
@@ -208,6 +210,7 @@ impl Settings {
             desktop_search_previews: self.desktop_search_previews,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
+            lock_after_idle: self.lock_after_idle,
             sticker_suggest: self.sticker_suggest,
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
@@ -271,6 +274,7 @@ impl Settings {
         self.desktop_search_previews = prefs.desktop_search_previews;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
+        self.lock_after_idle = prefs.lock_after_idle;
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.quick_reaction.clone_from(&prefs.quick_reaction);
@@ -377,6 +381,7 @@ impl Default for Settings {
             desktop_search_previews: false,
             pause_media_in_calls: true,
             lock_with_screen: true,
+            lock_after_idle: 0,
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,

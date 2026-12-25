@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::desktop_facts;
+use crate::idle_lock::CHOICES;
 use crate::platform::device::Biometric;
 
 /// What pasting copied spreadsheet cells does.
@@ -181,6 +182,9 @@ pub(crate) fn general(
         note(ui, login_status(prefs.login_storage, phone));
         zalo_lock_row(ui, prefs, state);
         lock_with_screen_row(ui, prefs, desktop_facts::screen_lock_watched());
+        // Only Linux follows the screen's lock, and there not on every desktop.
+        let watched = cfg!(target_os = "linux") && desktop_facts::screen_lock_watched();
+        idle_row(ui, prefs, watched);
     });
     messages_card(ui, prefs, state, actions);
     look_card(ui, prefs);
@@ -369,6 +373,32 @@ fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs, watched: bool) {
             Some(t("applock.with_screen_hint")),
             true,
         );
+    }
+}
+
+/// "Lock after a time without use"; suggested where nothing tells zalor that the screen locked.
+fn idle_row(ui: &mut Ui, prefs: &mut AppPrefs, screen_watched: bool) {
+    let label = t("sec_idle.title");
+    section::setting(ui, label, None, LANGUAGE_WIDTH, |ui| {
+        let options = CHOICES.map(|minutes| (minutes, t(idle_key(minutes))));
+        Dropdown::new("zalor-idle-lock", label)
+            .width(LANGUAGE_WIDTH)
+            .show(ui, &options, &mut prefs.lock_after_idle);
+    });
+    note(ui, t("sec_idle.hint"));
+    if !screen_watched && prefs.lock_after_idle == 0 {
+        note(ui, t("sec_idle.suggest"));
+    }
+}
+
+fn idle_key(minutes: u16) -> &'static str {
+    match minutes {
+        0 => "sec_idle.off",
+        1 => "sec_idle.m1",
+        5 => "sec_idle.m5",
+        15 => "sec_idle.m15",
+        30 => "sec_idle.m30",
+        _ => "sec_idle.h1",
     }
 }
 
