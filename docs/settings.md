@@ -41,6 +41,10 @@ read in full, so that a file that says there is no passcode does not lock zalor.
 say, zalor stays locked: the lock screen says the file is damaged, and "Log out" is the way
 out. A passcode that an older copy (`.tmp`, `.bad`, `.bad2`) still holds opens its own account.
 
+Wrong passcodes are counted in `app_lock_tries.json` there, so that restarting zalor gives no
+new tries. The wait after six of them (3 minutes, longer each time, at most 30) runs only while
+zalor runs, whatever the system time says.
+
 ## Data & storage
 
 Settings > Data & storage holds the "Files" preferences and the data management page; details,

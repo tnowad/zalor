@@ -21,6 +21,7 @@ mod multipart;
 mod reqwest_transport;
 
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -611,6 +612,16 @@ pub fn parse_envelope(
     codec: Option<&dyn RequestCodec>,
     encoded: &EncodedParams,
 ) -> Result<Value> {
+    // The body is from outside: a panic (an overflow is one) fails this call, nothing more.
+    zalo_redact::catching(AssertUnwindSafe(|| unwrap_envelope(body, codec, encoded)))
+        .unwrap_or_else(|_| Err(Error::Envelope("the response could not be read".into())))
+}
+
+fn unwrap_envelope(
+    body: &str,
+    codec: Option<&dyn RequestCodec>,
+    encoded: &EncodedParams,
+) -> Result<Value> {
     match (envelope::decode_outer(body.as_bytes())?, codec) {
         (Value::String(s), Some(codec)) => Ok(envelope::decode_inner(
             &codec.decode_response(encoded, &s)?,
@@ -981,5 +992,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v, json!("hello"));
+    }
+}
+
+#[cfg(test)]
+mod panic_tests {
+    use super::*;
+    use crate::codec::CodecError;
+
+    struct Panics;
+
+    impl RequestCodec for Panics {
+        fn encode_params(&self, _: &str, _: &str) -> Result<EncodedParams, CodecError> {
+            Ok(EncodedParams::default())
+        }
+        fn decode_response(&self, _: &EncodedParams, _: &str) -> Result<String, CodecError> {
+            panic!("a fault in reading the answer");
+        }
+    }
+
+    #[test]
+    fn a_panic_while_reading_a_response_is_an_error() {
+        let body = r#"{"error_code":0,"data":"x"}"#;
+        let read = parse_envelope(body, Some(&Panics), &EncodedParams::default());
+        assert!(matches!(read, Err(Error::Envelope(_))));
     }
 }

@@ -54,8 +54,18 @@ zalo_redact::redacted_debug!(
     }
 );
 
+/// Runs a parse of what came off the socket: a panic (an overflow is one) costs that frame,
+/// not the connection's task.
+pub(crate) fn guarded<T>(parse: impl FnOnce() -> T) -> Option<T> {
+    zalo_redact::catching(std::panic::AssertUnwindSafe(parse)).ok()
+}
+
 /// Outer decode, then split off the inner envelope (keeping `reqId`).
 pub(crate) fn decode_body(frame: &Frame, key: Option<&CipherKey>) -> Result<Body, WsError> {
+    guarded(|| decode_parts(frame, key)).unwrap_or(Err(WsError::Unreadable))
+}
+
+fn decode_parts(frame: &Frame, key: Option<&CipherKey>) -> Result<Body, WsError> {
     let json = frame.parse_json()?;
     if ws::is_bare(&json) {
         return Ok(Body::Bare(json));
@@ -87,6 +97,16 @@ pub fn decode_events(frame: &Frame, key: Option<&CipherKey>) -> Vec<RealtimeEven
 
 /// Classify a decoded `data` (inner envelope already stripped).
 pub fn classify(cmd: u16, sub_cmd: u8, data: Value) -> Vec<RealtimeEvent> {
+    guarded(|| sorted(cmd, sub_cmd, data)).unwrap_or_else(|| {
+        vec![RealtimeEvent::FrameError {
+            cmd: Some(cmd),
+            sub_cmd: Some(sub_cmd),
+            error: WsError::Unreadable.to_string(),
+        }]
+    })
+}
+
+fn sorted(cmd: u16, sub_cmd: u8, data: Value) -> Vec<RealtimeEvent> {
     let typed = match cmd {
         cmd::CTRL_ACTION => actions(&data),
         cmd::PULL_LIST_INTERACTIVE_FILE => interactive_files(&data),

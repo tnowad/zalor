@@ -43,7 +43,11 @@ finish-args:
   # through the Inhibit portal, which needs no permission.
   - --own-name=org.mpris.MediaPlayer2.io.github.tnowad.Zalor
   - --talk-name=org.mpris.MediaPlayer2.*
-  # Session secrets go to the Secret Service (keyring crate, zalo-client).
+  # Session secrets go to the Secret Service (keyring crate, zalo-client). This reaches every
+  # item of the user's keyring, not zalor's only. The Secret portal (org.freedesktop.portal.Secret)
+  # would be narrower, but it only hands the app a key to encrypt a file of its own, which the
+  # keyring crate cannot use, and sign-ins already kept in the keyring can only be moved out while
+  # this permission is still here: dropping it now would sign everybody out.
   - --talk-name=org.freedesktop.secrets
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
