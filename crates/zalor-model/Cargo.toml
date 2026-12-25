@@ -20,6 +20,8 @@ log.workspace = true
 serde_json.workspace = true
 # Long file names are cut between letters as a reader sees them.
 unicode-segmentation = "1.12"
+# Text in the composed form (NFC), however it was written.
+icu_normalizer.workspace = true
 
 [features]
 # Lets tests make a message panic while it is applied.

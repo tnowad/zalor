@@ -165,7 +165,7 @@ pub fn search(query: &str) -> Vec<&'static str> {
 fn find(query: &str) -> Vec<&'static str> {
     let words: Vec<(String, String)> = query
         .split_whitespace()
-        .map(|w| (w.to_lowercase(), fold_vietnamese(w)))
+        .map(|w| (zalor_model::text::nfc(w).to_lowercase(), fold_vietnamese(w)))
         .collect();
     if words.is_empty() {
         return Vec::new();

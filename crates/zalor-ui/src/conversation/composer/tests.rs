@@ -828,6 +828,7 @@ fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
     assert!(thumbnails(&ctx, &ConvId::new("u:1"), &[]).is_empty());
 }
 
+mod typing;
 mod writing_flows;
 
 #[test]

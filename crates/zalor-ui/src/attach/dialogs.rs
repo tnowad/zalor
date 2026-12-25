@@ -45,7 +45,7 @@ impl ContactPicker {
             .profiles()
             .filter(|p| Some(&p.user_id) != me.as_ref() && !p.display_name.is_empty())
             .collect();
-        people.sort_by_key(|p| p.display_name.to_lowercase());
+        people.sort_by_cached_key(|p| zalor_model::text::sort_key(&p.display_name));
         let (send, closed) = modal::show_form(
             ctx,
             "zalor-share-contact",

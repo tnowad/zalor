@@ -285,6 +285,14 @@
   pick on the calendar, or take a quick choice. It says what it understood.
 - In Vietnamese, sizes and percentages are written with a decimal comma everywhere.
 
+### Typing Vietnamese
+
+- Letters typed just before Enter, an arrow or a shortcut are no longer left behind when they
+  arrive together, as with a fast typist or some input methods.
+- Enter while a word is still being composed finishes the word: it no longer sends or adds a line.
+- Names, keywords and the spelling check treat both Unicode forms alike, and files are sent with
+  their names composed (NFC).
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

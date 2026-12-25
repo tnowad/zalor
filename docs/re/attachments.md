@@ -166,7 +166,7 @@ toid | grid, fileUrl, zsource, jcp, ttl, imei (1-1 only)
 Limits (PC defaults, servers may override) **[PC]**: max 300 MB (`maxFileSize`,
 `sharefile.max_size_share_file_v3`; 1 GB when that is 1024); 9 files per pick; blocked
 extensions `exe, cmd, bat, com, lnk, vbs` (`unsupportFile`, plus server `restricted_ext_file`).
-PC normalizes the file name to NFC; zalor sends it as is **[zalor]**. zalor reads the whole file
+PC normalizes the file name to NFC, and so does zalor. zalor reads the whole file
 into memory before uploading.
 
 ## 5. Contact card (name card)

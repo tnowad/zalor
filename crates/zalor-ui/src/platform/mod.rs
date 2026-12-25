@@ -31,6 +31,7 @@ pub(crate) mod pointer;
 pub(crate) mod private_file;
 pub mod stored;
 pub mod system_config;
+pub(crate) mod typing;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_a11y;
 #[cfg(any(target_arch = "wasm32", test))]

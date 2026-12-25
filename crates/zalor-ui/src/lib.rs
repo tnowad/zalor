@@ -383,6 +383,8 @@ fn build_app(
     if safe_mode || platform::budget::low_memory() || software_renderer(cc) {
         look::set_light(&cc.egui_ctx);
     }
+    cc.egui_ctx
+        .add_plugin(platform::typing::TypingOrder::default());
     // The zoom keys are handled by the app (layout::zoom_keys), once per press. The zoom
     // multiplies the display's own scale factor, which eframe applies.
     cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);

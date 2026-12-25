@@ -877,15 +877,16 @@ async fn send_one_file<T: Transport + 'static>(
         }?;
         (data, None, checksum, size)
     };
-    // PC normalizes the name to NFC; names from the file system are left as they are here.
+    // NFC, as PC sends it (docs/re/attachments.md): macOS names files in pieces.
+    let file_name = zalor_model::text::nfc(&name).into_owned();
     let job = UploadJob {
         e2ee: encrypted,
         kind: UploadKind::File,
         dest: dest.clone(),
         file_name: if encrypted {
-            super::e2ee::attach::upload_name("file", &name)
+            super::e2ee::attach::upload_name("file", &file_name)
         } else {
-            name.clone()
+            file_name
         },
         client_id: client_id(item.local_id),
         data,

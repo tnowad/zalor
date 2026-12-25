@@ -156,8 +156,9 @@ fn words(text: &str, skip: &[Range<usize>]) -> Vec<(Range<usize>, String)> {
 /// (typing without marks counts). Without an English dictionary only words with Vietnamese
 /// marks are judged.
 fn fine(word: &str, own: &[String], dictionary: Option<&Dictionary>) -> bool {
-    let lower = word.to_lowercase();
-    if own.iter().any(|w| w.to_lowercase() == lower) {
+    let same = |w: &str| zalor_model::text::nfc(w).to_lowercase();
+    let lower = same(word);
+    if own.iter().any(|w| same(w) == lower) {
         return true;
     }
     if dictionary.is_some_and(|d| d.check(word)) {
