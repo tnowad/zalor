@@ -129,6 +129,10 @@ pub fn launcher_uri(desktop_entry: &str) -> String {
     format!("application://{desktop_entry}.desktop")
 }
 
+/// What [`Bus::listen_actions`] reports for a notification the server has closed.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const CLOSED: &str = "__closed";
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::collections::HashMap;
@@ -183,6 +187,30 @@ mod imp {
             }
         }
 
+        /// Calls `on_action(id, key)` for every button or click the notification server reports
+        /// (`ActionInvoked`), and with [`super::CLOSED`] when it closes one, on its own thread.
+        /// notify-rust takes these signals from anybody on the session bus, who could then
+        /// answer a call or mark a chat read. Listening has begun when this returns.
+        pub fn listen_actions(&self, on_action: impl FnMut(u32, &str) + Send + 'static) {
+            let signals = match notification_signals(&self.0) {
+                Ok(signals) => signals,
+                Err(e) => {
+                    log::debug!("not listening for notification clicks: {e}");
+                    return;
+                }
+            };
+            let spawned = thread::Builder::new()
+                .name("zalor-notify-action".into())
+                .spawn(move || {
+                    if let Err(e) = action_loop(signals, on_action) {
+                        log::debug!("stopped listening for notification clicks: {e}");
+                    }
+                });
+            if let Err(e) = spawned {
+                log::debug!("cannot start the notification click listener: {e}");
+            }
+        }
+
         /// Collects every `ActivationToken` signal into `tokens`, on its own thread.
         pub fn listen_tokens(&self, tokens: std::sync::Arc<super::TokenBook>) {
             let conn = self.0.clone();
@@ -212,6 +240,46 @@ mod imp {
                 log::debug!("cannot start the inline reply listener: {e}");
             }
         }
+    }
+
+    fn notification_signals(conn: &Connection) -> zbus::Result<zbus::blocking::MessageIterator> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(NOTIFICATIONS)?
+            .path(NOTIFICATIONS_PATH)?
+            .build();
+        zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)
+    }
+
+    fn action_loop(
+        signals: zbus::blocking::MessageIterator,
+        mut on_action: impl FnMut(u32, &str),
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let queries = Connection::session()?;
+        for message in signals {
+            let message = message?;
+            let header = message.header();
+            let member = header.member().map(|m| m.as_str());
+            if !matches!(member, Some("ActionInvoked" | "NotificationClosed")) {
+                continue;
+            }
+            if !sent_by_owner_of(&queries, &header, NOTIFICATIONS) {
+                log::debug!("ignoring a signal that is not the notification server's");
+                continue;
+            }
+            if member == Some("ActionInvoked") {
+                match message.body().deserialize::<(u32, String)>() {
+                    Ok((id, key)) => on_action(id, &key),
+                    Err(e) => log::debug!("odd ActionInvoked signal: {e}"),
+                }
+            } else {
+                match message.body().deserialize::<(u32, u32)>() {
+                    Ok((id, _reason)) => on_action(id, super::CLOSED),
+                    Err(e) => log::debug!("odd NotificationClosed signal: {e}"),
+                }
+            }
+        }
+        Ok(())
     }
 
     fn token_loop(
@@ -357,6 +425,56 @@ mod imp {
             reply(&server, None, "typed");
             assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "typed");
         }
+
+        /// Nor answer a call or mark a chat read by faking a click.
+        #[test]
+        #[ignore = "needs a private session bus: dbus-run-session"]
+        fn only_the_notification_server_can_click() {
+            assert!(
+                std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+                "refusing to run on a session bus that is not private"
+            );
+            let server = Connection::session().unwrap();
+            server.request_name(NOTIFICATIONS).unwrap();
+            let ours = Connection::session().unwrap();
+            let name = ours.unique_name().unwrap().to_owned();
+            let (tx, rx) = mpsc::channel();
+            Bus(ours).listen_actions(move |id, key| {
+                let _ = tx.send((id, key.to_owned()));
+            });
+
+            let forger = Connection::session().unwrap();
+            for to in [None, Some(&name)] {
+                forger
+                    .emit_signal(
+                        to,
+                        NOTIFICATIONS_PATH,
+                        NOTIFICATIONS,
+                        "ActionInvoked",
+                        &(1u32, "accept"),
+                    )
+                    .unwrap();
+            }
+            thread::sleep(Duration::from_millis(200));
+            let emit = |member: &str, body: (u32, &str)| {
+                server
+                    .emit_signal(None::<&str>, NOTIFICATIONS_PATH, NOTIFICATIONS, member, &body)
+                    .unwrap();
+            };
+            emit("ActionInvoked", (2, "decline"));
+            server
+                .emit_signal(
+                    None::<&str>,
+                    NOTIFICATIONS_PATH,
+                    NOTIFICATIONS,
+                    "NotificationClosed",
+                    &(2u32, 2u32),
+                )
+                .unwrap();
+            let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(next(), (2, "decline".to_owned()));
+            assert_eq!(next(), (2, super::super::CLOSED.to_owned()));
+        }
     }
 }
 
@@ -380,6 +498,7 @@ mod imp {
         }
         pub fn close(&self, _id: u32) {}
         pub fn listen_replies(&self, _on_reply: impl Fn(u32, String) + Send + 'static) {}
+        pub fn listen_actions(&self, _on_action: impl FnMut(u32, &str) + Send + 'static) {}
         pub fn listen_tokens(&self, _tokens: std::sync::Arc<super::TokenBook>) {}
     }
 

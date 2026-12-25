@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(all(unix, not(target_os = "macos")))]
-use std::thread;
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::time::Duration;
 
@@ -70,8 +69,8 @@ impl Shown {
 type SharedShown = Arc<Mutex<Shown>>;
 
 #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
-fn lock(shown: &SharedShown) -> std::sync::MutexGuard<'_, Shown> {
-    shown.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Says that a notification's reply was refused behind the app lock. It names neither the chat
@@ -87,6 +86,30 @@ fn tell_reply_refused() {
         .show();
     if let Err(e) = shown {
         log::warn!("cannot say that the reply was not sent: {e}");
+    }
+}
+
+/// A notification whose clicks are awaited. Its handle keeps the connection it was sent on
+/// open: some servers take a notification away when its sender goes.
+#[cfg(all(unix, not(target_os = "macos")))]
+struct Waiter {
+    _handle: notify_rust::NotificationHandle,
+    on_action: Box<dyn FnMut(&str) + Send>,
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+type Waiting = Arc<Mutex<HashMap<u32, Waiter>>>;
+
+/// Hands `action` to whoever waits for notification `id`, until the server closes it.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn dispatch(waiting: &Waiting, id: u32, action: &str) {
+    let Some(mut waiter) = lock(waiting).remove(&id) else {
+        return;
+    };
+    // Run without the lock: it may wait for the activation token.
+    (waiter.on_action)(action);
+    if action != crate::notify::dbus::CLOSED {
+        lock(waiting).entry(id).or_insert(waiter);
     }
 }
 
@@ -109,6 +132,9 @@ pub struct SystemToaster {
     bus: Option<crate::notify::dbus::Bus>,
     #[cfg(all(unix, not(target_os = "macos")))]
     hears_replies: bool,
+    /// The notifications whose clicks are awaited, by id (XDG only).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    waiting: Waiting,
     /// Activation tokens of clicked notifications (XDG only), filled by the bus listener.
     #[cfg(all(unix, not(target_os = "macos")))]
     tokens: Arc<crate::notify::dbus::TokenBook>,
@@ -139,6 +165,8 @@ impl SystemToaster {
             hears_replies: false,
             #[cfg(all(unix, not(target_os = "macos")))]
             tokens: Arc::default(),
+            #[cfg(all(unix, not(target_os = "macos")))]
+            waiting: Waiting::default(),
             warned: false,
             chime: None,
             ringer: None,
@@ -186,6 +214,8 @@ impl SystemToaster {
         if self.bus.is_none() {
             let bus = crate::notify::dbus::Bus::session()?;
             bus.listen_tokens(Arc::clone(&self.tokens));
+            let waiting = Arc::clone(&self.waiting);
+            bus.listen_actions(move |id, action| dispatch(&waiting, id, action));
             self.bus = Some(bus);
         }
         if !self.hears_replies && self.caps().inline_reply {
@@ -461,35 +491,43 @@ const ACTION_REPLY: &str = "inline-reply";
 #[cfg(all(unix, not(target_os = "macos")))]
 impl SystemToaster {
     /// Waits for Accept, Decline or a click on a call notification.
-    fn watch_call(&self, call_id: u32, conv: ConvId, handle: notify_rust::NotificationHandle) {
+    fn watch_call(&mut self, call_id: u32, conv: ConvId, handle: notify_rust::NotificationHandle) {
         let shell = self.shell.clone();
         let tokens = Arc::clone(&self.tokens);
         let id = handle.id();
-        let spawned = thread::Builder::new()
-            .name("zalor-call-wait".into())
-            .spawn(move || {
-                handle.wait_for_action(|action| {
-                    let request = match action {
-                        "accept" => zalor_ui::ShellRequest::AnswerCall { call_id },
-                        "decline" => zalor_ui::ShellRequest::DeclineCall { call_id },
-                        "default" => zalor_ui::ShellRequest::OpenConversation(conv),
-                        _ => return,
-                    };
-                    let token = match request {
-                        zalor_ui::ShellRequest::DeclineCall { .. } => None,
-                        _ => tokens.take_wait(id, TOKEN_WAIT),
-                    };
-                    shell.send_activated(token, request);
-                });
-            });
-        if let Err(e) = spawned {
-            log::debug!("cannot wait for call notification actions: {e}");
-        }
+        let on_action = move |action: &str| {
+            let request = match action {
+                "accept" => zalor_ui::ShellRequest::AnswerCall { call_id },
+                "decline" => zalor_ui::ShellRequest::DeclineCall { call_id },
+                "default" => zalor_ui::ShellRequest::OpenConversation(conv.clone()),
+                _ => return,
+            };
+            let token = match request {
+                zalor_ui::ShellRequest::DeclineCall { .. } => None,
+                _ => tokens.take_wait(id, TOKEN_WAIT),
+            };
+            shell.send_activated(token, request);
+        };
+        self.wait(handle, Box::new(on_action));
     }
 
-    /// Waits for a click or button on its own thread. A replaced notification keeps its id, so
-    /// the thread already waiting for that id covers the new content too; when the notification
-    /// is closed the thread forgets it, so the next one for the conversation gets a new waiter.
+    fn wait(
+        &mut self,
+        handle: notify_rust::NotificationHandle,
+        on_action: Box<dyn FnMut(&str) + Send>,
+    ) {
+        // Starts the listeners.
+        let _ = self.bus();
+        let waiter = Waiter {
+            _handle: handle,
+            on_action,
+        };
+        lock(&self.waiting).insert(waiter._handle.id(), waiter);
+    }
+
+    /// Waits for a click or button. A replaced notification keeps its id, so what already
+    /// waits for that id covers the new content too; when the notification is closed it is
+    /// forgotten, so the next one for the conversation gets a new waiter.
     fn watch(&mut self, conv: Option<ConvId>, handle: notify_rust::NotificationHandle) {
         let id = handle.id();
         if let Some(conv) = &conv {
@@ -502,34 +540,28 @@ impl SystemToaster {
         let shell = self.shell.clone();
         let shown = self.shown.clone();
         let tokens = Arc::clone(&self.tokens);
-        let spawned = thread::Builder::new()
-            .name("zalor-notify-wait".into())
-            .spawn(move || {
-                handle.wait_for_action(|action| {
-                    let request = match (action, conv.clone()) {
-                        ("__closed", _) => {
-                            lock(&shown).remove_id(id);
-                            return;
-                        }
-                        (ACTION_MARK_READ, Some(conv)) => zalor_ui::ShellRequest::MarkRead(conv),
-                        // The typed text arrives as the NotificationReplied signal.
-                        (ACTION_REPLY, _) => return,
-                        (_, Some(conv)) => zalor_ui::ShellRequest::OpenConversation(conv),
-                        (_, None) => zalor_ui::ShellRequest::Show,
-                    };
-                    // The click brings the window up: the server's token lets it take focus.
-                    let token = matches!(
-                        request,
-                        zalor_ui::ShellRequest::OpenConversation(_) | zalor_ui::ShellRequest::Show
-                    )
-                    .then(|| tokens.take_wait(id, TOKEN_WAIT))
-                    .flatten();
-                    shell.send_activated(token, request);
-                });
-            });
-        if let Err(e) = spawned {
-            log::debug!("cannot wait for notification clicks: {e}");
-        }
+        let on_action = move |action: &str| {
+            let request = match (action, conv.clone()) {
+                (crate::notify::dbus::CLOSED, _) => {
+                    lock(&shown).remove_id(id);
+                    return;
+                }
+                (ACTION_MARK_READ, Some(conv)) => zalor_ui::ShellRequest::MarkRead(conv),
+                // The typed text arrives as the NotificationReplied signal.
+                (ACTION_REPLY, _) => return,
+                (_, Some(conv)) => zalor_ui::ShellRequest::OpenConversation(conv),
+                (_, None) => zalor_ui::ShellRequest::Show,
+            };
+            // The click brings the window up: the server's token lets it take focus.
+            let token = matches!(
+                request,
+                zalor_ui::ShellRequest::OpenConversation(_) | zalor_ui::ShellRequest::Show
+            )
+            .then(|| tokens.take_wait(id, TOKEN_WAIT))
+            .flatten();
+            shell.send_activated(token, request);
+        };
+        self.wait(handle, Box::new(on_action));
     }
 }
 
