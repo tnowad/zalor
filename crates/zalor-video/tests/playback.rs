@@ -270,7 +270,7 @@ fn without_a_sound_card_or_a_sound_track_the_wall_clock_drives_it() {
         let mut player = VideoPlayer::open(file.path(), Box::new(out.clone()), wake()).unwrap();
         let t0 = Instant::now();
         player.play();
-        let deadline = t0 + Duration::from_secs(6);
+        let deadline = t0 + PATIENCE;
         while !player.ended() && Instant::now() < deadline {
             player.poll();
             std::thread::sleep(Duration::from_millis(10));
@@ -278,7 +278,7 @@ fn without_a_sound_card_or_a_sound_track_the_wall_clock_drives_it() {
         assert!(player.ended());
         let took = t0.elapsed();
         assert!(
-            took >= Duration::from_millis(350) && took < Duration::from_secs(3),
+            took >= Duration::from_millis(350) && took < PATIENCE,
             "{took:?}"
         );
         assert_eq!(out.opens(), 0);

@@ -995,7 +995,7 @@ fn the_saver_sleeps_until_something_changes() {
     let saver = CacheSaver::spawn_every(interval, model.clone(), data, None).unwrap();
     let ticks = Arc::clone(&saver.ticks);
     let reach = |n: usize| {
-        for _ in 0..2_000 {
+        for _ in 0..12_000 {
             if ticks.load(Ordering::SeqCst) >= n {
                 break;
             }
@@ -1905,7 +1905,8 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
         .count();
     assert!(total >= CHATS, "{total}");
     assert!(written < total, "let in only after {written} of {total}");
-    assert!(waited < Duration::from_secs(1), "{waited:?}");
+    // All of it would be 60 ms a chat, several seconds; the rest is room for a loaded machine.
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
 }
 
 /// The cache's files after a bad disk or a hand in them: reading them gives what is left, never

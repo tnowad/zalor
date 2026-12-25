@@ -138,8 +138,7 @@ fn a_held_message_is_released_or_keeps_its_place_once_the_list_is_read() {
             .any(|e| matches!(e, ClientEvent::Vanish(VanishEvent::Loaded(_))))
     });
     say(&mut h, &u3(), "hai");
-    pause();
-    h.run_until("settled", |_, _| true);
+    h.requests_to(&url::<zalo_client::api::unverified::SendText>(), 1);
     let order: Vec<String> = super::outbox::sent(&h);
     assert_eq!(
         order.first().map(String::as_str),
@@ -178,7 +177,7 @@ fn what_the_user_chose_is_not_asked_again_for_the_next_message() {
     h.send(command);
     h.run_until("the first goes", |s, _| s.outbox().is_empty());
     say(&mut h, &u3(), "hai");
-    pause();
+    h.requests_to(&url::<zalo_client::api::unverified::SendText>(), 2);
     pause();
     assert_eq!(texts(&h), 2, "asked again: every message of this chat asks");
 }
