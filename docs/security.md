@@ -24,6 +24,11 @@ audit by a third party. Report a weakness privately to the maintainer.
 | A hostile backup or archive | Unpacked size and database contents are bounded; names are matched against a fixed list; restored settings cannot loosen privacy or start-up. |
 | Somebody with the unlocked device | App lock: covers the window, and stops notification replies, mark-as-read, launch links and desktop search; hidden chats stay out of lists, search and notifications. |
 
+## Parsing
+
+Release builds check integer overflow in the crates that read outside input, and a panic there
+is caught where the input is read.
+
 ## Cryptography
 
 - zalor's own archives: Argon2id and AES-256-GCM, salt and nonce from the system's generator.
@@ -40,8 +45,9 @@ audit by a third party. Report a weakness privately to the maintainer.
 - **A disk read without the computer running.** Message cache, history, search index, drafts and
   downloaded or decrypted media are plain files. Without a keyring the session and the keys are
   plain files too (mode 0600). Use full-disk encryption.
-- **The app lock is a screen lock, not encryption.** The count of wrong passcodes is kept in
-  memory, so restarting zalor gives new tries.
+- **The app lock is a screen lock, not encryption.** The count of wrong passcodes is kept on
+  disk, so restarting zalor or changing the clock gives no new tries; the wait is at most 30
+  minutes. Somebody who can delete zalor's files can clear both the count and the lock.
 - **Sign-out keeps** the end-to-end keys, trusted-device links, the device id, imported history
   and files you saved.
 - **Exports** without a password are plain. With a password, names of files in the zip can be
@@ -52,7 +58,9 @@ audit by a third party. Report a weakness privately to the maintainer.
 - **Received files** are not marked as downloaded from the internet (Mark-of-the-Web on Windows,
   quarantine on macOS), and a file without an extension opens without asking.
 - **Video decoding** (OpenH264, C++) runs in the zalor process, without a sandbox.
-- **Flatpak** can reach the whole Secret Service, not zalor's items only.
+- **Flatpak** can reach the whole Secret Service, not zalor's items only. The Secret portal
+  would be narrower but needs a different secret store, and moving existing sign-ins needs this
+  permission for one more release.
 - **Proxies** named in the environment resolve names themselves; zalor can only check beforehand.
 - **Android:** screenshots and the recent-apps picture are blocked only with a passcode set; call
   notifications show on the lock screen.
