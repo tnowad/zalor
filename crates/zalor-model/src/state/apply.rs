@@ -329,6 +329,7 @@ impl State {
         self.redial = None;
         self.member_outcomes = None;
         self.volume_offer = None;
+        self.desk = super::call_desk::CallDesk::default();
         self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
@@ -354,6 +355,7 @@ impl State {
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();
+        self.notes.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
         self.outbox = crate::outbox::Outbox::default();

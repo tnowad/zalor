@@ -1,6 +1,6 @@
 //! zalor desktop UI.
 //!
-//! The only zalor crate that depends on egui or eframe (docs/stage2-ui.md §4.1). The app crate
+//! The only zalor crate that depends on egui or eframe (docs/architecture.md). The app crate
 //! creates a [`SharedModel`] (a [`zalor_model::State`] behind a mutex) and a [`ModelThread`] that
 //! applies [`zalor_model::ClientEvent`]s to it, then calls [`launch`], which runs [`UiApp`] on the
 //! main thread. [`zalor_model::Command`]s go out through a [`CommandSink`]. The app crate never
@@ -105,6 +105,8 @@ use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
+#[cfg(target_arch = "wasm32")]
+use platform::web_bridge;
 #[cfg(target_os = "android")]
 use platform::{android, android_a11y, android_ime, android_window};
 #[cfg(target_os = "android")]
@@ -126,7 +128,10 @@ use stickers::{
 use style::system_font;
 use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
 #[cfg(test)]
-use ui_tests::{painted_checks, perf_tests, responsive_tests, snapshot_tests};
+use ui_tests::{
+    menu_check, painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
+    support as test_support,
+};
 
 pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
@@ -156,6 +161,8 @@ pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
+#[cfg(target_arch = "wasm32")]
+pub use web_bridge::{FromPage, ToPage, on_page, send};
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
@@ -197,7 +204,7 @@ impl Default for LaunchOptions {
 /// with.
 ///
 /// The window can close to the tray and come back while the process keeps running
-/// (docs/stage2-ui.md §5). For that, eframe's root viewport is **windowless** where the fork
+/// (docs/architecture.md). For that, eframe's root viewport is **windowless** where the fork
 /// supports it (Wayland, Windows, macOS): the root keeps the event loop, the tray and the shell
 /// logic alive without a window, and the UI is a document viewport whose native window is created
 /// on Show and destroyed on close. Where it is not supported, this uses a windowed root that is
@@ -361,6 +368,7 @@ struct WebApp {
 #[cfg(target_arch = "wasm32")]
 impl eframe::App for WebApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        web_bridge::before_pass(ctx, raw_input);
         self.back.before_pass(&mut self.inner, ctx, raw_input);
     }
 
@@ -375,6 +383,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
+        let (signed_in, unread) = self.inner.web_status();
+        web_bridge::follow(signed_in, unread);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -442,6 +452,7 @@ pub async fn launch_web(
                     prefs,
                     None,
                 );
+                web_bridge::setup(&cc.egui_ctx);
                 Ok(Box::new(WebApp {
                     inner,
                     model,

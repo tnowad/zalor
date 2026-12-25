@@ -1,11 +1,41 @@
 name: CI
 
+# What runs when:
+#
+#   main (every push, or a manual run)    every job below
+#   any other branch, and pull requests   only what the change against origin/main can affect,
+#                                         decided by `scripts/check.sh --plan` in the "plan" job
+#   a manual run with "full" ticked       every job below, on any branch
+#
+#   job                    on a branch it runs when the change touches
+#   plan, rustfmt          always
+#   lint, test (Linux and  a Rust crate, or a file that a crate's tests read
+#   Windows), msrv
+#   test (macOS)           code that differs on macOS, packaging/macos, Cargo.toml or Cargo.lock
+#   wasm check             zalor-web or a crate it depends on
+#   android check          zalor-android, its Java, or a crate it depends on
+#   cargo-deny             Cargo.lock, a Cargo.toml or deny.toml
+#   capture tools          tools/
+#   packaging lint         packaging/, scripts/ or Cargo.toml
+#
+# A change under .github/ or to scripts/check.sh runs everything, as does a change to the lock
+# file or the root Cargo.toml for the Rust jobs. The "plan" job's summary lists what was left
+# out. A release is only drafted when every job here has passed on the tagged commit
+# (release.yml), so what a branch run leaves out still runs before anything is published.
+#
+# Build caches are saved by main only: the repository's 10 GB hold one set of them, and a branch
+# that saves its own pushes main's out.
+
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
+      full:
+        description: Run every job, not only what the change can affect
+        type: boolean
+        default: false
       save_cache:
         description: Save build caches from this branch (otherwise only main saves them)
         type: boolean
@@ -28,6 +58,52 @@ env:
   RUSTUP_MAX_RETRIES: "10"
 
 jobs:
+  plan:
+    name: plan
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.plan.outputs.rust }}
+      wasm: ${{ steps.plan.outputs.wasm }}
+      android: ${{ steps.plan.outputs.android }}
+      tools: ${{ steps.plan.outputs.tools }}
+      packaging: ${{ steps.plan.outputs.packaging }}
+      deny: ${{ steps.plan.outputs.deny }}
+      test_os: ${{ steps.plan.outputs.test_os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # The whole history: the change is measured from where the branch left main.
+          fetch-depth: 0
+      - name: What the change can affect
+        id: plan
+        env:
+          FULL: ${{ inputs.full == true || github.ref == 'refs/heads/main' }}
+        run: |
+          base=origin/main
+          # No such ref: everything.
+          [ "$FULL" = true ] && base=everything
+          scripts/check.sh --plan --base "$base" | tee plan.txt
+          # Every line must be there, or a job would be skipped for a missing answer.
+          for key in rust wasm android tools packaging deny macos; do
+            grep -qxE "$key=(true|false)" plan.txt || { echo "::error::no answer for $key"; exit 1; }
+          done
+          os='"ubuntu-latest","windows-latest"'
+          grep -qx macos=true plan.txt && os="$os,\"macos-latest\""
+          cat plan.txt >> "$GITHUB_OUTPUT"
+          echo "test_os=[$os]" >> "$GITHUB_OUTPUT"
+          {
+            echo "### What runs"
+            echo "Compared with: $base"
+            echo '```'
+            cat plan.txt
+            echo '```'
+            echo "A job with \`false\` is skipped in this run; main runs all of them."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   fmt:
     name: rustfmt
     permissions:
@@ -43,11 +119,14 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all --check
 
-  clippy:
-    name: clippy
+  # Clippy and rustdoc both need only the dependencies' type information: one job, built once.
+  lint:
+    name: clippy and rustdoc
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     permissions:
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -60,42 +139,35 @@ jobs:
         run: .github/scripts/apt-install.sh --build-deps
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # Non-default feature sets of the library crates.
+      # Non-default feature sets of the library crates. Each step runs whether or not an earlier
+      # one failed, so that one run reports everything.
       - run: cargo clippy -p zalo-client --all-targets --locked --features unverified-api -- -D warnings
+        if: ${{ !cancelled() }}
       - run: cargo clippy -p zalo-client --all-targets --locked --no-default-features -- -D warnings
+        if: ${{ !cancelled() }}
       - run: cargo clippy -p zalo-client -p zalo-realtime --all-targets --locked --features testing -- -D warnings
-
-  doc:
-    name: rustdoc
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust
-      - name: Install Linux build dependencies
-        run: .github/scripts/apt-install.sh --build-deps
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
-      - run: cargo doc --workspace --no-deps --locked
+        if: ${{ !cancelled() }}
+      - name: rustdoc
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
 
   test:
     name: test (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     permissions:
       contents: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS only when the plan asks for it: a runner is often a long wait.
+        os: ${{ fromJSON(needs.plan.outputs.test_os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -107,7 +179,11 @@ jobs:
         run: .github/scripts/apt-install.sh --build-deps
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+      # On its own, so that a run shows how long building took.
+      - name: Build the tests
+        run: cargo test --workspace --all-targets --locked --no-run
       - run: cargo test --no-fail-fast --workspace --all-targets --locked
       - run: cargo test --no-fail-fast --workspace --doc --locked
       # The slow frame-time benchmark is #[ignore]d locally (crates/zalor-ui/src/ui_tests/perf_tests.rs).
@@ -117,16 +193,33 @@ jobs:
       # The D-Bus tests of apps/zalor are #[ignore]d: they need a session bus of their own, with
       # its socket under /tmp/dbus- (dbus-run-session's default), or they refuse to run. One
       # thread, because they take well-known names on it. live_ tests need a desktop.
+      # The test programs built above are run as they are: `cargo test -p zalor` would select
+      # other features and build much of it a second time.
       - name: D-Bus tests
         if: runner.os == 'Linux'
         run: |
           .github/scripts/apt-install.sh dbus
-          dbus-run-session -- cargo test -p zalor --locked -- --ignored --test-threads=1 --skip live_
+          cargo test --workspace --all-targets --locked --no-run --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null
+              and (.manifest_path | endswith("/apps/zalor/Cargo.toml"))) | .executable' > dbus-tests.txt
+          if [ ! -s dbus-tests.txt ]; then
+            echo "::error::no test program of apps/zalor was found"
+            exit 1
+          fi
+          export CARGO_MANIFEST_DIR="$PWD/apps/zalor"
+          cd apps/zalor
+          failed=0
+          while read -r test_program; do
+            dbus-run-session -- "$test_program" --ignored --test-threads=1 --skip live_ < /dev/null || failed=1
+          done < "$GITHUB_WORKSPACE/dbus-tests.txt"
+          exit "$failed"
 
   # Builds on the workspace `rust-version` (root Cargo.toml, currently 1.95, required by the
   # storytold egui/winit fork). The version is read from Cargo.toml, so bumping it there is enough.
   msrv:
     name: msrv
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     permissions:
       contents: read
     timeout-minutes: 30
@@ -152,12 +245,15 @@ jobs:
         run: .github/scripts/apt-install.sh --build-deps
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo check --workspace --all-targets --locked
 
   # The web build (docs/web.md) has its own cfg(target_arch = "wasm32") code paths.
   wasm:
     name: wasm check
+    needs: plan
+    if: needs.plan.outputs.wasm == 'true'
     permissions:
       contents: read
     timeout-minutes: 20
@@ -173,16 +269,20 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo check -p zalor-web --target wasm32-unknown-unknown --locked
 
-  # Type check only (docs/android-build.md): no APK, no Gradle. The NDK preinstalled on the
-  # runner compiles the C and C++ parts (ring, openh264).
+  # The Android app without an APK (docs/android-build.md): clippy over the Rust with the NDK
+  # preinstalled on the runner (which compiles ring and openh264), the Java tests that need only a
+  # JDK, and Gradle's compile and lint of the Java.
   android:
     name: android check
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
     permissions:
       contents: read
-    timeout-minutes: 20
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -D warnings
@@ -192,21 +292,50 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/rust
         with:
+          components: clippy
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
-      - name: cargo check
+      - name: clippy
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
           export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
           export AR_aarch64_linux_android="$bin/llvm-ar"
-          cargo check -p zalor-android --target aarch64-linux-android --locked
+          cargo clippy -p zalor-android --target aarch64-linux-android --locked -- -D warnings
+      # Each of the Java steps runs even after a failure above, so one run reports everything.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Java tests on the JVM
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f apps/zalor-android/jvm-tests/run.sh ]; then
+            bash apps/zalor-android/jvm-tests/run.sh
+          else
+            echo "::warning::apps/zalor-android/jvm-tests/run.sh is not in this tree: no JVM tests ran"
+          fi
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        if: ${{ !cancelled() }}
+        with:
+          gradle-version: "9.9.4"
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && inputs.save_cache != true }}
+      - name: Compile and lint the Java
+        if: ${{ !cancelled() }}
+        working-directory: apps/zalor-android/android
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          gradle :app:compileDebugJavaWithJavac :app:lintDebug
 
   deny:
     name: cargo-deny
+    needs: plan
+    if: needs.plan.outputs.deny == 'true'
     permissions:
       contents: read
     timeout-minutes: 10
@@ -222,6 +351,8 @@ jobs:
 
   capture-tools:
     name: capture tools (node, python)
+    needs: plan
+    if: needs.plan.outputs.tools == 'true'
     permissions:
       contents: read
     timeout-minutes: 15
@@ -267,6 +398,8 @@ jobs:
   # Desktop file, AppStream metainfo, plists and packaging scripts (docs/packaging.md).
   packaging:
     name: packaging lint
+    needs: plan
+    if: needs.plan.outputs.packaging == 'true'
     permissions:
       contents: read
     timeout-minutes: 20
@@ -280,7 +413,7 @@ jobs:
       - run: desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop packaging/linux/io.github.tnowad.Zalor.OpenWith.desktop
       - run: appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
       - run: xmllint --noout packaging/macos/Info.plist packaging/macos/entitlements.plist packaging/icons/io.github.tnowad.Zalor.svg
-      - run: shellcheck packaging/*.sh packaging/*/*.sh .github/scripts/*.sh
+      - run: shellcheck packaging/*.sh packaging/*/*.sh .github/scripts/*.sh scripts/*.sh
       # PKGBUILD variables are read by makepkg, and its functions run in $srcdir.
       - run: shellcheck --shell=bash --exclude=SC2034,SC2154,SC2164 packaging/arch/PKGBUILD
       - name: PKGBUILD has the workspace version

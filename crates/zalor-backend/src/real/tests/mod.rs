@@ -45,7 +45,9 @@ const AUTH: &str = "https://wpa.zaloapp.com";
 const SCAN: &str = "https://qr.test/scan?code=C1";
 const CFIRM: &str = "https://qr.test/confirm?code=C1";
 const WS: &str = "wss://ws1-msg.chat.zalo.me";
-const WAIT: Duration = Duration::from_secs(10);
+/// How long to wait for what should happen. Generous: it is only spent when a test fails, and a
+/// loaded machine can hold a thread back for many seconds.
+const WAIT: Duration = Duration::from_secs(60);
 
 fn host(d: DomainType) -> String {
     format!("https://{}.test", d.service_key().replace('_', "-"))

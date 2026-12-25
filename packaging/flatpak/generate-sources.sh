@@ -13,11 +13,11 @@ gen=$cache/flatpak-cargo-generator.py
 venv=$cache/flatpak-venv
 
 mkdir -p "$cache"
-curl -fsSL -o "$gen" \
+curl -fsSL --retry 5 --retry-all-errors -o "$gen" \
     "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$ref/cargo/flatpak-cargo-generator.py"
 if [[ ! -x $venv/bin/python ]]; then
     python3 -m venv "$venv"
-    "$venv/bin/pip" install --quiet aiohttp tomlkit
+    "$venv/bin/pip" install --quiet --retries 10 aiohttp tomlkit
 fi
 "$venv/bin/python" "$gen" "$root/Cargo.lock" -o "$here/cargo-sources.json"
 echo "wrote $here/cargo-sources.json"

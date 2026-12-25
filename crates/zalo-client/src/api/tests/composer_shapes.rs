@@ -21,6 +21,8 @@ fn extras() -> RichExtras {
 
 #[tokio::test]
 async fn group_mention() {
+    // Source: PC `sendMentionMessage` and `sendQuoteMessage` (`compact-app-pc`): the group
+    // forms carry `language`, the 1-1 quote does not.
     let call = SendGroupMention {
         grid: "g1".into(),
         message: "Chào @An".into(),
@@ -36,6 +38,7 @@ async fn group_mention() {
             "message",
             "clientId",
             "mentionInfo",
+            "language",
             "visibility",
             "ttl",
             "textProperties",
@@ -135,6 +138,7 @@ async fn quotes() {
             "grid",
             "message",
             "clientId",
+            "language",
             "qmsgOwner",
             "qmsgId",
             "qmsgCliId",

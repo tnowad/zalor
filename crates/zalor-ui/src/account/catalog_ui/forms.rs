@@ -344,3 +344,53 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+    use zalor_model::catalog::Catalog;
+
+    #[test]
+    fn the_catalog_name_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::name(None, "Đồ uống");
+        fits_a_finger("zalor-catalog-name", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn the_product_form_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::add("c");
+        fits_a_finger("zalor-catalog-product", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn moving_products_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::move_from("c", Vec::new());
+        fits_a_finger("zalor-catalog-move", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn deleting_a_catalog_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::delete_catalog(&Catalog {
+            id: "c".into(),
+            name: crate::test_support::LONG.into(),
+        });
+        fits_a_finger("zalor-catalog-delete", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+}

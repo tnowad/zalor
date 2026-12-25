@@ -1089,14 +1089,15 @@ mod tests {
             job: StorageJob::ClearHistory,
         };
         let copying = zalor_model::storage::use_history("busy");
-        runner.run(&request);
+        let session = crate::cache::sign_outs(&d.data, "busy");
+        runner.run(&request, session);
         assert!(matches!(
             runner.status().outcome,
             Some(StorageOutcome::HistoryInUse)
         ));
         assert!(scan(&d, "busy", 1).history_messages > 0);
         drop(copying);
-        runner.run(&request);
+        runner.run(&request, session);
         assert_eq!(scan(&d, "busy", 1).history_messages, 0);
     }
 
@@ -1529,5 +1530,24 @@ mod tests {
         fs::set_permissions(&notes, fs::Permissions::from_mode(0o700)).unwrap();
         done.unwrap();
         assert!(!imported.exists());
+    }
+
+    /// A job whose account signed out meanwhile publishes nothing of it.
+    #[test]
+    fn a_report_is_not_published_for_a_sign_in_that_ended() {
+        let root = TempDir::new("zalor-storage-signout");
+        let dirs = dirs(&root);
+        setup(&dirs);
+        let runner = StorageRunner::new(dirs.clone(), Waker::default());
+        let request = StorageRequest {
+            account: "me".into(),
+            job: StorageJob::Scan,
+        };
+        let session = crate::cache::sign_outs(&dirs.data, "me");
+        runner.run(&request, session);
+        assert!(runner.status().report.is_some());
+        crate::cache::mark_signed_out(&dirs.data, "me");
+        runner.run(&request, session);
+        assert!(runner.status().report.is_none());
     }
 }

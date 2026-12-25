@@ -264,16 +264,21 @@ impl StarredList {
         }
         response.context_menu(|ui| {
             menu_body(ui, |ui| {
-                if ui.button(t("star.jump")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::CHAT_CIRCLE, t("star.jump"))
+                    .clicked()
+                {
                     self.selected = Some(key.clone());
                     out.push(StarAction::Jump(item.conv.clone(), item.server_id.clone()));
                     ui.close();
                 }
-                if ui.button(t("collections.add")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::FOLDER, t("collections.add"))
+                    .clicked()
+                {
                     out.push(StarAction::Collect(Box::new(item.clone())));
                     ui.close();
                 }
-                if ui.button(t("msg.unstar")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::STAR, t("msg.unstar")).clicked()
+                {
                     out.push(StarAction::Unstar(
                         item.conv.clone(),
                         item.server_id.clone(),

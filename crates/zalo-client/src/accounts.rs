@@ -61,6 +61,7 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     // What to send along with files: a setting.
     dir("attachments", Holds::Data, false, false),
     dir("auto-backup", Holds::Data, true, false),
+    dir("call-notes", Holds::Data, true, false),
     dir("chat-cache", Holds::Data, true, true),
     dir("download-index", Holds::Data, true, false),
     dir("drafts", Holds::Data, true, true),

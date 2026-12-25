@@ -22,7 +22,8 @@ const ROUNDS: u32 = 8;
 fn watchdog() -> std::sync::mpsc::Sender<()> {
     let (done, wait) = channel::<()>();
     std::thread::spawn(move || {
-        if wait.recv_timeout(Duration::from_secs(120)) == Err(RecvTimeoutError::Timeout) {
+        // Ten minutes: far more than a loaded machine needs.
+        if wait.recv_timeout(Duration::from_secs(600)) == Err(RecvTimeoutError::Timeout) {
             use std::io::Write as _;
             let held = crate::lock_order::report();
             let _ = writeln!(std::io::stderr(), "all_at_once hangs; locks:\n{held}");

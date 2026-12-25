@@ -505,3 +505,20 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_a_quick_message_fits() {
+        let mut manager = Manager {
+            confirm: Some(1),
+            ..Manager::default()
+        };
+        fits_a_finger("zalor-quick-delete", |ui| {
+            manager.confirm_dialog(ui.ctx(), &mut Vec::new());
+        });
+    }
+}

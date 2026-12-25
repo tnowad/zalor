@@ -1,6 +1,6 @@
 //! Desktop preferences, persisted as JSON in the config dir.
 //!
-//! A stand-in for `craft-settings` (docs/stage2-ui.md §1.4), which is deferred with the rest of
+//! A stand-in for `craft-settings` (docs/architecture.md), which is deferred with the rest of
 //! craft-libs. Loading never fails: a missing file gives the defaults, and of a damaged one what
 //! can be read is kept, the file moved aside to `settings.json.bad` and written again. The app
 //! lock is kept apart and fails closed ([`zalor_ui::stored`]). Saves write a temporary file and

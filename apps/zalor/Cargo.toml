@@ -51,7 +51,7 @@ log.workspace = true
 env_logger.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Desktop integration (docs/stage2-ui.md §4.4 step 6): single instance, settings, notifications,
+# Desktop integration (docs/architecture.md): single instance, settings, notifications,
 # tray. All pure Rust on Linux (zbus, no libdbus or GTK).
 interprocess = "2.2"
 directories.workspace = true

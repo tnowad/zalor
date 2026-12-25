@@ -347,3 +347,40 @@ impl CollectionsUi {
 #[cfg(test)]
 #[path = "collections_ui_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_collections_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut collections = CollectionsUi {
+            view: Some(View::List),
+            ..CollectionsUi::default()
+        };
+        fits_a_finger("zalor-collections", |ui| {
+            collections.show(ui.ctx(), &mut core);
+        });
+    }
+
+    #[test]
+    fn deleting_a_collection_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut collections = CollectionsUi::default();
+        let mut id = 0;
+        core.state_mut().organize(|o| {
+            id = o
+                .collections
+                .create(crate::test_support::LONG)
+                .expect("made");
+            true
+        });
+        fits_a_finger("zalor-collection-delete", |ui| {
+            collections.confirm_delete(ui.ctx(), &mut core, id);
+        });
+    }
+}

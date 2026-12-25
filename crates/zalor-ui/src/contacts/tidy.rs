@@ -60,10 +60,9 @@ fn save(text: String) -> Receiver<bool> {
                 return;
             };
             // Nothing of an account that signed out while the dialog was open.
-            if !crate::leaving::stands(asked) {
+            let Some(result) = crate::leaving::save(asked, &path, text) else {
                 return;
-            }
-            let result = std::fs::write(path, text);
+            };
             if let Err(e) = &result {
                 log::warn!("cannot write the vCard file: {e}");
             }

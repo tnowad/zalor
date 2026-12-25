@@ -4,10 +4,10 @@ use crate::real::files::sign_out;
 use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
-    blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
-    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile, outbox,
-    password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
-    versions_live, voice_text, watch,
+    blocking, call, call_note_store, composer, config_from_session, connection, draft_store, e2ee,
+    emoji, files, group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc,
+    my_profile, outbox, password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store,
+    t, tf, todo, vanish, versions_live, voice_text, watch,
 };
 
 impl<P: Platform> Runner<P> {
@@ -116,8 +116,15 @@ impl<P: Platform> Runner<P> {
         // Another account than before: what still runs of the earlier sign-ins says and
         // sends nothing into this one.
         if self.account.as_ref().is_some_and(|a| *a != session.uid) {
-            for (fence, _) in &self.ended {
-                fence.mute();
+            for (fence, ..) in &self.ended {
+                fence.silence();
+            }
+        }
+        // This account's queue is read below: not while an earlier sign-in of it still copies
+        // a file into it.
+        for (fence, _, uid) in &self.ended {
+            if *uid == session.uid {
+                fence.copied().await;
             }
         }
         // Said first: what follows waits on the disk and the network, and the cached chats
@@ -128,7 +135,9 @@ impl<P: Platform> Runner<P> {
         // that appears from here on is a sign-out of this sign-in.
         let p = self.platform.clone();
         let uid = session.uid.clone();
-        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
+        let kept = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
+        // The sign-in holds anyway: the note is told apart from a later one.
+        let note_stays = kept.is_ok_and(|removed| !removed);
         // Kept past sign-out: what an earlier version stored for every account together is
         // given to one only if it was the only one ever here.
         if let Ok(root) = self.platform.sync_root()
@@ -162,7 +171,7 @@ impl<P: Platform> Runner<P> {
         self.session_gen += 1;
         let (expired_tx, generation) = (self.expired_tx.clone(), self.session_gen);
         let api = ApiClient::new(transport, device.client_info(), session.hosts.clone())
-            .with_end_check(move || gate.is_signed_out())
+            .with_end_check(move || gate.is_quiet())
             .with_session_expired_hook(move || {
                 let _ = expired_tx.send(generation);
             });
@@ -230,9 +239,15 @@ impl<P: Platform> Runner<P> {
         let queue = {
             let (root, uid) = (sync_root.clone(), session.uid.clone());
             let check_at = tokio::time::Instant::now() + limits.check_after;
-            // What an earlier sign-in is still sending writes the stored queue no more: its
-            // copy of it is older than what this one is about to read and change.
-            let earlier: Vec<_> = self.ended.iter().map(|(_, w)| w[3].clone()).collect();
+            // What an earlier sign-in of this account is still sending writes the stored queue
+            // no more: its copy of it is older than what this one is about to read and change.
+            // Another account's earlier sign-in goes on saving its own.
+            let earlier: Vec<_> = self
+                .ended
+                .iter()
+                .filter(|(.., owner)| *owner == session.uid)
+                .map(|(_, w, _)| w[3].clone())
+                .collect();
             tokio::task::spawn_blocking(move || {
                 earlier
                     .iter()
@@ -301,6 +316,11 @@ impl<P: Platform> Runner<P> {
         self.store_task = Some(tokio::spawn(e2ee::watch(live.clone(), keyring)));
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
+        if note_stays {
+            self.emit(ClientEvent::Error {
+                message: t("err.signed_out_note").to_owned(),
+            });
+        }
         // Before any chat data: no chat is shown until the hidden ones are known.
         self.emit(ClientEvent::List(zalor_model::ListEvent::HiddenPending));
         self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
@@ -324,6 +344,14 @@ impl<P: Platform> Runner<P> {
                         .await
                         .unwrap_or_default();
                 self.emit(ClientEvent::SearchWordsLoaded(words));
+                let root = live.sync_root.clone().unwrap_or_default();
+                let uid = live.uid.clone();
+                let notes = tokio::task::spawn_blocking(move || call_note_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default();
+                self.emit(ClientEvent::CallUpdate(
+                    zalor_model::CallUpdate::NotesLoaded(notes),
+                ));
             }
         }
         if let Some(me) = &me {

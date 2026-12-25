@@ -41,3 +41,18 @@ impl LinkAsk {
         }
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_link_question_fits() {
+        let mut ask = LinkAsk::default();
+        ask.push("a.site.with.a.rather.long.name.example".into());
+        fits_a_finger("zalor-link-ask", |ui| {
+            ask.show(ui.ctx());
+        });
+    }
+}

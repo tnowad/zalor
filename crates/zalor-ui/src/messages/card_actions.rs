@@ -379,3 +379,25 @@ mod tests {
         assert_eq!(ctx.output(|o| o.commands.len()), 2);
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_card_question_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut cards = CardActions {
+            confirm: Some(Confirm::Send {
+                conv: zalor_model::ConvId::new("u:2"),
+                texts: vec!["Một câu trả lời đủ dài để phải xuống dòng".into()],
+            }),
+            ..CardActions::default()
+        };
+        fits_a_finger("card-action", |ui| {
+            cards.dialog(ui.ctx(), &mut core);
+        });
+    }
+}

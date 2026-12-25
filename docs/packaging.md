@@ -312,8 +312,13 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
    Change the version lines of the root `README.md` too: the paragraphs that start "New since
    the nightly" and "Also new since that nightly" (drop what the release now has), "this table
    follows ...", the Android and Flatpak rows, and what has not been tried with real Zalo.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. `release.yml` checks the tag against the workspace version, builds:
+2. Push that commit to `main`. Besides CI, `release.yml` then compiles the commit (every push to
+   `main` whose version has no tag yet does). No signing secret is given to such a run, and it
+   makes no package except Arch and Flatpak, which compile inside their own tools.
+3. Tag it and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. Do this whenever
+   convenient; there is no need to wait for either run.
+4. `release.yml` checks the tag against the workspace version, waits for `main`'s run of the
+   commit, then packages and signs what that run compiled (and compiles what it did not):
    - Linux x86_64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`): AppImage, tarball, `.deb`
      and `.rpm`;
    - Flatpak bundle (x86_64; allowed to fail without blocking the release);
@@ -321,16 +326,23 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
      workspace version; allowed to fail like Flatpak);
    - macOS universal (`macos-15`): dmg and CLI tarball;
    - Windows x86_64: NSIS installer and zip;
-   and creates a **draft** release with all files and `SHA256SUMS`. The notes are the version's
+   Then it waits until CI has passed **every** job on the commit (a run of `main`, or one started
+   by hand with "full" ticked) and creates a **draft** release with all files and `SHA256SUMS`. The notes are the version's
    section of `CHANGELOG.md` (`## <version>`), or GitHub's generated notes without one.
    Versions with a `-` suffix (`0.2.0-rc.1`) are marked as pre-releases. Re-running the
    workflow while the release is still a draft re-uploads the files; once published, the run fails
    and leaves them alone.
-4. Review the draft and publish it.
+5. Review the draft and publish it. If CI failed for a reason that a re-run cures, re-run it,
+   then re-run the failed release job.
+
+If a package job fails after compiling (a disk image that would not mount, a download), use
+"Re-run failed jobs": the Linux, macOS and Windows jobs keep what they compiled on the run for
+two weeks, and the second attempt only packages it. Downloads and the macOS disk image are
+already tried several times within one attempt.
 
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
-artifacts without creating a release. It saves build caches only on `main`, or with
-`save_cache` ticked; tag builds can read `main`'s.
+artifacts without creating a release. Package builds save no build cache unless `save_cache` is
+ticked: GitHub keeps 10 GB per repository, which CI's caches need.
 
 Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`. A pre-release's `.deb` and
 `.rpm` carry `~` in their package version but `.` in their file name, which is what GitHub would

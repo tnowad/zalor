@@ -2,10 +2,10 @@
 
 use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
-    actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
-    fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
-    link, load_conversations, load_group_history, load_synced_history, local_history, map,
-    mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
+    actions, attach, auto_reply, call, call_note_store, catalog, chat_list, composer, contacts,
+    e2ee, emit_to, fetch_media, files, gif, group_admin, group_cache, group_create, group_invite,
+    group_tools, link, load_conversations, load_group_history, load_synced_history, local_history,
+    map, mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
     translate, vanish, voice_text,
 };
 
@@ -527,6 +527,32 @@ impl<P: Platform> Runner<P> {
             }
             CallCommand::TestCamera { on } => {
                 self.call_input(call::CallInput::TestCamera(on));
+            }
+            CallCommand::Deafen { on } => {
+                self.call_input(call::CallInput::Deafen(on));
+            }
+            CallCommand::Volume { uid, percent } => {
+                self.call_input(call::CallInput::Volume { uid, percent });
+            }
+            CallCommand::Talk { on } => {
+                self.call_input(call::CallInput::Talk(on));
+            }
+            CallCommand::PauseShare { on } => {
+                self.call_input(call::CallInput::PauseShare(on));
+            }
+            CallCommand::TileWidths(widths) => {
+                self.call_input(call::CallInput::TileWidths(widths));
+            }
+            CallCommand::SaveNotes(notes) => {
+                if let Some(live) = &self.live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    // Written here and now, so that they land in order and before a sign-out.
+                    let uid = live.uid.clone();
+                    let _ = live
+                        .fence
+                        .write(|| call_note_store::save(&root, &uid, &notes));
+                }
             }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));
