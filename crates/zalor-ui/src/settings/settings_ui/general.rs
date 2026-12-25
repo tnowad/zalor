@@ -276,6 +276,12 @@ fn messages_card(
                 Some(t("ocr.search_setting_hint")),
                 true,
             );
+            // An engine without Vietnamese says so where the setting is.
+            if let Some(words) =
+                crate::ocr::engine(ui.ctx()).and_then(|e| crate::ocr::marks_note(e.info()))
+            {
+                crate::components::note::muted(ui, words);
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         switch::setting(

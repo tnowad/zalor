@@ -83,13 +83,14 @@ pub(crate) fn show(ctx: &Context) {
                         }
                         (_, Some(read)) => {
                             ui.add(egui::Label::new(read).selectable(true).wrap());
+                            // Before the buttons it warns about.
+                            if let Some(words) = note {
+                                ui.add_space(space::S);
+                                note::muted(ui, words);
+                            }
                             ui.add_space(space::M);
                             done.set(done.get() | actions::show(ui, &actions::actions(read)));
                         }
-                    }
-                    if let Some(words) = note {
-                        ui.add_space(space::S);
-                        note::muted(ui, words);
                     }
                 });
         },
