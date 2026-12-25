@@ -604,3 +604,108 @@ fn a_send_from_before_the_next_login_does_not_write_over_its_queue() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(stored(&h).is_empty(), "written back");
 }
+
+fn two_queued() -> [store::Item; 2] {
+    [
+        item("u:u3", 4, "xóa", Saved::Waiting),
+        item("g:g1", 5, "giữ", Saved::Waiting),
+    ]
+}
+
+fn on_disk(h: &Harness) -> Vec<(u64, Saved)> {
+    let items = store::read(h.dir.path(), UID).unwrap();
+    items.into_iter().map(|i| (i.ids[0], i.state)).collect()
+}
+
+fn marker(h: &Harness, kind: &str) -> std::path::PathBuf {
+    store::path(h.dir.path(), UID).unwrap().with_extension(kind)
+}
+
+fn queued() -> Harness {
+    let items = two_queued();
+    let mut h = offline(move |root| store::save_ok(root, UID, &items), acks);
+    h.run_until("the queue", |s, _| s.outbox().len() == 2);
+    h
+}
+
+const DELETE: Command = Command::Outbox(OutboxCommand::Delete {
+    local_id: LocalId(4),
+});
+
+#[test]
+fn what_is_shown_as_taken_back_is_off_the_disk_already() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "slow"), b"").unwrap();
+    h.send(DELETE);
+    h.run_until("being deleted", |s, _| {
+        states(s).first() == Some(&OutboxState::Deleting)
+    });
+    h.run_until("gone", |s, _| s.outbox().len() == 1);
+    assert_eq!(on_disk(&h), [(5, Saved::Waiting)]);
+    assert!(!marker(&h, "dirty").exists());
+    h.send(Command::Outbox(OutboxCommand::Hold));
+    h.run_until("held", |s, _| states(s) == [OutboxState::Held]);
+    assert_eq!(on_disk(&h), [(5, Saved::Held)]);
+}
+
+#[test]
+fn a_delete_the_disk_will_not_take_is_said_and_nothing_goes_by_itself() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "full"), b"").unwrap();
+    h.send(DELETE);
+    h.run_until("said", |_, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+    });
+    h.run_until("kept and held", |s, _| {
+        states(s).first() == Some(&OutboxState::Held)
+    });
+    assert_eq!(h.state.outbox().len(), 2);
+    assert!(marker(&h, "dirty").exists(), "the next start asks");
+    assert!(sent(&h).is_empty());
+}
+
+/// Killed before the queue was written, or after it but before the mark was cleared: either
+/// way the start asks. Without the mark it sends.
+#[test]
+fn a_start_after_a_take_back_that_did_not_end_asks_before_it_sends() {
+    let both = two_queued();
+    for stored in [&both[..], &both[1..]] {
+        let stored = stored.to_vec();
+        let count = stored.len();
+        let mut h = offline(
+            move |root| {
+                store::save_ok(root, UID, &stored);
+                store::mark_dirty(root, UID);
+            },
+            acks,
+        );
+        let _conn = online(&mut h);
+        h.run_until("held", |s, _| states(s) == vec![OutboxState::Held; count]);
+        assert!(sent(&h).is_empty());
+    }
+    let mut h = queued();
+    let _conn = online(&mut h);
+    h.run_until("sent", |s, _| s.outbox().is_empty());
+}
+
+#[test]
+fn quitting_knows_of_a_take_back_being_written() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "slow"), b"").unwrap();
+    h.send(DELETE);
+    wait_until("the write", crate::real::taking_back);
+    h.run_until("gone", |s, _| s.outbox().len() == 1);
+}
+
+#[test]
+fn a_chat_deleted_on_a_full_disk_is_said_and_the_next_start_asks() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "full"), b"").unwrap();
+    let command = h.state.delete_conversation(&u3()).unwrap();
+    h.send(command);
+    h.run_until("said", |_, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+    });
+    assert!(marker(&h, "dirty").exists());
+    assert!(sent(&h).is_empty());
+}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use mp4::{MediaType, Mp4Reader, Mp4Track, TrackType};
+use zalo_call_media::video::limits::{nal_allowed, size_allowed};
 
 use crate::quicktime::View;
 
@@ -17,6 +18,9 @@ pub enum ClipError {
     Open(String),
     #[error("the video is not an MP4 with an H.264 track")]
     NoVideo,
+    /// Over [`zalo_call_media::video::limits`].
+    #[error("the video is too large to play here")]
+    TooLarge,
     #[error("the video is damaged: {0}")]
     Damaged(&'static str),
     #[error("the video decoder failed: {0}")]
@@ -34,8 +38,10 @@ pub struct ClipInfo {
     pub has_audio: bool,
 }
 
-/// Most samples a track may name: more than eight hours of video at 60 pictures a second.
-const MAX_SAMPLES: u32 = 2_000_000;
+/// Most samples a track may name: more than four hours of video at 60 pictures a second.
+const MAX_SAMPLES: u32 = 1_000_000;
+/// Largest sample: a whole 4K picture stored with little compression is well under this.
+const MAX_SAMPLE_BYTES: u32 = 32 << 20;
 
 /// Refuses sample tables that would make reading them allocate without bound, spin, or divide
 /// by zero: every number in them is the sender's.
@@ -60,6 +66,7 @@ fn check_tables(reader: &Mp4Reader<BufReader<View>>, size: u64) -> Result<(), Cl
             || count > MAX_SAMPLES
             || timed < u64::from(count)
             || u64::from(largest) > size
+            || largest > MAX_SAMPLE_BYTES
             || stbl
                 .stsc
                 .entries
@@ -353,6 +360,11 @@ impl Clip {
                 },
             )
         };
+        // Before any decoder sees the file: the size the header gives, and what its parameter
+        // sets ask for. Those inside the samples are checked by the decoder itself.
+        if !size_allowed(width, height) || !nal_allowed(&video.sps) {
+            return Err(ClipError::TooLarge);
+        }
         if video_times.is_empty() {
             return Err(ClipError::Damaged("no video samples"));
         }
@@ -480,6 +492,36 @@ mod table_tests {
         let found = bytes.windows(4).position(|w| w == name).unwrap();
         bytes[found + at..found + at + 4].copy_from_slice(&value.to_be_bytes());
         TempClip::new(&bytes)
+    }
+
+    /// The clip with its parameter set (in `avcC`) swapped for one claiming this size.
+    fn with_sps(width: u32, height: u32) -> TempClip {
+        use zalo_call_media::video::limits::testing::sps_nal;
+        let mut bytes = sample_clip(10, 10, 5, false);
+        let found = bytes.windows(4).position(|w| w == b"avcC").unwrap();
+        // Version, profile, compatibility, level, NAL length, SPS count, SPS length.
+        let at = found + 10;
+        let len = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
+        let mut sps = sps_nal(width, height, 1);
+        assert!(sps.len() <= len, "{} into {len}", sps.len());
+        sps.resize(len, 0);
+        bytes[at + 2..at + 2 + len].copy_from_slice(&sps);
+        TempClip::new(&bytes)
+    }
+
+    #[test]
+    fn a_video_over_the_limits_is_refused_before_it_is_decoded() {
+        let clip = with_sps(8192, 8192);
+        assert_eq!(Clip::open(clip.path()).err(), Some(ClipError::TooLarge));
+        // The size in the header (`avc1`: 24 bytes in front of the width) is held to them too.
+        let mut bytes = sample_clip(10, 10, 5, false);
+        // The last `avc1`: the first is a brand in `ftyp`.
+        let found = bytes.windows(4).rposition(|w| w == b"avc1").unwrap();
+        bytes[found + 28..found + 32].copy_from_slice(&0x2000_2000_u32.to_be_bytes());
+        let clip = TempClip::new(&bytes);
+        assert_eq!(Clip::open(clip.path()).err(), Some(ClipError::TooLarge));
+        let clip = with_sps(3840, 2160);
+        assert!(Clip::open(clip.path()).is_ok());
     }
 
     #[test]

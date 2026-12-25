@@ -42,12 +42,17 @@ pub(crate) const MAX_PCM_SAMPLES: usize = 100_000_000;
 
 /// Decodes `bytes`, whatever the format is.
 pub fn decode(bytes: &[u8]) -> Result<Pcm, DecodeError> {
+    // Somebody else's file: a panic (an overflow is one) is a damaged file.
+    zalo_redact::catching(|| by_format(bytes))
+        .unwrap_or(Err(DecodeError::Damaged("unreadable file")))
+}
+
+fn by_format(bytes: &[u8]) -> Result<Pcm, DecodeError> {
     match detect(bytes) {
         Format::Wav => wav(bytes),
         Format::Mp3 => mp3(bytes),
         Format::Aac => aac::adts(bytes),
-        Format::Mp4 => zalo_redact::catching(|| aac::m4a(bytes))
-            .unwrap_or(Err(DecodeError::Damaged("bad MP4 file"))),
+        Format::Mp4 => aac::m4a(bytes),
         Format::Ogg => ogg_opus::decode(bytes),
         other => Err(DecodeError::Unsupported(other)),
     }

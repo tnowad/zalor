@@ -187,6 +187,14 @@ pub(crate) fn general(
                 Some(t("settings.desktop_search_hint")),
                 true,
             );
+            let on = prefs.desktop_search;
+            switch::setting(
+                ui,
+                &mut prefs.desktop_search_previews,
+                t("sec_search.previews"),
+                Some(t("sec_search.previews_hint")),
+                on,
+            );
         });
     }
     sheet_paste_card(ui, prefs);
