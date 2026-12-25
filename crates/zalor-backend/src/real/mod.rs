@@ -286,6 +286,8 @@ struct Runner<P: Platform> {
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,
+    /// Chat list actions still on their way to Zalo, given a moment when the app quits.
+    list_calls: Vec<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
     /// Feeds the password login task (held in `login_task`), while its form is open.
     password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,

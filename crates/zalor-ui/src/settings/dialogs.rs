@@ -602,6 +602,9 @@ fn privacy_page(
         return;
     }
     crate::privacy_hub::overview(body, state, extra.prefs, actions);
+    // The page is very long on a phone: the rest shows as titles until pressed.
+    let phone = crate::layout::is_phone_dialog(body.ctx().content_rect().width());
+    crate::components::section::fold_cards(body.ctx(), phone);
     crate::privacy_hub::devices(body);
     crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
     crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
@@ -609,6 +612,7 @@ fn privacy_page(
     crate::privacy_hub::leaves(body, state, extra.prefs, updater, actions);
     let data = &mut extra.page.privacy.data;
     crate::privacy_hub::data(body, state, extra.storage, data, actions);
+    crate::components::section::fold_cards(body.ctx(), false);
 }
 
 fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<DialogAction>) {

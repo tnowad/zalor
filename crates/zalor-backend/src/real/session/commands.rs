@@ -324,7 +324,11 @@ impl<P: Platform> Runner<P> {
                 None => self.emit(group_admin::signed_out(&c)),
             },
             Command::List(c) => match live {
-                Some(live) => chat_list::command(&live, c),
+                Some(live) => {
+                    let call = chat_list::command(&live, c);
+                    self.list_calls.retain(|t| !t.is_finished());
+                    self.list_calls.push(call);
+                }
                 None => self.emit(ClientEvent::Error {
                     message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),

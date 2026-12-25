@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use tokio::task::JoinHandle;
 use zalo_client::Transport;
 use zalo_client::api::chat_actions::{
     AddUnreadMark, ArchiveRef, DeleteGroupConversation, DeleteMarker, DeleteUserConversation,
@@ -62,8 +63,11 @@ pub(in crate::real) fn handles(c: &ControlEvent) -> bool {
     CONTROLS.contains(&c.act_type.as_str()) || row_sync::CONTROLS.contains(&c.act_type.as_str())
 }
 
-pub(in crate::real) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, c: ListCommand) {
-    tokio::spawn(run(live.clone(), c));
+pub(in crate::real) fn command<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    c: ListCommand,
+) -> JoinHandle<()> {
+    tokio::spawn(run(live.clone(), c))
 }
 
 /// Tells the model how a ticket ended.

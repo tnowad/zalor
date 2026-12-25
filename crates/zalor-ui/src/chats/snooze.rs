@@ -161,24 +161,29 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
                 }
             }
             ui.label(t("snooze.own_time"));
+            // Enter in either field sets the typed time, as the button does.
+            let mut entered = false;
             ui.horizontal_wrapped(|ui| {
                 let height = input_mode::target(ui.ctx(), size::CONTROL);
                 ui.allocate_ui(egui::vec2(130.0, height), |ui| {
-                    TextField::new("zalor-snooze-date", &mut open.date)
+                    let field = TextField::new("zalor-snooze-date", &mut open.date)
                         .hint("dd/mm/yyyy")
                         .kind(Kind::Date)
                         .show(ui);
+                    entered |= confirmed(ui, &field);
                 });
                 ui.allocate_ui(egui::vec2(80.0, height), |ui| {
-                    TextField::new("zalor-snooze-time", &mut open.time)
+                    let field = TextField::new("zalor-snooze-time", &mut open.time)
                         .hint("HH:MM")
                         .kind(Kind::Time)
                         .show(ui);
+                    entered |= confirmed(ui, &field);
                 });
                 if Button::primary(t("snooze.set"))
                     .enabled(typed.is_some())
                     .show(ui)
                     .clicked()
+                    || entered
                 {
                     chosen = typed;
                 }
@@ -196,6 +201,11 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
             d.insert_temp(open_id(), Some(open));
         }
     });
+}
+
+/// Whether Enter ended the typing in `field`.
+fn confirmed(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {
@@ -224,9 +234,94 @@ fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::NaiveDate;
+    use zalor_model::{Account, ClientEvent, Conversation, ConversationKind};
+
+    use crate::model::{ModelOptions, SharedModel};
+
+    /// A signed-in model with one chat.
+    pub(crate) fn signed_in() -> SharedModel {
+        let (tx, _commands) = std::sync::mpsc::channel();
+        let model = SharedModel::new(
+            Box::new(tx),
+            &ModelOptions {
+                auto_start_login: false,
+                ..ModelOptions::default()
+            },
+        );
+        let mut core = model.lock();
+        core.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let id = ConvId::new("u:an");
+        let kind = ConversationKind::Direct {
+            peer: UserId::new("an"),
+        };
+        core.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            id, kind, "An",
+        )]));
+        drop(core);
+        model
+    }
+
+    /// Tabs to the first text field of the dialog that `show` draws, types `text` there and
+    /// presses Enter.
+    pub(crate) fn enter_after_tabbing(text: &str, mut show: impl FnMut(&Context)) {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(raw, |ui| show(ui.ctx())).textures_delta.clear();
+            ctx.text_edit_focused()
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut focused = frame(Vec::new()) || frame(Vec::new());
+        for _ in 0..30 {
+            if focused {
+                break;
+            }
+            focused = frame(vec![key(egui::Key::Tab)]) || frame(Vec::new());
+        }
+        assert!(focused, "no text field was reached");
+        if !text.is_empty() {
+            frame(vec![egui::Event::Text(text.to_owned())]);
+        }
+        frame(vec![key(egui::Key::Enter)]);
+        frame(Vec::new());
+    }
+
+    #[test]
+    fn enter_in_a_time_field_snoozes_until_the_typed_time() {
+        let model = signed_in();
+        let an = ConvId::new("u:an");
+        let mut asked = false;
+        enter_after_tabbing("", |ctx| {
+            if !std::mem::replace(&mut asked, true) {
+                request(ctx, an.clone(), None);
+            }
+            show(ctx, &mut model.lock());
+        });
+        assert!(model.lock().state().snoozed_until(&an).is_some());
+    }
 
     fn at(day: u32, hour: u32, minute: u32) -> NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 12, day)

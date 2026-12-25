@@ -202,7 +202,8 @@ impl Undoable {
         }
     }
 
-    fn settle(&mut self, core: &mut ModelCore) {
+    /// Makes the last action final now: what it holds back is sent.
+    pub fn settle(&mut self, core: &mut ModelCore) {
         if let Some((reversal, _, account)) = self.current.take()
             && core.state().account().is_some_and(|a| a.user_id == account)
         {

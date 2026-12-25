@@ -294,6 +294,11 @@ impl ChatList {
         self.filters.unread = !self.filters.unread;
     }
 
+    /// Quitting: what waits for "Undo" to pass is sent now.
+    pub(crate) fn settle_undo(&mut self, core: &mut ModelCore) {
+        self.undoable.settle(core);
+    }
+
     /// Opens the filter menu (from the keyboard).
     pub(crate) fn open_filters(&mut self) {
         self.open_filters = true;

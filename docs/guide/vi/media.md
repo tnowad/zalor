@@ -54,6 +54,7 @@ Mở **Cài đặt** > **Dữ liệu và lưu trữ**.
 
 - **Xem và dọn dẹp** xóa ảnh, video, file đã tải của những cuộc trò chuyện bạn chọn.
   Tin nhắn không bị xóa.
-- **Dọn dẹp Bộ nhớ đệm** xóa file tạm.
+- **Xóa ở Quyền riêng tư** cạnh bộ nhớ đệm mở trang để xóa **Ảnh và bản sao tạm**, cùng lịch sử
+  tin nhắn, file từ trò chuyện và nhật ký.
 - Có thể tắt **Tự động tải trước file và tin nhắn thoại khi nhận**.
 - **File được lưu tại thư mục** để chọn nơi lưu file.

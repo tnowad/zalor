@@ -1260,6 +1260,7 @@ impl UiApp {
         let mut core = self.model.lock();
         // What a conversation window had typed since its last pause.
         self.popouts.close_all(&mut self.conversation, &mut core);
+        self.chat_list.settle_undo(&mut core);
         core.dispatch(Command::Shutdown);
     }
 }

@@ -242,6 +242,30 @@ fn jump_id() -> egui::Id {
     egui::Id::unique("zalor-setting-jump")
 }
 
+fn again_id() -> egui::Id {
+    egui::Id::unique("zalor-setting-jump-again")
+}
+
+/// Set for the frame of a jump whose place was found the frame before.
+fn placed_id() -> egui::Id {
+    egui::Id::unique("zalor-setting-jump-placed")
+}
+
+/// The label a jump is still looking for.
+pub(crate) fn pending(ctx: &egui::Context) -> Option<&'static str> {
+    ctx.data(|d| d.get_temp::<&str>(jump_id()))
+}
+
+/// Whether the place of the pending jump is not known yet.
+pub(crate) fn is_searching(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(placed_id())).is_none() && pending(ctx).is_some()
+}
+
+/// Jumps to `label` once more in the next frame, its place being known now.
+pub(crate) fn again(ctx: &egui::Context, label: &'static str) {
+    ctx.data_mut(|d| d.insert_temp(again_id(), label));
+}
+
 /// Asks the settings to scroll to the line or card titled `label`.
 pub(crate) fn jump(ctx: &egui::Context, label: &'static str) {
     ctx.data_mut(|d| d.insert_temp(jump_id(), label));
@@ -259,6 +283,14 @@ pub(crate) fn scroll_here(ctx: &egui::Context, label: &str, response: &egui::Res
 /// After a page was drawn: a setting it did not show is not looked for on the next one.
 pub(crate) fn arrived(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<&str>(jump_id()));
+    // The one [`again`] asks for, and no more than once.
+    let found = ctx.data_mut(|d| d.remove_temp::<&str>(again_id()));
+    if let Some(label) = found {
+        jump(ctx, label);
+        ctx.data_mut(|d| d.insert_temp(placed_id(), true));
+    } else {
+        ctx.data_mut(|d| d.remove::<bool>(placed_id()));
+    }
 }
 
 /// The search box of the settings.

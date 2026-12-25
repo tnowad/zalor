@@ -331,3 +331,59 @@ fn looks_at_the_privacy_page() {
         data(ui, &state, &status, &mut page, &mut actions);
     });
 }
+
+/// On a phone the sections of the page show as titles: pressing one opens it, and a setting
+/// the search jumps to opens the section it is in and no other.
+#[test]
+fn sections_fold_and_a_jump_opens_the_one_it_goes_to() {
+    use crate::components::section;
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    let frame = |events: Vec<Event>| {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 800.0))),
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            section::fold_cards(ui.ctx(), true);
+            for (title, inside) in [("First", "one"), ("Second", "two")] {
+                section::card(ui, title, |ui| {
+                    let label = ui.label(inside);
+                    crate::settings_search::scroll_here(ui.ctx(), inside, &label);
+                });
+            }
+            crate::settings_search::arrived(ui.ctx());
+        });
+        out.textures_delta.clear();
+        for shape in &out.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                seen.push((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                ));
+            }
+        }
+        seen
+    };
+    let painted = |seen: &[(String, Pos2)], text: &str| seen.iter().any(|(s, _)| s == text);
+    frame(Vec::new());
+    let seen = frame(Vec::new());
+    assert!(painted(&seen, "First") && !painted(&seen, "one") && !painted(&seen, "two"));
+    crate::settings_search::jump(&ctx, "two");
+    frame(Vec::new());
+    frame(Vec::new());
+    let seen = frame(Vec::new());
+    assert!(painted(&seen, "two") && !painted(&seen, "one"), "{seen:?}");
+    let first = seen.iter().find(|(s, _)| s == "First").expect("a title").1;
+    let button = |pressed| Event::PointerButton {
+        pos: first,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(first), button(true)]);
+    frame(vec![button(false)]);
+    assert!(painted(&frame(Vec::new()), "one"));
+}

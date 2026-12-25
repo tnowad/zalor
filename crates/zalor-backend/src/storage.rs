@@ -157,10 +157,12 @@ fn history_copies(data: &Path, account: &str) -> Vec<PathBuf> {
     let Some(set_aside) = crate::cache::set_aside_dir(data, account) else {
         return Vec::new();
     };
+    let imported = data.join("imported-history");
     vec![
         HistoryStore::dir_in(data, account),
-        data.join("imported-history")
-            .join(format!("{account}.json")),
+        imported.join(format!("{account}.json")),
+        // What an interrupted write of it left.
+        imported.join(format!("{account}.json.tmp")),
         set_aside,
     ]
 }
@@ -242,6 +244,44 @@ fn remove_older(path: &Path, until: SystemTime) -> io::Result<()> {
     Ok(())
 }
 
+/// Takes the messages no newer than `asked` out of the imported history at `path`. An import
+/// or a restore since rewrites the file with the old ones still in it, so the file's own time
+/// says nothing. One that cannot be read goes when it was last written by then.
+fn forget_imported(path: &Path, asked: i64) -> io::Result<()> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let parsed = serde_json::from_slice::<serde_json::Value>(&bytes).ok();
+    let Some((mut history, conversations)) = parsed.and_then(|mut history| {
+        let conversations = history.get_mut("conversations")?.as_object_mut()?;
+        let conversations = std::mem::take(conversations);
+        Some((history, conversations))
+    }) else {
+        return remove_older(path, time_of(asked));
+    };
+    let mut kept = serde_json::Map::new();
+    for (conversation, mut messages) in conversations {
+        if let Some(list) = messages.as_array_mut() {
+            list.retain(|m| m["ts_ms"].as_i64().is_some_and(|ts| ts > asked));
+            if !list.is_empty() {
+                kept.insert(conversation, messages);
+            }
+        }
+    }
+    if kept.is_empty() {
+        return fs::remove_file(path);
+    }
+    history["conversations"] = kept.into();
+    let bytes = serde_json::to_vec(&history).map_err(io::Error::other)?;
+    zalo_client::session::write_private_with(path, &bytes, true).map_err(io::Error::other)
+}
+
+fn time_of(ms: i64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+}
+
 #[derive(Clone, Copy)]
 enum Deletion {
     /// Asked for now: all there is.
@@ -260,8 +300,10 @@ fn delete_history(data: &Path, account: &str, deletion: Deletion) -> io::Result<
         let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
         tried.insert(note.clone());
     }
-    zalo_client::session::write_private_with(&note, now_ms.to_string().as_bytes(), true)
-        .map_err(io::Error::other)?;
+    let note_it =
+        || zalo_client::session::write_private_with(&note, now_ms.to_string().as_bytes(), true);
+    // On a full disk there may be no room for the note: what goes first makes it.
+    let noted = note_it().is_ok();
     // A sync or a search that started before this must not write what it read.
     crate::real::scrub::history_deleting(data, account);
     let before = history_size(data, account);
@@ -270,16 +312,26 @@ fn delete_history(data: &Path, account: &str, deletion: Deletion) -> io::Result<
         let _synced = crate::real::scrub::synced();
         let mut files = crate::cache::files(data);
         files.removing();
+        let synced = HistoryStore::dir_in(data, account);
         for path in history_copies(data, account) {
             match deletion {
                 Deletion::Asked(_) => {
                     remove_counted(&path)?;
                 }
-                Deletion::Finish(asked) => {
-                    let asked = Duration::from_millis(u64::try_from(asked).unwrap_or(0));
-                    remove_older(&path, UNIX_EPOCH + asked)?;
+                Deletion::Finish(asked) if path == synced => {
+                    HistoryStore::open(&path)
+                        .forget_until(u64::try_from(asked).unwrap_or(0))
+                        .map_err(io::Error::other)?;
                 }
+                Deletion::Finish(asked) if path.extension().is_some_and(|e| e == "json") => {
+                    forget_imported(&path, asked)?;
+                }
+                Deletion::Finish(asked) => remove_older(&path, time_of(asked))?,
             }
+        }
+        if !noted && let Err(e) = note_it() {
+            // Gone on regardless: a failure from here on is reported to who asked.
+            log::warn!("cannot note the deletion of the history: {e}");
         }
         // Again: a search may have listed the copies while they were being removed.
         crate::real::scrub::history_deleting(data, account);
@@ -1398,5 +1450,75 @@ mod tests {
         assert!(path.exists());
         assert_eq!(delete_items(&d, "me", &["new".to_owned()]).unwrap(), 4);
         assert!(!path.exists());
+    }
+
+    /// A file rewritten since the request holds old messages beside new ones: the messages'
+    /// own times say which go.
+    #[test]
+    fn a_deletion_taken_up_again_goes_by_the_messages_in_a_rewritten_file() {
+        let root = TempDir::new("zalor-delete-rewritten");
+        let data = root.path();
+        let synced = HistoryStore::dir_in(data, "me").join("u_1.json");
+        let imported = data.join("imported-history").join("me.json");
+        let message = |ts: u64, text: &str| {
+            serde_json::json!({"msgId": ts.to_string(), "cliMsgId": "", "fromId": "1",
+                "ts": ts, "msgType": 1, "status": 3, "content": text})
+        };
+        let put = |path: &Path, value: serde_json::Value| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, value.to_string()).unwrap();
+        };
+        put(
+            &synced,
+            serde_json::json!({"version": 1, "group": false, "threadId": "1", "partition": "",
+                "lastTs": 3000, "syncedAt": 3000,
+                "messages": [message(500, "old"), message(3000, "new")]}),
+        );
+        put(
+            &imported,
+            serde_json::json!({"version": 1, "conversations": {
+                "1": [{"id": "a", "sender": "1", "ts_ms": 500, "text": "old"},
+                      {"id": "b", "sender": "1", "ts_ms": 3000, "text": "new"}],
+                "2": [{"id": "c", "sender": "2", "ts_ms": 500, "text": "old"}]}}),
+        );
+        let note = pending_history_deletion(data, "me").unwrap();
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "1000").unwrap();
+        finish_history_deletion(data, "me");
+        for path in [&synced, &imported] {
+            let left = fs::read_to_string(path).unwrap();
+            assert!(left.contains("new") && !left.contains("old"), "{left}");
+        }
+        assert!(!note.exists());
+    }
+
+    #[test]
+    fn what_an_interrupted_write_of_the_imported_history_left_goes_too() {
+        let root = TempDir::new("zalor-delete-tmp");
+        let d = dirs(&root);
+        let left = d.data.join("imported-history").join("me.json.tmp");
+        fs::create_dir_all(left.parent().unwrap()).unwrap();
+        fs::write(&left, "text").unwrap();
+        clear_history(&d, "me", 2_000).unwrap();
+        assert!(!left.exists());
+    }
+
+    /// No room for the note (here: it cannot be written at all) keeps nothing from going.
+    #[cfg(unix)]
+    #[test]
+    fn a_deletion_goes_on_when_its_note_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new("zalor-delete-full");
+        let d = dirs(&root);
+        let imported = d.data.join("imported-history").join("me.json");
+        fs::create_dir_all(imported.parent().unwrap()).unwrap();
+        fs::write(&imported, "text").unwrap();
+        let notes = d.data.join(HISTORY_DELETION);
+        fs::create_dir_all(&notes).unwrap();
+        fs::set_permissions(&notes, fs::Permissions::from_mode(0o500)).unwrap();
+        let done = clear_history(&d, "me", 2_000);
+        fs::set_permissions(&notes, fs::Permissions::from_mode(0o700)).unwrap();
+        done.unwrap();
+        assert!(!imported.exists());
     }
 }

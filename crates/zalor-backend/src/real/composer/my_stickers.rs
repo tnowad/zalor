@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zalo_client::session::SIGNED_OUT_DIR;
 use zalor_model::gif::GifItem;
 use zalor_model::my_stickers::{
     MAX_GIF_FAVORITES, MAX_GIF_RECENT, MAX_OWN, MAX_OWN_BYTES, MyStickers, MyStickersCommand,
@@ -63,6 +64,8 @@ fn unsaved() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Vec<OwnSticker>
 
 /// Signing out: what was not written yet goes too.
 pub(in crate::real) fn forget(root: &Path, uid: &str) {
+    // Not while a retry is writing: what it wrote goes with the account's other files.
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(path) = file(root, OWN, uid) {
         unsaved().remove(&path);
     }
@@ -76,6 +79,11 @@ fn retry(root: &Path, uid: &str) {
     let Some(waiting) = unsaved().get(&path).cloned() else {
         return;
     };
+    // Signed out since: the file is not to come back.
+    if root.join(SIGNED_OUT_DIR).join(uid).exists() {
+        unsaved().remove(&path);
+        return;
+    }
     // Never over a file that is there and cannot be read.
     if read::<Vec<Picture>>(root, OWN, uid).is_none() {
         return;
@@ -459,6 +467,17 @@ mod tests {
         mode(0o700);
         assert_eq!(load(root, "1").own, [sticker(6), sticker(5)]);
         assert!(unsaved().get(&file(root, OWN, "1").unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_retry_writes_nothing_for_an_account_that_signed_out() {
+        let dir = zalo_client::testing::TempDir::new("zalor-my-stickers-gone");
+        let root = dir.path();
+        let path = file(root, OWN, "1").unwrap();
+        unsaved().insert(path.clone(), vec![sticker(5)]);
+        zalo_client::session::note_signed_out(root, "1").unwrap();
+        assert!(load(root, "1").own.is_empty());
+        assert!(!path.exists() && !unsaved().contains_key(&path));
     }
 
     #[test]

@@ -190,6 +190,26 @@ fn mark_read_is_sent_only_when_undo_is_over_and_undo_brings_the_count_back() {
 }
 
 #[test]
+fn quitting_sends_a_mark_read_still_waiting_for_undo() {
+    let mut rig = Rig::new();
+    rig.bulk(Bulk::Read, &["u:an"]);
+    let marked = |rig: &Rig| {
+        rig.commands
+            .try_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Command::List(zalor_model::ListCommand::MarkUnread { .. })
+                )
+            })
+            .count()
+    };
+    assert_eq!(marked(&rig), 0, "held while it can be taken back");
+    rig.list.settle_undo(&mut rig.model.lock());
+    assert_eq!(marked(&rig), 1);
+}
+
+#[test]
 fn a_hidden_chat_is_not_touched_by_an_action_on_several() {
     let mut rig = Rig::new();
     let an = ConvId::new("u:an");
