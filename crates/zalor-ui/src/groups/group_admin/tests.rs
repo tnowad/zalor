@@ -1075,3 +1075,62 @@ fn highlighted_admin_messages_are_outlined_and_badged() {
     lock(&model);
     assert_eq!(outlines(&model), 1, "the owner's message only");
 }
+
+#[test]
+fn every_dialog_fits_a_finger() {
+    for (what, asked) in [
+        ("group-admin-members", Request::Members(conv())),
+        ("group-admin-settings", Request::Settings(conv())),
+        ("group-admin-link", Request::Link(conv())),
+        ("group-admin-join", Request::JoinLink(None)),
+        ("group-admin-confirm", Request::Disband(conv())),
+        ("group-admin-analyzer", Request::Analyzer(conv())),
+        (
+            "group-admin-storage",
+            Request::Storage(conv(), StorageTab::Files),
+        ),
+    ] {
+        let (model, _rx) = rig("o");
+        let mut core = model.lock();
+        core.apply(ClientEvent::GroupAdmin(AdminEvent::Loaded {
+            conv: conv(),
+            description: "Một lời giới thiệu nhóm khá dài để phải xuống dòng".into(),
+            settings: GroupSettings::default(),
+            link: None,
+            pending: Vec::new(),
+            blocked: Vec::new(),
+            profiles: Vec::new(),
+        }));
+        let mut admin = GroupAdminUi::default();
+        admin.open(&mut core, asked);
+        crate::responsive_tests::fits_a_finger(what, |ui| admin.show(ui.ctx(), &mut core));
+    }
+}
+
+/// The group dialog `request` opens, over a history with pictures, files and links.
+fn dialog_of(request: &Request) -> impl FnMut(&mut egui::Ui) + use<> {
+    let (model, commands) = rig("o");
+    with_history(&model, time_fmt::now().millis());
+    let mut admin = GroupAdminUi::default();
+    admin.open(&mut model.lock(), request.clone());
+    move |ui| {
+        let _kept = &commands;
+        admin.show(ui.ctx(), &mut model.lock());
+    }
+}
+
+#[test]
+fn the_menus_of_the_members_fit() {
+    let menus = crate::menu_check::menus_fit("members", 1, || dialog_of(&Request::Members(conv())));
+    crate::menu_check::assert_opens(&menus, "Remove from group");
+}
+
+#[test]
+fn the_menus_of_the_shared_storage_fit() {
+    for tab in [StorageTab::Media, StorageTab::Files, StorageTab::Links] {
+        let menus = crate::menu_check::menus_fit("storage", 1, || {
+            dialog_of(&Request::Storage(conv(), tab))
+        });
+        crate::menu_check::assert_opens(&menus, "Delete for me");
+    }
+}

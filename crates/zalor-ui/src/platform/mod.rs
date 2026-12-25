@@ -7,21 +7,39 @@
 //! The rules for what other apps send in (URIs, names, text) live here too, so that they are
 //! tested on the desktop.
 
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod a11y_bridge;
 #[cfg(target_os = "android")]
 pub(crate) mod android;
 #[cfg(target_os = "android")]
+pub(crate) mod android_a11y;
+#[cfg(target_os = "android")]
 pub(crate) mod android_ime;
+#[cfg(target_os = "android")]
+pub(crate) mod android_window;
 pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod pointer;
 pub(crate) mod private_file;
 pub mod stored;
 pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod web_a11y;
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
+#[cfg(any(target_arch = "wasm32", test))]
+// Its callers are the web app; natively only the tests are.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub mod web_bridge;
+
+pub mod outward;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -69,6 +87,20 @@ pub trait Platform: Send + Sync {
     fn clipboard_text(&self) -> Option<String> {
         None
     }
+    /// Starts dragging `what` to another app, while the mouse button is still down.
+    fn drag_out(&self, _what: outward::Dragged) {}
+    /// Whether [`Platform::drag_out`] does anything.
+    fn drags_out(&self) -> bool {
+        false
+    }
+    /// The system's actions on text that some installed app answers.
+    fn text_actions(&self) -> Vec<outward::TextAction> {
+        Vec::new()
+    }
+    /// Hands `text` to the app for `action`.
+    fn text_action(&self, _action: outward::TextAction, _text: &str) {}
+    /// Deletes the copies that were handed to other apps: the account they are from left.
+    fn forget_handed_out(&self) {}
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
 }
@@ -92,6 +124,8 @@ pub struct Share {
     pub text: Option<String>,
     /// The chat the user picked in the system's share sheet (a direct share target).
     pub target: Option<ConvId>,
+    /// The app the system says the share comes from, when it says.
+    pub from: Option<String>,
 }
 
 zalo_redact::redacted_debug!(
@@ -262,6 +296,14 @@ pub(crate) fn set_waker(ctx: Context) {
 pub fn wake() {
     if let Some(ctx) = WAKER.get() {
         ctx.request_repaint();
+    }
+}
+
+/// Gives back the pictures not on screen.
+#[cfg(target_os = "android")]
+pub(crate) fn trim_memory() {
+    if let Some(ctx) = WAKER.get() {
+        crate::media::trim(ctx);
     }
 }
 

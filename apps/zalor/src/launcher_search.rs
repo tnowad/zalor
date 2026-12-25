@@ -95,9 +95,9 @@ fn first_line(text: &str) -> String {
     cut
 }
 
-/// "Group · N members", or the last message of a chat.
-fn subtitle(conv: &Conversation) -> String {
-    if let Some(last) = &conv.last_message {
+/// "Group · N members", or, with `previews`, the last message of a chat.
+fn subtitle(conv: &Conversation, previews: bool) -> String {
+    if previews && let Some(last) = &conv.last_message {
         let text = first_line(&zalor_ui::system_line::localize(&last.text));
         if !text.is_empty() {
             return text;
@@ -111,11 +111,11 @@ fn subtitle(conv: &Conversation) -> String {
     }
 }
 
-fn conv_hit(conv: &Conversation, score: u32) -> Hit {
+fn conv_hit(conv: &Conversation, score: u32, previews: bool) -> Hit {
     Hit {
         id: format!("c:{}", conv.id.as_str()),
         name: conv.name.clone(),
-        subtitle: subtitle(conv),
+        subtitle: subtitle(conv, previews),
         avatar_url: conv.avatar_url.clone(),
         score,
         activity: conv.last_activity.0,
@@ -125,7 +125,7 @@ fn conv_hit(conv: &Conversation, score: u32) -> Hit {
 /// The conversations and friends of `state` matching `raw`, best first: by match quality, then
 /// the most recent conversation, then by name. Hidden conversations (behind the PIN) are never
 /// listed. A friend with a conversation is that conversation's one result.
-pub fn find(state: &State, raw: &str, limit: usize) -> Vec<Hit> {
+pub fn find(state: &State, raw: &str, limit: usize, previews: bool) -> Vec<Hit> {
     let Some(q) = Query::new(raw) else {
         return Vec::new();
     };
@@ -136,7 +136,7 @@ pub fn find(state: &State, raw: &str, limit: usize) -> Vec<Hit> {
             peers.insert(peer);
         }
         if let Some(score) = q.score(&conv.name) {
-            hits.push(conv_hit(conv, score));
+            hits.push(conv_hit(conv, score, previews));
         }
     }
     for p in state.profiles() {
@@ -166,14 +166,21 @@ pub fn find(state: &State, raw: &str, limit: usize) -> Vec<Hit> {
 }
 
 /// The hits for result ids handed out earlier, in the order asked.
-pub fn describe(state: &State, ids: &[String]) -> Vec<Hit> {
+pub fn describe(state: &State, ids: &[String], previews: bool) -> Vec<Hit> {
     ids.iter()
         .filter_map(|id| {
             if let Some(conv) = id.strip_prefix("c:") {
                 let conv = state.conversation(&ConvId::new(conv))?;
-                (!state.is_hidden(&conv.id)).then(|| conv_hit(conv, 0))
+                (!state.is_hidden(&conv.id)).then(|| conv_hit(conv, 0, previews))
             } else if let Some(user) = id.strip_prefix("u:") {
                 let user = UserId::new(user);
+                // The id may be older than the hiding of the person's chat.
+                if state
+                    .direct_conversation(&user)
+                    .is_some_and(|c| state.is_hidden(c))
+                {
+                    return None;
+                }
                 let p = state.profiles().find(|p| p.user_id == user)?;
                 Some(Hit {
                     id: id.clone(),
@@ -228,7 +235,8 @@ impl Backend for ModelBackend {
         if !self.enabled() {
             return Vec::new();
         }
-        let hits = find(self.model.lock().state(), query, MAX_RESULTS);
+        let previews = self.settings.get().desktop_search_previews;
+        let hits = find(self.model.lock().state(), query, MAX_RESULTS, previews);
         hits.into_iter().map(found).collect()
     }
 
@@ -236,7 +244,8 @@ impl Backend for ModelBackend {
         if !self.enabled() {
             return Vec::new();
         }
-        let hits = describe(self.model.lock().state(), ids);
+        let previews = self.settings.get().desktop_search_previews;
+        let hits = describe(self.model.lock().state(), ids, previews);
         hits.into_iter().map(found).collect()
     }
 
@@ -536,12 +545,12 @@ mod tests {
     #[test]
     fn matches_without_diacritics() {
         let s = state();
-        assert_eq!(names(&find(&s, "thi anh", 10)), ["Trần Thị Ánh"]);
-        assert_eq!(names(&find(&s, "gia dinh", 10)), ["Nhóm Gia Đình"]);
-        assert_eq!(names(&find(&s, "GIA ĐÌNH", 10)), ["Nhóm Gia Đình"]);
-        assert_eq!(names(&find(&s, "nguyen van", 10)), ["Nguyễn Văn An"]);
-        assert!(find(&s, "zzz", 10).is_empty());
-        assert!(find(&s, "   ", 10).is_empty());
+        assert_eq!(names(&find(&s, "thi anh", 10, false)), ["Trần Thị Ánh"]);
+        assert_eq!(names(&find(&s, "gia dinh", 10, false)), ["Nhóm Gia Đình"]);
+        assert_eq!(names(&find(&s, "GIA ĐÌNH", 10, false)), ["Nhóm Gia Đình"]);
+        assert_eq!(names(&find(&s, "nguyen van", 10, false)), ["Nguyễn Văn An"]);
+        assert!(find(&s, "zzz", 10, false).is_empty());
+        assert!(find(&s, "   ", 10, false).is_empty());
     }
 
     #[test]
@@ -549,7 +558,7 @@ mod tests {
         let s = state();
         // "An Nhiên" starts with the query. The other three only have a word starting with it:
         // the more recent conversation first, the friend with no conversation last.
-        let hits = find(&s, "an", 10);
+        let hits = find(&s, "an", 10, false);
         assert_eq!(
             names(&hits),
             ["An Nhiên", "Trần Thị Ánh", "Nguyễn Văn An", "Lê Anh Dũng"]
@@ -572,15 +581,15 @@ mod tests {
         );
         b.last_activity = Timestamp(20);
         s.apply(ClientEvent::ConversationsLoaded(vec![a, b]));
-        let hits = find(&s, "team", 10);
+        let hits = find(&s, "team", 10, false);
         assert_eq!(names(&hits), ["Team New", "Team Old"]);
-        assert_eq!(find(&s, "team", 1).len(), 1);
+        assert_eq!(find(&s, "team", 1, false).len(), 1);
     }
 
     #[test]
     fn a_friend_with_a_conversation_is_one_result() {
         let s = state();
-        let hits = find(&s, "nguyen van an", 10);
+        let hits = find(&s, "nguyen van an", 10, false);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "c:d1");
         assert_eq!(hits[0].score, 100);
@@ -589,7 +598,7 @@ mod tests {
     #[test]
     fn friends_without_a_conversation_are_found() {
         let s = state();
-        let hits = find(&s, "dung", 10);
+        let hits = find(&s, "dung", 10, false);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "u:u9");
         assert_eq!(hits[0].activity, 0);
@@ -603,7 +612,7 @@ mod tests {
     fn subtitles() {
         zalor_ui::i18n::set_language(zalor_ui::Lang::En);
         let s = state();
-        let by_id = |id: &str| describe(&s, &[id.to_owned()]).remove(0);
+        let by_id = |id: &str| describe(&s, &[id.to_owned()], true).remove(0);
         // The last message, first line only.
         assert_eq!(by_id("c:d1").subtitle, "hẹn mai nhé");
         assert_eq!(by_id("c:g1").subtitle, "Group · 7 members");
@@ -618,7 +627,7 @@ mod tests {
     fn describe_keeps_order_and_drops_unknown_ids() {
         let s = state();
         let ids = ["c:g1", "c:nope", "bogus", "u:u9", "c:d1"].map(String::from);
-        let got = describe(&s, &ids);
+        let got = describe(&s, &ids, false);
         assert_eq!(
             got.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
             ["c:g1", "u:u9", "c:d1"]
@@ -626,12 +635,51 @@ mod tests {
     }
 
     #[test]
+    fn messages_are_shown_only_when_asked_for() {
+        let s = state();
+        let hit = describe(&s, &["c:d1".to_owned()], false).remove(0);
+        assert_eq!(hit.subtitle, "");
+        let found = find(&s, "nguyen van an", 10, false);
+        assert_eq!(found[0].subtitle, "");
+    }
+
+    #[test]
+    fn the_service_gives_names_only_until_previews_are_switched_on() {
+        use crate::settings::{Settings, SharedSettings};
+        let (tx, _rx) = std::sync::mpsc::channel::<zalor_model::Command>();
+        let model = SharedModel::new(Box::new(tx), &zalor_ui::ModelOptions::default());
+        *model.lock().state_mut() = state();
+        let (shell, _requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+        let backend = ModelBackend {
+            model,
+            settings: SharedSettings::new(Settings::default(), None),
+            shell,
+        };
+        assert_eq!(backend.search("nguyen van an")[0].subtitle, "");
+        backend
+            .settings
+            .update(|s| s.desktop_search_previews = true);
+        assert_eq!(backend.search("nguyen van an")[0].subtitle, "hẹn mai nhé");
+    }
+
+    #[test]
+    fn a_hidden_persons_name_is_not_given_for_an_older_id() {
+        let mut s = state();
+        s.hide_conversation(&ConvId::new("d2"), true);
+        let peer = match &s.conversation(&ConvId::new("d2")).unwrap().kind {
+            ConversationKind::Direct { peer } => peer.as_str().to_owned(),
+            ConversationKind::Group { .. } => unreachable!("d2 is direct"),
+        };
+        assert!(describe(&s, &[format!("u:{peer}")], false).is_empty());
+    }
+
+    #[test]
     fn hidden_conversations_are_not_offered() {
         let mut s = state();
         s.hide_conversation(&ConvId::new("d2"), true);
         assert!(s.is_hidden(&ConvId::new("d2")));
-        assert!(find(&s, "thi anh", 10).is_empty());
-        assert!(describe(&s, &["c:d2".to_owned()]).is_empty());
+        assert!(find(&s, "thi anh", 10, false).is_empty());
+        assert!(describe(&s, &["c:d2".to_owned()], true).is_empty());
     }
 
     #[cfg(target_os = "linux")]

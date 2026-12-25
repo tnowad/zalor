@@ -1,6 +1,6 @@
 //! Pictures from the network (avatars, photos, video posters, stickers) as egui textures.
 //!
-//! The UI does no network I/O (docs/ui-reference.md §5 step 10). Drawing code asks
+//! The UI does no network I/O. Drawing code asks
 //! [`texture`] (or [`full_texture`] for the image viewer) for a URL; if the model has no bytes
 //! for it yet, the URL is noted, and after the frame [`after_frame`] turns the noted URLs into
 //! [`zalor_model::Command::FetchMedia`]. When the bytes arrive
@@ -19,6 +19,12 @@ pub(crate) mod qr_scan;
 pub(crate) mod video_viewer;
 pub(crate) mod voice;
 pub(crate) mod voice_rec;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "read by the Android app only")
+)]
+pub mod voice_remote;
 pub(crate) mod voice_text_ui;
 
 use std::collections::HashMap;
@@ -37,7 +43,12 @@ const MAX_TEXTURES: usize = 300;
 /// Approximate bytes of the `Ready` textures kept at most. An uploaded RGBA8 texture costs four
 /// bytes per pixel on the CPU and again on the GPU, so this bounds the cache to about 64 MB of
 /// each; without it, 300 entries of the (old) 1024 px inline size could retain hundreds of MB.
-const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// A phone gets half: it has less to give, and shows fewer pictures at once.
+const MAX_CACHE_BYTES: usize = if cfg!(target_os = "android") {
+    32 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
 /// Inline pictures (avatars, chat photos, posters, stickers) fit this many pixels on their longer
 /// side. Chat pictures and avatars are drawn well under 512 logical pixels, so this keeps them
 /// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming
@@ -46,6 +57,7 @@ const MAX_SIDE: u32 = 512;
 /// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
 /// 16 MB rather than the 64 MB a 4096 px picture would cost.
 const MAX_FULL_SIDE: u32 = 2048;
+const MAX_THUMB_SIDE: u32 = 256;
 /// Decoder threads (native only; the web decodes inline, see [`lookup`]).
 #[cfg(not(target_arch = "wasm32"))]
 const DECODERS: usize = 2;
@@ -55,6 +67,8 @@ const DECODERS: usize = 2;
 enum Size {
     Inline,
     Full,
+    /// A gallery tile: a screenful of them fits the cache.
+    Thumb,
 }
 
 impl Size {
@@ -62,6 +76,7 @@ impl Size {
         match self {
             Self::Inline => MAX_SIDE,
             Self::Full => MAX_FULL_SIDE,
+            Self::Thumb => MAX_THUMB_SIDE,
         }
     }
 }
@@ -373,7 +388,7 @@ pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
     );
     let icon = ui.painter().layout_no_wrap(
         crate::icons::IMAGE.to_owned(),
-        egui::FontId::proportional(crate::tokens::text::HERO),
+        crate::theme::regular(crate::tokens::text::HERO),
         p.text_secondary,
     );
     let font = crate::theme::regular(crate::tokens::text::CAPTION);
@@ -417,6 +432,11 @@ pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
 /// The inline texture for `url`, if it is loaded. Otherwise notes that it is wanted.
 pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ui.ctx(), state, url, Size::Inline)
+}
+
+/// The gallery tile's texture for `url`.
+pub(crate) fn thumb_texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ui.ctx(), state, url, Size::Thumb)
 }
 
 /// The full-size texture for `url` (the image viewer).
@@ -465,7 +485,7 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
     }
     let shared = shared(ctx);
     let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    [Size::Inline, Size::Full].iter().any(|s| {
+    [Size::Inline, Size::Full, Size::Thumb].iter().any(|s| {
         matches!(
             cache.entries.get(&(url.to_owned(), *s)),
             Some(Entry::Broken | Entry::TooLarge(..))
@@ -590,6 +610,19 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
     evict(&mut cache);
     crate::gif_anim::after_frame(ctx);
     commands
+}
+
+/// The system is short of memory: every texture and animation the last frame did not show goes,
+/// to be fetched from the disk cache and decoded again when it is wanted. Any thread.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    {
+        let shared = shared(ctx);
+        let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        evict_to(&mut cache, 0, 0);
+    }
+    crate::gif_anim::trim(ctx);
+    ctx.request_repaint();
 }
 
 /// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]

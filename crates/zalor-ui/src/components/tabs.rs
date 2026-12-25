@@ -110,7 +110,7 @@ fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32, wrap: bool) -> Vec<(usize,
                 theme::semibold(text::BODY),
                 egui::Color32::PLACEHOLDER,
             );
-            galley.size().x + 2.0 * space::M
+            (galley.size().x + 2.0 * space::M).max(input_mode::target(ui.ctx(), size::CONTROL))
         })
         .collect();
     #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
@@ -136,6 +136,10 @@ fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32, wrap: bool) -> Vec<(usize,
     }
     out
 }
+
+/// Where [`show_scrolling`] notes its strips and their tabs, in tests.
+#[cfg(test)]
+pub(crate) const STRIPS: &str = "zalor-sideways-strips";
 
 /// Tabs of an icon over its label, in one line that scrolls sideways where they do not fit, for
 /// a switcher with more entries than a phone is wide. An entry marked waiting is painted in the
@@ -172,6 +176,13 @@ where
                 let response = ui
                     .interact(rect, ui.scope_id().with((id, i)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                #[cfg(test)]
+                ui.data_mut(|d| {
+                    d.get_temp_mut_or_default::<std::collections::HashSet<egui::accesskit::NodeId>>(
+                        egui::Id::unique(STRIPS),
+                    )
+                    .insert(response.id.accesskit_id());
+                });
                 let selected = tab == *current;
                 response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
                 if response.clicked() {
@@ -211,6 +222,14 @@ where
                 crate::components::focus_ring(ui, &response, rect, corner, p.primary);
             }
         });
+    });
+    // The screen checks let words be cut at the end of a strip that scrolls sideways.
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        let strips: &mut Vec<egui::Rect> = d.get_temp_mut_or_default(egui::Id::unique(STRIPS));
+        if !strips.contains(&scrolled.inner_rect) {
+            strips.push(scrolled.inner_rect);
+        }
     });
     finger_scroll(ui, &scrolled);
     ui.data_mut(|d| d.insert_temp(shown, *current));

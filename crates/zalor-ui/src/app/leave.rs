@@ -59,7 +59,9 @@ impl UiApp {
             Leave::CloseChat | Leave::Shortcut(_) => true,
             Leave::Chat { conv, .. } => core.state().active() != Some(conv),
             // The other sections keep the conversation on screen.
-            Leave::Section(s) => matches!(s, Section::Contacts | Section::Cloud),
+            Leave::Section(s) => {
+                matches!(s, Section::Contacts | Section::Cloud | Section::Gallery)
+            }
         };
         if !(takes_chat_away && self.asks_before_leaving(to.clone())) {
             self.go(core, to);

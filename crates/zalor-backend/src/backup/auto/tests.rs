@@ -22,6 +22,8 @@ struct TestHost {
     no_rename: AtomicBool,
     /// Run when the job asks for the secret store.
     on_secrets: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Run when the job gives a file its name.
+    on_rename: Mutex<Option<Box<dyn FnMut() + Send>>>,
     /// Run when the job writes a file to the folder.
     on_write: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
@@ -49,6 +51,9 @@ impl Host for Arc<TestHost> {
         self.fs.remove(folder, name)
     }
     fn rename(&self, folder: &str, from: &str, to: &str) -> io::Result<()> {
+        if let Some(run) = self.on_rename.lock().unwrap().as_mut() {
+            run();
+        }
         if self.no_rename.load(Ordering::SeqCst) {
             return Err(io::ErrorKind::Unsupported.into());
         }
@@ -683,4 +688,89 @@ fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
     );
     let back = crate::cache::history::History::open(&data, "42").unwrap();
     assert_eq!(back.convs().unwrap(), [ConvId::new("u:1")]);
+}
+
+/// Quitting while a backup is written leaves its temporary files: they go at the next start,
+/// and nothing zalor did not note, or that another running copy still writes, goes with them.
+#[test]
+fn what_quitting_in_a_write_left_goes_at_the_next_start() {
+    let rig = Rig::new("parts");
+    let data = rig.root.join("data");
+    let folder = rig.folder.to_str().unwrap();
+    let now = chrono::Utc::now();
+    let (_, temp) = files::names("42", now);
+    let (_, busy) = files::names("43", now);
+    let (_, unnoted) = files::names("44", now);
+    for name in [&temp, &format!("{temp}.tmp"), &busy, &unnoted] {
+        rig.host.fs.write(folder, name, b"sealed").unwrap();
+    }
+    fs::write(rig.folder.join("holiday.part"), b"mine").unwrap();
+    // As a killed process leaves it: written, no longer locked.
+    fs::create_dir_all(data.join(parts::DIR)).unwrap();
+    fs::write(data.join(parts::DIR).join(&temp), folder).unwrap();
+    fs::write(data.join(parts::DIR).join("holiday.part"), folder).unwrap();
+    let writing = parts::Note::new(&data, folder, &busy).unwrap();
+
+    rig.backups.upgrade();
+    let mut left = vec![busy.clone(), unnoted, "holiday.part".into()];
+    left.sort();
+    assert_eq!(rig.files(), left);
+    assert!(!data.join(parts::DIR).join(&temp).exists());
+    drop(writing);
+}
+
+/// A sign-out as the earlier build's plain key is moved: neither the setup nor the key is
+/// written for the account.
+#[test]
+fn moving_an_old_key_overtaken_by_a_sign_out_leaves_nothing() {
+    let rig = Rig::new("oldkey-signout");
+    let data = rig.root.join("data");
+    let path = setup_path(&data, "42").unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let old = format!(
+        r#"{{"salt":"{}","key":"{}"}}"#,
+        STANDARD.encode([1; 16]),
+        STANDARD.encode([2; 32])
+    );
+    fs::write(&path, old).unwrap();
+    let (at, file) = (data.clone(), path.clone());
+    let mut once = true;
+    *rig.host.on_secrets.lock().unwrap() = Some(Box::new(move || {
+        if std::mem::take(&mut once) {
+            crate::cache::mark_signed_out(&at, "42");
+            let _ = fs::remove_file(&file);
+        }
+    }));
+    rig.backups.upgrade();
+    assert!(!path.exists(), "the setup is back");
+    assert!(rig.host.secrets.is_empty(), "the key is kept");
+}
+
+/// A request in the seconds after a sign-in, before the thread has looked: it is taken.
+#[test]
+fn a_request_before_the_new_sign_in_was_looked_at_is_not_lost() {
+    let rig = Rig::new("early-request");
+    let data = rig.root.join("data");
+    crate::cache::mark_signed_out(&data, "42");
+    crate::cache::signed_in(&data, "42");
+    rig.backups.request(Request::Folder {
+        path: rig.folder.to_str().unwrap().to_owned(),
+        name: "out".into(),
+    });
+    rig.settle(|v| v.folder.is_some());
+}
+
+/// Signed out between the backup's last check and its getting a name: it goes again.
+#[test]
+fn a_backup_named_as_the_account_signs_out_goes_again() {
+    let rig = Rig::new("named-signout");
+    rig.set_up(3);
+    rig.settle(|v| v.schedule.enabled);
+    let data = rig.root.join("data");
+    *rig.host.on_rename.lock().unwrap() = Some(Box::new(move || {
+        crate::cache::mark_signed_out(&data, "42");
+    }));
+    rig.backups.request(Request::Now);
+    rig.settle(|_| true);
+    assert_eq!(rig.files(), Vec::<String>::new());
 }

@@ -96,6 +96,7 @@ pub(super) struct Toolbar<'a> {
     pub quick_pick: &'a mut Option<String>,
     pub manage_quick: &'a mut bool,
     pub record: &'a mut bool,
+    pub writing: &'a mut Option<super::writing::Tool>,
 }
 
 impl Toolbar<'_> {
@@ -236,14 +237,20 @@ impl Toolbar<'_> {
     }
 
     fn screenshot_variants(&mut self, ui: &mut Ui) {
-        if ui.button(t("composer.screenshot_hidden")).clicked() {
+        if crate::components::menu::entry(
+            ui,
+            crate::icons::SELECTION,
+            t("composer.screenshot_hidden"),
+        )
+        .clicked()
+        {
             self.actions
                 .push(ComposerAction::Screenshot { hide_window: true });
             ui.close();
         }
         for secs in [3u8, 5] {
             let label = tf("composer.screenshot_delay", &[("s", &secs.to_string())]);
-            if ui.button(label).clicked() {
+            if crate::components::menu::entry(ui, crate::icons::SELECTION, &label).clicked() {
                 self.actions
                     .push(ComposerAction::ScreenshotDelayed { secs });
                 ui.close();
@@ -346,17 +353,18 @@ impl Toolbar<'_> {
         hidden: &[Tool],
     ) {
         for &tool in hidden {
-            let text = if tool == Tool::Hd {
-                label(ui, tool).to_owned()
+            // "HD" is a word that is its own picture.
+            let (glyph, words) = if tool == Tool::Hd {
+                ("", label(ui, tool))
             } else {
-                format!("{}  {}", icon(tool), label(ui, tool))
+                (icon(tool), label(ui, tool))
             };
             let on = match tool {
                 Tool::Format => *self.format_open,
                 Tool::Hd => crate::attach::hd_shown(ui.ctx()),
                 _ => false,
             };
-            if ui.add(egui::Button::new(text).selected(on)).clicked() {
+            if crate::components::menu::toggle(ui, on, glyph, words).clicked() {
                 self.run(ui.ctx(), tool);
                 if tool == Tool::Quick {
                     egui::Popup::open_id(ui.ctx(), quick_popup_id());
@@ -371,8 +379,7 @@ impl Toolbar<'_> {
         }
         // What the group's settings reserve to admins is greyed out, with the reason.
         let entry = |ui: &mut Ui, icon: &str, label: &str, allowed: bool| {
-            ui.add_enabled(allowed, egui::Button::new(format!("{icon}  {label}")))
-                .on_disabled_hover_text(t("gadmin.err_permission"))
+            crate::components::menu::entry_if(ui, allowed, icon, label, t("gadmin.err_permission"))
                 .clicked()
         };
         let may_poll = state.may(conv, Action::CreatePoll);
@@ -413,11 +420,47 @@ impl Toolbar<'_> {
                 ComposerAction::ScanDocument,
             ),
         ] {
-            if ui.button(format!("{icon}  {label}")).clicked() {
+            if crate::components::menu::entry(ui, icon, label).clicked() {
                 self.actions.push(action);
             }
         }
+        self.writing_entries(ui);
         urgency::menu(ui, state, conv, self.out);
+    }
+
+    /// The writing tools ([`super::writing`]).
+    fn writing_entries(&mut self, ui: &mut Ui) {
+        for (icon, label, tool) in [
+            (
+                icons::NOTE_PENCIL,
+                "writing.editor_title",
+                super::writing::Tool::Editor,
+            ),
+            (
+                icons::ALARM,
+                "writing.send_later",
+                super::writing::Tool::Later,
+            ),
+            (
+                icons::ALARM,
+                "writing.planned_title",
+                super::writing::Tool::Planned,
+            ),
+            (
+                crate::icons::LIGHTNING,
+                "writing.library_title",
+                super::writing::Tool::Library,
+            ),
+            (
+                crate::icons::TEXT_AA,
+                "writing.spelling_title",
+                super::writing::Tool::Spelling,
+            ),
+        ] {
+            if ui.button(format!("{icon}  {}", t(label))).clicked() {
+                *self.writing = Some(tool);
+            }
+        }
     }
 }
 

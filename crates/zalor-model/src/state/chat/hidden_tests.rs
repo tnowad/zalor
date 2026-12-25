@@ -104,6 +104,7 @@ fn search_finds_no_chat_person_or_stored_message_that_may_be_hidden() {
     s.apply(ClientEvent::List(ListEvent::StoredHits {
         query: "secret".into(),
         hits: vec![StoredHit {
+            expires: 0,
             conv: conv("h"),
             message: IncomingMessage {
                 server_id: MsgId::new("m1"),
@@ -114,6 +115,7 @@ fn search_finds_no_chat_person_or_stored_message_that_may_be_hidden() {
                 reactions: Reactions::default(),
             },
         }],
+        scope: crate::list_actions::SearchScope::default(),
     }));
     assert!(!crate::search::search(&s, "secret").is_empty());
     s.apply(hidden_set(&["h"]));

@@ -78,6 +78,15 @@ impl<A: AudioIo> CallDriver<A> {
                 log::info!("call: media event {e:?}");
                 self.engine.on_media_event(e, now);
             }
+            RelayEvent::VideoHeld(on) => {
+                self.hold_video(on);
+                if let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id) {
+                    self.emit(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
+                        call_id,
+                        on,
+                    }));
+                }
+            }
             RelayEvent::VideoRung(r) => {
                 log::info!(
                     "call video: bandwidth estimate moves to {}x{} {} fps {} kb/s",
@@ -160,6 +169,7 @@ impl<A: AudioIo> CallDriver<A> {
             audio: None,
             quality: zalo_call::quality::Monitor::default(),
             sampled_at: now,
+            counted: (0, 0),
         });
     }
 
@@ -200,8 +210,10 @@ impl<A: AudioIo> CallDriver<A> {
             }
             MediaCommand::Mute(muted) => {
                 self.muted = muted;
+                self.desk.talking = false;
+                let silent = self.silent();
                 if let Some(a) = self.media.as_mut().and_then(|m| m.audio.as_mut()) {
-                    a.sender.set_muted(muted || self.held);
+                    a.sender.set_muted(silent);
                 }
             }
             MediaCommand::Hold(held) => {
@@ -215,6 +227,7 @@ impl<A: AudioIo> CallDriver<A> {
                 }
             }
             MediaCommand::Stop => {
+                self.desk = super::desk::Desk::default();
                 self.held = false;
                 self.ticker = None;
                 if self.video.take().is_some() {
@@ -268,6 +281,52 @@ impl<A: AudioIo> CallDriver<A> {
         }
         m.sampled_at = now;
         let mut sample = m.relay.link_sample(now);
+        // A call that has been silent this long gives way to a new incoming one.
+        self.engine
+            .set_media_lost(!held && sample.silence.is_some_and(|d| d >= Duration::from_secs(20)));
+        if let Some(a) = &mut m.audio
+            && !held
+        {
+            // What their reports say of ours; without reports, what theirs lose on the way
+            // (usually the same link).
+            let s = a.receiver.stats();
+            let incoming = a.follow.missing(s.played, s.fec + s.concealed);
+            let ours = sample.reported_loss.map(|f| f32::from(f) / 256.0);
+            if sample.silence.is_some_and(|d| d >= Duration::from_secs(4)) {
+                a.follow.apply(1.0, &mut a.sender);
+            } else if let Some(loss) = ours.or(incoming) {
+                a.follow.apply(loss, &mut a.sender);
+            }
+        }
+        // The numbers, for whoever asks to see them.
+        let figures = m.audio.as_mut().map(|a| {
+            let s = a.receiver.stats();
+            let (lost, delay) = (s.fec + s.concealed, a.receiver.target_ms());
+            let (played_before, lost_before) = std::mem::replace(&mut m.counted, (s.played, lost));
+            let gone = lost.saturating_sub(lost_before);
+            let all = gone + s.played.saturating_sub(played_before);
+            zalor_model::CallFigures {
+                lost_percent: u8::try_from(gone * 100 / all.max(1)).unwrap_or(100),
+                delay_ms: u16::try_from(delay).unwrap_or(u16::MAX),
+                video: self
+                    .video
+                    .as_ref()
+                    .filter(|v| v.uplink.is_some() && !v.held)
+                    .map(|v| {
+                        let s = v.sender;
+                        (s.width, s.height, s.fps, s.bitrate_bps / 1000)
+                    }),
+            }
+        });
+        if let Some(figures) = figures
+            && let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id)
+        {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::Figures {
+                call_id,
+                figures,
+            }));
+        }
+        let Some(m) = &mut self.media else { return };
         // On hold nothing is expected.
         if held {
             sample.silence = None;
@@ -321,6 +380,9 @@ impl<A: AudioIo> CallDriver<A> {
             Ok(s) => {
                 log::info!("call: the network changed, sending from a new socket");
                 self.socket = Some(s);
+                if let Some(m) = &mut self.media {
+                    m.relay.network_changed(now);
+                }
                 // A shared screen of a group call has a socket of its own.
                 if let Some(share) = self
                     .group_state
@@ -360,11 +422,18 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     pub(super) fn audio_tick(&mut self, now: Instant) {
+        self.expire_talk(now);
         self.link_tick(now);
         self.follow_network(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
-        a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+        let news = a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+        let moving = a.devices.moving;
+        self.device_news(&news, moving);
+        let Some(m) = &mut self.media else { return };
+        let Some(a) = &mut m.audio else { return };
+        let muted = self.muted && !self.desk.talking && !self.held;
+        let mut talked_muted = false;
         // At most a few frames per tick, so a stalled loop does not burst.
         let mut noisy = false;
         for _ in 0..3 {
@@ -373,6 +442,7 @@ impl<A: AudioIo> CallDriver<A> {
             };
             noisy |= a.noise.push(&frame);
             a.apm.capture(&mut frame);
+            talked_muted |= muted && self.desk.heard_while_muted(&frame);
             match a.sender.encode(&frame) {
                 Ok(opus) => {
                     if let Err(e) = m.relay.send_audio(&opus) {
@@ -389,19 +459,34 @@ impl<A: AudioIo> CallDriver<A> {
         }
         // Keep at most ~100 ms queued for the speaker; the device pulls at its own clock
         // (some ALSA setups use long periods, so a little slack avoids gaps).
+        let mut speaking = None;
         if a.speaker.len() < 5 * FRAME_SAMPLES {
             let mut far = a.receiver.pull();
             if self.held {
                 far = [0; FRAME_SAMPLES];
             }
+            speaking = self.desk.peer_frame(&far);
             if a.boosted {
                 boost(&mut far);
             }
+            self.desk.apply(0, &mut far);
             a.apm.render(&far);
             a.speaker.push(&far);
         }
         if noisy && !a.boosted {
             self.offer_volume();
+        }
+        if talked_muted {
+            self.say_muted();
+        }
+        if let Some(on) = speaking
+            && let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id)
+        {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::Speaking {
+                call_id,
+                uid: 0,
+                on,
+            }));
         }
     }
 }

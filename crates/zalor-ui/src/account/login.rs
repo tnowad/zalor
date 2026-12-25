@@ -1,4 +1,4 @@
-//! QR login screen (docs/ui-reference.md §2 S1, §5 step 13): the zalor icon and wordmark above
+//! QR login screen (docs/ui-reference.md §2 S1): the zalor icon and wordmark above
 //! a card with the QR code in a frame and the login state under it.
 
 use crate::components::scroll::finger_scroll;
@@ -146,11 +146,14 @@ impl LoginScreen {
                     ui.add_space(space::M);
                     ui.label(
                         RichText::new(t("login.title"))
-                            .size(text::SUBTITLE)
+                            .size(crate::theme::scaled(text::SUBTITLE))
                             .color(p.text_secondary),
                     );
                     ui.add_space(40.0);
-                    let card_width = CARD_WIDTH.min(ui.available_width() - 24.0).max(280.0);
+                    let card_width = CARD_WIDTH
+                        .min(ui.available_width() - 24.0)
+                        .max(280.0)
+                        .min(ui.available_width());
                     let card = egui::Frame::new()
                         .fill(p.surface)
                         .corner_radius(CornerRadius::same(radius::LARGE))
@@ -159,21 +162,27 @@ impl LoginScreen {
                     card.show(ui, |ui| {
                         ui.set_width(card_width);
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        let (header, _) = ui.allocate_exact_size(
-                            vec2(card_width, CARD_HEADER),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().text(
-                            header.center(),
-                            egui::Align2::CENTER_CENTER,
-                            if state.password_form().is_some() {
-                                t("password.title")
-                            } else {
-                                t("login.qr_button")
-                            },
+                        let title = if state.password_form().is_some() {
+                            t("password.title")
+                        } else {
+                            t("login.qr_button")
+                        };
+                        // Centred, and over two lines when enlarged text needs them.
+                        let mut job = egui::text::LayoutJob::simple(
+                            title.to_owned(),
                             theme::semibold(text::TITLE),
                             p.text,
+                            card_width - 2.0 * space::L,
                         );
+                        job.halign = egui::Align::Center;
+                        let title = ui.painter().layout_job(job);
+                        let (header, _) = ui.allocate_exact_size(
+                            vec2(card_width, CARD_HEADER.max(title.size().y + 2.0 * space::L)),
+                            egui::Sense::hover(),
+                        );
+                        let at = header.center()
+                            - egui::vec2(title.rect.center().x, title.size().y / 2.0);
+                        ui.painter().galley(at, title, p.text);
                         ui.painter()
                             .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
                         ui.spacing_mut().item_spacing.y = space::XS;
@@ -187,7 +196,7 @@ impl LoginScreen {
                     ui.add_space(space::XL);
                     ui.label(
                         RichText::new(t("login.unofficial"))
-                            .size(text::CAPTION)
+                            .size(crate::theme::scaled(text::CAPTION))
                             .color(p.text_secondary),
                     );
                     ui.add_space(space::XXL);

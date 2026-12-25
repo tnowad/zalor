@@ -83,11 +83,14 @@ pub(crate) fn items(
     if m.server_id.is_none() || m.body.is_notice() || matches!(m.body, MessageBody::Recalled) {
         return;
     }
-    if ui.button(t("msg.view_details")).clicked() {
+    if crate::components::menu::entry(ui, crate::icons::INFO, t("msg.view_details")).clicked() {
         actions.push(LogAction::Details(m.uid));
         ui.close();
     }
-    if state.may_report_message(conv, m) && ui.button(t("msg.report")).clicked() {
+    if state.may_report_message(conv, m)
+        && crate::components::menu::entry(ui, crate::icons::WARNING_CIRCLE, t("msg.report"))
+            .clicked()
+    {
         actions.push(LogAction::Report(m.uid));
         ui.close();
     }
@@ -101,7 +104,7 @@ pub(crate) fn items(
     // Last, so that what was in reach of a short window stays there.
     if !state.is_hidden(conv)
         && let Some(id) = &m.server_id
-        && ui.button(t("snooze.message")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::CLOCK, t("snooze.message")).clicked()
     {
         crate::snooze::request(ui.ctx(), conv.clone(), Some(id.clone()));
         ui.close();
@@ -119,7 +122,9 @@ fn text_items(
     actions: &mut Vec<LogAction>,
 ) {
     crate::speech_ui::menu_item(ui, text);
-    if !state.task_people(conv).is_empty() && ui.button(t("todo.assign")).clicked() {
+    if !state.task_people(conv).is_empty()
+        && crate::components::menu::entry(ui, crate::icons::LIST_CHECKS, t("todo.assign")).clicked()
+    {
         actions.push(LogAction::AssignTask {
             uid: m.uid,
             selected: selected.map(str::to_owned),
@@ -127,7 +132,8 @@ fn text_items(
         ui.close();
     }
     if crate::group_tools::may_create(state, crate::group_tools::ToolKind::Reminder, conv)
-        && ui.button(t("tools.create_reminder")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::ALARM, t("tools.create_reminder"))
+            .clicked()
     {
         actions.push(LogAction::Remind(m.uid));
         ui.close();
@@ -158,7 +164,9 @@ fn platform_items(ui: &mut egui::Ui, blocked: bool, m: &Message, actions: &mut V
         a.name.clone()
     };
     for &(action, key) in platform_actions(a.kind, blocked) {
-        if ui.button(t(key)).clicked() {
+        if crate::components::menu::entry(ui, crate::message_log::file_icon(action), t(key))
+            .clicked()
+        {
             actions.push(LogAction::FileAction {
                 url: url.to_owned(),
                 name: name.clone(),
@@ -213,7 +221,8 @@ fn group_avatar_item(
         .is_some_and(zalor_model::Conversation::is_group);
     if group
         && state.may(conv, zalor_model::group_admin::Action::ChangeInfo)
-        && ui.button(t("msg.set_group_avatar")).clicked()
+        && crate::components::menu::entry(ui, crate::icons::IMAGE, t("msg.set_group_avatar"))
+            .clicked()
     {
         actions.push(LogAction::FileAction {
             url: url.to_owned(),
@@ -235,10 +244,16 @@ pub(crate) fn reminder_intent(
         .chars()
         .take(zalor_model::group_tools::TOPIC_MAX_TEXT)
         .collect();
-    let form = crate::group_tools::forms::ReminderForm {
+    let mut form = crate::group_tools::forms::ReminderForm {
         title,
         ..Default::default()
     };
+    // A time the message names is filled in, to be checked before it is sent.
+    let now = crate::time_fmt::now();
+    if let Some(at) = crate::conversation::date_offer::named_in(state, conv, uid, now) {
+        use crate::group_tools::time::{Quick, TimeInput};
+        form.time = TimeInput::at(zalor_model::Timestamp(at), Quick::Other);
+    }
     Some(crate::group_tools::Intent::Open(
         crate::group_tools::ToolDialog::Reminder {
             conv: conv.clone(),

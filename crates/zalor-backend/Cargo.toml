@@ -54,6 +54,9 @@ flate2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 log.workspace = true
 qrcode.workspace = true
+# "Move to another device" (src/transfer/).
+snow.workspace = true
+sha2 = "0.10"
 # Photos are resized and re-encoded as JPEG before upload (src/real/attach/photo.rs).
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 serde.workspace = true
@@ -74,7 +77,7 @@ chrono = { workspace = true, features = ["clock", "std"] }
 open = "5"
 
 [dev-dependencies]
-zalor-model = { workspace = true, features = ["panic-seam"] }
+zalor-model = { workspace = true, features = ["panic-seam", "mark-probe"] }
 zalo-client = { workspace = true, features = ["testing"] }
 zalo-realtime = { workspace = true, features = ["testing"] }
 # The phone side of Sync V2 for the end-to-end sync test.

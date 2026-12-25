@@ -536,3 +536,24 @@ fn an_endless_joined_sequence_is_cut_into_pieces() {
     let family = "\u{1F468}\u{1F3FD}\u{200D}\u{1F469}\u{1F3FD}\u{200D}\u{1F467}\u{1F3FD}\u{200D}\u{1F466}\u{1F3FD}";
     assert_eq!(clusters(family), std::slice::from_ref(&(0..family.len())));
 }
+
+#[test]
+fn a_reaction_kept_as_its_code_is_drawn_as_a_picture() {
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    // No sheet: every extended reaction still fits its cell, never as the letters of its code.
+    for code in zalor_model::emoji_set::EXTRA_REACTIONS {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let cell = Rect::from_min_size(egui::pos2(10.0, 10.0), Vec2::splat(18.0));
+            reaction(ui, code, cell, 16.0);
+            reaction_button(ui, code, 22.0, 44.0);
+        });
+        out.textures_delta.clear();
+        let painted = crate::test_support::texts(&out);
+        assert!(painted.iter().all(|t| t != code), "{code}: {painted:?}");
+        assert!(
+            painted.iter().all(|t| t.chars().count() <= 2),
+            "{code}: {painted:?}"
+        );
+    }
+}

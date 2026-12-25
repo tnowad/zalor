@@ -45,7 +45,8 @@ const AUTH: &str = "https://wpa.zaloapp.com";
 const SCAN: &str = "https://qr.test/scan?code=C1";
 const CFIRM: &str = "https://qr.test/confirm?code=C1";
 const WS: &str = "wss://ws1-msg.chat.zalo.me";
-const WAIT: Duration = Duration::from_secs(10);
+/// Far above what anything here takes: a stalled disk must not fail a test, only a real hang.
+const WAIT: Duration = Duration::from_mins(1);
 
 fn host(d: DomainType) -> String {
     format!("https://{}.test", d.service_key().replace('_', "-"))
@@ -685,11 +686,13 @@ mod e2ee_setup;
 mod e2ee_trust;
 mod expiry;
 mod files;
+mod gallery;
 mod group_create;
 mod group_invite;
 mod history;
 mod hostile;
 mod list_cache;
+mod local_ids;
 mod media_rules;
 mod message_actions;
 mod outbox;

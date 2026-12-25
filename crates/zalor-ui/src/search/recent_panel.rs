@@ -20,6 +20,8 @@ pub enum Pick {
     Remove(ConvId),
     /// Search this keyword again.
     Search(String),
+    /// Take a saved search off.
+    Unsave(String),
     Pause(bool),
     ClearAll,
 }
@@ -58,6 +60,27 @@ pub fn show(ui: &mut Ui, state: &State) -> Option<Pick> {
         ui.horizontal(|ui| {
             ui.add_space(space::XL);
             crate::components::note::muted(ui, t("search.history_paused"));
+        });
+    }
+    if !history.saved.is_empty() {
+        ui.horizontal(|ui| {
+            ui.add_space(space::XL);
+            ui.label(egui::RichText::new(t("find.saved")).font(theme::semibold(text::BODY)));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(space::XL);
+            for saved in &history.saved {
+                if Button::secondary(saved).show(ui).clicked() {
+                    pick = Some(Pick::Search(saved.clone()));
+                }
+                if IconButton::new(icons::X, t("find.remove_saved"))
+                    .size(24.0)
+                    .show(ui)
+                    .clicked()
+                {
+                    pick = Some(Pick::Unsave(saved.clone()));
+                }
+            }
         });
     }
     if !history.words.is_empty() {

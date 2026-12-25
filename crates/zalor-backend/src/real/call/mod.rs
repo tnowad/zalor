@@ -31,6 +31,7 @@ pub(in crate::real) use signal::*;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -65,9 +66,15 @@ use crate::video::{CameraIo, Downlink, PatternCamera, ScreenCamera, Uplink, scre
 
 mod audio;
 mod camera;
+mod desk;
 mod group;
 pub(super) mod group_cards;
 mod input;
+#[cfg_attr(
+    not(all(feature = "call-audio", target_os = "linux")),
+    allow(dead_code)
+)]
+mod output_watch;
 mod relay;
 mod route;
 mod signal;
@@ -99,11 +106,28 @@ pub enum CallInput {
     BoostVolume,
     /// The settings' camera check.
     TestCamera(bool),
+    /// As the bandwidth estimate would.
+    #[cfg(test)]
+    HoldVideo(bool),
     Camera(bool),
     /// Group calls: dial or join.
     Group(GroupInput),
     /// Share a screen or window in place of the camera (`None`: stop).
     ShareScreen(Option<ScreenSource>),
+    /// Play nobody here.
+    Deafen(bool),
+    /// Play one person (media UID, 0 in a 1-1 call) at this percent.
+    Volume {
+        uid: u32,
+        percent: u16,
+    },
+    /// Push to talk: our voice goes out although muted.
+    Talk(bool),
+    /// Black instead of the shared screen.
+    ResumeSound,
+    PauseShare(bool),
+    /// How wide the group members' tiles are drawn, by media UID.
+    TileWidths(Vec<(u32, u32)>),
 }
 
 /// Sends one signal: `api_id` is `SignalCommand::api_id`, `params` the plaintext JSON of
@@ -133,6 +157,8 @@ struct Audio {
     noise: NoiseWatch,
     /// The user turned the volume up.
     boosted: bool,
+    /// Bitrate and FEC following the loss.
+    follow: audio::Follow,
 }
 
 /// The relay session (its socket is [`CallDriver::socket`]).
@@ -144,6 +170,8 @@ struct Media {
     /// The connection notices, sampled once a second.
     quality: zalo_call::quality::Monitor,
     sampled_at: Instant,
+    /// Frames played and lost at the last look, for the figures.
+    counted: (u64, u64),
 }
 
 /// The video of a running video call.
@@ -164,6 +192,8 @@ struct Video {
     sender: SenderConfig,
     /// Frames handed to the relay, packets out, for the stats line.
     sent_frames: u64,
+    /// The bandwidth estimate stopped our video.
+    held: bool,
     stats_at: Instant,
 }
 
@@ -196,6 +226,7 @@ pub struct CallDriver<A> {
     /// The 20 ms audio clock, while audio runs.
     ticker: Option<Interval>,
     muted: bool,
+    desk: desk::Desk,
     /// Either side holds the call.
     held: bool,
     current: Option<Current>,
@@ -303,7 +334,26 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
+/// Runs a parse of what a peer or the server sent: a panic (an overflow is one) costs that
+/// packet or answer, not the task every call runs on.
+fn guarded(parse: impl FnOnce()) {
+    if zalo_redact::catching(AssertUnwindSafe(parse)).is_err() {
+        log::warn!("call: a packet or answer could not be read");
+    }
+}
+
 impl<A: AudioIo> CallDriver<A> {
+    /// A datagram of the call's socket.
+    fn datagram(&mut self, from: SocketAddr, data: &[u8], now: Instant) {
+        guarded(|| {
+            if !self.group_datagram(from, data, now)
+                && let Some(m) = &mut self.media
+            {
+                m.relay.handle_datagram(from, data, now);
+            }
+        });
+    }
+
     pub fn new(imei: String, events: EventSink, conv_for: ConvFor, audio_io: A) -> Self {
         let (audio_errors_tx, audio_errors) = mpsc::unbounded_channel();
         let (video_errors_tx, video_errors) = mpsc::unbounded_channel();
@@ -320,6 +370,7 @@ impl<A: AudioIo> CallDriver<A> {
             route: route::Route::default(),
             ticker: None,
             muted: false,
+            desk: desk::Desk::default(),
             held: false,
             current: None,
             signals: None,
@@ -427,15 +478,12 @@ impl<A: AudioIo> CallDriver<A> {
                 Step::Response(Some((command, result))) => {
                     let data = result.unwrap_or_else(|e| json!({"status": -1, "msg": e}));
                     match command {
-                        SigCmd::One(c) => self.engine.on_response(c, &data, now),
-                        SigCmd::Group(c) => self.group.on_response(c, &data, now),
+                        SigCmd::One(c) => guarded(|| self.engine.on_response(c, &data, now)),
+                        SigCmd::Group(c) => guarded(|| self.group.on_response(c, &data, now)),
                     }
                 }
                 Step::Datagram(Ok((n, from))) => {
-                    if self.group_datagram(from, &buf[..n], now) {
-                    } else if let Some(m) = &mut self.media {
-                        m.relay.handle_datagram(from, &buf[..n], now);
-                    }
+                    self.datagram(from, &buf[..n], now);
                 }
                 Step::Datagram(Err(e)) => {
                     // ICMP unreachable shows up here on some systems; keep going.
@@ -452,6 +500,15 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::AudioError(Some(e)) => {
                     log::warn!("call audio: {e}");
+                    if e == crate::platform_media::OUTPUT_LOST {
+                        // Android saw the headset go and there is no earpiece to move to.
+                        self.lose_output();
+                        continue;
+                    }
+                    if e.contains(crate::platform_media::OUTPUT_MOVED) {
+                        self.output_moved();
+                        continue;
+                    }
                     if self.repairs_audio(&e, now) {
                         continue;
                     }
@@ -474,6 +531,8 @@ impl<A: AudioIo> CallDriver<A> {
                             CallProblem::DeviceFailed
                         };
                         self.problem(problem, false);
+                    } else if e.starts_with(crate::video::CAMERA_STOPPED) {
+                        self.lose_camera();
                     } else {
                         self.emit(ClientEvent::Error {
                             message: zalor_ui::i18n::tf("err.call_video", &[("e", &e.clone())]),
@@ -483,7 +542,8 @@ impl<A: AudioIo> CallDriver<A> {
                 Step::Encoded(frame) => self.send_video(&frame, now),
                 Step::Screen(frame) => self.group_send_screen(&frame, now),
                 Step::ShareDatagram(Ok((n, from))) => {
-                    self.group_share_datagram(from, &share_buf[..n], now);
+                    let data = &share_buf[..n];
+                    guarded(|| self.group_share_datagram(from, data, now));
                 }
                 Step::ShareDatagram(Err(e)) => log::debug!("call: share UDP receive error: {e}"),
                 Step::MemberKey(uid) => self.group_member_key(uid, now),
@@ -509,6 +569,19 @@ impl<A: AudioIo> CallDriver<A> {
         }
         self.signals = None;
         let _ = tokio::time::timeout(Duration::from_secs(3), worker).await;
+    }
+
+    fn output_moved(&mut self) {
+        let one = self.media.as_mut().and_then(|m| m.audio.as_mut());
+        let group = self
+            .group_state
+            .as_mut()
+            .and_then(|g| g.audio.as_mut())
+            .map(|a| &mut a.audio);
+        if let Some(a) = one.or(group) {
+            a.devices.output_moved();
+            self.desk.output_moving = a.devices.moving;
+        }
     }
 
     fn emit(&self, event: ClientEvent) {

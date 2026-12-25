@@ -1,6 +1,6 @@
 //! Desktop preferences, persisted as JSON in the config dir.
 //!
-//! A stand-in for `craft-settings` (docs/stage2-ui.md §1.4), which is deferred with the rest of
+//! A stand-in for `craft-settings` (docs/architecture.md), which is deferred with the rest of
 //! craft-libs. Loading never fails: a missing file gives the defaults, and of a damaged one what
 //! can be read is kept, the file moved aside to `settings.json.bad` and written again. The app
 //! lock is kept apart and fails closed ([`zalor_ui::stored`]). Saves write a temporary file and
@@ -97,6 +97,8 @@ pub struct Settings {
     pub status_on_taskbar: bool,
     /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
+    /// The desktop's search also shows the last message of a chat.
+    pub desktop_search_previews: bool,
     /// Pause other media players while a call is connected, and resume them after it.
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (`crate::system::session`).
@@ -160,6 +162,7 @@ pub struct Settings {
     /// Sounds per kind, global shortcuts and the check for new versions.
     pub desktop: zalor_ui::desktop_prefs::DesktopPrefs,
     pub emoji: zalor_ui::KeptEmoji,
+    pub gallery: zalor_ui::GalleryPrefs,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -203,6 +206,7 @@ impl Settings {
             status_on_taskbar: self.status_on_taskbar,
             sheet_paste: self.sheet_paste,
             desktop_search: self.desktop_search,
+            desktop_search_previews: self.desktop_search_previews,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
             sticker_suggest: self.sticker_suggest,
@@ -231,6 +235,7 @@ impl Settings {
             quick_reaction: self.quick_reaction.clone(),
             react_button: self.react_button,
             emoji: std::sync::Arc::new(self.emoji.clone()),
+            gallery: std::sync::Arc::new(self.gallery.clone()),
             account: self.account.clone(),
             unowned_declined: self.unowned_declined.clone(),
             accounts: std::sync::Arc::new(self.accounts.clone()),
@@ -265,6 +270,7 @@ impl Settings {
         self.status_on_taskbar = prefs.status_on_taskbar;
         self.sheet_paste = prefs.sheet_paste;
         self.desktop_search = prefs.desktop_search;
+        self.desktop_search_previews = prefs.desktop_search_previews;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
         self.app_lock = (*prefs.app_lock).clone();
@@ -273,6 +279,7 @@ impl Settings {
         self.react_button = prefs.react_button;
         self.desktop = prefs.desktop;
         self.emoji.clone_from(&prefs.emoji);
+        self.gallery = (*prefs.gallery).clone();
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
@@ -370,6 +377,7 @@ impl Default for Settings {
             status_on_taskbar: false,
             sheet_paste: zalor_ui::SheetPaste::Ask,
             desktop_search: true,
+            desktop_search_previews: false,
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
@@ -397,6 +405,7 @@ impl Default for Settings {
             quick_reaction: String::new(),
             react_button: true,
             emoji: zalor_ui::KeptEmoji::default(),
+            gallery: zalor_ui::GalleryPrefs::default(),
             account: None,
             unowned_declined: String::new(),
             accounts: std::collections::BTreeMap::new(),

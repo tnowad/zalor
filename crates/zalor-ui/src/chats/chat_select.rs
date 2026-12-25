@@ -153,7 +153,9 @@ impl Selection {
                             .map(|l| (Some(l.id), l.text.as_str()))
                             .chain([(None, t("select.no_label"))]);
                         for (id, text) in labels {
-                            if ui.button(text).clicked() {
+                            if crate::components::menu::entry(ui, crate::icons::TAG_SIMPLE, text)
+                                .clicked()
+                            {
                                 out.push(ListIntent::Bulk(Bulk::Label(id), chosen.clone()));
                                 done = true;
                                 ui.close();
@@ -352,7 +354,7 @@ fn mute_and_folder_menus(
     if !state.arrangement().folders.is_empty() {
         bar_menu(ui, "folders.add_to", any, |ui| {
             for f in &state.arrangement().folders {
-                if ui.button(&f.name).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::FOLDER, &f.name).clicked() {
                     let bulk = Bulk::Folder(f.id, true);
                     out.push(ListIntent::Bulk(bulk, chosen.to_vec()));
                     done = true;
@@ -362,4 +364,37 @@ fn mute_and_folder_menus(
         });
     }
     done
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_selection_question_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut selection = Selection {
+            picked: Some(vec![zalor_model::ConvId::new("g:1")]),
+            confirm: Some(Confirm::Leave),
+            ..Selection::default()
+        };
+        fits_a_finger("zalor-select-confirm", |ui| {
+            selection.dialogs(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn a_refused_leave_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut selection = Selection {
+            failed: Some((crate::test_support::LONG.into(), "not allowed".into())),
+            ..Selection::default()
+        };
+        fits_a_finger("zalor-select-failed", |ui| {
+            selection.dialogs(ui.ctx(), core.state());
+        });
+    }
 }

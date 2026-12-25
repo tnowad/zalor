@@ -21,8 +21,7 @@ use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::tokens::{overlay, radius, size, text};
 use egui::{
-    Align2, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-    vec2,
+    Align2, Context, CornerRadius, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2,
 };
 use zalor_model::{ConvId, MsgId, State};
 
@@ -63,6 +62,8 @@ zalo_redact::redacted_debug!(
 pub enum ViewerAction {
     /// Save the picture into the downloads folder.
     Save { url: String, name: String },
+    /// Drag the picture to another app.
+    DragOut { url: String, name: String },
     /// Open the forward dialog for the message of the picture.
     Forward { conv: ConvId, uid: u64 },
     /// Close the viewer and scroll the chat to the message of the picture.
@@ -85,6 +86,7 @@ zalo_redact::redacted_debug!(
     enum ViewerAction {
         Edit,
         Save,
+        DragOut,
         Forward,
         Jump,
         Copy,
@@ -358,7 +360,7 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(text::LARGE),
+        crate::theme::regular(text::LARGE),
         overlay::FG,
     );
     response.clicked()
@@ -510,6 +512,17 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 closed |= touch_input(ctx, &mut v, &backdrop, area, picture);
             } else {
                 v.touch = Gesture::default();
+                // A whole picture has nowhere to pan: a mouse drags it out.
+                if v.zoom <= 1.0
+                    && !blocked
+                    && crate::platform::get().is_some_and(|p| p.drags_out())
+                    && crate::platform::outward::drag_started(ui, area)
+                {
+                    action = Some(ViewerAction::DragOut {
+                        url: item.url.clone(),
+                        name: item.name.clone(),
+                    });
+                }
                 if backdrop.dragged() {
                     v.pan += backdrop.drag_delta();
                 }

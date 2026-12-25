@@ -97,6 +97,10 @@ impl State {
             ClientEvent::OutboxRemoved { local_id, removed } => {
                 self.outbox_removed(local_id, removed);
             }
+            ClientEvent::LocalIdChanged { conv, from, to } => {
+                self.local_id_changed(&conv, from, to);
+            }
+            ClientEvent::OutboxNotSaved => self.outbox_not_saved(),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -106,6 +110,13 @@ impl State {
                 self.verify_restored_windows(&list);
                 self.merge_conversations(list);
                 self.show_outbox();
+            }
+            ClientEvent::GroupsListed { groups, fresh } => {
+                if fresh {
+                    self.planner_groups(groups);
+                } else if self.groups_listed.is_none() && self.planner_has_groups() {
+                    follow_ups.push(Command::CheckGroups);
+                }
             }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::MessageDeleted { conv, msg } => {
@@ -225,8 +236,10 @@ impl State {
             ClientEvent::MessageRecalled { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_recalled(&conv, &msg);
+                self.planned_recalled(&conv, &msg);
                 self.expired_in.insert(conv);
             }
+            ClientEvent::WritingSaved { seq, ok, at } => self.writing_saved(seq, ok, at),
             ClientEvent::MessageUnreadable { conv, msg, raw } => {
                 self.reject(super::Rejected::Unparsed { conv, msg, raw });
             }
@@ -258,6 +271,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::WritingLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
@@ -265,7 +279,10 @@ impl State {
             ClientEvent::Link(event) => self.apply_link(event),
             ClientEvent::Gif(event) => self.gifs.apply(event),
             ClientEvent::Catalog(event) => self.catalogs.apply(event),
-            ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::GroupTools(event) => {
+                self.planner_observe(&event);
+                self.group_tools.apply(event);
+            }
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
@@ -275,6 +292,7 @@ impl State {
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
+            ClientEvent::Gallery(event) => self.apply_gallery(event),
             ClientEvent::Sharing(event) => self.apply_sharing(event),
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
@@ -302,6 +320,8 @@ impl State {
                 }
             }
         }
+        // Stops made by this event are saved, and what waited for it goes on.
+        follow_ups.extend(self.writing_advance());
         follow_ups
     }
 
@@ -330,6 +350,7 @@ impl State {
         self.redial = None;
         self.member_outcomes = None;
         self.volume_offer = None;
+        self.desk = super::call_desk::CallDesk::default();
         self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
@@ -360,18 +381,22 @@ impl State {
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();
+        self.notes.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
+        self.writing = crate::writing::Writing::default();
         self.outbox = crate::outbox::Outbox::default();
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.organizer = crate::organizer::Organizer::default();
+        self.groups_listed = None;
         self.arrangement = crate::organizer::arrange::Arrangement::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();
         self.order.clear();
+        self.sort_keys.clear();
         self.windows.clear();
         self.segments = crate::segments::SegmentLog::default();
         self.profiles.clear();
@@ -403,6 +428,7 @@ impl State {
         self.vanish.clear();
         self.sharing_blocked.clear();
         self.sharing_read = None;
+        self.gallery = crate::gallery::Gallery::default();
         self.e2ee_listed = (false, false);
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
@@ -441,6 +467,7 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::Gallery(_)
                 | ClientEvent::Security(_)
                 | ClientEvent::Translate(_)
                 | ClientEvent::Maintenance(_)
@@ -452,7 +479,11 @@ impl State {
                 | ClientEvent::Outbox(_)
                 | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::OutboxRemoved { .. }
+                | ClientEvent::LocalIdChanged { .. }
+                | ClientEvent::OutboxNotSaved
                 | ClientEvent::DraftsLoaded(_)
+                | ClientEvent::WritingLoaded(_)
+                | ClientEvent::WritingSaved { .. }
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }

@@ -60,19 +60,20 @@ In a menu the entries that take something away come last, after a separator.
 
 ## Pictures
 
-Drawn from the code by `ui_tests/component_gallery.rs` (which also checks each at every size).
+`ui_tests/component_gallery.rs` draws every component of `components/gallery.rs`, checks each at every size, and on request
+saves a picture of each (they are not kept in git):
 
-| | |
-|---|---|
-| Button <br> ![buttons](screenshots/components/button.png) | IconButton <br> ![icon buttons](screenshots/components/icon-button.png) |
-| ListRow <br> ![list rows](screenshots/components/list-row.png) | Menu entries <br> ![menu](screenshots/components/menu.png) |
-| ConfirmDialog <br> ![dialog](screenshots/components/confirm-dialog.png) | Footer <br> ![footer](screenshots/components/footer.png) |
-| TextField <br> ![text fields](screenshots/components/text-field.png) | TextArea <br> ![text area](screenshots/components/text-area.png) |
-| Switch, Checkbox <br> ![switch and checkbox](screenshots/components/switch-checkbox.png) | Radio <br> ![radio](screenshots/components/radio.png) |
-| Dropdown <br> ![dropdown](screenshots/components/dropdown.png) | Tabs <br> ![tabs](screenshots/components/tabs.png) |
-| `section::card` <br> ![section](screenshots/components/section.png) | EmptyState <br> ![empty state](screenshots/components/empty-state.png) |
-| Badge, loading <br> ![badge and loading](screenshots/components/badge-loading.png) | Note <br> ![notes](screenshots/components/note.png) |
-| Toast <br> ![toast](screenshots/components/toast.png) | |
+```sh
+ZALOR_GALLERY_DIR=$PWD/target/gallery cargo test -p zalor-ui component_gallery
+```
+
+In a debug build the same list is a page of the app (Settings > About > Components), in either
+theme and at a phone's width (`components/gallery.rs`). A new component goes into `ENTRIES` there.
+
+## Menus in the checks
+
+`ui_tests/menu_check.rs` clicks and right-clicks every control of a screen and checks what opens.
+`MENUS` lists the files that open a menu and the test for each; a new menu fails until it is there.
 
 ## Guards
 

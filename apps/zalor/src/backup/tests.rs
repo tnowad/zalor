@@ -84,7 +84,7 @@ fn new_runner(dirs: &Dirs, settings: &SharedSettings) -> (BackupRunner, SharedMo
 }
 
 fn wait(runner: &BackupRunner) -> BackupStatus {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let status = runner.status();
         if !status.busy && status.outcome.is_some() {
@@ -795,7 +795,7 @@ fn overtaken(
         }
     }));
     runner.start(request);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while runner.status().busy {
         assert!(Instant::now() < deadline, "the job did not finish");
         std::thread::sleep(Duration::from_millis(10));
@@ -854,4 +854,44 @@ fn a_restore_or_import_a_sign_out_overtakes_brings_nothing_back() {
     assert_eq!(status.outcome, None);
     assert!(!path.exists(), "imported after the sign-out");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_sign_out_after_the_exports_last_check_leaves_no_file() {
+    let root = temp("export-late-signout");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("out.zalorbackup");
+    let request = BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+        history: false,
+    };
+    let status = overtaken(&runner, &data, ("backup.step_export", 0.9), request);
+    assert_eq!(status.outcome, None);
+    assert!(!file.exists());
+    assert!(!root.join("out.zalorbackup.zalor-part").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_file_too_large_to_be_an_archive_is_not_read() {
+    let root = temp("huge-archive");
+    let (runner, model, _) = runner_in(&root);
+    sign_in(&model, "me");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("huge.zalorbackup");
+    // A sparse file: it takes no room on disk.
+    fs::File::create(&path).unwrap().set_len(1 << 30).unwrap();
+    runner.start(BackupRequest::Restore {
+        path,
+        password: zalor_ui::Password::default(),
+    });
+    let outcome = wait(&runner).outcome;
+    assert!(
+        matches!(outcome, Some(BackupOutcome::TooLarge { .. })),
+        "{outcome:?}"
+    );
+    let _ = fs::remove_dir_all(root);
 }

@@ -69,24 +69,24 @@ pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Hom
     let mut unread = Vec::new();
     let mut recent = Vec::new();
     for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
-        let chat = || HomeChat {
-            conv: c.id.clone(),
-            name: c.name.clone(),
-            unread: c.unread,
-            avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
-        };
         let quiet = mutes.is_muted(c.id.as_str(), now_ms) && !state.has_mention(&c.id);
         if c.unread > 0 && !quiet && state.counts_unread(&c.id) {
             home.total = home.total.saturating_add(c.unread);
-            unread.push((c.last_activity, chat()));
+            unread.push(c);
         }
-        recent.push((c.last_activity, chat()));
+        recent.push(c);
     }
     if !passcode {
         for (list, out) in [(unread, &mut home.unread), (recent, &mut home.recent)] {
             let mut list = list;
-            list.sort_by_key(|c| std::cmp::Reverse(c.0));
-            out.extend(list.into_iter().map(|(_, c)| c).take(HOME_CHATS));
+            list.sort_by_key(|c| std::cmp::Reverse(c.last_activity));
+            // Only those shown are copied: there may be thousands.
+            out.extend(list.into_iter().take(HOME_CHATS).map(|c| HomeChat {
+                conv: c.id.clone(),
+                name: c.name.clone(),
+                unread: c.unread,
+                avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
+            }));
         }
     }
     home

@@ -18,6 +18,7 @@
 pub mod action;
 mod command;
 mod draft;
+mod editor;
 mod format;
 mod gifs;
 pub mod icons;
@@ -37,6 +38,7 @@ pub mod styled;
 mod suggest;
 mod toolbar;
 mod urgency;
+mod writing;
 
 use crate::i18n::{t, tf};
 use std::collections::HashMap;
@@ -154,6 +156,8 @@ pub enum ComposerOutput {
     Urgency(Option<zalor_model::Urgency>),
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
+    /// Own quick messages, own words, planned messages ([`zalor_model::writing`]).
+    Writing(zalor_model::writing::WritingOp),
     /// Something done with a message that is not sent yet.
     Outbox(OutboxAction),
 }
@@ -174,7 +178,8 @@ zalo_redact::redacted_debug!(
     nested {
         Gif,
         Dispatch,
-        Quick
+        Quick,
+        Writing
     }
 );
 
@@ -217,6 +222,12 @@ pub fn apply(
         ComposerOutput::Gif(g) => core.state_mut().send_gif(conv, g, now),
         ComposerOutput::Action(a) => return action::handle(core, conv, a, features),
         ComposerOutput::Dispatch(command) => Some(command),
+        ComposerOutput::Writing(op) => {
+            let commands = core.state_mut().writing_op(op, now);
+            core.dispatch_all(commands);
+            core.reschedule();
+            None
+        }
         ComposerOutput::Quick(quick_manager::QuickAction::Save { id, keyword, text }) => {
             core.state_mut().save_quick_message(id, &keyword, &text)
         }
@@ -394,6 +405,8 @@ pub struct Composer {
     sheet: sheet_paste::State,
     /// Keeps the drafts and the model's saved ones in step ([`persist`]).
     persist: persist::Persist,
+    /// The writing tools ([`writing`]).
+    writing: writing::Tools,
     /// The quick-message manager ([`quick_manager`]).
     quick_manager: quick_manager::Manager,
     /// The line about unsent messages and their sheet ([`outbox`]).
@@ -474,6 +487,12 @@ impl Composer {
     pub(crate) fn type_text(&mut self, conv: &ConvId, text: &str) {
         let draft = Draft::from_rich(&zalor_model::RichText::plain(text), None);
         self.drafts.insert(conv.clone(), draft);
+    }
+
+    /// The pictures waiting in `conv`'s box.
+    #[cfg(test)]
+    pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
+        self.drafts.get(conv).map_or(0, |d| d.attachments.len())
     }
 
     pub(crate) fn typed(&self, conv: &ConvId) -> &str {
@@ -820,7 +839,7 @@ fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
             c,
             egui::Align2::CENTER_CENTER,
             "\u{1F44D}",
-            egui::FontId::proportional(text::LARGE),
+            crate::theme::regular(text::LARGE),
             crate::tokens::overlay::FG,
         );
     };

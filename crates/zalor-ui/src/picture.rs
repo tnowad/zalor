@@ -148,7 +148,21 @@ fn reader(bytes: &[u8]) -> ImageResult<ImageReader<Cursor<&[u8]>>> {
 
 /// A decoder of a received picture, whose declared size has been checked.
 pub fn decoder(bytes: &[u8]) -> Result<impl ImageDecoder + '_, Error> {
+    // Only the formats Zalo sends: a sender does not choose among all the parsers that other
+    // features have built in.
+    if let Some(format) = reader(bytes)?.format()
+        && !is_received_format(format)
+    {
+        return Err(Error::Bad(image::ImageError::Unsupported(
+            image::error::ImageFormatHint::Exact(format).into(),
+        )));
+    }
     decoder_within(bytes, RECEIVED)
+}
+
+fn is_received_format(format: image::ImageFormat) -> bool {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    matches!(format, Gif | Jpeg | Png | WebP)
 }
 
 /// A decoder of `bytes`, whose declared sizes are within `bounds`.
@@ -193,6 +207,22 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage, Error> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The test build has the BMP decoder on, as arboard switches it on for Windows.
+    #[test]
+    fn a_sender_chooses_among_the_formats_zalo_sends_only() {
+        let mut bmp = Vec::new();
+        image::RgbImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .expect("written");
+        assert!(decoder_within(&bmp, RECEIVED).is_ok(), "it can be decoded");
+        assert!(decoder(&bmp).is_err(), "but not as a received picture");
+        let mut png = Vec::new();
+        image::RgbImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("written");
+        assert!(decoder(&png).is_ok());
+    }
 
     fn crc(bytes: &[u8]) -> u32 {
         !bytes.iter().fold(!0u32, |mut c, b| {

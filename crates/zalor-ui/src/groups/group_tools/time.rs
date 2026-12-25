@@ -135,7 +135,11 @@ impl TimeInput {
                 if parse(&self.date, &self.time).is_none() {
                     let p = theme::palette(ui);
                     let format = RichText::new("dd/mm/yyyy HH:MM");
-                    ui.label(format.size(text::CAPTION).color(p.error));
+                    ui.label(
+                        format
+                            .size(crate::theme::scaled(text::CAPTION))
+                            .color(p.error),
+                    );
                 }
             });
         }

@@ -41,6 +41,20 @@ impl State {
             } => self.clear_stranger(user),
             _ => {}
         }
+        // Blocked here or on another device: nothing planned for them goes by itself.
+        match &event {
+            ContactsEvent::BlockChanged {
+                user,
+                blocked: true,
+                ..
+            } => self.planned_stop_person(user),
+            ContactsEvent::BlockedLoaded(list) => {
+                for blocked in list {
+                    self.planned_stop_person(&blocked.user);
+                }
+            }
+            _ => {}
+        }
         match self.contacts.apply(event) {
             Notice::None => {}
             Notice::Info(text) => self.info = Some(text),
@@ -183,6 +197,8 @@ impl State {
         if self.my_id() == Some(user) {
             return None;
         }
+        // What was planned for the person does not go by itself any more.
+        self.planned_stop_person(user);
         self.contacts
             .begin(user)
             .then(|| Command::Contacts(ContactsCommand::Block { user: user.clone() }))
@@ -310,7 +326,7 @@ impl State {
         self.conversations.insert(id.clone(), c);
         self.contacts.drafts.insert(id.clone());
         self.windows.entry(id.clone()).or_default().requested = true;
-        self.resort();
+        self.reposition(&id);
         id
     }
 

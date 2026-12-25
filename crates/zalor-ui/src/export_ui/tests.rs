@@ -1,6 +1,7 @@
 use zalor_export::KEYS;
 use zalor_model::{IncomingMessage, MessageBody, UserId};
 
+use super::dialog::{Form, write_with};
 use super::*;
 
 #[test]
@@ -191,9 +192,92 @@ fn what_is_only_in_the_history_is_exported() {
         file: |_, _| None,
         locked: |_, _| false,
         temp: || None,
+        session: |_| 0,
+        watch: |_, _, _| {},
+        commit: |_, _, write| {
+            write();
+            true
+        },
     };
     let loaded = data::Loaded::default();
     let source = data::AppSource::new(&loaded, Some(local));
     let all = source.chat(&zalor_model::ConvId::new("u:7"));
     assert_eq!(all.len(), 1);
+}
+
+fn history_of_one(_: &str, _: &zalor_model::ConvId) -> Vec<IncomingMessage> {
+    vec![IncomingMessage {
+        server_id: zalor_model::MsgId::new("9"),
+        local_id: None,
+        sender: UserId::new("2"),
+        ts: zalor_model::Timestamp(1),
+        body: MessageBody::Text("kept".into()),
+        reactions: zalor_model::Reactions::default(),
+    }]
+}
+
+/// The account is signed out as the export is written (the flag is set then, with no frame
+/// drawn), or after its last check (the files get no name): nothing is left either way.
+#[test]
+fn a_sign_out_during_or_at_the_end_of_an_export_leaves_nothing() {
+    let none = LocalData {
+        history: history_of_one,
+        file: |_, _| None,
+        locked: |_, _| false,
+        temp: || None,
+        session: |_| 0,
+        watch: |_, _, _| {},
+        commit: |_, _, _| false,
+    };
+    let during = LocalData {
+        watch: |_, _, stop| stop.store(true, std::sync::atomic::Ordering::SeqCst),
+        commit: |_, _, write| {
+            write();
+            true
+        },
+        ..none
+    };
+    let root = tempfile::tempdir().unwrap();
+    for (name, local) in [("late", none), ("during", during)] {
+        for zip in [false, true] {
+            let mut loaded = data::Loaded::default();
+            loaded.uid = "1".into();
+            loaded.chats.push(zalor_export::Chat {
+                id: zalor_model::ConvId::new("u:7"),
+                name: "A".into(),
+                group: false,
+                protected: false,
+            });
+            let mut form = Form::new(None);
+            form.zip = zip;
+            let path = root.path().join(format!("{name}-{zip}"));
+            let ctx = egui::Context::default();
+            let job = write_with(&ctx, loaded, &form, path, 1, Some(local)).unwrap();
+            let done = job.done.recv_timeout(std::time::Duration::from_secs(20));
+            assert!(done.unwrap().is_err(), "{name} {zip}");
+        }
+    }
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn dates_are_taken_both_ways_and_said_back() {
+    use crate::i18n::{Lang, with_lang};
+    let mut form = dialog::Form::new(None);
+    with_lang(Lang::En, || {
+        assert_eq!(form.understood(), None);
+        form.from = "5/12/2026".into();
+        assert_eq!(form.understood().as_deref(), Some("From 05/12/2026"));
+        form.to = "2026-12-07".into();
+        assert_eq!(
+            form.understood().as_deref(),
+            Some("From 05/12/2026 to 07/12/2026")
+        );
+        form.from.clear();
+        assert_eq!(form.understood().as_deref(), Some("Up to 07/12/2026"));
+        for wrong in ["05/12/26", "2026-13-01", "soon"] {
+            form.from = wrong.into();
+            assert_eq!(form.understood(), None, "{wrong}");
+        }
+    });
 }

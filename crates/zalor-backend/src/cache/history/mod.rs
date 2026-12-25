@@ -14,11 +14,15 @@
 //! or reads holds [`super::files`] (a read repairs what it finds damaged).
 
 mod archive;
+pub(crate) mod index;
+#[cfg(test)]
+mod scale_tests;
 mod segment;
 #[cfg(test)]
 mod tests;
 
 pub use archive::{Exported, export, import};
+pub use index::{Match, Searched, Wanted};
 
 use crate::lock_order::{self, Rank};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -381,6 +385,16 @@ impl Conv {
         pause: Pause,
         f: &mut impl FnMut(&ConvId, &IncomingMessage, bool),
     ) -> io::Result<()> {
+        self.visit_ttl(now, pause, &mut |conv, m, _, plain| f(conv, m, plain))
+    }
+
+    /// [`Self::visit`], with each message's disappearing time (0 = none).
+    fn visit_ttl(
+        &mut self,
+        now: i64,
+        pause: Pause,
+        f: &mut impl FnMut(&ConvId, &IncomingMessage, i64, bool),
+    ) -> io::Result<()> {
         for at in 0..self.segments.len() {
             if at > 0 {
                 pause()?;
@@ -395,7 +409,7 @@ impl Conv {
                 if let Line::M { m, ttl, plain } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
-                    f(&conv, m, *plain);
+                    f(&conv, m, *ttl, *plain);
                 }
             }
             self.segments[at].unload();
@@ -584,6 +598,7 @@ impl Conv {
             let path = self.path(at);
             if self.segments[at].empty() {
                 step()?;
+                index::drop_signature(&path);
                 remove_path(&path);
                 self.segments.remove(at);
                 self.changed = true;
@@ -1047,7 +1062,20 @@ impl History {
         })
     }
 
+    /// Every stored message with its disappearing time.
+    pub(crate) fn scan_ttl_pausing(
+        &self,
+        now: i64,
+        pause: Pause,
+        mut f: impl FnMut(&ConvId, &IncomingMessage, i64),
+    ) -> io::Result<()> {
+        self.each_conv(false, pause, |mut open, pause| {
+            open.visit_ttl(now, pause, &mut |conv, m, ttl, _| f(conv, m, ttl))
+        })
+    }
+
     /// [`Self::scan_conv`], letting others in between two segments.
+    #[cfg(test)]
     pub(crate) fn scan_conv_pausing(
         &self,
         conv: &ConvId,

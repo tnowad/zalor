@@ -15,6 +15,7 @@ use crate::vanish::{
     DURATIONS_MS, Denied, TtlChange, Vanish, VanishCommand, VanishEvent, VanishSnapshot, event_id,
     expired, parse_event_id,
 };
+use crate::window::MessageWindow;
 
 /// An expired row: its row id and server id.
 type Dead = (u64, Option<MsgId>);
@@ -195,23 +196,38 @@ impl State {
 
     /// When [`Self::sweep_vanished`] next has something to delete, in milliseconds.
     pub fn next_vanish_ms(&self) -> Option<i64> {
+        let found = self.next_found_expiry();
         if !self.vanish.any_message() {
-            return None;
+            return found;
         }
-        self.windows
+        self.vanish
+            .due()
+            .keep(self.windows.values().map(MessageWindow::stamp));
+        let loaded = self
+            .windows
             .values()
-            .flat_map(crate::window::MessageWindow::iter)
-            .filter(|m| {
-                !matches!(
-                    m.status,
-                    DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
-                )
-            })
-            .filter_map(|m| {
-                let ttl = self.message_ttl(m);
-                (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
-            })
-            .min()
+            .filter_map(|w| self.window_due(w))
+            .min();
+        loaded.into_iter().chain(found).min()
+    }
+
+    /// When the first message of `window` disappears.
+    fn window_due(&self, window: &MessageWindow) -> Option<i64> {
+        self.vanish.due().of(window.stamp(), || {
+            window
+                .iter()
+                .filter(|m| {
+                    !matches!(
+                        m.status,
+                        DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
+                    )
+                })
+                .filter_map(|m| {
+                    let ttl = self.message_ttl(m);
+                    (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+                })
+                .min()
+        })
     }
 
     /// Deletes the messages whose time is up, from the log, the chat list's line and the stars,
@@ -219,11 +235,15 @@ impl State {
     /// the original runs on every read; here it runs on a timer too, so an open chat shrinks
     /// as it counts down). Pending and failed sends are kept.
     pub fn sweep_vanished(&mut self, now_ms: i64) -> Vec<Command> {
+        self.unlist_expired(now_ms);
         if !self.vanish.any_message() {
             return Vec::new();
         }
         let mut gone: Vec<(ConvId, Vec<Dead>)> = Vec::new();
         for (conv, window) in &self.windows {
+            if self.window_due(window).is_none_or(|at| at > now_ms) {
+                continue;
+            }
             let dead: Vec<Dead> = window
                 .iter()
                 .filter(|m| {

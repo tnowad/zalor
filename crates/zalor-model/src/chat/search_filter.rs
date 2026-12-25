@@ -8,8 +8,9 @@
 //! for the other (`onFilterDate` @13727267), which is what an open end means here.
 
 use crate::compose::MentionKind;
-use crate::domain::MessageBody;
+use crate::domain::{AttachmentKind, MessageBody};
 use crate::ids::{ConvId, Timestamp, UserId};
+use crate::search_syntax::Kind;
 
 /// Who sent it, when, and (for files) what type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,6 +25,14 @@ pub struct Filter {
     pub mention: Option<UserId>,
     /// Only messages of this conversation (picked under "Search in").
     pub conv: Option<ConvId>,
+    /// Only messages of this kind.
+    pub kind: Option<Kind>,
+    /// Only messages of one of these people (typed as `from:`; empty: nobody matches).
+    pub senders: Option<Vec<UserId>>,
+    /// Only these conversations, each from this time on (`in:`, `is:unread`).
+    pub convs: Option<Vec<(ConvId, Timestamp)>>,
+    /// Never these conversations: the hidden ones.
+    pub exclude: Vec<ConvId>,
 }
 
 impl Filter {
@@ -35,6 +44,37 @@ impl Filter {
             || self.file_type.is_some()
             || self.mention.is_some()
             || self.conv.is_some()
+            || self.kind.is_some()
+            || self.senders.is_some()
+            || self.convs.is_some()
+    }
+
+    /// Whether anything of `conv` can pass.
+    pub fn allows_conv(&self, conv: &ConvId) -> bool {
+        self.conv.as_ref().is_none_or(|c| c == conv)
+            && !self.exclude.contains(conv)
+            && self
+                .convs
+                .as_ref()
+                .is_none_or(|only| only.iter().any(|(c, _)| c == conv))
+    }
+
+    /// Every condition of a message but the words and the file type.
+    pub fn allows_message(
+        &self,
+        conv: &ConvId,
+        sender: &UserId,
+        ts: Timestamp,
+        body: &MessageBody,
+    ) -> bool {
+        self.allows_conv(conv)
+            && self.allows(sender, ts)
+            && self.allows_mentions(body)
+            && self.kind.is_none_or(|kind| is_kind(body, kind))
+            && self
+                .convs
+                .as_ref()
+                .is_none_or(|only| only.iter().any(|(c, since)| c == conv && ts >= *since))
     }
 
     /// Whether `body` passes the mention filter.
@@ -50,6 +90,7 @@ impl Filter {
     /// applies to files only, see [`Filter::allows_file`]).
     pub fn allows(&self, sender: &UserId, ts: Timestamp) -> bool {
         self.sender.as_ref().is_none_or(|s| s == sender)
+            && self.senders.as_ref().is_none_or(|s| s.contains(sender))
             && self.from.is_none_or(|f| ts >= f)
             && self.to.is_none_or(|t| ts <= t)
     }
@@ -58,6 +99,40 @@ impl Filter {
     pub fn allows_file(&self, name: &str) -> bool {
         self.file_type.is_none_or(|t| t.matches(name))
     }
+}
+
+/// Whether `body` is of `kind`.
+pub fn is_kind(body: &MessageBody, kind: Kind) -> bool {
+    let attachment = match body {
+        MessageBody::Attachment(a) => Some(a.kind),
+        _ => None,
+    };
+    match kind {
+        Kind::Photo => matches!(
+            attachment,
+            Some(AttachmentKind::Image { .. } | AttachmentKind::Gif { .. })
+        ),
+        Kind::File => attachment == Some(AttachmentKind::File),
+        Kind::Voice => attachment == Some(AttachmentKind::Voice),
+        Kind::Link => {
+            matches!(body, MessageBody::Link(_))
+                || crate::search::searchable_text(body).is_some_and(|t| has_address(&t))
+        }
+        Kind::Poll => matches!(body, MessageBody::Poll(_)),
+        Kind::Task => matches!(body, MessageBody::Todo(_) | MessageBody::Task(_)),
+        Kind::Location => {
+            matches!(body, MessageBody::Location(l) if l.update_of().is_none())
+        }
+    }
+}
+
+fn has_address(text: &str) -> bool {
+    text.split_whitespace().any(|w| {
+        let w = w.trim_start_matches(['(', '<', '"']).to_ascii_lowercase();
+        ["http://", "https://", "www."]
+            .iter()
+            .any(|p| w.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
+    })
 }
 
 /// The file types of the original's type dropdown (`fileExt`, @1724016: doc `.doc .docx`,

@@ -51,10 +51,33 @@ fn full_sort(s: &State) -> Vec<&str> {
             .get(&c.id)
             .map(|l| l.bumped)
             .unwrap_or_default();
-        let time = c.last_activity.max(s.drafts.sort_time(&c.id)).max(reacted);
+        let woke = s
+            .arrangement
+            .woken
+            .get(&c.id)
+            .map(|w| w.at)
+            .unwrap_or_default();
+        let time = c
+            .last_activity
+            .max(s.drafts.sort_time(&c.id))
+            .max(reacted)
+            .max(woke);
         (Reverse(c.pin_ts), Reverse(time), &c.id)
     });
     all.into_iter().map(|c| c.id.as_str()).collect()
+}
+
+fn next_vanish_plain(s: &State) -> Option<i64> {
+    use crate::domain::DeliveryStatus as D;
+    s.windows
+        .values()
+        .flat_map(crate::window::MessageWindow::iter)
+        .filter(|m| !matches!(m.status, D::Pending | D::Failed { .. }))
+        .filter_map(|m| {
+            let ttl = s.message_ttl(m);
+            (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+        })
+        .min()
 }
 
 fn account(id: &str) -> Account {
@@ -139,7 +162,7 @@ fn row(r: &mut Rng) -> Conversation {
     c
 }
 
-const KINDS: usize = 30;
+const KINDS: usize = 32;
 
 /// One random change. `tickets` are the list actions waiting for an answer, `saved` a cache
 /// written earlier.
@@ -321,6 +344,10 @@ fn step(
             s.apply(ClientEvent::Vanish(VanishEvent::MessageTtls(ids)));
         }
         28 => drop(s.sweep_vanished(r.time().millis())),
+        29 => {
+            s.snooze_chat(&conv, now);
+        }
+        30 => drop(s.take_due_snoozes(r.time())),
         _ => {
             s.apply(ClientEvent::UnreadCleared { conv });
         }
@@ -342,6 +369,12 @@ fn any_change_leaves_the_order_of_a_full_sort() {
             done[kind] += 1;
             let order: Vec<&str> = s.conversations().map(|c| c.id.as_str()).collect();
             assert_eq!(order, full_sort(&s), "seed {seed}, step {n}, change {kind}");
+            // What is remembered of each window, against every message of all of them.
+            assert_eq!(
+                s.next_vanish_ms(),
+                next_vanish_plain(&s),
+                "seed {seed}, step {n}, change {kind}"
+            );
         }
     }
     assert!(done.iter().all(|&n| n > 0), "{done:?}");

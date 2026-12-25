@@ -37,8 +37,22 @@ pub fn show(code: &QrCode, light_terminal: bool, fallback_dir: &Path) -> anyhow:
     std::fs::create_dir_all(fallback_dir)
         .with_context(|| format!("creating {}", fallback_dir.display()))?;
     let path = fallback_dir.join("login-qr.png");
-    std::fs::write(&path, png).with_context(|| format!("writing {}", path.display()))?;
+    write_private(&path, &png).with_context(|| format!("writing {}", path.display()))?;
     Ok(Shown::File(path))
+}
+
+/// The code signs a phone's account in here: the file is this user's only.
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(data)
 }
 
 /// The payload as Unicode half blocks (two modules per character row).
@@ -161,6 +175,12 @@ mod tests {
             panic!("blank image decoded")
         };
         assert_eq!(std::fs::read(&path).unwrap(), png);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
         let _ = std::fs::remove_dir_all(dir);
         assert!(show(&code(None, None), false, &tmp()).is_err());
     }

@@ -4,6 +4,7 @@
 //! bar, navigation bar, soft keyboard), gives the app no way to act on the Back key, and has no
 //! input method support (`ime_bridge`, which needs the activity in `apps/zalor-android`).
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eframe::egui;
@@ -14,10 +15,11 @@ use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
-    android_ime, keyboard, mobile_notify,
+    android_a11y, android_ime, android_window, keyboard, mobile_notify,
 };
 
-/// How often the content rect is read again while nothing else repaints the window.
+/// How often the content rect is read again while nothing else repaints the window, where the
+/// activity does not report the insets (before Android 11).
 const INSETS_POLL: Duration = Duration::from_millis(250);
 
 /// How long a finger rests before it counts as a right-click, in seconds (egui's own long
@@ -70,14 +72,40 @@ pub fn launch_android(
                 crate::platform::set_waker(cc.egui_ctx.clone());
             }
             android_ime::set_context(cc.egui_ctx.clone());
+            let layer: Arc<Mutex<android_a11y::State>> = Arc::default();
+            cc.egui_ctx.add_plugin(ScreenReader {
+                layer: layer.clone(),
+                app: android_app.clone(),
+            });
             Ok(Box::new(AndroidShell {
                 inner,
                 android_app,
                 ime: Bridge::default(),
+                layer,
                 modifiers: egui::Modifiers::NONE,
+                told: None,
             }))
         }),
     )
+}
+
+/// Sends the tree of each pass to the screen reader, once the plugins before have cleaned it.
+struct ScreenReader {
+    layer: Arc<Mutex<android_a11y::State>>,
+    app: AndroidApp,
+}
+
+impl egui::Plugin for ScreenReader {
+    fn debug_name(&self) -> &'static str {
+        "zalor-screen-reader"
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        self.layer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .after_frame(&self.app, &output.platform_output);
+    }
 }
 
 /// [`UiApp`] plus the insets, the Back key and the soft keyboard.
@@ -85,37 +113,52 @@ struct AndroidShell {
     inner: UiApp,
     android_app: AndroidApp,
     ime: Bridge,
+    /// The screen reader's tree and the pointer of `InputLayer.java`.
+    layer: Arc<Mutex<android_a11y::State>>,
     /// The modifiers last told to egui.
     modifiers: egui::Modifiers,
+    /// Whether the window was last told the app is dark.
+    told: Option<bool>,
 }
 
 impl AndroidShell {
     /// The parts of the window the system bars and the soft keyboard cover, in points.
     fn insets(&self, ctx: &egui::Context) -> Option<egui::SafeAreaInsets> {
-        let window = self.android_app.native_window()?;
-        let content = self.android_app.content_rect();
-        // Before the first layout the content rect is empty.
-        if content.right <= content.left || content.bottom <= content.top {
-            return None;
-        }
+        let [left, top, right, bottom] = if let Some(reported) = android_window::insets() {
+            reported
+        } else {
+            let window = self.android_app.native_window()?;
+            let content = self.android_app.content_rect();
+            // Before the first layout the content rect is empty.
+            if content.right <= content.left || content.bottom <= content.top {
+                return None;
+            }
+            [
+                content.left,
+                content.top,
+                window.width() - content.right,
+                window.height() - content.bottom,
+            ]
+        };
         let ppp = ctx.pixels_per_point();
         let points = |px: i32| f64::from(px.max(0)) as f32 / ppp;
         Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
-            left: points(content.left),
-            right: points(window.width() - content.right),
-            top: points(content.top),
-            bottom: points(window.height() - content.bottom),
+            left: points(left),
+            right: points(right),
+            top: points(top),
+            bottom: points(bottom),
         }))
     }
 }
 
 impl eframe::App for AndroidShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(if ctx.input(egui::InputState::any_touches) {
-            TOUCH_POLL
-        } else {
-            INSETS_POLL
-        });
+        // Otherwise nothing wakes the window: it sleeps until something happens.
+        if ctx.input(egui::InputState::any_touches) {
+            ctx.request_repaint_after(TOUCH_POLL);
+        } else if android_window::insets().is_none() {
+            ctx.request_repaint_after(INSETS_POLL);
+        }
         eframe::App::logic(&mut self.inner, ctx, frame);
     }
 
@@ -154,6 +197,14 @@ impl eframe::App for AndroidShell {
         if self.ime.has_pending() {
             ctx.request_repaint();
         }
+        let now = ctx.global_style().visuals.dark_mode;
+        if self.told != Some(now) {
+            self.told = Some(now);
+            android_window::tell(&self.android_app, now);
+        }
+        #[expect(clippy::cast_precision_loss, reason = "pixels of a screen")]
+        let fold = android_window::fold_px().map(|at| at as f32 / ctx.pixels_per_point());
+        crate::layout::set_fold(ctx, fold);
         // Last, so that nothing else of this frame reads a zoom that is about to change.
         if let Some(system) = system_config::current() {
             system_config::follow_font_scale(ctx, system);
@@ -166,6 +217,18 @@ impl eframe::App for AndroidShell {
         }
         if let Some(system) = system_config::current() {
             system_config::follow_theme(system, raw_input);
+        }
+        if android_window::take_back() {
+            // As the key would have arrived before Android 13 gave Back to a callback.
+            raw_input
+                .events
+                .extend([true, false].map(|pressed| egui::Event::Key {
+                    key: egui::Key::BrowserBack,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }));
         }
         let mut events = Vec::with_capacity(raw_input.events.len());
         for mut event in raw_input.events.drain(..) {
@@ -199,6 +262,10 @@ impl eframe::App for AndroidShell {
         for message in android_ime::take_messages() {
             self.ime.receive(message);
         }
+        self.layer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .before_frame(ctx, &mut events);
         self.ime.before_frame(&mut events);
         let held = android_ime::modifiers();
         keyboard::with_modifiers(&mut events, held, || {

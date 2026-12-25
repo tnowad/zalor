@@ -320,23 +320,25 @@ fn person_row(
 
 /// One entry of a member's menu. Returns whether it was clicked.
 fn menu_item(ui: &mut Ui, action: Manage, row: &MemberRow, conv: &ConvId, out: &mut Out) -> bool {
-    let red = theme::palette(ui).error;
-    let (label, color) = match action {
-        Manage::MakeDeputy => (t("gadmin.make_admin"), None),
-        Manage::RemoveDeputy => (t("gadmin.remove_admin"), None),
-        Manage::TransferOwner => (t("gadmin.transfer"), None),
-        Manage::Remove => (t("gadmin.remove"), Some(red)),
-    };
-    let text = RichText::new(label);
-    let text = color.map_or(text.clone(), |c| text.color(c));
-    if !ui.button(text).clicked() {
+    let clicked = match action {
+        Manage::MakeDeputy => {
+            crate::components::menu::entry(ui, crate::icons::USER_PLUS, t("gadmin.make_admin"))
+        }
+        Manage::RemoveDeputy => {
+            crate::components::menu::entry(ui, crate::icons::USER, t("gadmin.remove_admin"))
+        }
+        Manage::TransferOwner => {
+            crate::components::menu::entry(ui, crate::icons::USERS, t("gadmin.transfer"))
+        }
+        Manage::Remove => {
+            crate::components::menu::danger(ui, crate::icons::SIGN_OUT, t("gadmin.remove"))
+        }
+    }
+    .clicked();
+    if !clicked {
         // Blocking sits under "Remove": it is the same action with a harder edge.
         if action == Manage::Remove
-            && ui
-                .button(
-                    RichText::new(format!("{} {}", glyphs::PROHIBIT, t("gadmin.block"))).color(red),
-                )
-                .clicked()
+            && crate::components::menu::danger(ui, glyphs::PROHIBIT, t("gadmin.block")).clicked()
         {
             out.open = Some(Dialog::Confirm(Confirm::Block {
                 conv: conv.clone(),

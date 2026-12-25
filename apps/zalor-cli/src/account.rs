@@ -31,8 +31,8 @@ pub fn logout() -> anyhow::Result<()> {
     if had {
         println!(
             "Stored session, queue cursors, sync key and synced history removed. The server-side \
-             session is not revoked. The account's other files are removed when the desktop app \
-             next starts."
+             session is not revoked. The desktop app removes the account's other files: at once \
+             if it runs, else when it next starts."
         );
     } else {
         println!("No stored session.");

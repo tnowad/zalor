@@ -156,7 +156,9 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
 /// encrypted; nothing for a chat known not to be.
 pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
     if !state.may_look_up(conv) {
-        let line = egui::RichText::new(t(key)).weak().size(text::CAPTION);
+        let line = egui::RichText::new(t(key))
+            .weak()
+            .size(crate::theme::scaled(text::CAPTION));
         ui.add(egui::Label::new(line).wrap());
     }
 }
@@ -182,7 +184,7 @@ pub(crate) fn search_line(ui: &mut Ui) {
     if ui.data(|d| d.get_temp::<bool>(id)) == Some(true) {
         let line = egui::RichText::new(t("e2ee.search_goes"))
             .weak()
-            .size(text::CAPTION);
+            .size(crate::theme::scaled(text::CAPTION));
         ui.add(egui::Label::new(line).wrap());
     }
 }
@@ -387,6 +389,39 @@ mod size_tests {
     fn the_introduction_keeps_its_button_in_view() {
         crate::responsive_tests::fits_a_finger("encryption introduction", |ui| {
             super::intro(ui.ctx());
+        });
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_encryption_offer_fits() {
+        fits_a_finger("zalor-e2ee-offer", |ui| {
+            offer(ui.ctx());
+        });
+    }
+
+    #[test]
+    fn the_full_group_fits() {
+        fits_a_finger("zalor-e2ee-group-full", |ui| {
+            group_full(ui.ctx());
+        });
+    }
+
+    #[test]
+    fn leaving_encryption_fits() {
+        fits_a_finger("zalor-e2ee-leave", |ui| {
+            let leaving = Leaving {
+                conv: zalor_model::ConvId::new("g:1"),
+                action: ConversationAction::SyncFromPhone,
+                line: "e2ee.copy_note",
+                confirm: "common.save",
+            };
+            leaving.ask(ui.ctx(), &zalor_model::ConvId::new("g:1"));
         });
     }
 }

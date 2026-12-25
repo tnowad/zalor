@@ -9,6 +9,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
@@ -80,7 +81,7 @@ public final class FileActions {
     /** False when nothing waits for the request any more. */
     private static native boolean nativePicked(int request, String[] paths);
 
-    private static native void nativeShared(String[] paths, String text, String target);
+    private static native void nativeShared(String[] paths, String text, String target, String from);
 
     private static native void nativeDropped(String[] paths, String text);
 
@@ -187,7 +188,10 @@ public final class FileActions {
 
     // ---- Shares from other apps ----
 
-    /** Takes a SEND or SEND_MULTIPLE intent; anything else is ignored. */
+    /**
+     * Takes a SEND or SEND_MULTIPLE intent, or text selected in another app (PROCESS_TEXT);
+     * anything else is ignored.
+     */
     void receive(Intent intent) {
         if (intent == null
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
@@ -195,7 +199,8 @@ public final class FileActions {
         }
         String action = intent.getAction();
         boolean multiple = Intent.ACTION_SEND_MULTIPLE.equals(action);
-        if (!multiple && !Intent.ACTION_SEND.equals(action)) {
+        boolean selected = Intent.ACTION_PROCESS_TEXT.equals(action);
+        if (!multiple && !selected && !Intent.ACTION_SEND.equals(action)) {
             return;
         }
         List<Uri> uris = new ArrayList<>();
@@ -210,8 +215,11 @@ public final class FileActions {
                     }
                 }
             } else {
-                add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
-                CharSequence extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (!selected) {
+                    add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
+                }
+                CharSequence extra = intent.getCharSequenceExtra(
+                        selected ? Intent.EXTRA_PROCESS_TEXT : Intent.EXTRA_TEXT);
                 if (extra != null) {
                     int length = Math.min(extra.length(), MAX_TEXT_CHARS);
                     // Never half of a surrogate pair.
@@ -234,13 +242,45 @@ public final class FileActions {
             target = null;
         }
         String chosen = target;
+        String from = sharer(intent);
         worker.execute(() -> {
             String[] paths = copyAll(uris);
             // A share that is too large is dropped whole: its text alone would mislead.
             if (paths != null && (paths.length > 0 || shared != null)) {
-                nativeShared(paths, shared, chosen);
+                nativeShared(paths, shared, chosen, from);
             }
         });
+    }
+
+    /**
+     * The app the system says this share comes from, as "Name (package)", or null. An app can put
+     * a referrer of its own in the intent: then the system's word is not to be had.
+     */
+    private String sharer(Intent intent) {
+        try {
+            if (intent.hasExtra(Intent.EXTRA_REFERRER)
+                    || intent.hasExtra(Intent.EXTRA_REFERRER_NAME)) {
+                return null;
+            }
+            Uri referrer = activity.getReferrer();
+            if (referrer == null || !"android-app".equals(referrer.getScheme())) {
+                return null;
+            }
+            String name = referrer.getHost();
+            if (name == null || name.equals(activity.getPackageName())) {
+                return null;
+            }
+            PackageManager packages = activity.getPackageManager();
+            try {
+                CharSequence label =
+                        packages.getApplicationLabel(packages.getApplicationInfo(name, 0));
+                return label + " (" + name + ")";
+            } catch (PackageManager.NameNotFoundException e) {
+                return name;
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** For a hardware keyboard's paste; the soft keyboard pastes by itself. */
@@ -260,8 +300,12 @@ public final class FileActions {
     // ---- Drag and drop from other apps (split screen, freeform windows) ----
 
     boolean drag(DragEvent event) {
+        // What was dragged out of zalor is not dropped back into it.
+        if (event.getLocalState() != null) {
+            return false;
+        }
         if (event.getAction() != DragEvent.ACTION_DROP) {
-            return event.getLocalState() == null;
+            return true;
         }
         ClipData clip = event.getClipData();
         if (clip == null) {
@@ -612,6 +656,24 @@ public final class FileActions {
                 || (network != null && network.isActiveNetworkMetered());
     }
 
+    /** For the battery page: 1 power saver, 2 data saver, 4 metered, 8 no battery optimisation. */
+    public int powerState() {
+        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        ConnectivityManager network =
+                (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+        int bits = 0;
+        if (power != null) {
+            bits |= power.isPowerSaveMode() ? 1 : 0;
+            bits |= power.isIgnoringBatteryOptimizations(activity.getPackageName()) ? 8 : 0;
+        }
+        if (network != null) {
+            bits |= network.getRestrictBackgroundStatus()
+                    == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED ? 2 : 0;
+            bits |= network.isActiveNetworkMetered() ? 4 : 0;
+        }
+        return bits;
+    }
+
     /** Rust has checked the scheme (web, mail, phone, a place on the map). */
     public void openUrl(String url) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme());
@@ -630,6 +692,35 @@ public final class FileActions {
                 nativeNotice(NOTICE_NO_APP);
             }
         });
+    }
+
+    // ---- Out to other apps (Outward.java) ----
+
+    /** Called from the Rust thread. */
+    public void dragFile(String path) {
+        worker.execute(() -> drag(expose(new File(path))));
+    }
+
+    /** Called from the Rust thread. */
+    public void dragText(String text) {
+        activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, null, text));
+    }
+
+    private void drag(Uri uri) {
+        if (uri != null) {
+            activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, uri, null));
+        }
+    }
+
+    /** Called from the Rust thread. */
+    public int textActions() {
+        return Outward.textActions((ZalorActivity) activity);
+    }
+
+    /** Called from the Rust thread. */
+    public void textAction(int action, String text) {
+        activity.runOnUiThread(
+                () -> Outward.textAction((ZalorActivity) activity, action, text));
     }
 
     /** A copy of {@code source} under shared/out, as a URI another app can be granted. */
@@ -723,6 +814,11 @@ public final class FileActions {
             throw new IOException("no space");
         }
         return directory;
+    }
+
+    /** Called from the Rust thread, at sign-out. */
+    public void forgetOut() {
+        worker.execute(() -> delete(new File(shared(), "out")));
     }
 
     private void expireOut() {

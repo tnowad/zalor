@@ -94,3 +94,20 @@ impl PinLimitDialog {
         intent
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_pin_limit_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut dialog = PinLimitDialog::default();
+        dialog.open(zalor_model::ConvId::new("u:2"));
+        fits_a_finger("chat-pin-limit", |ui| {
+            dialog.show(ui.ctx(), core.state());
+        });
+    }
+}

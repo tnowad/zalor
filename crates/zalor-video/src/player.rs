@@ -389,7 +389,12 @@ impl Engine {
     }
 
     fn publish(&self, frame: &DecodedFrame) {
-        let rgba = frame.image.to_rgba();
+        let image = &frame.image;
+        let rgba = if image.width().max(image.height()) > 4096 {
+            zalo_call_media::video::limits::to_show(image.clone()).to_rgba()
+        } else {
+            image.to_rgba()
+        };
         let (width, height, pixels) =
             crate::clip::upright(self.clip.turn, rgba.width, rgba.height, rgba.pixels);
         let generation = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;

@@ -334,6 +334,10 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::OpenTools {
+            self.open_call_tools = true;
+            return;
+        }
         if action == CallAction::PopOut {
             if let Some(call) = core.state().call() {
                 self.video.pop_out(call);
@@ -364,6 +368,7 @@ impl UiApp {
             CallAction::ShareScreen(source) => state.share_screen(source),
             CallAction::OpenAddMembers
             | CallAction::Snapshot
+            | CallAction::OpenTools
             | CallAction::PopOut
             | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
@@ -379,6 +384,61 @@ impl UiApp {
                 None
             }
         });
+    }
+
+    /// The call's panel, push to talk, warnings, and the pause of a shared screen while
+    /// something private is on screen.
+    pub(super) fn call_tools(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if std::mem::take(&mut self.open_call_tools) {
+            crate::calls::call_tools::request(ctx);
+        }
+        let private = self.lock.is_locked()
+            || crate::app_lock_ui::is_locked()
+            || core
+                .state()
+                .active()
+                .is_some_and(|c| core.state().is_hidden(c))
+            || crate::calls::call_tools::private_drawn(ctx);
+        let private = private && self.video.shares_us();
+        self.protect_window(ctx, core, private);
+        if core.state().call().is_none() {
+            self.video.forget_tile_widths();
+        }
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        core.video().set_unseen(minimized && !self.video.popped());
+        self.call_tools.show(ctx, core, time_fmt::now(), private);
+        let widths = self.video.take_tile_widths();
+        if let Some(widths) = widths {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TileWidths(widths)));
+        }
+    }
+
+    /// Where the system can leave our window out of pictures of the screen, ask it to while
+    /// something private is in a shared picture.
+    fn protect_window(&mut self, ctx: &egui::Context, core: &ModelCore, private: bool) {
+        let protect = private && core.state().call().is_some_and(|c| c.sharing);
+        if protect != self.content_protected {
+            self.content_protected = protect;
+            ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(protect));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_call_tools_locked(&mut self, ctx: &egui::Context) {
+        let model = self.model().clone();
+        self.call_tools_locked(ctx, &mut model.lock());
+    }
+
+    /// While the app is locked no call tool is drawn: nobody talks by a held key, and a shared
+    /// screen that shows us is paused.
+    pub(super) fn call_tools_locked(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let private = self.video.shares_us();
+        self.protect_window(ctx, core, private);
+        core.call_intent(|state| state.set_talking(false));
+        core.video().set_unseen(!self.video.popped());
+        if core.state().call().is_some_and(|c| c.sharing) {
+            core.call_intent(|state| state.set_share_paused(private));
+        }
     }
 
     /// The video call's stage over the whole content area. Returns whether it was drawn.
@@ -403,6 +463,8 @@ impl UiApp {
 
     /// In picture in picture a running call is all there is to draw.
     pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        // The small window shows the pictures: they are decoded, whatever came before.
+        core.video().set_unseen(false);
         let Some(call) = core.state().call().cloned() else {
             // The call ended and the window is about to go: chats never float over other apps.
             egui::CentralPanel::default()
@@ -485,6 +547,16 @@ impl UiApp {
                 self.pending_jump = Some(((conv, msg), time_fmt::now()));
             }
             #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::DragOut { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::DragOut,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             ViewerAction::Copy { url, name } => {
                 let command = self.file_jobs.request(
                     core.state_mut(),
@@ -523,6 +595,7 @@ impl UiApp {
             }
             #[cfg(target_arch = "wasm32")]
             ViewerAction::Copy { .. }
+            | ViewerAction::DragOut { .. }
             | ViewerAction::ShowInFolder { .. }
             | ViewerAction::ScanQr { .. }
             | ViewerAction::Edit { .. } => {}
@@ -584,7 +657,12 @@ impl UiApp {
     /// Draws the command palette and goes where it was told to.
     pub(super) fn command_palette(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         use crate::palette::Pick;
-        let Some(pick) = self.palette.show(ctx, core.state()) else {
+        let feature = crate::diagnostics::features::take(ctx);
+        if feature.is_some() {
+            // It was pressed in the settings, which would cover what it opens.
+            self.dialog = None;
+        }
+        let Some(pick) = feature.or_else(|| self.palette.show(ctx, core.state())) else {
             return;
         };
         ctx.request_repaint();
@@ -683,6 +761,17 @@ impl UiApp {
                     self.chat_list.open_filters();
                 }
                 ctx.request_repaint();
+            }
+            Action::NextResult | Action::PreviousResult => {
+                let by = if action == Action::NextResult { 1 } else { -1 };
+                if self.chat_list.step_result(by, core.state()) {
+                    self.section = Section::Messages;
+                    // The list opens it: on one pane it has to be shown first.
+                    if self.mode.single_pane() {
+                        core.state_mut().close_conversation();
+                    }
+                    ctx.request_repaint();
+                }
             }
             Action::NewGroup => {
                 self.section = Section::Messages;

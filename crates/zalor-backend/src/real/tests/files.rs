@@ -108,6 +108,7 @@ fn files_are_opened_and_saved() {
         .join("ZaloDownloads")
         .join("video.mp4");
     assert_eq!(std::fs::read(&opened).unwrap(), b"mp4 bytes");
+    assert!(zalor_model::origin::probe::marked(&opened));
     assert_eq!(h.state.info(), None, "opening says nothing");
 
     let save = h
@@ -160,6 +161,9 @@ fn videos_download_to_a_temp_file_for_the_player() {
     };
     assert!(path.starts_with(h.dir.path().join("open").join("video").to_str().unwrap()));
     assert_eq!(std::fs::read(&path).unwrap(), b"mp4 bytes");
+    assert!(zalor_model::origin::probe::marked(std::path::Path::new(
+        &path
+    )));
     assert_eq!(h.state.forget_video(video).as_deref(), Some(path.as_str()));
 
     let command = h.state.request_video(gone).expect("a fetch command");
@@ -208,6 +212,8 @@ fn saving_a_decrypted_file_leaves_no_working_copy() {
             b"%PDF private"
         );
     }
+    // `b.pdf` was decrypted into place, not written from memory.
+    assert!(zalor_model::origin::probe::marked(&downloads.join("b.pdf")));
     let notes = h.dir.path().join("partial-downloads");
     assert_eq!(std::fs::read_dir(notes).unwrap().count(), 0);
 }

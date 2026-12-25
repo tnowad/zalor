@@ -3,6 +3,7 @@
 //! in small windows, the remembered list width and zoom, and the scroll position when history
 //! is prepended or new messages arrive.
 
+use crate::test_support::{click, click_at, frames, text_at, texts};
 use std::sync::mpsc;
 
 use egui::{Event, Pos2, vec2};
@@ -17,35 +18,6 @@ use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::rail::Section;
 use crate::{icons, layout};
-
-fn texts(output: &egui::FullOutput) -> Vec<String> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for s in &output.shapes {
-        walk(&s.shape, &mut out);
-    }
-    out
-}
-
-/// The centre of the first painted text equal to `want`.
-fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == want => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
-            _ => None,
-        }
-    }
-    output.shapes.iter().find_map(|s| walk(&s.shape, want))
-}
 
 /// The centre of the last painted text equal to `want` (the header's sidebar icon is painted
 /// after the rail's identical one).
@@ -68,36 +40,6 @@ fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
 
 fn painted(output: &egui::FullOutput, want: &str) -> bool {
     texts(output).iter().any(|t| t == want)
-}
-
-/// A few frames without input; returns the last one's output.
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("at least one frame")
-}
-
-/// Clicks the painted text `label`; returns the output of a frame after the click.
-fn click(bench: &mut Bench, label: &str) -> egui::FullOutput {
-    let output = frames(bench, 1);
-    let pos = text_at(&output, label)
-        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", texts(&output)));
-    click_at(bench, pos)
-}
-
-fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![Event::PointerMoved(pos), button(true)]);
-    bench.run(vec![button(false)]);
-    // Modals and drawers measure themselves on their first frame.
-    frames(bench, 2)
 }
 
 fn message(i: i64, sender: &str) -> IncomingMessage {
@@ -558,7 +500,7 @@ const SIZES: [(f32, f32); 7] = [
 ];
 
 /// The pressable things of an accessibility tree.
-fn pressables(
+pub(crate) fn pressables(
     update: &egui::accesskit::TreeUpdate,
 ) -> impl Iterator<
     Item = (
@@ -585,9 +527,17 @@ fn pressables(
     })
 }
 
+/// The widget's own box, cut off or not.
+pub(crate) fn whole_rect(ctx: &egui::Context, node: egui::accesskit::NodeId) -> Option<egui::Rect> {
+    // SAFETY: a node id is the value of the `egui::Id` it was made from.
+    #[allow(unsafe_code, reason = "no memory safety involved: the id's entropy")]
+    let id = (node.0 != 0).then(|| unsafe { egui::Id::from_high_entropy_bits(node.0) })?;
+    Some(ctx.read_response(id)?.rect)
+}
+
 /// Where the widget behind an accessibility node can be pressed: its box less what the scroll
 /// area or panel around it cuts away. `None` for a node that is no widget's, or out of view.
-fn shown_rect(
+pub(crate) fn shown_rect(
     ctx: &egui::Context,
     node: egui::accesskit::NodeId,
 ) -> Option<(egui::LayerId, egui::Rect)> {
@@ -623,7 +573,8 @@ fn out_of_reach(
         if waiting.is_empty() || step == 240 {
             break;
         }
-        let across = [0.5, 0.1, 0.9][step % 3];
+        // The last: a rail or other narrow column at the left edge.
+        let across = [0.5, 0.1, 0.9, 30.0 / size.x.max(300.0)][step % 4];
         for frame in 0..4 {
             let events = (frame == 0).then(|| {
                 [
@@ -655,10 +606,16 @@ fn out_of_reach(
 }
 
 /// Files whose main buttons may be below the fold of their dialog, and why.
-pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
-    "settings/settings_ui.rs",
-    "a section's own button, down a settings page that is read by scrolling",
-)];
+pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[
+    (
+        "settings/settings_ui.rs",
+        "a section's own button, down a settings page that is read by scrolling",
+    ),
+    (
+        "components/gallery.rs",
+        "samples on the developer page, which is read by scrolling",
+    ),
+];
 
 /// Draws `screen` in touch mode at every size and checks it: no words cut off or too faint
 /// ([`crate::painted_checks`]), and of its pressable things that none lies over another, each is at least 44 pt
@@ -667,11 +624,20 @@ pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
 /// ([`BELOW_THE_FOLD`] apart). Once with the modifier keys named as on
 /// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, screen: impl FnMut(&mut egui::Ui)) {
-    fits_a_finger_at(&SIZES, what, screen);
+    let mut screen = screen;
+    fits_a_finger_at(&SIZES, 1.0, what, &mut screen);
+    // 360x800 with the largest system text: the zoom stops at 320 pt, the text grows on.
+    fits_a_finger_at(&[(320.0, 711.0)], 2.0 / 1.125, what, &mut screen);
+    crate::theme::set_text_scale(&egui::Context::default(), 1.0);
 }
 
 /// [`fits_a_finger`] at the given window sizes.
-fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
+fn fits_a_finger_at(
+    sizes: &[(f32, f32)],
+    scale: f32,
+    what: &str,
+    screen: &mut dyn FnMut(&mut egui::Ui),
+) {
     use egui::os::OperatingSystem::{Mac, Nix};
     for (os, (width, height)) in [Nix, Mac]
         .into_iter()
@@ -681,6 +647,7 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
         ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
+        crate::theme::set_text_scale(&ctx, scale);
         // The two passes share the themes out too: light on Linux, dark on macOS.
         if os == Mac {
             ctx.set_theme(egui::Theme::Dark);
@@ -702,6 +669,7 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             shapes = output.shapes;
         }
         let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        crate::screen_list::assert_drawn(what, &ctx);
         let hidden = crate::components::main_actions::out_of_view(window, BELOW_THE_FOLD);
         assert!(
             hidden.is_empty(),
@@ -722,15 +690,29 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             })
             .filter_map(|(id, ..)| Some(shown_rect(&ctx, id)?.1))
             .collect();
-        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &fields);
+        let strips: Vec<egui::Rect> = ctx
+            .data(|d| d.get_temp(egui::Id::unique(crate::components::tabs::STRIPS)))
+            .unwrap_or_default();
+        let mut scrolled = fields.clone();
+        scrolled.extend(strips.iter().copied());
+        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &scrolled);
         wrong.extend(crate::painted_checks::faint(&shapes));
+        wrong.extend(crate::painted_checks::crowded(&shapes, window));
+        wrong.extend(crate::painted_checks::past_its_row(
+            &shapes,
+            &controls,
+            |at| ctx.layer_id_at(at),
+        ));
         wrong.extend(crate::painted_checks::overlapping(&controls));
         assert!(
             wrong.is_empty(),
             "{what} {width}x{height} {os:?}: {wrong:#?}"
         );
         let mut seen = 0;
-        for (_, node, at) in pressables(&update) {
+        let tabs: std::collections::HashSet<egui::accesskit::NodeId> = ctx
+            .data(|d| d.get_temp(egui::Id::unique(crate::components::tabs::STRIPS)))
+            .unwrap_or_default();
+        for (id, node, at) in pressables(&update) {
             let name = node.label().unwrap_or_default();
             seen += 1;
             let place = format!(
@@ -740,10 +722,15 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             // Narrower than 320 is a phone zoomed by its text size: its points are larger.
             let least = if width < 320.0 { 43.5 / 1.3 } else { 43.5 };
             assert!(at.width() >= least && at.height() >= least, "{place}");
-            assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
+            // Unless it is a tab of a strip that scrolls sideways.
+            let along = tabs.contains(&id);
+            assert!(
+                along || at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5,
+                "{place}"
+            );
         }
         assert!(seen > 0, "{what} {width}x{height}: nothing to press");
-        let lost = out_of_reach(&ctx, vec2(width, height), update, &mut screen);
+        let lost = out_of_reach(&ctx, vec2(width, height), update, screen);
         assert!(
             lost.is_empty(),
             "{what} {width}x{height} {os:?}: scrolling does not reach {lost:?}"
@@ -757,6 +744,22 @@ fn a_button_below_a_window_that_does_not_scroll_is_reported() {
     fits_a_finger("tall column", |ui| {
         ui.add_space(1100.0);
         ui.add_sized(vec2(100.0, 48.0), egui::Button::new("OK"));
+    });
+}
+
+#[test]
+#[should_panic(expected = "Beside")]
+fn a_button_past_the_side_at_the_height_of_a_strip_is_reported() {
+    let mut tab = 0;
+    fits_a_finger("beside a strip", |ui| {
+        let strip = ui.cursor().min;
+        let tabs = [(0, "x", "One", false), (1, "x", "Two", false)];
+        crate::components::tabs::show_scrolling(ui, "strip", &tabs, &mut tab);
+        let past = egui::Rect::from_min_size(
+            Pos2::new(ui.ctx().content_rect().max.x + 10.0, strip.y),
+            vec2(60.0, 48.0),
+        );
+        ui.put(past, egui::Button::new("Beside"));
     });
 }
 
@@ -1035,7 +1038,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     for open in [Dialog::Settings(Page::General), Dialog::Account] {
         let what = format!("{open:?}");
         let mut dialog = Some(open);
-        fits_a_finger_at(&SIDEWAYS, &what, |ui| {
+        fits_a_finger_at(&SIDEWAYS, 1.0, &what, &mut |ui: &mut egui::Ui| {
             let mut extra = crate::dialogs::DialogContext {
                 video: &zalor_model::VideoFeed::new(),
                 desktop: &crate::desktop_prefs::DesktopInfo::default(),
@@ -1050,7 +1053,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     let mut signing_in = zalor_model::State::new();
     let _ = signing_in.start_qr_login();
     let mut login = crate::login::LoginScreen::default();
-    fits_a_finger_at(&SIDEWAYS, "login", |ui| {
+    fits_a_finger_at(&SIDEWAYS, 1.0, "login", &mut |ui: &mut egui::Ui| {
         login.show(ui, &signing_in, Timestamp(0));
     });
 }
@@ -1108,4 +1111,53 @@ fn a_damaged_app_lock_explains_itself_at_every_size() {
             }
         });
     }
+}
+
+#[test]
+fn starred_messages_and_search_results_take_their_height_from_the_text() {
+    let mut state = signed_in_state();
+    let conv = zalor_model::ConvId::new("u:starred");
+    state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+        zalor_model::Conversation::new(
+            conv.clone(),
+            zalor_model::ConversationKind::Direct {
+                peer: zalor_model::UserId::new("2"),
+            },
+            "Nguyễn Thị Phương Thảo",
+        ),
+    ]));
+    state.apply(zalor_model::ClientEvent::HistoryLoaded {
+        conv: conv.clone(),
+        messages: vec![zalor_model::IncomingMessage {
+            server_id: zalor_model::MsgId::new("1"),
+            local_id: None,
+            sender: zalor_model::UserId::new("2"),
+            ts: Timestamp(1),
+            body: zalor_model::MessageBody::Text(
+                "Hẹn gặp bạn ở quán cũ lúc bảy giờ nhé, nhớ mang theo quyển sách đỏ".into(),
+            ),
+            reactions: zalor_model::Reactions::default(),
+        }],
+        has_older: false,
+    });
+    let uid = state
+        .messages(&conv)
+        .and_then(|log| log.iter().next())
+        .map(|m| m.uid);
+    assert!(state.set_starred(&conv, uid.expect("loaded"), true, Timestamp(2)));
+    let mut starred = crate::starred_list::StarredList::default();
+    fits_a_finger("starred", |ui| {
+        starred.show(ui, &state);
+    });
+    let results = zalor_model::search::search(&state, "quán");
+    let mut search = crate::search_panel::SearchPanel::default();
+    fits_a_finger("search results", |ui| {
+        let (told, keys) = Default::default();
+        search.show(ui, &state, &results, &told, keys);
+    });
+}
+
+#[test]
+fn the_shortcuts_dialog_fits_a_finger() {
+    dialog_fits_a_finger("zalor-shortcuts", Dialog::Shortcuts);
 }

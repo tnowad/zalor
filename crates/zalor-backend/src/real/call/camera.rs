@@ -1,8 +1,8 @@
 //! The camera and screen of a 1-1 call.
 
 use super::{
-    AudioIo, CallDriver, CallUpdate, ClientEvent, Downlink, Duration, EncodedFrame, GroupShare,
-    Instant, ScreenSource, SenderConfig, Uplink, Value, Video, VideoSource, mpsc,
+    AudioIo, CallDriver, CallProblem, CallUpdate, ClientEvent, Downlink, Duration, EncodedFrame,
+    GroupShare, Instant, ScreenSource, SenderConfig, Uplink, Value, Video, VideoSource, mpsc,
     plan_from_zrtc_config, screen_config,
 };
 
@@ -18,11 +18,8 @@ impl<A: AudioIo> CallDriver<A> {
         }
         log::info!("call video: camera {}", if on { "on" } else { "off" });
         self.camera_on = on;
-        if self.group.is_active() {
-            self.group.set_camera(on);
-        } else {
-            self.engine.set_camera(on);
-        }
+        let held = self.video.as_ref().is_some_and(|v| v.held);
+        self.tell_camera(on && !held);
         if self.screen_on_camera() {
             // The screen keeps the stream; the camera comes back when sharing stops.
             return;
@@ -41,6 +38,46 @@ impl<A: AudioIo> CallDriver<A> {
                 self.video_errors_tx.clone(),
                 preview,
             ));
+        }
+    }
+
+    /// The running camera stopped: it is turned off, for the peer too, and the user is told.
+    pub(super) fn lose_camera(&mut self) {
+        if !self.camera_on {
+            return;
+        }
+        if self.testing_camera {
+            // The check in Settings: say that it failed.
+            self.problem(CallProblem::DeviceFailed, false);
+            return;
+        }
+        self.set_camera(false);
+        let group = self.group_state.as_ref().map(|g| g.call_id);
+        let one = self.current.as_ref().and_then(|c| c.call_id);
+        if let Some(call_id) = one.or(group) {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::CameraLost { call_id }));
+        }
+    }
+
+    /// Tells the others whether our picture comes (12006, or the group's state broadcast).
+    pub(super) fn tell_camera(&mut self, on: bool) {
+        if self.group.is_active() {
+            self.group.set_camera(on);
+        } else {
+            self.engine.set_camera(on);
+        }
+    }
+
+    /// The network only carries the sound now, or both again. The others are told as when the
+    /// camera is switched off, so that they do not look at a still picture.
+    pub(super) fn hold_video(&mut self, on: bool) {
+        let Some(v) = &mut self.video else { return };
+        v.held = on;
+        if !on && let Some(u) = &v.uplink {
+            u.request_key();
+        }
+        if self.camera_on && !self.screen_on_camera() {
+            self.tell_camera(!on);
         }
     }
 
@@ -123,6 +160,7 @@ impl<A: AudioIo> CallDriver<A> {
             want_key_rx,
             sender,
             sent_frames: 0,
+            held: false,
             stats_at: Instant::now(),
         });
     }
@@ -225,12 +263,13 @@ impl<A: AudioIo> CallDriver<A> {
         v.uplink = None;
         self.feed.clear(VideoSource::Local);
         v.uplink = match source {
-            Some(source) => Some(Uplink::start(
+            Some(source) => Some(Uplink::start_screen(
                 (self.screen_io)(source).as_mut(),
                 screen_config(None),
                 self.feed.clone(),
                 v.frames_tx.clone(),
                 self.video_errors_tx.clone(),
+                self.desk.share_paused,
             )),
             None if camera_on => Some(Uplink::start(
                 self.camera_io.as_mut(),
@@ -241,6 +280,7 @@ impl<A: AudioIo> CallDriver<A> {
             )),
             None => None,
         };
+        self.blank_share();
         self.emit(ClientEvent::CallUpdate(CallUpdate::Sharing { call_id, on }));
     }
 
@@ -250,6 +290,10 @@ impl<A: AudioIo> CallDriver<A> {
             if s.is_started() {
                 s.send_video_frame(&frame.data, frame.key, now);
             }
+            return;
+        }
+        // The network only carries the sound now.
+        if self.video.as_ref().is_some_and(|v| v.held) {
             return;
         }
         let Some(m) = &mut self.media else { return };

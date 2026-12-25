@@ -6,7 +6,8 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 mod desktop;
-#[cfg(test)]
+mod gallery;
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
@@ -143,7 +144,7 @@ use leave::Leave;
 pub struct UiApp {
     model: SharedModel,
     login: LoginScreen,
-    chat_list: ChatList,
+    pub(crate) chat_list: ChatList,
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
@@ -153,6 +154,13 @@ pub struct UiApp {
     starred: StarredList,
     /// The Cloud storage page (My Documents).
     my_docs: MyDocs,
+    /// The Gallery section ([`Section::Gallery`]).
+    gallery: crate::gallery::Gallery,
+    /// Downloads the gallery is to remove, waiting for the storage job to be free.
+    /// The removal the storage job was given last, until it says how it went.
+    gallery_removing: Option<crate::StorageRequest>,
+    gallery_removals: Vec<crate::StorageRequest>,
+    gallery_tried: i64,
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
     noti: NotiCenter,
     noti_open: bool,
@@ -166,6 +174,10 @@ pub struct UiApp {
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::rail::ToolsUi,
     call_history: crate::calls::history::CallHistory,
+    call_tools: crate::calls::call_tools::CallTools,
+    open_call_tools: bool,
+    /// We asked the system to keep our window out of screen pictures.
+    content_protected: bool,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
@@ -237,7 +249,7 @@ pub struct UiApp {
     stats: FrameStats,
     /// The welcome, the crash offer and "What's new".
     notices: crate::diagnostics::welcome::Notices,
-    section: Section,
+    pub(crate) section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
     expired_logout: bool,
@@ -345,6 +357,10 @@ impl UiApp {
             jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
+            gallery: crate::gallery::Gallery::default(),
+            gallery_removing: None,
+            gallery_removals: Vec::new(),
+            gallery_tried: 0,
             noti: NotiCenter::default(),
             noti_open: false,
             catch_up: CatchUpPage::default(),
@@ -353,6 +369,9 @@ impl UiApp {
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
             call_history: crate::calls::history::CallHistory::default(),
+            call_tools: crate::calls::call_tools::CallTools::default(),
+            open_call_tools: false,
+            content_protected: false,
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
@@ -619,13 +638,28 @@ impl UiApp {
         }
     }
 
+    /// Whether an account is signed in, and the unread count its badge shows.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_status(&self) -> (bool, u32) {
+        let core = self.model.lock();
+        let state = core.state();
+        let now = time_fmt::now().millis();
+        (
+            state.account().is_some(),
+            counted_unread(state, &self.app_prefs.mutes, now).0,
+        )
+    }
+
     /// Puts the app preferences into effect: the theme and the language of the whole process.
     fn apply_app_prefs(&mut self, ctx: &egui::Context) {
         let system = self
             .desktop
             .as_mut()
-            .and_then(|d| d.hooks.system_appearance())
-            .unwrap_or_default();
+            .and_then(|d| d.hooks.system_appearance());
+        // The web has no desktop side: the page tells the browser's preferences.
+        #[cfg(target_arch = "wasm32")]
+        let system = system.or_else(crate::platform::web_bridge::system_appearance);
+        let system = system.unwrap_or_default();
         let theme = (self.app_prefs.theme, system.dark);
         if self.applied_theme != Some(theme) {
             self.applied_theme = Some(theme);
@@ -651,9 +685,12 @@ impl UiApp {
     }
 
     /// Hands changed preferences to the app, and takes changes the app made (the tray menu).
-    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults.
+    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults. The
+    /// web has none either, but what is set there, or by the browser, holds for the visit.
     fn sync_app_prefs(&mut self, ctx: &egui::Context) {
         let Some(desktop) = &mut self.desktop else {
+            #[cfg(target_arch = "wasm32")]
+            self.apply_app_prefs(ctx);
             return;
         };
         if self.app_prefs != self.reported_app_prefs {
@@ -727,6 +764,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
+                let mut core = self.model.lock();
+                core.call_intent(|state| state.set_talking(false));
+                core.video().set_unseen(!self.video.popped());
                 return;
             }
         }
@@ -773,7 +813,15 @@ impl UiApp {
 
     /// What every screen needs, whichever is drawn.
     fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        let before = self.account.clone();
         self.follow_account(core);
+        // A voice message of the account that left does not play on.
+        if before.is_some() && before != self.account {
+            crate::voice::with_deck(ctx, |deck| {
+                deck.pause();
+                deck.control(zalor_model::media_hub::MediaControl::Stop);
+            });
+        }
         // The sign-in screens and the lock have it too, not only what comes after them.
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
         crate::diagnostics::report::observe(core.state());
@@ -831,12 +879,14 @@ impl UiApp {
             self.app_prefs.notify.muted_mentions,
         );
         if crate::calls::picture_in_picture() {
+            core.call_intent(|state| state.set_talking(false));
             self.picture_in_picture(ui, &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            self.call_tools_locked(ui.ctx(), &mut core);
             // Text read from a picture is not kept behind the lock.
             crate::ocr::clear(ui.ctx());
             // Nothing said before the lock is left to be read behind it.
@@ -852,6 +902,7 @@ impl UiApp {
             self.export.lock();
             // The desktop keeps showing what was last published: say it again, without names.
             self.media_frame(ui.ctx(), &mut core, true);
+            self.drive_gallery(ui.ctx(), &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -871,6 +922,8 @@ impl UiApp {
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
             self.main_notices(ui.ctx(), &core);
+            // After every dialog and viewer, so that a password field in one is seen at once.
+            self.call_tools(ui.ctx(), &mut core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
@@ -901,10 +954,10 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.drive_gallery(ui.ctx(), &mut core);
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
-        announce::hide_covered(ui.ctx(), ui.unique_id());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }
@@ -999,7 +1052,7 @@ impl UiApp {
         {
             desktop
                 .hooks
-                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory, None);
         }
     }
 
@@ -1058,6 +1111,7 @@ impl UiApp {
     fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.dialog = None;
         self.call_history.close();
+        self.call_tools.close();
         // Its chats are the account that left.
         self.drop_send_to();
         // Not while the session is still being restored: that is when a tap on a notification
@@ -1098,9 +1152,13 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            crate::leaving::left();
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
             discard_copies(&crate::platform::drop_shares());
+            if let Some(platform) = crate::platform::get() {
+                platform.forget_handed_out();
+            }
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
@@ -1110,6 +1168,17 @@ impl UiApp {
             self.gated = None;
             // Its report and check notes are removed from the disk with the sign-out.
             self.settings_page.help = crate::diagnostics::page::HelpState::default();
+        }
+        // Signed out, not just expired: the same account signing in again starts fresh too.
+        if self.account.is_some()
+            && self.account != account
+            && core
+                .state()
+                .signed_out_by_user()
+                .map(zalor_model::UserId::as_str)
+                == self.account.as_deref()
+        {
+            self.forget_previous_account();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)
@@ -1128,6 +1197,7 @@ impl UiApp {
     /// in the composer, searches, open forms and lists. Conversation ids repeat across
     /// accounts (a friend or a group of both), so none of it may stay.
     fn forget_previous_account(&mut self) {
+        self.settings_page.moving = crate::move_ui::Page::default();
         self.conversation = ConversationView::default();
         self.chat_list = ChatList::default();
         self.palette = crate::palette::Palette::default();
@@ -1138,6 +1208,7 @@ impl UiApp {
         self.catch_up = CatchUpPage::default();
         self.catch_up_open = false;
         self.my_docs = MyDocs::default();
+        self.gallery = crate::gallery::Gallery::default();
         self.noti = NotiCenter::default();
         self.todo = crate::todo_ui::TodoUi::default();
         self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
@@ -1160,6 +1231,7 @@ impl UiApp {
         self.dialog = None;
         self.link_ask = link_ask::LinkAsk::default();
         self.call_history.close();
+        self.call_tools.close();
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted
@@ -1274,7 +1346,10 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             desktop.hooks.exiting();
         }
-        let mut core = self.model.lock();
+        let model = self.model.clone();
+        let mut core = model.lock();
+        // What was shown as deleted goes before the client is told to stop.
+        self.gallery_exit(&egui::Context::default(), &mut core);
         // What a conversation window had typed since its last pause.
         self.popouts.close_all(&mut self.conversation, &mut core);
         self.chat_list.settle_undo(&mut core);
@@ -1301,5 +1376,11 @@ mod a11y_walk_more_tests;
 mod a11y_walk_round4_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
+#[cfg(test)]
+mod covered_tests;
+#[cfg(test)]
+mod paste_tests;
+#[cfg(test)]
+mod search_app_tests;
 #[cfg(test)]
 mod tests;

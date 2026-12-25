@@ -89,6 +89,7 @@ fn only_the_activity_is_exported() {
             ("receiver", ".NotificationActionReceiver", false),
             ("service", ".CallService", false),
             ("service", ".DeliveryService", false),
+            ("service", ".PlaybackService", false),
         ]
     );
     // What a service falls back to when it has nothing to hold (Services.java).

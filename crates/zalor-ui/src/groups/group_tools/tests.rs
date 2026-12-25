@@ -742,3 +742,51 @@ fn an_encrypted_chat_says_polls_and_notes_are_not_encrypted() {
         }
     }
 }
+
+#[test]
+fn every_dialog_fits_a_finger() {
+    let (model, _rx) = rig();
+    let mut core = model.lock();
+    core.apply(ClientEvent::GroupTools(ToolEvent::PollUpdated(poll())));
+    let id = || "r".to_owned();
+    for (what, dialog) in [
+        (
+            "zalor-board",
+            ToolDialog::Board {
+                conv: group(),
+                view: board::BoardView::default(),
+            },
+        ),
+        ("zalor-create-poll", ToolDialog::create_poll(&group())),
+        (
+            "zalor-poll",
+            ToolDialog::Poll {
+                conv: group(),
+                poll: 5,
+                new_option: String::new(),
+            },
+        ),
+        ("zalor-reminder", ToolDialog::create_reminder(&group())),
+        (
+            "zalor-reminder-info",
+            ToolDialog::ReminderInfo {
+                conv: group(),
+                id: id(),
+            },
+        ),
+        (
+            "zalor-reminder-delete",
+            ToolDialog::ConfirmDelete {
+                conv: group(),
+                id: id(),
+            },
+        ),
+        ("zalor-note", ToolDialog::create_note(&group())),
+    ] {
+        let mut tools = GroupToolsUi {
+            dialog: Some(dialog),
+            ..GroupToolsUi::default()
+        };
+        crate::responsive_tests::fits_a_finger(what, |ui| tools.show(ui.ctx(), &mut core));
+    }
+}

@@ -9,6 +9,8 @@ pub mod claim;
 pub mod dialog;
 pub mod dropdown;
 pub mod empty_state;
+#[cfg(any(test, debug_assertions))]
+pub(crate) mod gallery;
 pub mod icon_button;
 pub mod list_row;
 pub mod loading;

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tokens::pad;
+use zalor_model::writing::WritingOp;
 
 impl UiApp {
     #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
@@ -77,6 +78,7 @@ impl UiApp {
                 }
                 Section::Contacts => self.contacts_section(ui, core, mode),
                 Section::Cloud => self.cloud_section(ui, core),
+                Section::Gallery => self.gallery_section(ui, core),
             }
             if let Some(call) = core
                 .state()
@@ -102,6 +104,9 @@ impl UiApp {
         if matches!(self.dialog, Some(Dialog::Settings(_))) {
             self.settings_page.ownerless.found = self.ownerless(self.backup_status.unowned_history);
         }
+        if !matches!(self.dialog, Some(Dialog::Settings(_))) {
+            self.settings_page.moving = crate::move_ui::Page::default();
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -117,7 +122,11 @@ impl UiApp {
                 self.export.open(None);
             } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
-                    desktop.hooks.backup_request(request);
+                    let account = core
+                        .state()
+                        .account()
+                        .map(|a| a.user_id.as_str().to_owned());
+                    desktop.hooks.backup_request(request, account);
                     self.backup_status.busy = true;
                     self.backup_status.outcome = None;
                 }
@@ -140,11 +149,22 @@ impl UiApp {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned());
                 if let (Some(desktop), Some(account)) = (&mut self.desktop, account) {
+                    if job == crate::StorageJob::ClearHistory {
+                        // Saved (and dropped from the model) before the files are deleted.
+                        let now = crate::time_fmt::now();
+                        let forget = core.state_mut().writing_op(WritingOp::ForgetHistory, now);
+                        core.dispatch_all(forget);
+                    }
                     if job == crate::StorageJob::ClearOtherAccounts {
                         // Out of the settings before the files go, so no save brings them back.
                         self.app_prefs.forget_other_accounts();
                         desktop.hooks.app_prefs_changed(&self.app_prefs);
                         self.reported_app_prefs = self.app_prefs.clone();
+                    }
+                    if matches!(job, crate::StorageJob::ClearHistory) {
+                        // What the search found in it leaves the screen with it.
+                        let now = chrono::Local::now().timestamp_millis();
+                        core.state_mut().forget_found(zalor_model::Timestamp(now));
                     }
                     // Recorded beside whatever else is running.
                     let limits = matches!(job, crate::StorageJob::HistoryLimits(_));
@@ -173,7 +193,10 @@ impl UiApp {
             None => {}
         }
         self.ask_ownerless(ui.ctx(), core.state());
-        if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
+        if let Some((url, name)) =
+            self.open_gate
+                .show(ui.ctx(), &mut self.app_prefs.files, core.state())
+        {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }
@@ -219,6 +242,7 @@ impl UiApp {
         let time = ctx.input(|i| i.time);
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
+        core.set_quiet_hours(self.app_prefs.notify.dnd);
         self.todo.dialogs(&ctx, core);
         self.pin_gate(&ctx, core);
         self.auto_reply.show(&ctx, core);
@@ -234,9 +258,7 @@ impl UiApp {
         crate::snooze::show(&ctx, core);
         self.chat_list.settle_held(&ctx, core);
         self.catch_up.drive(&ctx, core, self.catch_up_open);
-        if core.mutes != *self.app_prefs.mutes {
-            core.mutes = (*self.app_prefs.mutes).clone();
-        }
+        core.follow_mutes(&self.app_prefs.mutes, &self.app_prefs.mute_exceptions);
         if let Some((conv, msg)) = self.collections.show(&ctx, core) {
             self.leave(core, Leave::chat(conv, Some(msg), None));
         }
@@ -422,6 +444,9 @@ impl UiApp {
             let to = Leave::chat(open.conv, open.msg, Some(Section::Messages));
             self.leave(core, to);
         }
+        if self.todo.take_catch_up() {
+            self.open_catch_up(core);
+        }
     }
 
     /// The Starred tab's list, in the chat list's place: a click opens the chat and scrolls to
@@ -482,7 +507,12 @@ impl UiApp {
     /// The resizable left column of the medium and wide layouts. Its width is remembered
     /// ([`UiPrefs::chat_list_width`]) once a drag ends.
     fn left_column(&mut self, ui: &mut Ui, id: &str, mode: LayoutMode) -> egui::Panel {
-        let range = layout::list_range(mode, ui.max_rect().width());
+        let mut range = layout::list_range(mode, ui.max_rect().width());
+        // Over a hinge the panes meet at it.
+        if let Some(fold) = layout::fold(ui.ctx()) {
+            let at = range.clamp(fold - crate::rail::WIDTH);
+            range = egui::Rangef::point(at);
+        }
         egui::Panel::left(id.to_owned())
             .resizable(true)
             .default_size(self.prefs.chat_list_width.clamp(range.min, range.max))
@@ -492,7 +522,9 @@ impl UiApp {
 
     /// Remembers the left column's width, unless the user is still dragging it.
     fn note_column_width(&mut self, ui: &Ui, width: f32) {
-        if !ui.input(|i| i.pointer.any_down()) && (width - self.prefs.chat_list_width).abs() >= 1.0
+        if layout::fold(ui.ctx()).is_none()
+            && !ui.input(|i| i.pointer.any_down())
+            && (width - self.prefs.chat_list_width).abs() >= 1.0
         {
             self.prefs.chat_list_width = width.round();
         }
@@ -733,6 +765,14 @@ impl UiApp {
                             {
                                 self.tools.handle(core, intent);
                             }
+                            None
+                        }
+                        ConversationAction::RemindAt { uid, at } => {
+                            let now = crate::time_fmt::now();
+                            let offset = crate::time_fmt::offset_at(at);
+                            core.state_mut()
+                                .add_message_reminder(conv, uid, at, offset, now);
+                            core.reschedule();
                             None
                         }
                         ConversationAction::Log(LogAction::AssignTask { uid, selected }) => {

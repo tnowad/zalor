@@ -260,21 +260,6 @@ fn viewer_open(ctx: &egui::Context) -> bool {
     open
 }
 
-/// A screen reader, and any other program that reads the tree, gets only what can be seen: the
-/// window's content leaves the tree while a viewer, or a page as large as the window, is over
-/// it. `root` is the node of the content.
-pub(super) fn hide_covered(ctx: &egui::Context, root: Id) {
-    let window = ctx.content_rect();
-    let page_over = ctx.memory(|m| {
-        let top = m.top_modal_layer()?;
-        m.area_rect(top.id)
-    });
-    let page_over = page_over.is_some_and(|r| r.expand(1.0).contains_rect(window));
-    if viewer_open(ctx) || page_over {
-        ctx.accesskit_node_builder(root, egui::accesskit::Node::set_hidden);
-    }
-}
-
 fn region(ui: &mut Ui, id: &str, live: Live, text: &str) {
     if text.is_empty() {
         return;

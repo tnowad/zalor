@@ -102,7 +102,9 @@ android-native-activity = ["eframe/android-native-activity"]
 android-game-activity = ["eframe/android-game-activity"]
 
 [dev-dependencies]
-zalor-model = { workspace = true, features = ["panic-seam"] }
+# A decoder zalor leaves off here, to test that a sender cannot reach it.
+image = { workspace = true, features = ["bmp"] }
+zalor-model = { workspace = true, features = ["panic-seam", "mark-probe"] }
 tempfile = "3.27"
 qrcode.workspace = true
 zalor-video = { workspace = true, features = ["testing"] }

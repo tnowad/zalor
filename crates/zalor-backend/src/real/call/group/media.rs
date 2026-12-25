@@ -19,6 +19,7 @@ impl<A: AudioIo> CallDriver<A> {
             GroupMediaCommand::Start => self.group_start(now),
             GroupMediaCommand::Mute(m) => {
                 self.muted = m;
+                self.desk.talking = false;
                 if let Some(a) = self.group_state.as_mut().and_then(|g| g.audio.as_mut()) {
                     a.audio.sender.set_muted(m);
                 }
@@ -151,6 +152,7 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     pub(super) fn group_stop(&mut self) {
+        self.desk = super::super::desk::Desk::default();
         self.ticker = None;
         let socket = self.socket.take();
         if let Some(mut g) = self.group_state.take() {

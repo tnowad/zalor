@@ -39,7 +39,11 @@ const TIME_BUDGET: Duration = Duration::from_secs(2);
 #[cfg(any(not(target_arch = "wasm32"), test))]
 const MAX_FRAMES: usize = 1000;
 /// Frame bytes kept over all animations.
-const MAX_TOTAL_BYTES: usize = 128 * 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = if cfg!(target_os = "android") {
+    48 * 1024 * 1024
+} else {
+    128 * 1024 * 1024
+};
 /// Animations kept at most; the least recently shown go first.
 const MAX_ANIMATIONS: usize = 24;
 #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -373,6 +377,15 @@ pub fn after_frame(ctx: &Context) {
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
     store.frame += 1;
     evict(&mut store.anims);
+}
+
+/// Drops every animation but those of the last frame.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    let shared = shared(ctx);
+    let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let frame = store.frame;
+    store.anims.retain(|_, a| a.used + 1 >= frame);
 }
 
 /// Drops the animations shown least recently until their number and their frames are within

@@ -97,11 +97,23 @@ fn row(
             let menu = IconButton::new(icons::DOTS_THREE, t("common.more")).show(ui);
             egui::Popup::menu(&menu).show(|ui| {
                 menu_body(ui, |ui| {
-                    if ui.button(t("catalog.edit_product")).clicked() {
+                    if crate::components::menu::entry(
+                        ui,
+                        crate::icons::PENCIL_SIMPLE,
+                        t("catalog.edit_product"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Open(Form::edit(catalog, item)));
                         ui.close();
                     }
-                    if ui.button(t("catalog.duplicate")).clicked() {
+                    if crate::components::menu::entry(
+                        ui,
+                        crate::icons::PLUS,
+                        t("catalog.duplicate"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Send(CatalogCommand::Copy {
                             items: vec![item.clone()],
                             from: None,
@@ -109,11 +121,23 @@ fn row(
                         }));
                         ui.close();
                     }
-                    if ui.button(t("catalog.move")).clicked() {
+                    if crate::components::menu::entry(
+                        ui,
+                        crate::icons::ARROW_BEND_UP_LEFT,
+                        t("catalog.move"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Open(Form::move_from(catalog, vec![item.clone()])));
                         ui.close();
                     }
-                    if ui.button(t("catalog.delete_product")).clicked() {
+                    if crate::components::menu::danger(
+                        ui,
+                        crate::icons::X,
+                        t("catalog.delete_product"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Open(Form::delete_products(
                             catalog,
                             vec![item.id.clone()],
@@ -544,5 +568,44 @@ mod tests {
             }));
         click_rename(&mut catalogs, &mut core);
         assert!(matches!(catalogs.form, Some(Form::Name { .. })));
+    }
+
+    #[test]
+    fn the_menu_of_a_catalog_fits() {
+        let menus = crate::menu_check::menus_fit("catalog", 1, || {
+            let (model, commands) = crate::responsive_tests::signed_in_model();
+            model.lock().state_mut().apply(ClientEvent::Catalog(
+                zalor_model::CatalogEvent::Listed(Some(vec![zalor_model::Catalog {
+                    id: "1".into(),
+                    name: "Winter clothes".into(),
+                }])),
+            ));
+            // Products are only taken for a catalog that was asked about.
+            let _asked = model.lock().state_mut().request_catalog_products("1");
+            model.lock().state_mut().apply(ClientEvent::Catalog(
+                zalor_model::CatalogEvent::Products {
+                    catalog: "1".into(),
+                    items: Some(vec![zalor_model::Product {
+                        id: "p".into(),
+                        name: "Hat".into(),
+                        price: "12500".into(),
+                        currency: "VND".into(),
+                        description: String::new(),
+                        photos: Vec::new(),
+                        create_time: 0,
+                    }]),
+                },
+            ));
+            let mut catalogs = CatalogUi {
+                open: true,
+                selected: Some("1".into()),
+                ..CatalogUi::default()
+            };
+            move |ui: &mut egui::Ui| {
+                let _kept = &commands;
+                catalogs.show(ui.ctx(), &mut model.lock());
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Duplicate");
     }
 }

@@ -69,8 +69,7 @@ impl MessageLog {
         let width = ui.available_width();
         let messages: Vec<&Message> = window.iter().collect();
 
-        let prefs = crate::chat_prefs::get(ui.ctx());
-        let scale = prefs.text_scale().to_bits();
+        let scale = crate::chat_prefs::message_scale(ui.ctx()).to_bits();
         if self.heights_scale != scale {
             self.heights_scale = scale;
             self.heights.clear();
@@ -379,6 +378,7 @@ impl MessageLog {
         }
         self.finger_ready =
             msg_select::touch_input(ui.ctx()) && ui.input(egui::InputState::has_touch_screen);
+        crate::components::scroll::mark_list(ui, &output);
         msg_select::text_bar(ui.ctx(), state, &messages, output.inner_rect);
         msg_select::apply_click(ui.ctx(), &rows.uids);
         if !state.sharing_blocked(conv) {

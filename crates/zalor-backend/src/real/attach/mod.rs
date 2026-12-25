@@ -49,6 +49,8 @@ struct Switches {
     asked: std::collections::HashSet<LocalId>,
     /// Whose sending request is made: a cancel no longer stops it.
     out: std::collections::HashSet<LocalId>,
+    /// Signed out: nothing more starts.
+    closed: bool,
 }
 
 /// The uploads of the signed-in account: the control router and the cancel switches.
@@ -74,7 +76,7 @@ impl Attachments {
     fn start(&self, id: LocalId) -> CancelToken {
         let token = CancelToken::new();
         let mut switches = self.lock();
-        if switches.asked.contains(&id) {
+        if switches.closed || switches.asked.contains(&id) {
             token.cancel();
         }
         switches.out.remove(&id);
@@ -89,12 +91,40 @@ impl Attachments {
     /// Stops the upload of `id`. Returns whether that came too late: its sending request is
     /// made, and it may arrive all the same.
     pub(super) fn cancel(&self, id: LocalId) -> bool {
+        self.cancel_all(&[id]).contains(&id)
+    }
+
+    /// [`Self::cancel`] for several, all marked before any task can go on: one stopped wakes
+    /// the task that sends the next of its batch. Returns those it was too late for.
+    pub(super) fn cancel_all(&self, ids: &[LocalId]) -> Vec<LocalId> {
+        let late = {
+            let mut switches = self.lock();
+            switches.asked.extend(ids);
+            for id in ids {
+                if let Some(token) = switches.running.get(id) {
+                    token.cancel();
+                }
+            }
+            let late = ids.iter().filter(|id| switches.out.contains(id));
+            late.copied().collect()
+        };
+        #[cfg(test)]
+        slow_cancel::wait(ids);
+        late
+    }
+
+    /// Signed out: every upload stops, and none starts after this.
+    pub(super) fn stop_all(&self) {
         let mut switches = self.lock();
-        switches.asked.insert(id);
-        if let Some(token) = switches.running.get(&id) {
-            token.cancel();
-        }
-        switches.out.contains(&id)
+        switches.closed = true;
+        switches.running.values().for_each(CancelToken::cancel);
+    }
+
+    /// Whether `id` was cancelled before anything of it could arrive: whatever its upload or
+    /// request says after that, it is cancelled.
+    fn stopped(&self, id: LocalId) -> bool {
+        let switches = self.lock();
+        switches.asked.contains(&id) && !switches.out.contains(&id)
     }
 
     /// The last look before the sending request of `id`: fails if it was cancelled. Both are
@@ -106,6 +136,11 @@ impl Attachments {
         }
         switches.out.insert(id);
         Ok(())
+    }
+
+    /// Whether the sending request of `id` is made.
+    pub(super) fn is_out(&self, id: LocalId) -> bool {
+        self.lock().out.contains(&id)
     }
 
     /// The server did not take the sending request of `id`.
@@ -327,7 +362,15 @@ fn report<T: Transport + 'static>(
             return;
         }
         Err(reason) => {
-            live.outbox.gave_up(local_id.0, &reason);
+            let reason = if live.attachments.stopped(local_id) {
+                "cancelled".to_owned()
+            } else {
+                reason
+            };
+            // Failed before anything was asked, or turned away: nothing of it arrives.
+            if !live.outbox.gave_up(local_id.0, &reason) {
+                live.attachments.not_out(local_id);
+            }
             ClientEvent::SendFailed {
                 conv: conv.clone(),
                 local_id,
@@ -364,6 +407,14 @@ fn progress<T: Transport + 'static>(
             }),
         );
     }
+}
+
+/// The look before anything of a file is uploaded.
+fn not_cancelled(cancel: &CancelToken) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err("cancelled".to_owned());
+    }
+    Ok(())
 }
 
 fn error_text(e: &zalo_client::Error) -> String {
@@ -438,6 +489,7 @@ async fn send_one_photo<T: Transport + 'static>(
     album: Option<upload::AlbumInfo>,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
+    not_cancelled(cancel)?;
     log::debug!(
         "photo upload: {} bytes, {}x{}, {} chunk(s) of up to {}, album {}",
         p.data.len(),
@@ -641,6 +693,7 @@ async fn send_voice_encrypted<T: Transport + 'static>(
     item: &OutgoingItem,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
+    not_cancelled(cancel)?;
     let (data, key) = super::e2ee::attach::encrypt_bytes(&read_source(&item.source).await?);
     let job = UploadJob {
         e2ee: true,
@@ -754,6 +807,7 @@ async fn send_one_file<T: Transport + 'static>(
     cancel: &CancelToken,
     clean: bool,
 ) -> Result<Outcome, String> {
+    not_cancelled(cancel)?;
     let dest = dest(conv).ok_or("unknown conversation")?;
     // An encrypted chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
     let encrypted = super::e2ee::attach::encrypted(live, &dest);
@@ -997,5 +1051,37 @@ async fn load_banks<T: Transport + 'static>(live: Arc<Live<T>>) {
             live.emit(ClientEvent::Attach(AttachEvent::BanksLoaded(banks)));
         }
         Err(e) => log::warn!("could not load the bank list: {e}"),
+    }
+}
+
+/// For a test: holds up whoever cancels one of these ids, after it is marked and its task is
+/// woken, as a busy machine can.
+#[cfg(test)]
+pub(in crate::real) mod slow_cancel {
+    use super::{LocalId, Mutex, PoisonError};
+
+    pub(in crate::real) static IDS: Mutex<Vec<LocalId>> = Mutex::new(Vec::new());
+
+    /// Uploads whose send the queue drops late after a sign-out.
+    pub(in crate::real) static LATE_DROP: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    pub(in crate::real) async fn before_drop(ids: &[u64]) {
+        let late = LATE_DROP
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if ids.iter().any(|id| late.contains(id)) {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    pub(super) fn wait(cancelled: &[LocalId]) {
+        let slow = IDS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if cancelled.iter().any(|id| slow.contains(id)) {
+            // In place of this worker, so that the task it just woke does not wait for it too.
+            tokio::task::block_in_place(|| {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            });
+        }
     }
 }

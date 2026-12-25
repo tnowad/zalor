@@ -6,7 +6,9 @@ use crate::ids::{ConvId, Timestamp, UserId};
 // ---- reminders ---------------------------------------------------------------------------------
 
 /// How a reminder repeats (Zalo `repeat` and `repeatRule`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Repeat {
     #[default]
     None,

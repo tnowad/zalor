@@ -1,0 +1,121 @@
+# First run on a real phone
+
+zalor's Android app has never run on a phone or an emulator. These checks are short; do them in
+order and stop at the first that fails badly. Use an account and chats you can show trouble with,
+and read "Sending back a report" before you send anything.
+
+For each: do the step, compare with "expect", note **ok**, **wrong** (what you saw) or
+**skipped**.
+
+## Start
+
+| # | Do | Expect |
+|---|---|---|
+| 1 | Install the APK, open zalor | The sign-in screen, under the status bar and above the navigation bar, nothing cut off by a camera hole. |
+| 2 | Sign in, open a chat, tap the message box | The keyboard opens; the box stays above it. |
+| 3 | Type Vietnamese with your keyboard (Telex or VNI), swipe-type a word | Marks come out right; no doubled or lost letters. |
+| 4 | Turn the phone sideways and back | Nothing is cut off; the draft stays. |
+| 5 | Switch the phone between light and dark | zalor follows (theme "System"); the status bar icons stay readable. |
+
+## Back
+
+| # | Do | Expect |
+|---|---|---|
+| 6 | In a chat, open a picture, then use Back three times | Picture closes, chat closes, then zalor leaves the screen. It is still in the recent apps. |
+| 7 | With background delivery on, share a picture to zalor from another app (close zalor first), send or cancel, use Back to the chat list, then Back again; have someone message you | zalor leaves the screen but stays in the recent apps, and the message still notifies. Do the same starting from a notification and from a zalo link. |
+| 8 | In a chat, swipe Back | The chat closes, not the app. |
+
+If a stylus or a sensor on your phone makes ordinary touches behave like a mouse (things highlight under the finger, a long press does nothing), say so in your report.
+
+## TalkBack
+
+Turn TalkBack on (hold both volume keys). Turn it off again afterwards.
+
+| # | Do | Expect |
+|---|---|---|
+| 9 | Open zalor, swipe right repeatedly | Each control, chat row and message is read once, top to bottom, with a frame around the right thing. |
+| 10 | Touch parts of the screen | What is under the finger is read and framed exactly there. A frame shifted up or down is **wrong**: say by how much. |
+| 11 | Double-tap a chat | It opens. |
+| 12 | Double-tap and hold a message | Its menu opens. |
+| 13 | Double-tap the message box, type, swipe up/down to read by character or word | The keyboard opens; the text is read by the chosen unit. |
+| 14 | Swipe with two fingers in the chat list | The list scrolls. |
+| 15 | Have someone write to you while the chat is open | The message is read out. |
+| 16 | Set an app lock, lock zalor, swipe around | Only the lock screen is read: no names, no message words. |
+| 17 | Hide a chat, swipe through the list and search | The hidden chat is never read. |
+| 18 | Open the passcode or password box and type | Bullets are read, never the characters. |
+
+Known limit: swiping past the last row on screen does not scroll the list by itself; scroll with
+two fingers.
+
+## Mouse, keyboard, large screens (skip without them)
+
+| # | Do | Expect |
+|---|---|---|
+| 19 | Connect a mouse; move over chat rows | Rows highlight under the pointer. |
+| 20 | Right-click a message; turn the wheel | The message menu; the chat scrolls. |
+| 21 | Touch the screen with the mouse still connected | Taps, long presses and swipes work as before. |
+| 22 | Disconnect the mouse | Touch works as before. |
+| 23 | Hardware keyboard: Ctrl+K, Tab, Enter, Escape | Search opens; the focus ring moves; Enter sends; Escape closes. |
+| 24 | Split screen with a gallery app, drag a picture onto zalor | zalor offers to send it to the open chat. |
+| 25 | Resize the window (freeform or split) from narrow to wide | One pane below about 720 dp wide, list and chat side by side above. |
+
+## System integration
+
+| # | Do | Expect |
+|---|---|---|
+| 26 | Android settings, zalor, Language (Android 13) | English and Vietnamese are offered; the app follows. |
+| 27 | Turn on themed icons (Android 13) | The launcher icon takes the theme's colour. |
+| 28 | Set font size and display size to the largest | Messages are clearly larger; buttons still fit. |
+| 29 | Select text in a browser, choose "Send with zalor" | zalor asks which chat. |
+| 30 | Play a voice message with a Bluetooth headset, press its button | It pauses and resumes. No name or chat appears in the system's media controls. |
+| 31 | Start a video call, go to the home screen | The call stays in a small window. |
+
+## Battery
+
+| # | Do | Expect |
+|---|---|---|
+| 32 | Settings, Notifications, scroll below "background delivery" | What runs is listed, with the battery and data saver state matching the phone's. |
+| 33 | Leave zalor in the background overnight, then check Android's battery use | Note the percentage. Messages sent to you meanwhile arrive by the morning. |
+
+## Voice messages in the background
+
+| # | Do | Expect |
+|---|----|--------|
+| 40 | Play a long voice message and go to the home screen | It keeps playing; a media notification with pause and stop appears, naming no person or chat. |
+| 41 | Pause from the notification, wait, play again; drag the seek bar | All work, on the lock screen too. |
+| 42 | Let it finish | The notification goes away by itself. Opening zalor starts no other message. |
+| 43 | Pause it and leave it 10 minutes | The notification goes away. |
+| 44 | While it plays in the background, pull out headphones; start music in another app | It pauses each time. |
+| 45 | While it plays in the background, have someone call you | The message pauses and its notification goes; the call rings as usual. |
+
+## TalkBack in lists
+
+| # | Do | Expect |
+|---|----|--------|
+| 46 | With TalkBack, swipe right past the last chat on screen, and past the last message | The list scrolls and reading goes on with the next row. |
+
+## Out to other apps
+
+| # | Do | Expect |
+|---|----|--------|
+| 47 | Long press a message, "Select text", select some words (Android 10 or later, with a translator installed) | Translate and Define appear; each opens the other app with just those words. Nothing opens without a press. |
+| 48 | With a mouse, in split screen: open a picture and drag it into another app; drag a downloaded file's card; drag the "Drag out" button after selecting text | The other app receives it. Dropping back onto zalor does nothing. |
+
+## Foldables
+
+| # | Do | Expect |
+|---|----|--------|
+| 49 | Unfold the phone with zalor open | The chat list and the conversation side by side. If the screen has a vertical hinge or fold that the phone reports, they meet at it. |
+| 50 | Fold it again; turn it; use split screen | Back to one pane where narrow; no crash. |
+
+## Sending back a report
+
+1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one
+   text file; open and read it before you send it. It holds no message text, names, phone numbers
+   or file names, apart from what you type in your own notes. zalor never sends it itself.
+2. Add the phone model, the Android version, and your notes by check number ("10: wrong, frame a
+   finger's width too low").
+3. Do **not** send screenshots or screen recordings of real chats. If a picture is needed, use a
+   chat with yourself holding made-up text, or cover names and words first.
+4. Do not send `adb logcat` output unread: it holds other apps' lines. `adb logcat -s zalor:*`
+   keeps only zalor's, which hold no message text.
