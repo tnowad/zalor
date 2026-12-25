@@ -1889,15 +1889,15 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
             }
             let (result, at, data) = (Arc::clone(&result), at.clone(), hook_data.clone());
             *handle.lock().unwrap() = Some(thread::spawn(move || {
-                let start = std::time::Instant::now();
+                let asked_at = chats(&at);
                 signed_in(&data, "someone");
-                *result.lock().unwrap() = Some((start.elapsed(), chats(&at)));
+                *result.lock().unwrap() = Some((asked_at, chats(&at)));
             }));
         }),
     );
     save_model(&model, &data);
     join(&asked);
-    let (waited, written) = waited.lock().unwrap().expect("asked");
+    let (asked_at, written) = waited.lock().unwrap().expect("asked");
     let total = fs::read_dir(messages.join("me"))
         .unwrap()
         .flatten()
@@ -1905,8 +1905,11 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
         .count();
     assert!(total >= CHATS, "{total}");
     assert!(written < total, "let in only after {written} of {total}");
-    // All of it would be 60 ms a chat, several seconds; the rest is room for a loaded machine.
-    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    // Counted in conversations, not in time: a slow disk makes each one slower, not more.
+    assert!(
+        written - asked_at <= CHATS / 4,
+        "asked at {asked_at}, let in at {written}"
+    );
 }
 
 /// The cache's files after a bad disk or a hand in them: reading them gives what is left, never
