@@ -7,6 +7,7 @@
 //! model thread hands them to a [`crate::NoticeSink`], so they never wait for a frame.
 
 pub(crate) mod activation;
+pub(crate) mod catch_up_notice;
 pub(crate) mod extra_notices;
 pub mod home_view;
 #[cfg(target_os = "android")]
@@ -426,6 +427,8 @@ pub enum NoticeKind {
     Birthday,
     /// A snooze the user set is over: a muted chat does not hold it back.
     Snooze,
+    /// The daily summary of "Catch up" (`catch_up_notice`).
+    CatchUp,
 }
 
 /// A call event for a desktop notification.
@@ -490,7 +493,7 @@ pub trait DesktopHooks {
 
     /// The user asked for a backup job (Settings, Sync & backup). Must not block: run it on a
     /// thread and report through [`Self::backup_status`].
-    fn backup_request(&mut self, _request: crate::BackupRequest) {}
+    fn backup_request(&mut self, _request: crate::BackupRequest, _account: Option<String>) {}
 
     /// How the backup job is doing.
     fn backup_status(&mut self) -> crate::BackupStatus {

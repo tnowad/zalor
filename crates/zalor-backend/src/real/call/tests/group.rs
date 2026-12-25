@@ -166,7 +166,7 @@ async fn group_screen_share_opens_a_share_peer_next_to_the_camera() {
     );
     // The share peer is quiet for good.
     let after = sfu.video(share, SHARE_ID);
-    wait_for(&mut rig, 1, |_| false).await;
+    play_for(&mut rig, 1).await;
     assert_eq!(sfu.video(share, SHARE_ID), after);
 
     // Sharing again opens a new peer; hanging up while sharing stops it first.
@@ -237,7 +237,7 @@ async fn group_screen_share_without_a_share_id_goes_on_the_camera_stream() {
                 .is_some_and(|p| p.width != 320))
             .await
         );
-        wait_for(&mut rig, 1, |_| false).await;
+        play_for(&mut rig, 1).await;
         assert_eq!(rig.shares().len(), 1);
         rig.inputs.send(CallInput::HangUp).unwrap();
         rig.until(is_ended).await;
@@ -270,7 +270,7 @@ async fn group_screen_share_falls_back_when_the_sfu_refuses_the_share_peer() {
     assert_eq!(sfu.video(share, SHARE_ID), 0, "nothing on the refused peer");
     rig.inputs.send(CallInput::ShareScreen(None)).unwrap();
     rig.until(sharing_event(false)).await;
-    wait_for(&mut rig, 1, |_| false).await;
+    play_for(&mut rig, 1).await;
     assert_eq!(rig.shares().len(), 2, "no second stop");
     rig.inputs.send(CallInput::HangUp).unwrap();
     rig.until(is_ended).await;

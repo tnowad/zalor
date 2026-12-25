@@ -5,14 +5,16 @@
 use zalo_client::api::unverified::SendText;
 use zalo_client::http::TransportError;
 use zalor_model::outbox::{OutboxCommand, OutboxState};
-use zalor_model::{AttachCommand, ClientEvent, LocalId, MediaSource, OutgoingItem};
+use zalor_model::{AttachCommand, ClientEvent, DeliveryStatus, LocalId, MediaSource, OutgoingItem};
 
 use super::e2ee::{refused, restored_after, send_now};
-use super::outbox::{acks, offline, online, say, sent, states, wait_until};
+use super::outbox::{acks, item, offline, online, say, sent, states, wait_until};
+use super::reactions::api_error;
 use super::*;
 use crate::real::e2ee::shared::tests::Other;
 use crate::real::e2ee::store_path;
 use crate::real::e2ee::trust::STATE_UNKNOWN;
+use crate::real::stores::outbox_store::{self as store, Item, Payload, QueuedFile, Saved};
 
 fn refused_too_late(events: &[ClientEvent], id: LocalId) -> bool {
     events.iter().any(
@@ -106,6 +108,10 @@ fn file(id: u64) -> OutgoingItem {
 
 fn upload_url() -> String {
     format!("{}/api/message/asyncfile/upload", host(DomainType::File))
+}
+
+fn upload_url_group() -> String {
+    format!("{}/api/group/asyncfile/upload", host(DomainType::File))
 }
 
 /// Two files of one batch, the first upload held.
@@ -378,4 +384,223 @@ fn a_chat_deleted_while_a_voice_message_is_being_sent_is_told_of_it() {
     assert!(h.state.info().is_some(), "the user sees it");
     release.send(()).unwrap();
     h.run_until("arrived", |s, _| s.outbox().is_empty());
+}
+
+/// Zalo's answer for a session it no longer has, met by a request beside the one under test.
+fn expire(h: &mut Harness) {
+    h.http
+        .push_ok(&url::<GetGroupRecent>(), 200, &api_error(600));
+    for command in h.state.open_conversation(&g1()) {
+        h.send(command);
+    }
+    h.run_until("the expiry", |s, _| s.session_expired());
+}
+
+fn stored(h: &Harness) -> Vec<Item> {
+    store::load(h.dir.path(), UID)
+}
+
+fn block_u3() -> Command {
+    Command::Contacts(zalor_model::ContactsCommand::Block {
+        user: UserId::new("u3"),
+    })
+}
+
+fn leave_g1(h: &mut Harness) {
+    use zalo_client::api::group_admin::LeaveGroup;
+    h.http
+        .route(&url::<LeaveGroup>(), |_| Ok(reply(ok(&json!({})))));
+    h.send(Command::GroupAdmin(zalor_model::AdminCommand::Leave {
+        conv: g1(),
+        silent: false,
+    }));
+}
+
+#[test]
+fn blocking_a_person_stops_the_uploads_to_them() {
+    let (mut h, _conn, release) = batch_under_way();
+    h.send(block_u3());
+    h.run_until("both stopped", |s, _| {
+        s.outbox().is_empty()
+            && s.messages(&u3())
+                .is_some_and(|w| w.iter().all(|m| m.status != DeliveryStatus::Pending))
+    });
+    drop(release);
+    assert_eq!(h.state.info(), None, "neither may still arrive");
+    assert_eq!(h.http.requests_to(&upload_url()).len(), 1);
+}
+
+#[test]
+fn leaving_a_group_stops_the_uploads_to_it() {
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let release = h.http.hold(&upload_url_group());
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: g1(),
+        items: vec![file(13), file(14)],
+    }));
+    h.requests_to(&upload_url_group(), 1);
+    h.run_until("on its way", |s, _| states(s) == [OutboxState::Sending]);
+    leave_g1(&mut h);
+    h.run_until("both stopped", |s, _| s.outbox().is_empty());
+    drop(release);
+    assert_eq!(h.http.requests_to(&upload_url_group()).len(), 1);
+}
+
+#[test]
+fn what_is_on_its_way_to_a_blocked_person_or_a_left_group_is_said() {
+    for block in [true, false] {
+        let mut h = offline(|_| {}, |_| {});
+        let _conn = online(&mut h);
+        let conv = if block { u3() } else { g1() };
+        let path = if block {
+            url::<SendText>()
+        } else {
+            url::<SendGroupText>()
+        };
+        let release = h.http.hold(&path);
+        h.http
+            .route(&path, |_| Ok(reply(ok(&json!({"msgId": "962"})))));
+        let id = say(&mut h, &conv, "đang đi");
+        h.requests_to(&path, 1);
+        if block {
+            h.send(block_u3());
+        } else {
+            leave_g1(&mut h);
+        }
+        h.run_until("told", |_, seen| refused_too_late(seen, id));
+        assert!(h.state.info().is_some(), "the user sees it");
+        release.send(()).unwrap();
+        h.run_until("arrived", |s, _| s.outbox().is_empty());
+    }
+}
+
+#[test]
+fn a_cancel_while_the_request_is_out_is_kept_with_the_message() {
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let release = h.http.hold(&voice_url());
+    h.http.route(&voice_url(), |_| {
+        Err(TransportError::Connect("down".into()))
+    });
+    let id = LocalId(23);
+    h.send(Command::Attach(AttachCommand::SendVoice {
+        conv: u3(),
+        item: file(23),
+        duration_ms: 1000,
+    }));
+    h.requests_to(&voice_url(), 1);
+    h.send(Command::Attach(AttachCommand::Cancel { local_id: id }));
+    wait_until("the cancel on disk", || {
+        stored(&h).first().is_some_and(|i| i.cancelled == [23])
+    });
+    release.send(()).unwrap();
+    h.run_until("cancelled", |s, _| s.outbox().is_empty());
+    assert_eq!(h.http.requests_to(&voice_url()).len(), 1);
+}
+
+/// The queue as a run that ended after such a cancel left it: waiting, to go by itself.
+#[test]
+fn a_cancel_kept_from_the_last_run_still_holds() {
+    let mut kept = item("u:u3", 24, "", Saved::Waiting);
+    kept.cancelled = vec![24];
+    let mut h = offline(
+        |root| {
+            let path = root.join("voice.m4a");
+            std::fs::write(&path, b"abc").unwrap();
+            kept.payload = Payload::Voice {
+                file: QueuedFile {
+                    local_id: 24,
+                    name: "voice.m4a".into(),
+                    size: 3,
+                    path,
+                    pasted: true,
+                    modified: None,
+                    width: 0,
+                    height: 0,
+                },
+                duration_ms: 1000,
+            };
+            store::save_ok(root, UID, &[kept]);
+        },
+        |_| {},
+    );
+    let _conn = online(&mut h);
+    h.run_until("cancelled", |s, seen| {
+        s.outbox().is_empty()
+            && seen.iter().any(
+                |e| matches!(e, ClientEvent::SendFailed { reason, .. } if reason == "cancelled"),
+            )
+    });
+    assert!(h.http.requests_to(&voice_url()).is_empty());
+}
+
+#[test]
+fn a_send_turned_away_by_an_expired_session_waits_for_the_next_login() {
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let release = h.http.hold(&url::<SendText>());
+    h.http
+        .route(&url::<SendText>(), |_| Ok(reply(api_error(600))));
+    say(&mut h, &u3(), "chờ đăng nhập");
+    h.requests_to(&url::<SendText>(), 1);
+    expire(&mut h);
+    release.send(()).unwrap();
+    wait_until("it waits", || {
+        stored(&h)
+            .first()
+            .is_some_and(|i| i.state == Saved::Waiting)
+    });
+}
+
+#[test]
+fn a_file_not_asked_for_when_the_session_expired_waits_for_the_next_login() {
+    let (mut h, _conn, _release) = batch_under_way();
+    expire(&mut h);
+    wait_until("it waits", || {
+        stored(&h)
+            .first()
+            .is_some_and(|i| i.state == Saved::Waiting)
+    });
+}
+
+#[test]
+fn a_delete_asked_after_the_session_expired_is_said_and_can_be_asked_again() {
+    let mut h = offline(|_| {}, |_| {});
+    let id = say(&mut h, &u3(), "chờ");
+    h.run_until("queued", |s, _| s.outbox_queued() == 1);
+    expire(&mut h);
+    h.send(Command::Outbox(OutboxCommand::Delete { local_id: id }));
+    h.run_until("told", |s, _| s.last_error().is_some());
+    assert_eq!(h.state.outbox().len(), 1);
+    assert!(h.state.delete_queued(id).is_some(), "offered again");
+}
+
+/// A send still waited for when the same account has signed in again does not put its older
+/// copy of the queue over the new one.
+#[test]
+fn a_send_from_before_the_next_login_does_not_write_over_its_queue() {
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let mut release = h.http.hold(&url::<SendText>());
+    let id = say(&mut h, &u3(), "đang đi");
+    h.requests_to(&url::<SendText>(), 1);
+    expire(&mut h);
+    super::expiry::qr_login_replies(&h.http, UID);
+    let command = h.state.log_in_again().expect("expired");
+    h.send(command);
+    h.run_until("signed in again", |s, _| {
+        s.account().is_some() && !s.session_expired() && states(s) == [OutboxState::Unconfirmed]
+    });
+    h.send(Command::Outbox(OutboxCommand::Delete { local_id: id }));
+    wait_until("deleted", || stored(&h).is_empty());
+    // The old send is given up, and then settles.
+    h.rt.block_on(async {
+        tokio::time::timeout(WAIT, release.closed())
+            .await
+            .expect("the old send is still awaited");
+    });
+    // Its write follows; a slow one only lets a regression pass, never fails the test.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(stored(&h).is_empty(), "written back");
 }

@@ -34,7 +34,7 @@ lzma-rs = "0.3"
 directories = "6"
 # Features are chosen per crate; zalo-client and zalo-realtime both use the ring provider.
 rustls = { version = "0.23", default-features = false }
-# Stage 2 desktop app (docs/stage2-ui.md). egui/eframe resolve to the storytold fork through
+# The desktop app (docs/architecture.md). egui/eframe resolve to the storytold fork through
 # [patch.crates-io] below.
 zalor-model = { path = "crates/zalor-model" }
 zalor-export = { path = "crates/zalor-export" }
@@ -105,6 +105,15 @@ overflow-checks = true
 [profile.release.package.zalor-web]
 strip = false
 
+# The web build (apps/zalor-web/index.html picks it for `trunk build --release`): every byte is
+# downloaded and compiled by the browser before the first picture, so size comes first.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
@@ -126,7 +135,7 @@ unused_async_trait_impl = "allow"
 
 # The storytold egui/winit fork that craft-libs pins (craft-libs@80a65f84 Cargo.toml), for its
 # Vietnamese IME patches. [patch] only applies at the workspace root; keep this block identical to
-# craft-libs' at the pinned rev (docs/stage2-ui.md §1.2), except that entries for crates not in
+# craft-libs' at the pinned rev (docs/architecture.md, "egui and winit"), except that entries for crates not in
 # zalor's Cargo.lock are left out because cargo warns about unused patches. Add them back from
 # craft-libs when they appear: egui_extras, egui_kittest, egui_system_font_provider,
 # egui_demo_lib, egui_inspection.

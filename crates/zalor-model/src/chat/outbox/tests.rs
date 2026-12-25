@@ -263,3 +263,29 @@ fn what_waits_does_not_count_as_sending() {
     )]));
     assert!(s.sending());
 }
+
+#[test]
+fn taking_out_an_unconfirmed_message_says_it_may_have_arrived() {
+    for edit in [false, true] {
+        let mut s = state();
+        s.apply(ClientEvent::Outbox(vec![entry(
+            "u:1",
+            5,
+            "không rõ",
+            OutboxState::Unconfirmed,
+        )]));
+        s.apply(if edit {
+            ClientEvent::OutboxTaken {
+                local_id: LocalId(5),
+                taken: true,
+            }
+        } else {
+            ClientEvent::OutboxRemoved {
+                local_id: LocalId(5),
+                removed: true,
+            }
+        });
+        assert!(rows(&s, "u:1").is_empty());
+        assert!(s.info().is_some_and(|i| i.contains("outbox.maybe_arrived")));
+    }
+}

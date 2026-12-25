@@ -66,6 +66,7 @@ use crate::video::{CameraIo, Downlink, PatternCamera, ScreenCamera, Uplink, scre
 
 mod audio;
 mod camera;
+mod desk;
 mod group;
 pub(super) mod group_cards;
 mod input;
@@ -105,6 +106,19 @@ pub enum CallInput {
     Group(GroupInput),
     /// Share a screen or window in place of the camera (`None`: stop).
     ShareScreen(Option<ScreenSource>),
+    /// Play nobody here.
+    Deafen(bool),
+    /// Play one person (media UID, 0 in a 1-1 call) at this percent.
+    Volume {
+        uid: u32,
+        percent: u16,
+    },
+    /// Push to talk: our voice goes out although muted.
+    Talk(bool),
+    /// Black instead of the shared screen.
+    PauseShare(bool),
+    /// How wide the group members' tiles are drawn, by media UID.
+    TileWidths(Vec<(u32, u32)>),
 }
 
 /// Sends one signal: `api_id` is `SignalCommand::api_id`, `params` the plaintext JSON of
@@ -134,6 +148,8 @@ struct Audio {
     noise: NoiseWatch,
     /// The user turned the volume up.
     boosted: bool,
+    /// Bitrate and FEC following the loss.
+    follow: audio::Follow,
 }
 
 /// The relay session (its socket is [`CallDriver::socket`]).
@@ -197,6 +213,7 @@ pub struct CallDriver<A> {
     /// The 20 ms audio clock, while audio runs.
     ticker: Option<Interval>,
     muted: bool,
+    desk: desk::Desk,
     /// Either side holds the call.
     held: bool,
     current: Option<Current>,
@@ -340,6 +357,7 @@ impl<A: AudioIo> CallDriver<A> {
             route: route::Route::default(),
             ticker: None,
             muted: false,
+            desk: desk::Desk::default(),
             held: false,
             current: None,
             signals: None,

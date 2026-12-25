@@ -147,3 +147,19 @@ impl StickerPackDialog {
         ui.add_space(space::M);
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_sticker_pack_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let dialog = StickerPackDialog::new(7);
+        fits_a_finger("zalor-sticker-pack", |ui| {
+            dialog.show(ui.ctx(), core.state());
+        });
+    }
+}

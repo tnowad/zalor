@@ -138,7 +138,7 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
                             ui.add(egui::Label::new(text).wrap());
                         }
                         TranslationStatus::Failed(_) => {
-                            ui.colored_label(p.error, t("translate.failed"));
+                            crate::components::note::error(ui, t("translate.failed"));
                         }
                     }
                     // The translation comes first: a long original would push it out of view.
@@ -205,5 +205,51 @@ mod tests {
                 body(ui, &translation);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_translation_question_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut prefs = AppPrefs::default();
+        let mut translate = TranslateUi {
+            asking: Some((zalor_model::ConvId::new("u:2"), "xin chào".into())),
+        };
+        fits_a_finger("zalor-translate-consent", |ui| {
+            translate.show(ui.ctx(), &mut core, &mut prefs);
+        });
+    }
+}
+
+#[cfg(test)]
+mod translation_screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_translation_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        core.apply(zalor_model::ClientEvent::E2eeListed {
+            peers: true,
+            groups: true,
+        });
+        let command = core.state_mut().translate(
+            &zalor_model::ConvId::new("g:1"),
+            "Một đoạn văn đủ dài để phải xuống dòng khi được dịch ra",
+            None,
+        );
+        core.dispatch_all(command);
+        let mut prefs = AppPrefs::default();
+        let mut translate = TranslateUi::default();
+        fits_a_finger("zalor-translation", |ui| {
+            translate.show(ui.ctx(), &mut core, &mut prefs);
+        });
     }
 }

@@ -1,5 +1,5 @@
 //! The conversation info panel on the right (a full page on a phone; docs/ui-reference.md §2
-//! S3/S4, §5 step 9): title,
+//! S3/S4): title,
 //! avatar and name, quick actions, then collapsible sections for members, reminders, polls and
 //! notes (`group_tools`), photos and videos, files and links found in the loaded messages.
 
@@ -881,10 +881,10 @@ fn more(ui: &mut Ui, total: usize) {
     if total > SHOWN {
         ui.add_space(space::S);
         ui.vertical_centered(|ui| {
-            ui.weak(tf(
-                "common.and_more",
-                &[("n", &(total - SHOWN).to_string())],
-            ))
+            crate::components::note::muted(
+                ui,
+                tf("common.and_more", &[("n", &(total - SHOWN).to_string())]),
+            )
         });
     }
 }

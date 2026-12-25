@@ -234,6 +234,13 @@ impl AttachUi {
         self.bank = None;
         self.editing = None;
         self.scanning = None;
+        // Files picked or a screenshot taken after this are not sent by the next account, which
+        // may have a chat of the same id.
+        self.dialogs.clear();
+        self.shot = (None, Shot::Idle);
+        self.contacts = None;
+        self.docs = None;
+        self.asked = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;
@@ -575,7 +582,7 @@ impl AttachUi {
                 if let Some(n) = &self.notice {
                     let mut dismiss = false;
                     ui.horizontal(|ui| {
-                        ui.colored_label(p.error, n);
+                        crate::components::note::error(ui, n);
                         dismiss = Button::text("OK").show(ui).clicked();
                     });
                     if dismiss {
@@ -667,7 +674,7 @@ impl AttachUi {
             }
             if files.len() > PASTE_LISTED {
                 let more = (files.len() - PASTE_LISTED).to_string();
-                ui.weak(tf("attach.paste_more", &[("n", &more)]));
+                crate::components::note::muted(ui, tf("attach.paste_more", &[("n", &more)]));
             }
         });
         match choice {
@@ -1071,7 +1078,11 @@ mod tests {
         a.prefs.add_account(account("111"));
         a.save_prefs();
         a.bank = Some((ConvId::new("c"), BankDialog::default()));
+        // A file dialog still open: its answer must not be sent by the next account.
+        let (_answer, open) = std::sync::mpsc::channel();
+        a.dialogs.push((ConvId::new("c"), PickKind::Files, open));
         a.set_account(Some("2"));
+        assert!(a.dialogs.is_empty());
         assert!(a.prefs.bank_accounts.is_empty() && a.bank.is_none());
         a.prefs.add_account(account("222"));
         a.save_prefs();

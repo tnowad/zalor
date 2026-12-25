@@ -110,13 +110,6 @@ impl BackupRunner {
         self.update(|s| s.unowned_history = unowned);
     }
 
-    fn signed_in(&self) -> Option<SignedIn> {
-        let uid = self.account()?;
-        let data = self.dirs.data.as_deref();
-        let session = data.map_or(0, |data| crate::cache::sign_outs(data, &uid));
-        Some(SignedIn { uid, session })
-    }
-
     /// Runs `write` unless `who` has signed out since its job started.
     fn write_for<R>(&self, who: &SignedIn, write: impl FnOnce() -> R) -> Option<R> {
         match self.dirs.data.as_deref() {
@@ -158,8 +151,20 @@ impl BackupRunner {
         self.waker.wake();
     }
 
-    /// Starts `request` on its own thread. Ignored while another job runs.
+    /// [`Self::start_for`] the account signed in now. Not with the model locked.
+    #[cfg(test)]
     pub fn start(&self, request: BackupRequest) {
+        self.start_for(request, self.account());
+    }
+
+    /// Starts `request` on its own thread, for `account`: the one signed in where the user
+    /// asked for it. Ignored while another job runs. The model may be locked.
+    pub fn start_for(&self, request: BackupRequest, account: Option<String>) {
+        let data = self.dirs.data.as_deref();
+        let who = account.map(|uid| {
+            let session = data.map_or(0, |data| crate::cache::sign_outs(data, &uid));
+            SignedIn { uid, session }
+        });
         let started = {
             let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
             if status.busy {
@@ -182,7 +187,6 @@ impl BackupRunner {
         let spawned = std::thread::Builder::new()
             .name("zalor-backup".into())
             .spawn(move || {
-                let who = runner.signed_in();
                 let outcome = runner.run(request, who.as_ref());
                 log::info!("backup job finished: {outcome:?}");
                 // Nothing is said of an account that signed out meanwhile.
@@ -290,7 +294,9 @@ impl BackupRunner {
                 return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
             }
         }
-        self.show(uid, &history);
+        if !self.gone(who) {
+            self.show(uid, &history);
+        }
         BackupOutcome::Imported {
             messages: history.message_count(),
             conversations,
@@ -364,7 +370,21 @@ impl BackupRunner {
         if self.gone(who) {
             return Err(io::Error::other("signed out"));
         }
-        zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)?;
+        // Written beside it first: the file the user chose is replaced in one step, which a
+        // sign-out comes before or after.
+        let mut part = path.as_os_str().to_owned();
+        part.push(".zalor-part");
+        let part = std::path::PathBuf::from(part);
+        zalo_client::session::write_private_with(&part, &archive, true)
+            .map_err(io::Error::other)?;
+        self.step("backup.step_export", 0.9);
+        let renamed = self.write_for(who, || fs::rename(&part, path));
+        if !matches!(renamed, Some(Ok(()))) {
+            let _ = fs::remove_file(&part);
+            return Err(renamed
+                .and_then(Result::err)
+                .unwrap_or_else(|| io::Error::other("signed out")));
+        }
         Ok(if cut {
             BackupOutcome::ExportedRecent
         } else {
@@ -473,7 +493,7 @@ impl BackupRunner {
             self.write_for(who, || write_files(&self.dirs, &files))
                 .ok_or_else(signed_out)??;
             if let (Some(messages), Some(data_dir)) = (&scoped.messages, &self.dirs.data) {
-                crate::cache::history::import(data_dir, &uid, messages)?;
+                crate::cache::history::import(data_dir, &uid, who.session, messages)?;
                 // The synced copy that came back may hold what was removed since.
                 zalor_backend::real::scrub_restored(data_dir, &uid);
             }

@@ -18,7 +18,8 @@ pub struct RelayConfig {
     pub ping_interval: Duration,
     /// `ReqForward` status (sub 10).
     pub status_interval: Duration,
-    /// No peer audio for this long ends the call.
+    /// No peer audio for this long ends the call. The native engine waits 20 s; zalor waits
+    /// longer, saying "reconnecting" meanwhile, so that a network that comes back keeps the call.
     pub media_timeout: Duration,
     /// The one `ReqForward` sub 8 after start.
     pub forward_delay: Duration,
@@ -56,7 +57,7 @@ impl Default for RelayConfig {
             init_tries: 3,
             ping_interval: Duration::from_secs(6),
             status_interval: Duration::from_secs(1),
-            media_timeout: Duration::from_secs(20),
+            media_timeout: Duration::from_secs(90),
             forward_delay: Duration::from_millis(200),
             early_audio_stream: 50,
             rtcp: true,

@@ -63,6 +63,9 @@ fn is_update(m: &IncomingMessage) -> bool {
 /// Messages between two progress reports.
 const REPORT_EVERY: u64 = 500;
 
+/// The last step of an export, which gives its files their names.
+pub type Publish<'a> = dyn FnMut() -> io::Result<()> + 'a;
+
 /// Writes `chats` to `target`. A failed or cancelled export ([`crate::is_cancelled`]) leaves
 /// nothing behind.
 pub fn run(
@@ -72,6 +75,22 @@ pub fn run(
     options: &Options,
     target: &Target,
     watch: Watch<'_>,
+) -> io::Result<Summary> {
+    run_committed(source, words, chats, options, target, watch, |publish| {
+        publish()
+    })
+}
+
+/// [`run`] where the export may still be refused at its end: `commit` runs `publish` while it
+/// may, and else says why not (the account signed out). Nothing is left then.
+pub fn run_committed(
+    source: &dyn Source,
+    words: &dyn Words,
+    chats: &[Chat],
+    options: &Options,
+    target: &Target,
+    watch: Watch<'_>,
+    commit: impl FnOnce(&mut Publish<'_>) -> io::Result<()>,
 ) -> io::Result<Summary> {
     let mut run = Run {
         source,
@@ -83,7 +102,10 @@ pub fn run(
         progress: Progress::default(),
         summary: Summary::default(),
     };
-    match run.all(chats) {
+    let done = run
+        .all(chats)
+        .and_then(|()| commit(&mut || run.sink.publish()));
+    match done {
         Ok(()) => Ok(run.summary),
         Err(e) => {
             run.sink.discard();

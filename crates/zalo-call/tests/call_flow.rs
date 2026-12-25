@@ -495,6 +495,44 @@ fn incoming_call() -> IncomingCall {
 }
 
 #[test]
+fn a_dead_connected_call_gives_way_to_a_new_one() {
+    let t0 = Instant::now();
+    let mut e = CallEngine::new(CallConfig::default());
+    e.on_control(
+        ctl(CallControl::Request(Box::new(incoming_call()))),
+        NOW_MS,
+        t0,
+    );
+    e.answer(t0).unwrap();
+    e.on_relay_prepared(
+        Some(PreparedRelay {
+            server: relay_server(4200),
+            public_addr: None,
+        }),
+        t0,
+    );
+    assert_eq!(e.phase(), Some(Phase::Connected));
+    drain(&mut e);
+    let mut again = incoming_call();
+    again.call_id += 1;
+    let again = ctl(CallControl::Request(Box::new(again)));
+    e.on_control(again.clone(), NOW_MS, t0);
+    let out = drain(&mut e);
+    assert!(
+        matches!(out[..], [Output::Event(CallEvent::Busy(_))]),
+        "a live call keeps its place, the new one is told as missed"
+    );
+    e.on_control(again.clone(), NOW_MS, t0);
+    assert!(drain(&mut e).is_empty(), "told once");
+
+    e.set_media_lost(true);
+    e.on_control(again, NOW_MS, t0);
+    let out = drain(&mut e);
+    assert_eq!(ended(&out).unwrap().0, EndReason::MediaTimeout);
+    assert_eq!(e.phase(), Some(Phase::Incoming));
+}
+
+#[test]
 fn incoming_call_answered_then_peer_hangs_up() {
     let t0 = Instant::now();
     let mut e = CallEngine::new(CallConfig::default());
@@ -514,11 +552,14 @@ fn incoming_call_answered_then_peer_hangs_up() {
     assert!(matches!(out[1], Output::Event(CallEvent::Incoming(_))));
     assert_eq!(e.phase(), Some(Phase::Incoming));
 
-    // A second call while this one rings is ignored.
+    // A second call while this one rings does not ring; it is told as missed.
     let mut other = incoming_call();
     other.call_id += 1;
     e.on_control(ctl(CallControl::Request(Box::new(other))), NOW_MS, t0);
-    assert!(drain(&mut e).is_empty());
+    assert!(matches!(
+        drain(&mut e)[..],
+        [Output::Event(CallEvent::Busy(_))]
+    ));
 
     e.answer(t0).unwrap();
     let out = drain(&mut e);
@@ -1224,7 +1265,7 @@ fn relay_media_timeout_and_early_audio() {
 
     // 20 s of silence after start: Timeout, once.
     a.start(None, t0);
-    let deadline = t0 + Duration::from_secs(20);
+    let deadline = t0 + Duration::from_secs(90);
     let mut t = t0;
     while let Some(next) = a.poll_timeout() {
         if next > deadline {

@@ -46,8 +46,8 @@ impl Shown {
             self.by_id.remove(&old);
         }
         // A server that was restarted counts its ids from the start again.
-        if let Some(other) = self.by_id.insert(id, conv.clone())
-            && other != conv
+        if let Some(other) = self.by_id.insert(id, conv)
+            && self.by_id.get(&id) != Some(&other)
         {
             self.by_conv.remove(&other);
         }
@@ -364,7 +364,7 @@ impl Toaster for SystemToaster {
             if let Some(conv) = toast.conv() {
                 // Servers that coalesce by this key (mako, notify-osd) replace in place too.
                 custom.push(("x-canonical-private-synchronous", conv.as_str().to_owned()));
-                if !toast.is_request() && !toast.is_private() && !locked {
+                if !toast.is_request() && !toast.is_private() && !toast.is_catch_up() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }

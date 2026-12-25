@@ -82,6 +82,7 @@ impl State {
                 speaking: false,
             })
             .collect();
+        self.desk = super::CallDesk::default();
         self.call = Some(group_call(
             None,
             conv.clone(),
@@ -115,6 +116,7 @@ impl State {
             .conversations
             .get(&o.conv)
             .map_or_else(|| o.title.clone(), |c| c.name.clone());
+        self.desk = super::CallDesk::default();
         self.call = Some(group_call(
             Some(call_id),
             o.conv.clone(),
@@ -351,6 +353,7 @@ impl State {
                 }
                 Some(_) => {}
                 None => {
+                    self.desk = super::CallDesk::default();
                     self.call = Some(group_call(
                         Some(call_id),
                         conv,
@@ -381,6 +384,7 @@ impl State {
                     .get(&conv)
                     .map_or(title, |c| c.name.clone());
                 let members = self.named(members);
+                self.desk = super::CallDesk::default();
                 self.call = Some(group_call(
                     Some(call_id),
                     conv,
@@ -412,6 +416,34 @@ impl State {
                     for m in &mut g.members {
                         m.speaking = m.uid != 0 && speaking.contains(&m.uid);
                     }
+                }
+            }
+            CallUpdate::Speaking {
+                call_id,
+                uid: 0,
+                on,
+            } => {
+                if self.call.as_ref().and_then(|c| c.call_id) == Some(call_id)
+                    && let Some(desk) = self.desk_mut()
+                {
+                    desk.peer_speaking = on;
+                }
+            }
+            CallUpdate::TalkingMuted { call_id } => {
+                if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| c.call_id == Some(call_id) && c.muted)
+                    && let Some(desk) = self.desk_mut()
+                {
+                    desk.talking_muted = true;
+                }
+            }
+            CallUpdate::NotesLoaded(notes) => {
+                if self.account().is_some() {
+                    self.notes = notes;
+                    self.notes.sort_by_key(|n| std::cmp::Reverse(n.started));
+                    self.notes.truncate(crate::call::MAX_CALL_NOTES);
                 }
             }
             CallUpdate::Speaking { call_id, uid, on } => {

@@ -18,6 +18,10 @@ const SCALE_MIN: f32 = 0.9;
 #[cfg(any(target_os = "android", test))]
 const SCALE_MAX: f32 = 1.3;
 #[cfg(any(target_os = "android", test))]
+/// Android's largest font size (200 %). Past what zooming the window can give, message text
+/// alone grows to it.
+const TEXT_MAX: f32 = 2.0;
+#[cfg(any(target_os = "android", test))]
 /// The smallest window the screens are laid out for, in points: its short and long side.
 const SMALLEST: (f32, f32) = (320.0, 568.0);
 
@@ -84,6 +88,15 @@ pub(crate) fn scale_for(font_scale: f32, width_dp: f32, height_dp: f32, zoom: f3
 pub(crate) fn follow_font_scale(ctx: &Context, config: SystemConfig) {
     let zoom = layout::user_zoom(ctx);
     let scale = scale_for(config.font_scale, config.width_dp, config.height_dp, zoom);
+    let rest = if config.font_scale.is_finite() {
+        (config.font_scale.min(TEXT_MAX) / scale).max(1.0)
+    } else {
+        1.0
+    };
+    if (rest - layout::system_text_rest(ctx)).abs() > 0.001 {
+        layout::set_system_text_rest(ctx, rest);
+        ctx.request_repaint();
+    }
     if (scale - layout::system_scale(ctx)).abs() > 0.001 {
         layout::set_system_scale(ctx, scale);
         layout::set_user_zoom(ctx, zoom);
@@ -157,6 +170,29 @@ mod tests {
         close(layout::user_zoom(&ctx), 1.1);
         frame(config(1.0, false));
         close(ctx.zoom_factor(), 1.1);
+    }
+
+    #[test]
+    fn message_text_reaches_200_percent_where_the_window_cannot_zoom_that_far() {
+        let ctx = Context::default();
+        let frame = |font: f32| {
+            for _ in 0..2 {
+                ctx.run_ui(RawInput::default(), |ui| {
+                    follow_font_scale(ui.ctx(), config(font, false));
+                })
+                .textures_delta
+                .clear();
+            }
+            (
+                layout::system_scale(&ctx),
+                layout::system_text_rest(&ctx),
+                crate::chat_prefs::message_scale(&ctx),
+            )
+        };
+        let (zoom, rest, message) = frame(2.0);
+        close(zoom * rest, 2.0);
+        close(message, rest);
+        close(frame(1.0).1, 1.0);
     }
 
     #[test]

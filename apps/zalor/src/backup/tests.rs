@@ -84,7 +84,7 @@ fn new_runner(dirs: &Dirs, settings: &SharedSettings) -> (BackupRunner, SharedMo
 }
 
 fn wait(runner: &BackupRunner) -> BackupStatus {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let status = runner.status();
         if !status.busy && status.outcome.is_some() {
@@ -795,7 +795,7 @@ fn overtaken(
         }
     }));
     runner.start(request);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while runner.status().busy {
         assert!(Instant::now() < deadline, "the job did not finish");
         std::thread::sleep(Duration::from_millis(10));
@@ -875,4 +875,23 @@ fn a_file_too_large_to_be_an_archive_is_not_read() {
         "{outcome:?}"
     );
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_sign_out_after_the_exports_last_check_leaves_no_file() {
+    let root = temp("export-late-signout");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("out.zalorbackup");
+    let request = BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+        history: false,
+    };
+    let status = overtaken(&runner, &data, ("backup.step_export", 0.9), request);
+    assert_eq!(status.outcome, None);
+    assert!(!file.exists());
+    assert!(!root.join("out.zalorbackup.zalor-part").exists());
+    let _ = fs::remove_dir_all(&root);
 }

@@ -166,12 +166,12 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
             if history.loading {
                 loading::compact(ui, None);
             } else if history.failed {
-                ui.colored_label(p.error, t("myprofile.old_pictures_failed"));
+                crate::components::note::error(ui, t("myprofile.old_pictures_failed"));
                 if Button::secondary(t("common.retry")).show(ui).clicked() {
                     picked = Some(Picked::Retry);
                 }
             } else if history.photos.is_empty() {
-                ui.weak(t("myprofile.no_old_pictures"));
+                crate::components::note::muted(ui, t("myprofile.no_old_pictures"));
             } else if history.next.is_some()
                 && Button::text(t("myprofile.more_pictures"))
                     .show(ui)

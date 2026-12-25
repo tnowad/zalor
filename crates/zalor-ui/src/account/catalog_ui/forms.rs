@@ -198,6 +198,8 @@ fn name_form(ctx: &Context, of: Option<&(String, String)>, name: &mut String) ->
         .enabled(ready)
         .show(ctx, |ui| {
             TextField::new("zalor-catalog-name-field", name)
+                .autofocus()
+                .submits()
                 .hint(t("catalog.name"))
                 .char_limit(MAX_CATALOG_NAME)
                 .show(ui);
@@ -234,10 +236,13 @@ fn product_form(
         .show(ctx, |ui| {
             let p = theme::palette(ui);
             TextField::new("zalor-product-name", &mut draft.name)
+                .autofocus()
+                .submits()
                 .hint(t("catalog.product_name"))
                 .char_limit(MAX_PRODUCT_NAME)
                 .show(ui);
             TextField::new("zalor-product-price", &mut draft.price)
+                .submits()
                 .hint(t("catalog.price"))
                 .show(ui);
             TextArea::new(
@@ -257,7 +262,7 @@ fn product_form(
                 ui.label(egui::RichText::new(t("catalog.photo_kept")).color(p.text_secondary));
             }
             if photo.refused {
-                ui.colored_label(p.error, t("catalog.photo_large"));
+                crate::components::note::error(ui, t("catalog.photo_large"));
             }
         });
     let choice = choice?;
@@ -337,5 +342,55 @@ mod tests {
             assert_eq!(photo.chosen.is_some(), !refused, "{name}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+    use zalor_model::catalog::Catalog;
+
+    #[test]
+    fn the_catalog_name_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::name(None, "Đồ uống");
+        fits_a_finger("zalor-catalog-name", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn the_product_form_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::add("c");
+        fits_a_finger("zalor-catalog-product", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn moving_products_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::move_from("c", Vec::new());
+        fits_a_finger("zalor-catalog-move", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn deleting_a_catalog_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut form = Form::delete_catalog(&Catalog {
+            id: "c".into(),
+            name: crate::test_support::LONG.into(),
+        });
+        fits_a_finger("zalor-catalog-delete", |ui| {
+            form.show(ui.ctx(), core.state());
+        });
     }
 }

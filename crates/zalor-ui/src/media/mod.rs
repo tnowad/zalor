@@ -1,6 +1,6 @@
 //! Pictures from the network (avatars, photos, video posters, stickers) as egui textures.
 //!
-//! The UI does no network I/O (docs/ui-reference.md §5 step 10). Drawing code asks
+//! The UI does no network I/O. Drawing code asks
 //! [`texture`] (or [`full_texture`] for the image viewer) for a URL; if the model has no bytes
 //! for it yet, the URL is noted, and after the frame [`after_frame`] turns the noted URLs into
 //! [`zalor_model::Command::FetchMedia`]. When the bytes arrive
@@ -534,6 +534,19 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
     evict(&mut cache);
     crate::gif_anim::after_frame(ctx);
     commands
+}
+
+/// The system is short of memory: every texture and animation the last frame did not show goes,
+/// to be fetched from the disk cache and decoded again when it is wanted. Any thread.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    {
+        let shared = shared(ctx);
+        let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        evict_to(&mut cache, 0, 0);
+    }
+    crate::gif_anim::trim(ctx);
+    ctx.request_repaint();
 }
 
 /// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]

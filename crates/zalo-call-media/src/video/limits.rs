@@ -363,7 +363,7 @@ mod tests {
             let mut decoder = H264Decoder::new().unwrap();
             let picture = decoder.decode(&picture_stream(width, height));
             let picture = picture
-                .expect(&format!("{width}x{height}"))
+                .unwrap_or_else(|e| panic!("{width}x{height}: {e}"))
                 .expect("a picture");
             assert_eq!((picture.width(), picture.height()), (width, height));
             let shown = to_show(picture);

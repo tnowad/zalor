@@ -97,11 +97,23 @@ fn row(
             let menu = IconButton::new(icons::DOTS_THREE, t("common.more")).show(ui);
             egui::Popup::menu(&menu).show(|ui| {
                 menu_body(ui, |ui| {
-                    if ui.button(t("catalog.edit_product")).clicked() {
+                    if crate::components::menu::entry(
+                        ui,
+                        crate::icons::PENCIL_SIMPLE,
+                        t("catalog.edit_product"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Open(Form::edit(catalog, item)));
                         ui.close();
                     }
-                    if ui.button(t("catalog.duplicate")).clicked() {
+                    if crate::components::menu::entry(
+                        ui,
+                        crate::icons::PLUS,
+                        t("catalog.duplicate"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Send(CatalogCommand::Copy {
                             items: vec![item.clone()],
                             from: None,
@@ -109,11 +121,23 @@ fn row(
                         }));
                         ui.close();
                     }
-                    if ui.button(t("catalog.move")).clicked() {
+                    if crate::components::menu::entry(
+                        ui,
+                        crate::icons::ARROW_BEND_UP_LEFT,
+                        t("catalog.move"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Open(Form::move_from(catalog, vec![item.clone()])));
                         ui.close();
                     }
-                    if ui.button(t("catalog.delete_product")).clicked() {
+                    if crate::components::menu::danger(
+                        ui,
+                        crate::icons::X,
+                        t("catalog.delete_product"),
+                    )
+                    .clicked()
+                    {
                         act = Some(Act::Open(Form::delete_products(
                             catalog,
                             vec![item.id.clone()],
@@ -195,7 +219,6 @@ impl CatalogUi {
     }
 
     fn body(&mut self, ui: &mut Ui, state: &State) -> Option<Act> {
-        let p = theme::palette(ui);
         let list = match state.catalogs().list() {
             None | Some(Fetched::Loading) => {
                 loading::show(ui, None);
@@ -213,7 +236,7 @@ impl CatalogUi {
             loading::compact(ui, Some(t("catalog.saving")));
         }
         if state.catalogs().change_failed() {
-            ui.colored_label(p.error, t("catalog.change_failed"));
+            crate::components::note::error(ui, t("catalog.change_failed"));
         }
         let new_catalog = Button::secondary(t("catalog.new"))
             .enabled(!busy && list.len() < MAX_CATALOGS)

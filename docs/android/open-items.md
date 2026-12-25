@@ -442,3 +442,18 @@ Socket (binary, little-endian; int=4, short=2, long=8 bytes (`vl20`); header f=3
 - 1799/1 status story: `short 0, int clientVersion, short 0, content, tags, int, long id, ...` (`elp`, `ql20` helpers)
 - trackingSource = `short id, short len, bytes` (`jl20.b`); exact per-field meanings above are read from code, never captured.
 - Other ids: see the lines above. `[I]` = inferred from caller names only.
+
+## Left over from screen reader, large screens and system integration
+
+- Nothing has run on a device: [device-checks.md](device-checks.md).
+- Foldables: no hinge or posture. Telling where the fold is needs Jetpack WindowManager, which
+  brings the Kotlin runtime into an app that has none. An unfolded screen narrower than 720 dp
+  shows one pane.
+- Dragging pictures or text out of zalor into another app.
+- "Translate" and the other system actions on text selected inside zalor: the selection is
+  egui's, and no system toolbar is shown for it.
+- TalkBack does not scroll a list by swiping past its end (the tree has no scroll containers).
+- Voice message controls work only while zalor is visible: the player lives in the UI's frames.
+  No media notification.
+- Android 16 (targetSdk 36) ignores orientation and size limits on large screens: check before
+  raising it.

@@ -77,7 +77,7 @@ impl SeenDialog {
     fn body(&mut self, ui: &mut Ui, state: &State) {
         let Some(message) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) else {
             ui.add_space(space::L);
-            ui.vertical_centered(|ui| ui.weak(t("chat.receipts_empty")));
+            ui.vertical_centered(|ui| crate::components::note::muted(ui, t("chat.receipts_empty")));
             return;
         };
         let roster = state.receipt_roster(&self.conv, message);
@@ -95,7 +95,7 @@ impl SeenDialog {
         if !state.may(&self.conv, Action::ViewMembers) {
             ui.vertical_centered(|ui| {
                 ui.add_space(space::L);
-                ui.weak(t("chat.receipts_private"));
+                crate::components::note::muted(ui, t("chat.receipts_private"));
                 ui.add_space(space::L);
             });
             return;
@@ -104,7 +104,7 @@ impl SeenDialog {
             ui.add_space(space::S);
             ui.horizontal(|ui| {
                 ui.add_space(space::XL);
-                ui.weak(t("chat.receipts_loading"));
+                crate::components::note::muted(ui, t("chat.receipts_loading"));
             });
         }
         let users = tab_users(&roster, self.tab);
@@ -115,7 +115,9 @@ impl SeenDialog {
             .show(ui, |ui| {
                 if users.is_empty() {
                     ui.add_space(space::L);
-                    ui.vertical_centered(|ui| ui.weak(t("chat.receipts_empty")));
+                    ui.vertical_centered(|ui| {
+                        crate::components::note::muted(ui, t("chat.receipts_empty"))
+                    });
                 }
                 for user in users {
                     let (rect, _) =

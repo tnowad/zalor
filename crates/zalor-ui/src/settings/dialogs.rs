@@ -1,4 +1,4 @@
-//! The account and settings dialogs (docs/ui-reference.md §2 S5/S6, §5 step 11), in the shared
+//! The account and settings dialogs (docs/ui-reference.md §2 S5/S6), in the shared
 //! [`modal`] frame.
 
 use crate::components::button::Button;

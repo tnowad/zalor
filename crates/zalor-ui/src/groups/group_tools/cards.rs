@@ -657,7 +657,7 @@ fn status(
     if let Some(e) = &board.error
         && !has
     {
-        ui.weak(tf("tools.err_load", &[("e", e.as_str())]));
+        crate::components::note::muted(ui, tf("tools.err_load", &[("e", e.as_str())]));
         if Button::text(t("common.retry")).show(ui).clicked() {
             out.push(Intent::Reload { conv: conv.clone() });
         }
@@ -668,7 +668,7 @@ fn status(
         return false;
     }
     if !has {
-        ui.weak(empty);
+        crate::components::note::muted(ui, empty);
     }
     has
 }

@@ -464,9 +464,8 @@ fn overview(
                 ),
             );
             if disk.is_low() {
-                let p = theme::palette(ui);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(t("storage.disk_low")).color(p.error));
+                    crate::components::note::error(ui, t("storage.disk_low"));
                     if Button::secondary(t("storage.free_up")).show(ui).clicked() {
                         page.cleanup = true;
                     }
@@ -577,15 +576,14 @@ pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
             ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
         }
         Some(StorageOutcome::HistoryInUse) => {
-            ui.label(RichText::new(t("storage.history_in_use")).color(p.error));
+            crate::components::note::error(ui, t("storage.history_in_use"));
         }
         Some(StorageOutcome::Failed { job, detail }) => {
             let key = match job {
                 StorageJobKind::OtherAccounts => "storage.others_failed",
                 _ => "storage.clear_failed",
             };
-            ui.label(RichText::new(t(key)).color(p.error))
-                .on_hover_text(detail);
+            crate::components::note::error(ui, t(key)).on_hover_text(detail);
         }
         None => {}
     }
@@ -1160,5 +1158,60 @@ mod tests {
         });
         assert!(shown.contains("No extension"), "{shown}");
         assert!(!shown.contains("Always open"), "{shown}");
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_history_limit_question_fits() {
+        let mut files = FilePrefs::default();
+        let status = StorageStatus::default();
+        let mut page = PageState {
+            confirm: Some(Confirm::History {
+                from: HistoryKeep::default(),
+                to: HistoryKeep::default(),
+            }),
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-history-confirm", |ui| {
+            history_dialog(ui.ctx(), &mut files, &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn the_clean_up_question_fits() {
+        let status = StorageStatus {
+            report: Some(zalor_model::storage::StorageReport::default()),
+            ..StorageStatus::default()
+        };
+        let mut page = PageState {
+            confirm: Some(Confirm::Items),
+            items: vec!["a".into()],
+            items_bytes: 5 * 1024 * 1024,
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-confirm", |ui| {
+            confirm_dialog(ui.ctx(), &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn opening_a_file_fits() {
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate {
+            pending: Some(Pending {
+                url: "https://example.com/a".into(),
+                name: "một-tên-tệp-rất-dài-không-có-dấu-cách-nào-cả.pdf".into(),
+                ext: "pdf".into(),
+                always: false,
+            }),
+        };
+        fits_a_finger("zalor-open-file", |ui| {
+            gate.show(ui.ctx(), &mut files, &zalor_model::State::default());
+        });
     }
 }

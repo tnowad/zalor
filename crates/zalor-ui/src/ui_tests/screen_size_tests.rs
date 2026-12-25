@@ -1,6 +1,7 @@
 //! The group, contact and conversation-details screens at phone, tablet and desktop sizes under
 //! a finger: nothing runs off the window, and every button is a finger target tall.
 
+use crate::test_support::{frames, text_at};
 use std::collections::HashSet;
 use std::sync::mpsc;
 
@@ -20,7 +21,8 @@ use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::tokens::size;
 
-const SIZES: [Vec2; 5] = [
+const SIZES: [Vec2; 6] = [
+    vec2(2560.0, 1440.0),
     vec2(320.0, 568.0),
     vec2(360.0, 800.0),
     vec2(800.0, 360.0),
@@ -117,6 +119,8 @@ fn outside(output: &egui::FullOutput, size: Vec2) -> Vec<String> {
 fn assert_inside(output: &egui::FullOutput, before: &[String], size: Vec2, what: &str) {
     let mut out = outside(output, size);
     out.retain(|t| !before.contains(t));
+    let faint = crate::painted_checks::faint(&output.shapes);
+    assert!(faint.is_empty(), "{what} at {size:?}: {faint:#?}");
     assert!(
         out.is_empty(),
         "{what} at {size:?}: off the window: {out:?}"
@@ -252,14 +256,6 @@ fn painted(shape: &egui::Shape, text: &str) -> bool {
     }
 }
 
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("at least one frame")
-}
-
 fn app(size: Vec2) -> (Bench, mpsc::Receiver<Command>) {
     let (model, commands) = model();
     let mut bench = Bench::new(model, size);
@@ -323,7 +319,7 @@ fn click(bench: &mut Bench, name: &str) -> egui::FullOutput {
 fn open_details(bench: &mut Bench) -> egui::FullOutput {
     let output = for_mouse(bench);
     // The header's, not the rail's toggle of the chat list, which has the same glyph.
-    if let Some(at) = first_text(&output, icons::SIDEBAR_SIMPLE).filter(|at| at.y < 70.0) {
+    if let Some(at) = text_at(&output, icons::SIDEBAR_SIMPLE).filter(|at| at.y < 70.0) {
         return click_at(bench, at);
     }
     let more = buttons(&output)
@@ -332,22 +328,8 @@ fn open_details(bench: &mut Bench) -> egui::FullOutput {
         .expect("the header's More button")
         .2;
     click_at(bench, more.center());
-    let entry = format!("{}  {}", icons::SIDEBAR_SIMPLE, t("conv.show_info"));
+    let entry = t("conv.show_info").to_owned();
     click(bench, &entry)
-}
-
-/// The centre of the first painted text equal to `want`.
-fn first_text(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == want => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
-            _ => None,
-        }
-    }
-    output.shapes.iter().find_map(|s| walk(&s.shape, want))
 }
 
 fn ids(output: &egui::FullOutput) -> HashSet<NodeId> {
@@ -360,7 +342,7 @@ fn contact_pages_fit_every_screen() {
         let (mut bench, _commands) = app(size);
         // The rail's or the bottom bar's icon, not one that the page beside it paints.
         let output = for_mouse(&mut bench);
-        let at = first_text(&output, icons::ADDRESS_BOOK).expect("navigation");
+        let at = text_at(&output, icons::ADDRESS_BOOK).expect("navigation");
         click_at(&mut bench, at);
         let output = frames(&mut bench, 3);
         assert_eq!(

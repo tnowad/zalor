@@ -35,8 +35,11 @@ use zalor_model::{AdminEvent, ClientEvent, ConvId, LocalId, MsgId};
 use zalor_ui::EventSink;
 
 use classify::{Kind, Noted, Outcome};
+#[cfg(test)]
+pub(super) use pump::CAPTION_GATE;
 pub(super) use pump::{intercept, send_caption, start};
 
+use super::attach::Attachments;
 use super::e2ee::trust::STATE_UNKNOWN;
 use super::files::Fence;
 use super::stores::list_store::Writer;
@@ -100,8 +103,6 @@ struct Inner {
     preparing: HashSet<u64>,
     /// Tries that did not reach the server, and when the next may be made.
     tries: HashMap<u64, (usize, Instant)>,
-    /// Items whose send gave up for their chat alone: they hold no other chat's up.
-    put_off: HashSet<u64>,
     /// Items whose chat's disappearing time is being waited for.
     asking: HashSet<u64>,
     /// Items that have waited for it, on the connection with this mark.
@@ -274,10 +275,14 @@ impl Outbox {
 
     /// A send that may have several steps failed. What the server was asked has noted its
     /// error; unless it accepted the message without giving an id, the rest gave up before.
-    pub(super) fn gave_up(&self, local_id: u64, reason: &str) {
-        if reason != NO_MESSAGE_ID && reason != zalor_ui::i18n::t("err.no_message_id") {
-            self.note_unsent(local_id);
+    /// Returns whether it may have arrived.
+    pub(super) fn gave_up(&self, local_id: u64, reason: &str) -> bool {
+        if reason == NO_MESSAGE_ID || reason == zalor_ui::i18n::t("err.no_message_id") {
+            return true;
         }
+        self.note_unsent(local_id);
+        let noted = self.lock().noted.get(&local_id).map(|n| n.outcome);
+        noted == Some(Kind::Lost)
     }
 
     /// The writer of the file, for sign-out to wait for.
@@ -321,7 +326,13 @@ impl Outbox {
 
     /// Takes note of an event of this account on its way to the model. Returns whether the
     /// model should still get it: the failure of a send that is simply tried again is not news.
-    pub(super) fn observe(&self, event: &ClientEvent, events: &EventSink, fence: &Fence) -> bool {
+    pub(super) fn observe(
+        &self,
+        event: &ClientEvent,
+        events: &EventSink,
+        fence: &Fence,
+        attachments: &Attachments,
+    ) -> bool {
         match event {
             ClientEvent::SendAcked { local_id, .. } => self.arrived(&[local_id.0], events, fence),
             ClientEvent::MessageReceived { message, .. } if message.sender.as_str() == self.uid => {
@@ -343,12 +354,12 @@ impl Outbox {
                 local_id, reason, ..
             } => return self.failed(local_id.0, reason, events, fence),
             ClientEvent::GroupAdmin(AdminEvent::Left { conv } | AdminEvent::Disbanded { conv }) => {
-                self.stop_chat(conv, LEFT, events, fence);
+                self.stop_and_say(conv, LEFT, attachments, events, fence);
             }
             ClientEvent::GroupAdmin(AdminEvent::MembersRemoved { conv, users, .. })
                 if users.iter().any(|u| u.as_str() == self.uid) =>
             {
-                self.stop_chat(conv, LEFT, events, fence);
+                self.stop_and_say(conv, LEFT, attachments, events, fence);
             }
             ClientEvent::MessageRecalled { conv, msg } => self.recalled(conv, msg, events, fence),
             _ => {}
@@ -407,7 +418,8 @@ impl Outbox {
             },
             None => classify::by_reason(reason),
         };
-        let forward = matches!(outcome, Outcome::Lost | Outcome::Refused(_));
+        // A cancel too: its row does not stay as being sent.
+        let forward = !matches!(outcome, Outcome::NotSent);
         let key = inner.items[at].ids.first().copied().unwrap_or(id);
         // A batch is settled when its send ends: the rest of it may still be going. A single
         // message is settled now, so that the model learns where it stands before the failure.
@@ -448,20 +460,6 @@ impl Outbox {
         drop(inner);
         self.wake.notify_one();
         forward
-    }
-
-    /// The send of the item `key` was not made, for a reason that concerns its chat alone:
-    /// it waits and is tried again.
-    fn put_off(&self, key: u64, events: &EventSink, fence: &Fence) {
-        let mut inner = self.lock();
-        inner.put_off.insert(key);
-        if inner.running.remove(&key).is_some() {
-            self.apply(&mut inner, key, Outcome::NotSent);
-            drop(self.save(&inner));
-            announce(&inner, events, fence);
-        }
-        drop(inner);
-        self.wake.notify_one();
     }
 
     /// Whether a message waits for the key store.
@@ -593,6 +591,43 @@ impl Outbox {
         sending
     }
 
+    /// [`Self::stop_chat`], with what is on its way: an upload whose sending request is not
+    /// made is stopped, and what may still arrive is said.
+    fn stop_and_say(
+        &self,
+        conv: &ConvId,
+        why: &str,
+        attachments: &Attachments,
+        events: &EventSink,
+        fence: &Fence,
+    ) {
+        for (id, upload) in self.stop_chat(conv, why, events, fence) {
+            let local_id = LocalId(id);
+            // A file whose sending request is not made yet is stopped for certain.
+            if !upload || attachments.cancel(local_id) {
+                let event = ClientEvent::OutboxRemoved {
+                    local_id,
+                    removed: false,
+                };
+                fence.send(|| super::emit_to(events, event));
+            }
+        }
+    }
+
+    /// The user cancelled an upload that is on its way: kept with it, so that a send tried
+    /// again, also after a restart, is cancelled too.
+    pub(super) fn note_cancel(&self, id: u64) {
+        let mut inner = self.lock();
+        let Some(at) = inner.find(id) else {
+            return;
+        };
+        let item = &mut inner.items[at];
+        if item.state == Saved::Sending && !item.cancelled.contains(&id) {
+            item.cancelled.push(id);
+            drop(self.save(&inner));
+        }
+    }
+
     /// Whether `item`, picked to be sent, was stopped since.
     fn is_stopped(&self, item: &Item) -> bool {
         let inner = self.lock();
@@ -669,6 +704,7 @@ impl Outbox {
             item.encrypted = encrypted || (item.encrypted && !told);
             item.state = Saved::Waiting;
             item.or_else = None;
+            item.cancelled.clear();
             item.backlog = backlog;
             // Asked for again: an old cancel does not stop it.
             for &id in &item.ids {

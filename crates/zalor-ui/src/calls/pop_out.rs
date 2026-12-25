@@ -95,6 +95,15 @@ fn body(ui: &mut egui::Ui, call: &Call, now: Timestamp, picture: Option<&Texture
                 }
             });
         });
+    if call.sharing {
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new(t("call.lock_sharing_on"))
+                    .font(theme::semibold(text::SMALL))
+                    .color(status::DECLINE),
+            );
+        });
+    }
     picture_only(ui, call, now, picture);
     out
 }

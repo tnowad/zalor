@@ -120,6 +120,7 @@ pub use call::{
     CallCommand, CallLink, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
     GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
+pub use call::{CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
 pub use card_action::{CardAction, QuickReply};
 pub use catalog::{
     Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product, ProductDraft,
@@ -173,8 +174,13 @@ pub use reactions::Reactions;
 pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
 pub use sharing::SharingEvent;
+pub use state::CallDesk;
 pub use state::DueSnooze;
 pub use state::ReactionLine;
+pub use state::catchup::{
+    AwayDigest, CatchUpItem, CatchUpWhy, Summary, Tally, Waiting, WaitingList, chat_key,
+    rules as catch_up_rules, waiting_key,
+};
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, MAX_GROUP_SEEN_MEMBERS, OnlineStatus,
