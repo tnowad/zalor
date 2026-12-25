@@ -183,6 +183,8 @@ impl State {
         if self.my_id() == Some(user) {
             return None;
         }
+        // What was planned for the person does not go by itself any more.
+        self.planned_stop(&crate::ConvId::new(user.as_str()));
         self.contacts
             .begin(user)
             .then(|| Command::Contacts(ContactsCommand::Block { user: user.clone() }))

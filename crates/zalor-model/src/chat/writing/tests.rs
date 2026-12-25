@@ -137,3 +137,14 @@ fn quick_messages_and_versions_are_bounded() {
     }
     assert_eq!(s.writing().versions.len(), MAX_VERSIONS_PER_CHAT);
 }
+
+#[test]
+fn a_deleted_chat_takes_its_planned_messages_back_also_when_it_returns() {
+    let mut s = state();
+    plan(&mut s, 1_000);
+    s.delete_conversation(&ConvId::new("a"));
+    let commands = s.run_planned(Timestamp(10));
+    assert!(matches!(commands[..], [Command::SaveWriting(_)]));
+    assert_eq!(s.writing().planned[0].state, PlanState::CannotSend);
+    assert!(s.run_planned(Timestamp(1_000)).is_empty());
+}

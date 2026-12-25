@@ -395,6 +395,7 @@ impl State {
     pub fn delete_conversation(&mut self, conv: &ConvId) -> Option<Command> {
         let last = self.last_ref(conv);
         let c = self.conversations.remove(conv)?;
+        self.planned_stop(conv);
         self.drop_stars_of(conv);
         let arranged = Box::new(self.arrangement.take(conv));
         let window = self.windows.remove(conv);

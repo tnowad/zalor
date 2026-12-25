@@ -395,6 +395,17 @@ impl State {
         Some(command)
     }
 
+    /// The chat was deleted, blocked or left: nothing planned for it goes by itself, also
+    /// should the chat come back.
+    pub(crate) fn planned_stop(&mut self, conv: &ConvId) {
+        for p in &mut self.writing.data.planned {
+            if p.conv == *conv && p.state == PlanState::Waiting {
+                p.state = PlanState::CannotSend;
+                self.writing.dirty = true;
+            }
+        }
+    }
+
     /// A message was taken back: what replies to it does not go by itself.
     pub(crate) fn planned_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
         for p in &mut self.writing.data.planned {
