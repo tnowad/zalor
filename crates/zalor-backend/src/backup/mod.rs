@@ -16,6 +16,10 @@ pub const CACHE_DIR: &str = "chat-cache";
 /// The per-account composer drafts: unlike the derived caches they cannot be rebuilt, so the
 /// archive holds them.
 pub const DRAFTS_DIR: &str = "drafts";
+/// The person's GIF favourites, hidden sticker sets and the like, and the pictures of the
+/// stickers they made (`real/composer/my_stickers.rs`): neither can be rebuilt.
+pub const MY_STICKERS_DIR: &str = "my-stickers";
+pub const OWN_STICKERS_DIR: &str = "own-stickers";
 /// The message history's name in an archive (`message-history/<uid>.json`). On disk it is a
 /// folder of its own, so this entry is read and restored through [`crate::cache::history`].
 pub const MESSAGES_DIR: &str = "message-history";

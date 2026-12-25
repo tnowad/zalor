@@ -32,6 +32,8 @@ const PER_ACCOUNT: &[&str] = &[
     "imported-history",
     "list-cache",
     "media",
+    "my-stickers",
+    "own-stickers",
     "queues",
     "recent-search",
     "search-index",

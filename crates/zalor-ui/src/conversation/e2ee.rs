@@ -167,6 +167,12 @@ pub(crate) fn set_search_line(ctx: &egui::Context, say: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEARCH_LEAVES), say));
 }
 
+/// Whether a search here waits to be asked for: where the chat may be encrypted, nothing
+/// typed leaves the device before the person searches.
+pub(crate) fn search_asks(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique(SEARCH_LEAVES))) == Some(true)
+}
+
 /// That a search goes to Zalo, where the chat may be encrypted: the search is the user's own,
 /// but the chat around it is not where it goes.
 pub(crate) fn search_line(ui: &mut Ui) {

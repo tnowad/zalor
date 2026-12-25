@@ -249,6 +249,8 @@ pub enum Command {
     Link(crate::link_preview::LinkCommand),
     /// Load a page of GIFs or send one ([`crate::gif`]).
     Gif(crate::gif::GifCommand),
+    /// Own stickers, GIF favourites and the like, kept on this device.
+    MyStickers(crate::my_stickers::MyStickersCommand),
     /// Read the account's own product catalogs ([`crate::catalog`]).
     Catalog(crate::catalog::CatalogCommand),
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
@@ -415,6 +417,7 @@ zalo_redact::redacted_debug!(
         Contacts,
         Link,
         Gif,
+        MyStickers,
         Catalog,
         Privacy,
         Security,

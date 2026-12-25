@@ -369,6 +369,11 @@ impl AttachUi {
 
     /// Dropped files, pasted images and the screenshot shortcuts.
     fn input(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
+        // The sticker maker takes what is dropped or pasted on it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::sticker_maker::is_open(ctx) {
+            return;
+        }
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || self.editing.is_some()

@@ -1,9 +1,11 @@
 //! The `@gif` and `@sticker` commands of the input, like Zalo PC (`TagNameHelper`): picked from
 //! the `@` suggestions at the start of a message, the rest of the line searches, and the results
 //! sit above the input. Enter sends the first one, a click sends any, Escape leaves the command.
+//! In a chat that may be encrypted the words go to Zalo only on Enter, which then sends nothing.
 //! PC's third command, `@guggy`, needs the Guggy provider, which zalor does not have.
 
 use egui::{Id, Rect, Sense, Ui, pos2, vec2};
+use zalor_model::my_stickers::MyStickersEdit;
 use zalor_model::{ConvId, GifItem, MentionKind, State, StickerInfo};
 
 use super::suggest::Candidate;
@@ -102,7 +104,8 @@ impl CommandStrip {
         enter: bool,
         requests: &mut Vec<Request>,
     ) -> Option<Pick> {
-        self.search(ui, conv, kind, query, requests);
+        let asks = crate::e2ee::search_asks(ui.ctx());
+        let waits = self.search(ui, conv, (kind, query), asks, enter, requests);
         let gifs: Vec<&GifItem> = match kind {
             Kind::Gif => {
                 // As in the GIF tab, one character is no search.
@@ -121,7 +124,8 @@ impl CommandStrip {
             _ => Vec::new(),
         };
         let mut pick = None;
-        if enter {
+        // That Enter asked for the search, or there is nothing searched to send from yet.
+        if enter && !waits {
             pick = gifs
                 .first()
                 .map(|g| Pick::Gif((*g).clone()))
@@ -142,6 +146,12 @@ impl CommandStrip {
                                 .small()
                                 .color(p.text_secondary),
                         );
+                        if waits {
+                            let line = egui::RichText::new(t("search.ask"))
+                                .small()
+                                .color(p.text_secondary);
+                            ui.label(line);
+                        }
                         crate::e2ee::search_line(ui);
                         let scrolled = egui::ScrollArea::horizontal().show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -173,17 +183,25 @@ impl CommandStrip {
                         crate::components::scroll::finger_scroll(ui, &scrolled);
                     });
             });
+        if let Some(Pick::Gif(g)) = &pick {
+            requests.push(Request::MyStickers(Box::new(MyStickersEdit::GifUsed(
+                g.clone(),
+            ))));
+        }
         pick
     }
 
+    /// Asks for the results when it is time. Returns whether they wait for Enter, which is then
+    /// taken by the search rather than by a result.
     fn search(
         &mut self,
         ui: &Ui,
         conv: &ConvId,
-        kind: Kind,
-        query: &str,
+        (kind, query): (Kind, &str),
+        asks: bool,
+        enter: bool,
         requests: &mut Vec<Request>,
-    ) {
+    ) -> bool {
         let now = ui.input(|i| i.time);
         if self.typed.0 != query {
             self.typed = (query.to_owned(), now);
@@ -193,19 +211,26 @@ impl CommandStrip {
         }
         let key = (conv.clone(), kind, query.to_owned());
         if query.is_empty() || self.sent.as_ref() == Some(&key) {
-            return;
+            return false;
         }
-        let wait = SEARCH_DELAY - (now - self.typed.1);
-        if wait > 0.0 {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
-            return;
+        if asks {
+            if !enter {
+                return true;
+            }
+        } else {
+            let wait = SEARCH_DELAY - (now - self.typed.1);
+            if wait > 0.0 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                return false;
+            }
         }
         self.sent = Some(key);
         requests.push(match kind {
             Kind::Gif => Request::GifSearch(query.to_owned()),
             Kind::Sticker => Request::SearchStickers(query.to_owned()),
         });
+        asks
     }
 }
 

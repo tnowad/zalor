@@ -25,6 +25,19 @@ impl State {
         self.composer.request_store()
     }
 
+    /// Reads what is kept on this device (own stickers, GIF favourites...), once per account.
+    pub fn request_my_stickers(&mut self) -> Option<Command> {
+        self.account()?;
+        self.composer.request_my_stickers()
+    }
+
+    pub fn edit_my_stickers(&self, edit: crate::my_stickers::MyStickersEdit) -> Option<Command> {
+        self.account()?;
+        Some(Command::MyStickers(
+            crate::my_stickers::MyStickersCommand::Edit(Box::new(edit)),
+        ))
+    }
+
     pub fn edit_sticker_packs(&self, edit: PackEdit) -> Option<Command> {
         self.account()?;
         Some(Command::EditStickerPacks(edit))

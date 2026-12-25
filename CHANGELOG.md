@@ -19,6 +19,20 @@
 - A chat's places are listed in its info panel and found by search, name or address.
 - Notifications say that a location was sent, never where.
 
+### Stickers and GIFs
+- Make a sticker from a picture: crop, remove a background by colour or by hand, add a white
+  outline. It is kept on this device per account, is in the backup, and is sent as a picture.
+  A picture can also be dropped or pasted on the maker, or taken from a chat's picture (not in
+  chats that are or may be encrypted, block sharing, or for disappearing messages).
+- Hide sticker sets on this device.
+- The sticker search also finds stickers already loaded, with or without Vietnamese marks. In
+  an encrypted chat, typed words go to Zalo only on Enter or "Search Zalo".
+- GIF favourites and recently sent GIFs, a note that a GIF search goes to Zalo, and a button to
+  pause animations (follows "reduce motion" until pressed).
+- Favourite stickers are no longer lost by "clear cache".
+- Sticker animations are not restarted after the window was idle, and are not redrawn while the
+  window is hidden.
+
 ### Fixed
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,

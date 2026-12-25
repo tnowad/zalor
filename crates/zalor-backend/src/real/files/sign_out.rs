@@ -3,7 +3,7 @@
 //! | Removed | Where |
 //! |---|---|
 //! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
-//! | its search index, stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
+//! | its search index, stickers, own stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
 //! | messages waiting to be sent, and their files | `outbox/<uid>.json`, `outbox/<uid>/` |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
 //! | queue cursors, the sync identity key when it is this account's | `queues/<uid>.json`, `sync2.json` |
@@ -33,7 +33,7 @@ use zalo_client::session::{SIGNED_OUT_DIR, is_account_id as plain, note_signed_o
 use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
 
 use super::download_index;
-use crate::real::composer::sticker_store;
+use crate::real::composer::{my_stickers, sticker_store};
 use crate::real::e2ee;
 use crate::real::platform::Platform;
 use crate::real::stores::{
@@ -161,7 +161,11 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         index.clone(),
     ];
     let mut paths = crate::cache::account_paths(root, uid);
-    for file in files.into_iter().flatten() {
+    for file in files
+        .into_iter()
+        .chain(my_stickers::paths(root, uid))
+        .flatten()
+    {
         // What a killed process left while writing it.
         let mut tmp = file.as_os_str().to_owned();
         tmp.push(".tmp");

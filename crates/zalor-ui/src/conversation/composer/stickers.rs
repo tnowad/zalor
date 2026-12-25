@@ -13,8 +13,14 @@
 //! - a sticker shows its still picture and plays (five rounds) while the pointer is over it;
 //!   a click sends it.
 //!
-//! A right click makes a sticker a favourite (or not), kept in its own section; the button
-//! beside the search box opens the sticker store ([`crate::sticker_store_dialog`]).
+//! A right click (a long press) makes a sticker a favourite (or not), kept in its own section;
+//! the person's own stickers have one too. The buttons beside the search box make a sticker and
+//! open the sticker store ([`crate::sticker_store_dialog`]). Sets hidden on this device are
+//! left out.
+//!
+//! The search also looks through the stickers already here, with or without Vietnamese marks.
+//! In a chat that may be encrypted, the typed words go to Zalo only when Enter or "Search Zalo"
+//! asks for it.
 
 #![allow(
     clippy::cast_precision_loss,
@@ -23,6 +29,7 @@
     reason = "pixel and frame counts are small"
 )]
 
+use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::loading;
@@ -32,6 +39,7 @@ use crate::tokens::{radius, text};
 use crate::tokens::{size, space};
 use crate::{emoji_picker, input_mode};
 use egui::{Align2, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use zalor_model::my_stickers::OwnSticker;
 use zalor_model::sticker::StickerSource;
 use zalor_model::{State, StickerInfo};
 
@@ -60,6 +68,8 @@ pub enum Tab {
     #[default]
     Recent,
     Favorite,
+    /// The person's own.
+    Own,
     Pack(u64),
 }
 
@@ -134,6 +144,9 @@ pub struct StickerPanel {
     /// When the search text last changed, and whether that text was searched for.
     edited_at: f64,
     searched: bool,
+    /// The text was typed where searching has to be asked for: it is not searched by itself,
+    /// wherever the panel is opened next.
+    ask_first: bool,
     /// Scroll the list here on the next frame (a click on an icon).
     jump: Option<f32>,
     /// The list's scroll offset after the last frame.
@@ -147,12 +160,18 @@ pub struct StickerPanel {
 }
 
 /// A section of the list.
-struct Section {
+struct Section<'a> {
     tab: Tab,
-    title: String,
-    stickers: Option<Vec<StickerInfo>>,
+    title: &'a str,
+    stickers: Items<'a>,
     /// Stickers it takes room for.
     count: usize,
+}
+
+enum Items<'a> {
+    Loading,
+    Server(Vec<&'a StickerInfo>),
+    Own(&'a [OwnSticker]),
 }
 
 impl StickerPanel {
@@ -171,11 +190,12 @@ impl StickerPanel {
     /// Draws the panel. Returns the sticker the user clicked and what to load.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> (Option<StickerInfo>, Vec<Request>) {
         let mut requests = vec![Request::StickerPacks];
+        crate::sticker_view::want_kept(ui.ctx());
         ui.set_width(emoji_picker::panel_width(ui.ctx()));
         let results = self.search_row(ui, state, &mut requests);
         crate::e2ee::search_line(ui);
         let picked = match results {
-            Some(results) => self.results(ui, state, results),
+            Some(results) => self.results(ui, state, &results, &mut requests),
             None => self.list(ui, state, &mut requests),
         };
         if self.search.trim().is_empty() {
@@ -200,22 +220,31 @@ impl StickerPanel {
             Sense::hover(),
         );
         let inner = rect.shrink2(vec2(space::M, (rect.height() - side) / 2.0));
-        let store = Rect::from_min_size(pos2(inner.right() - side, inner.top()), vec2(side, side));
-        let mut store_ui = ui.new_child(egui::UiBuilder::new().max_rect(store));
-        if IconButton::new(crate::icons::PLUS, t("sticker.store"))
-            .thin(18.0)
-            .show(&mut store_ui)
-            .clicked()
-        {
+        let mut right = inner.right();
+        let mut button = |ui: &mut Ui, glyph, hint| {
+            let at = Rect::from_min_size(pos2(right - side, inner.top()), vec2(side, side));
+            right = at.left() - space::XS;
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+            IconButton::new(glyph, hint)
+                .thin(18.0)
+                .show(&mut child)
+                .clicked()
+        };
+        if button(ui, crate::icons::PLUS, t("sticker.store")) {
             crate::sticker_store_dialog::request_open(ui.ctx());
             ui.close();
         }
-        let mut edit_ui = ui
-            .new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(store.left() - space::XS)));
+        #[cfg(not(target_arch = "wasm32"))]
+        if button(ui, crate::icons::PENCIL_SIMPLE, t("sticker.make")) {
+            crate::sticker_store_dialog::request_make(ui.ctx());
+            ui.close();
+        }
+        let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(right)));
         let had_text = !self.search.is_empty();
         let edit = TextField::search("zalor-sticker-search", &mut self.search)
             .hint(t("composer.search_stickers"))
             .show(&mut edit_ui);
+        let asks = crate::e2ee::search_asks(ui.ctx());
         // The field's own clear button.
         if had_text && self.search.is_empty() && !edit.changed() {
             self.searched = false;
@@ -226,38 +255,45 @@ impl StickerPanel {
             self.edited_at = now;
             self.searched = false;
             self.focus = None;
+            self.ask_first = asks;
         }
         let text = self.search.trim().to_owned();
         if text.is_empty() {
             return None;
         }
+        let ask_first = asks || self.ask_first;
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if !self.searched {
             let wait = SEARCH_DELAY - (now - self.edited_at);
-            if wait <= 0.0 || edit.lost_focus() {
+            let go = if ask_first {
+                enter
+            } else {
+                wait <= 0.0 || edit.lost_focus()
+            };
+            if go {
                 requests.push(Request::SearchStickers(text.clone()));
                 self.searched = true;
-            } else {
+            } else if !ask_first {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs_f64(wait));
             }
         }
-        let found = match state.composer().sticker_search() {
-            Some((k, Some(found))) if k == text => Some(found.into_iter().cloned().collect()),
-            _ => None,
-        };
-        Some(Results { found })
+        Some(Results {
+            text,
+            ask: ask_first && !self.searched,
+        })
     }
 
     /// Arrow keys and Enter in the results (`_onKeyPress`), taken before the search box.
     fn result_keys(&mut self, ui: &mut Ui, state: &State) {
         let text = self.search.trim();
-        let Some((k, Some(found))) = state.composer().sticker_search() else {
-            return;
-        };
-        if text.is_empty() || k != text || found.is_empty() {
+        if text.is_empty() {
             return;
         }
-        let len = found.len();
+        let len = found(state, text).stickers.len();
+        if len == 0 {
+            return;
+        }
         ui.input_mut(|i| {
             for key in [
                 Key::ArrowDown,
@@ -274,21 +310,38 @@ impl StickerPanel {
         });
     }
 
-    fn results(&mut self, ui: &mut Ui, state: &State, results: Results) -> Option<StickerInfo> {
+    fn results(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        results: &Results,
+        requests: &mut Vec<Request>,
+    ) -> Option<StickerInfo> {
         let mut picked = None;
-        let height = list_height(ui.ctx());
-        let Some(list) = results.found else {
-            ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
-                loading::show(ui, None);
-                ui.set_min_height(ui.available_height());
+        let mut height = list_height(ui.ctx());
+        if results.ask {
+            let top = ui.cursor().min.y;
+            ui.vertical_centered(|ui| {
+                if Button::secondary(t("search.on_zalo")).show(ui).clicked() {
+                    requests.push(Request::SearchStickers(results.text.clone()));
+                    self.searched = true;
+                }
             });
-            return None;
-        };
+            height = (height - (ui.cursor().min.y - top)).max(0.0);
+        }
+        let Found {
+            stickers: list,
+            answered,
+        } = found(state, &results.text);
         if list.is_empty() {
             ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
-                EmptyState::new(t("composer.stickers_not_found"))
-                    .icon(crate::icons::STICKER)
-                    .show(ui);
+                if answered {
+                    EmptyState::new(t("composer.stickers_not_found"))
+                        .icon(crate::icons::STICKER)
+                        .show(ui);
+                } else if !results.ask {
+                    loading::show(ui, None);
+                }
                 ui.set_min_height(ui.available_height());
             });
             return None;
@@ -297,7 +350,7 @@ impl StickerPanel {
         if let Some(at) = self.focus
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
         {
-            picked = list.get(at).cloned();
+            picked = list.get(at).map(|s| (*s).clone());
         }
         let mut hovered = None;
         let scrolled = egui::ScrollArea::vertical()
@@ -311,13 +364,17 @@ impl StickerPanel {
                 ui.allocate_space(vec2(width, total));
                 for (i, s) in list.iter().enumerate() {
                     let cell = cell_rect(origin, width, i, 0.0);
+                    if !ui.is_rect_visible(cell) {
+                        continue;
+                    }
                     let r = draw_cell(ui, state, cell, s, self.focus == Some(i), "search");
                     if r.hovered() {
                         hovered = Some(i);
                     }
                     if r.clicked() {
-                        picked = Some(s.clone());
+                        picked = Some((*s).clone());
                     }
+                    favorite_on_right_click(&r, state, s, requests);
                 }
                 if let Some(at) = self.focus
                     && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp))
@@ -335,37 +392,51 @@ impl StickerPanel {
         picked
     }
 
-    /// The sections of the list: Recent first, then a section per pack.
-    fn sections(state: &State) -> Vec<Section> {
-        let mut out = Vec::new();
-        let recent = state.composer().recent_stickers();
-        if !recent.is_empty() {
+    /// The sections of the list: Recent first, then the favourites, the person's own and a
+    /// section per pack that is not hidden.
+    fn sections(state: &State) -> Vec<Section<'_>> {
+        let composer = state.composer();
+        let kept = composer.my_stickers();
+        let listed = |tab, title, stickers: Vec<_>| Section {
+            tab,
+            title,
+            count: stickers.len(),
+            stickers: Items::Server(stickers),
+        };
+        let mut out = vec![
+            listed(
+                Tab::Recent,
+                t("composer.stickers_recent"),
+                composer.recent_stickers().iter().collect(),
+            ),
+            listed(
+                Tab::Favorite,
+                t("sticker.favorites"),
+                composer.favorite_stickers().iter().collect(),
+            ),
+        ];
+        out.retain(|s| s.count > 0);
+        if let Some(own) = kept.map(|k| k.own.as_slice())
+            && !own.is_empty()
+        {
             out.push(Section {
-                tab: Tab::Recent,
-                title: t("composer.stickers_recent").to_owned(),
-                stickers: Some(recent.to_vec()),
-                count: recent.len(),
+                tab: Tab::Own,
+                title: t("sticker.made"),
+                stickers: Items::Own(own),
+                count: own.len(),
             });
         }
-        let favorites = state.composer().favorite_stickers();
-        if !favorites.is_empty() {
-            out.push(Section {
-                tab: Tab::Favorite,
-                title: t("sticker.favorites").to_owned(),
-                stickers: Some(favorites.to_vec()),
-                count: favorites.len(),
-            });
-        }
-        for pack in state.composer().sticker_packs().unwrap_or_default() {
-            let stickers: Option<Vec<StickerInfo>> = state
-                .composer()
-                .pack_stickers(pack.id)
-                .map(|it| it.cloned().collect());
+        for pack in composer.sticker_packs().unwrap_or_default() {
+            if kept.is_some_and(|k| k.hidden_packs.contains(&pack.id)) {
+                continue;
+            }
+            let stickers: Option<Vec<&StickerInfo>> =
+                composer.pack_stickers(pack.id).map(Iterator::collect);
             let count = stickers.as_ref().map_or(pack.total, Vec::len);
             out.push(Section {
                 tab: Tab::Pack(pack.id),
-                title: pack.name.clone(),
-                stickers,
+                title: &pack.name,
+                stickers: stickers.map_or(Items::Loading, Items::Server),
                 count,
             });
         }
@@ -417,7 +488,7 @@ impl StickerPanel {
                     continue;
                 }
                 if let Tab::Pack(id) = section.tab
-                    && section.stickers.is_none()
+                    && matches!(section.stickers, Items::Loading)
                 {
                     requests.push(Request::StickerPack(id));
                 }
@@ -425,38 +496,12 @@ impl StickerPanel {
                 ui.painter().text(
                     pos2(head.min.x + 14.0, head.center().y),
                     Align2::LEFT_CENTER,
-                    &section.title,
+                    section.title,
                     crate::theme::semibold(text::SMALL),
                     p.text_secondary,
                 );
-                match &section.stickers {
-                    Some(list) => {
-                        for (i, s) in list.iter().enumerate() {
-                            let cell = cell_rect(origin, width, i, top + LABEL);
-                            if !ui.is_rect_visible(cell) {
-                                continue;
-                            }
-                            let salt = format!("{:?}", section.tab);
-                            let r = draw_cell(ui, state, cell, s, false, &salt);
-                            if r.clicked() {
-                                picked = Some((s.clone(), section.tab == Tab::Recent));
-                            }
-                            favorite_on_right_click(&r, state, s, requests);
-                        }
-                    }
-                    None => {
-                        for i in 0..section.count {
-                            let cell = cell_rect(origin, width, i, top + LABEL);
-                            if ui.is_rect_visible(cell) {
-                                let inner = Rect::from_center_size(
-                                    cell.center(),
-                                    vec2(PANEL_SIDE, PANEL_SIDE) * 0.8,
-                                );
-                                ui.painter().rect_filled(inner, radius::CARD, p.page_bg);
-                            }
-                        }
-                    }
-                }
+                let origin = origin + vec2(0.0, top + LABEL);
+                section_body(ui, state, section, origin, width, &mut picked, requests);
             }
         });
         crate::components::scroll::finger_scroll(ui, &out);
@@ -555,8 +600,9 @@ impl StickerPanel {
                     ui.scope_id().with(("sticker-tab", i)),
                     Sense::click(),
                 )
-                .on_hover_text(&section.title)
+                .on_hover_text(section.title)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, section.title));
             if active {
                 clip.rect_filled(cell, 0.0, p.row_selected);
                 clip.rect_filled(
@@ -574,6 +620,15 @@ impl StickerPanel {
                         icon.center(),
                         Align2::CENTER_CENTER,
                         super::icons::CLOCK_COUNTER_CLOCKWISE,
+                        egui::FontId::proportional(size::ICON),
+                        if active { p.primary } else { p.text_secondary },
+                    );
+                }
+                Tab::Own => {
+                    clip.text(
+                        icon.center(),
+                        Align2::CENTER_CENTER,
+                        crate::icons::PENCIL_SIMPLE,
                         egui::FontId::proportional(size::ICON),
                         if active { p.primary } else { p.text_secondary },
                     );
@@ -617,6 +672,57 @@ impl StickerPanel {
     }
 }
 
+/// The rows of one section, their top at `origin`.
+fn section_body(
+    ui: &mut Ui,
+    state: &State,
+    section: &Section<'_>,
+    origin: egui::Pos2,
+    width: f32,
+    picked: &mut Option<(StickerInfo, bool)>,
+    requests: &mut Vec<Request>,
+) {
+    let cells = |i| cell_rect(origin, width, i, 0.0);
+    match &section.stickers {
+        Items::Server(list) => {
+            let salt = format!("{:?}", section.tab);
+            for (i, s) in list.iter().enumerate() {
+                let cell = cells(i);
+                if !ui.is_rect_visible(cell) {
+                    continue;
+                }
+                let r = draw_cell(ui, state, cell, s, false, &salt);
+                if r.clicked() {
+                    *picked = Some(((*s).clone(), section.tab == Tab::Recent));
+                }
+                favorite_on_right_click(&r, state, s, requests);
+            }
+        }
+        Items::Own(list) => {
+            for (i, s) in list.iter().enumerate() {
+                let cell = cells(i);
+                if ui.is_rect_visible(cell)
+                    && crate::own_stickers::cell(ui, cell, PANEL_SIDE, s, "panel").clicked()
+                {
+                    requests.push(Request::SendOwn(Box::new(s.clone())));
+                    ui.close();
+                }
+            }
+        }
+        Items::Loading => {
+            let page = crate::theme::palette(ui).page_bg;
+            for i in 0..section.count {
+                let cell = cells(i);
+                if ui.is_rect_visible(cell) {
+                    let inner =
+                        Rect::from_center_size(cell.center(), vec2(PANEL_SIDE, PANEL_SIDE) * 0.8);
+                    ui.painter().rect_filled(inner, radius::CARD, page);
+                }
+            }
+        }
+    }
+}
+
 /// A right click adds the sticker to the favourites, or takes it out.
 pub(crate) fn favorite_on_right_click(
     r: &egui::Response,
@@ -628,23 +734,68 @@ pub(crate) fn favorite_on_right_click(
     if r.secondary_clicked() {
         requests.push(Request::Favorite(Box::new(sticker.clone()), !favorite));
     }
-    r.clone().on_hover_text(t(if favorite {
-        "sticker.unfavorite_hint"
-    } else {
-        "sticker.favorite_hint"
-    }));
+    r.clone()
+        .on_hover_text(t(match (favorite, input_mode::is_touch(&r.ctx)) {
+            (true, false) => "sticker.unfavorite_hint",
+            (false, false) => "sticker.favorite_hint",
+            (true, true) => "sticker.unfavorite_touch",
+            (false, true) => "sticker.favorite_touch",
+        }));
 }
 
 /// The search's state while the box has text.
 struct Results {
-    /// The stickers found, once the answer is in.
-    found: Option<Vec<StickerInfo>>,
+    text: String,
+    /// The words have not gone to Zalo, and only the person sends them.
+    ask: bool,
+}
+
+/// The stickers a search for some words shows.
+struct Found<'a> {
+    stickers: Vec<&'a StickerInfo>,
+    /// Zalo has answered for these words.
+    answered: bool,
+}
+
+/// Those already here whose words (or set's name) hold `text`, ignoring case and Vietnamese
+/// marks, then what Zalo answered for exactly `text`.
+fn found<'a>(state: &'a State, text: &str) -> Found<'a> {
+    let composer = state.composer();
+    let needle = zalor_model::text::fold_vietnamese(text.trim());
+    let holds = |s: &str| zalor_model::text::fold_vietnamese(s).contains(&needle);
+    let mut stickers: Vec<&StickerInfo> = composer
+        .recent_stickers()
+        .iter()
+        .chain(composer.favorite_stickers())
+        .filter(|s| holds(&s.text))
+        .collect();
+    let hidden = composer.my_stickers().map(|k| &k.hidden_packs);
+    for pack in composer.sticker_packs().unwrap_or_default() {
+        if hidden.is_some_and(|h| h.contains(&pack.id)) {
+            continue;
+        }
+        let whole = holds(&pack.name);
+        if let Some(list) = composer.pack_stickers(pack.id) {
+            stickers.extend(list.filter(|s| whole || holds(&s.text)));
+        }
+    }
+    let answer = match composer.sticker_search() {
+        Some((k, Some(found))) if k == text => Some(found),
+        _ => None,
+    };
+    let answered = answer.is_some();
+    stickers.extend(answer.into_iter().flatten());
+    let mut seen = std::collections::HashSet::new();
+    stickers.retain(|s| seen.insert(s.id));
+    Found { stickers, answered }
 }
 
 #[cfg(test)]
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
+    use zalor_model::my_stickers::MyStickers;
+    use zalor_model::{ClientEvent, StickerPack};
 
     #[test]
     fn sections_stack_a_title_and_rows_of_four() {
@@ -691,6 +842,132 @@ mod tests {
             "an icon left of the view"
         );
         assert_eq!(tab_scroll(5, 100.0, 300.0), 100.0, "already visible");
+    }
+
+    fn signed_in() -> State {
+        let mut state = crate::responsive_tests::signed_in_state();
+        let pack = |id, name: &str| StickerPack {
+            id,
+            name: name.into(),
+            icon_url: None,
+            total: 1,
+        };
+        state.apply(ClientEvent::StickerPacksLoaded(vec![
+            pack(1, "Mèo Con"),
+            pack(2, "Dog"),
+        ]));
+        let sticker = |id, pack, text: &str| StickerInfo {
+            id,
+            cate_id: pack,
+            text: text.into(),
+            ..StickerInfo::default()
+        };
+        state.apply(ClientEvent::StickersLoaded {
+            pack: 1,
+            stickers: vec![sticker(10, 1, "Ngủ ngon")],
+        });
+        state.apply(ClientEvent::StickersLoaded {
+            pack: 2,
+            stickers: vec![sticker(20, 2, "Chào buổi sáng")],
+        });
+        state
+    }
+
+    fn ids(state: &State, text: &str) -> Vec<u64> {
+        found(state, text).stickers.iter().map(|s| s.id).collect()
+    }
+
+    #[test]
+    fn what_is_here_is_found_with_and_without_marks() {
+        let state = signed_in();
+        assert_eq!(ids(&state, "chao"), [20]);
+        assert_eq!(ids(&state, "Chào"), [20]);
+        assert_eq!(ids(&state, "NGU NGON"), [10]);
+        assert_eq!(ids(&state, "meo"), [10], "the set's name");
+        assert!(ids(&state, "xyz").is_empty());
+        assert!(!found(&state, "chao").answered);
+    }
+
+    #[test]
+    fn hidden_sets_are_left_out_and_own_stickers_have_a_section() {
+        let mut state = signed_in();
+        let tabs = |s: &State| {
+            StickerPanel::sections(s)
+                .iter()
+                .map(|s| s.tab)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tabs(&state), [Tab::Pack(1), Tab::Pack(2)]);
+        let mut my = MyStickers::default();
+        my.hidden_packs.insert(1);
+        my.own.push(OwnSticker {
+            id: 1,
+            width: 1,
+            height: 1,
+            png: vec![0].into(),
+        });
+        state.apply(ClientEvent::MyStickersLoaded(Box::new(my)));
+        assert_eq!(tabs(&state), [Tab::Own, Tab::Pack(2)]);
+        assert!(ids(&state, "meo").is_empty(), "nor searched");
+    }
+
+    /// Types `text` into the panel's search box, then waits past the delay, then maybe
+    /// presses Enter. What was asked for.
+    fn type_search(asks: bool, enter: bool) -> Vec<String> {
+        let state = signed_in();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        crate::e2ee::set_search_line(&ctx, asks);
+        let mut panel = StickerPanel::default();
+        let mut sent = Vec::new();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: pos2(60.0, 22.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let enter_key = egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let frames = [
+            vec![],
+            vec![egui::Event::PointerMoved(pos2(60.0, 22.0)), click(true)],
+            vec![click(false)],
+            vec![egui::Event::Text("meo".into())],
+            vec![],
+            vec![],
+            if enter { vec![enter_key] } else { vec![] },
+        ];
+        for (i, events) in frames.into_iter().enumerate() {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+                time: Some(i as f64),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                for r in panel.show(ui, &state).1 {
+                    if let Request::SearchStickers(k) = r {
+                        sent.push(k);
+                    }
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(panel.search, "meo", "the words reached the box");
+        sent
+    }
+
+    #[test]
+    fn typed_words_wait_for_enter_where_the_chat_may_be_encrypted() {
+        assert_eq!(type_search(false, false), ["meo"]);
+        assert!(type_search(true, false).is_empty());
+        assert_eq!(type_search(true, true), ["meo"]);
     }
 
     #[test]

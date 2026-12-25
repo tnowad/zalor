@@ -46,7 +46,7 @@ pub struct Scoped {
 pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
     let mut scoped = Scoped::default();
     let own = account_files(uid);
-    let [own_cache, _, own_history] = &own;
+    let [own_cache, _, own_history, ..] = &own;
     let mut legacy_cache = None;
     let mut legacy_history = History::default();
     let own_prefs = prefs_file(uid);
@@ -152,11 +152,11 @@ pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
 /// the names it has now.
 fn add_legacy_files(
     scoped: &mut Scoped,
-    own: &[String; 3],
+    own: &[String; 5],
     legacy_cache: Option<Vec<u8>>,
     legacy_history: &History,
 ) {
-    let [own_cache, _, own_history] = own;
+    let [own_cache, _, own_history, ..] = own;
     if let Some(data) = legacy_cache
         && !scoped.files.iter().any(|(n, _)| n == own_cache)
     {

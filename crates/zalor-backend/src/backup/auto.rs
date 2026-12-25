@@ -25,7 +25,9 @@ use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
 use super::archive::{self, Dirs, Key};
-use super::{CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR};
+use super::{
+    CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR,
+};
 use crate::cache::history::History;
 
 mod files;
@@ -85,6 +87,9 @@ impl App {
                             .apply(ClientEvent::Restored(Box::new(snapshot)));
                         core.dispatch_all(follow_ups);
                     }
+                    core.dispatch(zalor_model::Command::MyStickers(
+                        zalor_model::my_stickers::MyStickersCommand::Load,
+                    ));
                     for (conv, draft) in drafts {
                         let conv = ConvId::new(conv);
                         if core.state().draft(&conv).is_some() {
@@ -612,10 +617,11 @@ impl AutoBackup {
 
     /// Brings back the chats cache and the drafts: only this account's, and only those.
     fn restore(&self, uid: &str, setup: &Setup, password: &Password) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts, messages), used) = match self.open_newest(uid, setup, password) {
-            Ok(opened) => opened,
-            Err(e) => return (e, None),
-        };
+        let ((snapshot, drafts, messages, stickers), used) =
+            match self.open_newest(uid, setup, password) {
+                Ok(opened) => opened,
+                Err(e) => return (e, None),
+            };
         if (self.0.app.account)().as_deref() != Some(uid) {
             return (Outcome::Data, None);
         }
@@ -627,14 +633,29 @@ impl AutoBackup {
             // The synced copy may hold what was removed since the backup was made.
             crate::real::scrub_restored(data, uid);
         }
+        if let Some(data) = self.0.dirs.data.as_deref() {
+            let dirs = Dirs {
+                data: Some(data.to_owned()),
+                config: None,
+            };
+            if let Err(e) = archive::write_files(&dirs, &stickers) {
+                log::warn!("cannot restore own stickers: {}", e.kind());
+                return (Outcome::Data, None);
+            }
+        }
         (self.0.app.restore)(uid, snapshot, drafts);
         (Outcome::Restored, Some(used))
     }
 }
 
 /// What a restore brings back.
-/// The chat cache, the drafts and the message history of a backup.
-type Contents = (Option<Snapshot>, Drafts, Option<Vec<u8>>);
+/// The chat cache, the drafts, the message history and the files of own stickers of a backup.
+type Contents = (
+    Option<Snapshot>,
+    Drafts,
+    Option<Vec<u8>>,
+    Vec<(String, Vec<u8>)>,
+);
 
 /// The chats cache and drafts of `uid` in an archive's files.
 fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome> {
@@ -656,7 +677,11 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
     };
     let messages = format!("{MESSAGES_DIR}/{uid}.json");
     let messages = find(&messages).map(|(_, data)| data.clone());
-    Ok((snapshot, drafts, messages))
+    let stickers = [MY_STICKERS_DIR, OWN_STICKERS_DIR]
+        .iter()
+        .filter_map(|dir| find(&format!("{dir}/{uid}.json")).cloned())
+        .collect();
+    Ok((snapshot, drafts, messages, stickers))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.

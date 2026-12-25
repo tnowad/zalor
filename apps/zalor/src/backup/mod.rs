@@ -13,7 +13,8 @@
 //!    claims it in Settings. It is never deleted unless its messages are first saved elsewhere.
 //! 2. **Export and restore zalor's own data**, of the signed-in account only
 //!    ([`scope`]): its chat cache (`chat-cache/<uid>.json`), imported history,
-//!    composer drafts (`drafts/<uid>.json`), when asked the message history
+//!    composer drafts (`drafts/<uid>.json`), own stickers and what is kept with them
+//!    (`own-stickers/<uid>.json`, `my-stickers/<uid>.json`), when asked the message history
 //!    (`message-history/<uid>.json`, the newest [`HISTORY_BUDGET`] bytes), its mutes and the
 //!    like (`accounts/<uid>.json`) and
 //!    `settings.json` without other accounts' parts,

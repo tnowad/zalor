@@ -10,18 +10,25 @@
 //!   tile to it once loaded; zalor plays one at a time to keep the decoded frames small);
 //! - the list asks for more when scrolled to the bottom; a click sends the GIF.
 //!
-//! There is no "Recent" row: the official one is dead code (`getRecentGifs()` returns `[]`).
+//! Favourites (a right click or a long press on a tile) and the GIFs sent recently are kept on
+//! this device and shown above "Trending". The official client has no such rows that work
+//! (`getRecentGifs()` returns `[]`). A line says that a search goes to Zalo; in a chat that may
+//! be encrypted the words go only on Enter or "Search Zalo". The button beside the box pauses
+//! animations.
 
 #![allow(clippy::cast_precision_loss, reason = "tile counts are small")]
 
 use crate::tokens::{radius, text};
 use std::time::Duration;
 
-use egui::{Align2, CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, RichText, Sense, Ui, pos2, vec2};
+use zalor_model::my_stickers::MyStickersEdit;
 use zalor_model::{GifItem, State};
 
 use super::Request;
+use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
 use crate::components::loading;
 use crate::components::text_field::TextField;
 use crate::i18n::t;
@@ -51,6 +58,8 @@ pub struct GifPanel {
     edited_at: f64,
     /// The text last sent to the model.
     sent_text: String,
+    /// The text was typed where searching has to be asked for.
+    ask_first: bool,
     /// The tab has been showing since the last frame it was not (for [`State::gif_tab_opened`]).
     showing: bool,
 }
@@ -86,6 +95,7 @@ pub fn show(ui: &mut Ui, state: &State) -> (Option<GifItem>, Vec<Request>) {
         requests.push(Request::GifTabOpened);
     }
     requests.push(Request::GifTrending);
+    crate::sticker_view::want_kept(ui.ctx());
     ui.set_width(emoji_picker::panel_width(ui.ctx()));
     let picked = body(ui, state, &mut me, &mut requests);
     store(ui, me);
@@ -98,36 +108,51 @@ fn body(
     me: &mut GifPanel,
     requests: &mut Vec<Request>,
 ) -> Option<GifItem> {
+    let chrome_top = ui.cursor().min.y;
     search_row(ui, state, me, requests);
-    crate::e2ee::search_line(ui);
+    let note = RichText::new(t("gif.note")).weak().size(text::CAPTION);
+    ui.add(egui::Label::new(note).wrap());
+    let asks = crate::e2ee::search_asks(ui.ctx()) || me.ask_first;
+    if asks && me.search != me.sent_text && me.search.trim().chars().count() > 1 {
+        ui.vertical_centered(|ui| {
+            if Button::secondary(t("search.on_zalo")).show(ui).clicked() {
+                me.sent_text.clone_from(&me.search);
+                requests.push(Request::GifSearch(me.search.clone()));
+            }
+        });
+    }
     let gifs = state.gifs();
-    let (title, feed) = match gifs.search() {
-        Some((_, feed)) => (None, feed),
-        None => (Some(t("gif.trending")), gifs.trending()),
-    };
-    let searching = title.is_none();
+    let search = gifs.search().filter(|_| !me.sent_text.is_empty());
+    let searching = search.is_some();
+    let feed = search.map_or_else(|| gifs.trending(), |(_, feed)| feed);
     let mut picked = None;
-    let chrome = emoji_picker::tabs_height(ui.ctx()) + search_row_height(ui.ctx());
+    let taken = ui.cursor().min.y - chrome_top;
+    let chrome = emoji_picker::tabs_height(ui.ctx()) + taken;
     let height = emoji_picker::body_height(ui.ctx(), LIST_HEIGHT, chrome);
     let out = egui::ScrollArea::vertical()
         .id_salt(("zalor-gif-list", searching))
         .max_height(height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let p = crate::theme::palette(ui);
-            if let Some(title) = title {
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), LABEL), Sense::hover());
-                ui.painter().text(
-                    pos2(rect.left() + 10.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    title,
-                    crate::theme::semibold(text::SMALL),
-                    p.text,
-                );
+            let kept = state.composer().my_stickers().filter(|_| !searching);
+            if let Some(kept) = kept {
+                for (title, items, salt) in [
+                    ("gif.favorites", &kept.gif_favorites, "favorite"),
+                    ("gif.recent", &kept.gif_recent, "recent"),
+                ] {
+                    if items.is_empty() {
+                        continue;
+                    }
+                    label(ui, t(title));
+                    ui.push_id(salt, |ui| {
+                        grid(ui, state, items, &mut picked, requests);
+                    });
+                }
             }
-            let items = feed.items();
-            if items.is_empty() {
+            if !searching {
+                label(ui, t("gif.trending"));
+            }
+            if feed.items().is_empty() {
                 let height = height - if searching { 0.0 } else { LABEL };
                 ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
                     if feed.empty() || feed.failed() {
@@ -145,39 +170,12 @@ fn body(
                 });
                 return;
             }
-            let width = ui.available_width();
-            let origin = ui.cursor().min;
-            // Two at the panel's width, more in the wide panel of a phone on its side.
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a handful of columns"
-            )]
-            let columns = (((width - LEFT) / (TILE.x + 2.0 * MARGIN)) as usize).max(1);
-            let rows = items.len().div_ceil(columns);
-            let row_h = TILE.y + 2.0 * MARGIN;
-            let footer = if feed.loading() { 36.0 } else { 0.0 };
-            ui.allocate_space(vec2(width, rows as f32 * row_h + footer));
-            for (i, gif) in items.iter().enumerate() {
-                let (row, col) = (i / columns, i % columns);
-                let min = pos2(
-                    origin.x + LEFT + col as f32 * (TILE.x + 2.0 * MARGIN) + MARGIN,
-                    origin.y + row as f32 * row_h + MARGIN,
-                );
-                let rect = Rect::from_min_size(min, TILE);
-                if !ui.is_rect_visible(rect) {
-                    continue;
-                }
-                if tile(ui, state, gif, rect).clicked() {
-                    picked = Some(gif.clone());
-                }
-            }
+            grid(ui, state, feed.items(), &mut picked, requests);
             if feed.loading() {
-                let at = pos2(
-                    origin.x + width / 2.0,
-                    origin.y + rows as f32 * row_h + 18.0,
-                );
-                egui::Spinner::new().paint_at(ui, Rect::from_center_size(at, vec2(22.0, 22.0)));
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+                egui::Spinner::new()
+                    .paint_at(ui, Rect::from_center_size(rect.center(), vec2(22.0, 22.0)));
             }
         });
     crate::components::scroll::finger_scroll(ui, &out);
@@ -189,10 +187,104 @@ fn body(
             Request::GifMoreTrending
         });
     }
+    if let Some(gif) = &picked {
+        requests.push(Request::MyStickers(Box::new(MyStickersEdit::GifUsed(
+            gif.clone(),
+        ))));
+    }
     picked
 }
 
-/// The search box.
+fn label(ui: &mut Ui, title: &str) {
+    let p = crate::theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), LABEL), Sense::hover());
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        crate::theme::semibold(text::SMALL),
+        p.text,
+    );
+}
+
+/// The tiles of `items`: two at the panel's width, more in the wide panel of a phone on its side.
+fn grid(
+    ui: &mut Ui,
+    state: &State,
+    items: &[GifItem],
+    picked: &mut Option<GifItem>,
+    requests: &mut Vec<Request>,
+) {
+    let width = ui.available_width();
+    let origin = ui.cursor().min;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a handful of columns"
+    )]
+    let columns = (((width - LEFT) / (TILE.x + 2.0 * MARGIN)) as usize).max(1);
+    let rows = items.len().div_ceil(columns);
+    let row_h = TILE.y + 2.0 * MARGIN;
+    ui.allocate_space(vec2(width, rows as f32 * row_h));
+    for (i, gif) in items.iter().enumerate() {
+        let (row, col) = (i / columns, i % columns);
+        let min = pos2(
+            origin.x + LEFT + col as f32 * (TILE.x + 2.0 * MARGIN) + MARGIN,
+            origin.y + row as f32 * row_h + MARGIN,
+        );
+        let rect = Rect::from_min_size(min, TILE);
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let response = tile(ui, state, gif, rect);
+        if response.clicked() {
+            *picked = Some(gif.clone());
+        }
+        favorite(ui, state, gif, &response, requests);
+    }
+}
+
+/// The mark of a favourite, and the right click or long press that sets it.
+fn favorite(
+    ui: &Ui,
+    state: &State,
+    gif: &GifItem,
+    response: &egui::Response,
+    requests: &mut Vec<Request>,
+) {
+    let Some(kept) = state.composer().my_stickers() else {
+        return;
+    };
+    let on = kept.is_favorite_gif(&gif.id);
+    if on {
+        let at = response.rect.right_top() + vec2(-space::M, space::M);
+        let p = crate::theme::palette(ui);
+        ui.painter().circle_filled(at, space::M, p.surface);
+        ui.painter().text(
+            at,
+            Align2::CENTER_CENTER,
+            crate::icons::STAR,
+            egui::FontId::proportional(text::SMALL),
+            p.primary,
+        );
+    }
+    if response.secondary_clicked() {
+        requests.push(Request::MyStickers(Box::new(MyStickersEdit::GifFavorite {
+            gif: gif.clone(),
+            on: !on,
+        })));
+    }
+    response
+        .clone()
+        .on_hover_text(t(match (on, input_mode::is_touch(ui.ctx())) {
+            (true, false) => "sticker.unfavorite_hint",
+            (false, false) => "sticker.favorite_hint",
+            (true, true) => "sticker.unfavorite_touch",
+            (false, true) => "sticker.favorite_touch",
+        }));
+}
+
+/// The search box, and the button that pauses animations.
 fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<Request>) {
     let now = ui.input(|i| i.time);
     let side = input_mode::target(ui.ctx(), size::CONTROL);
@@ -201,10 +293,28 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
         Sense::hover(),
     );
     let inner = rect.shrink2(vec2(space::M, (rect.height() - side) / 2.0));
+    let pause = Rect::from_min_size(pos2(inner.right() - side, inner.top()), vec2(side, side));
+    let paused = crate::gif_anim::paused(ui.ctx());
+    let (glyph, hint) = if paused {
+        (crate::icons::PLAY, t("motion.play"))
+    } else {
+        (crate::icons::PAUSE, t("motion.pause"))
+    };
+    let mut pause_ui = ui.new_child(egui::UiBuilder::new().max_rect(pause));
+    if IconButton::new(glyph, hint)
+        .thin(18.0)
+        .show(&mut pause_ui)
+        .clicked()
+    {
+        requests.push(Request::MyStickers(Box::new(MyStickersEdit::PauseMotion(
+            !paused,
+        ))));
+    }
+    let right = pause.left() - space::XS;
     let busy = state.gifs().search().is_some_and(|(_, f)| f.loading());
     let spinner = if busy { SPINNER + space::M } else { 0.0 };
     let mut edit_ui =
-        ui.new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(inner.right() - spinner)));
+        ui.new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(right - spinner)));
     let edit = TextField::search("zalor-gif-search", &mut me.search)
         .hint(t("gif.search"))
         .show(&mut edit_ui);
@@ -212,10 +322,14 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
         egui::Spinner::new().paint_at(
             ui,
             Rect::from_center_size(
-                pos2(inner.right() - SPINNER / 2.0, inner.center().y),
+                pos2(right - SPINNER / 2.0, inner.center().y),
                 vec2(SPINNER, SPINNER),
             ),
         );
+    }
+    let asks = crate::e2ee::search_asks(ui.ctx());
+    if edit.changed() {
+        me.ask_first = asks;
     }
     if edit.changed() || (me.search.is_empty() && !me.sent_text.is_empty()) {
         me.edited_at = now;
@@ -223,14 +337,22 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
     if me.search == me.sent_text {
         return;
     }
-    let wait = SEARCH_DELAY - (now - me.edited_at);
     // A cleared box shows trending again at once.
-    if wait <= 0.0 || edit.lost_focus() || me.search.is_empty() {
+    let go = if me.search.is_empty() {
+        true
+    } else if asks || me.ask_first {
+        edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    } else {
+        let wait = SEARCH_DELAY - (now - me.edited_at);
+        if wait > 0.0 && !edit.lost_focus() {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(wait));
+        }
+        wait <= 0.0 || edit.lost_focus()
+    };
+    if go {
         me.sent_text.clone_from(&me.search);
         requests.push(Request::GifSearch(me.search.clone()));
-    } else {
-        ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(wait));
     }
 }
 
@@ -242,9 +364,11 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
         Sense::click(),
     );
     let p = crate::theme::palette(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "GIF"));
+    let ring = radius::HAIR;
     let radius = CornerRadius::same(radius::HAIR);
     ui.painter().rect_filled(rect, radius, p.divider);
-    let animated = response.hovered() && {
+    let animated = (response.hovered() || response.has_focus()) && {
         // Asks for the file; the animation appears once it is decoded.
         let _ = crate::media::texture(ui, state, &gif.normal_url);
         crate::gif_anim::paint(ui, &gif.normal_url, rect, radius, true)
@@ -264,5 +388,6 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
                 .paint_at(ui, rect);
         }
     }
+    crate::components::focus_ring(ui, &response, rect, ring, p.primary);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -113,9 +113,11 @@ use settings::{
     storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
+#[cfg(not(target_arch = "wasm32"))]
+use stickers::maker as sticker_maker;
 use stickers::{
-    emoji_art, emoji_data, emoji_picker, emoji_vi, gif_anim, sticker_pack_dialog,
-    sticker_store_dialog, sticker_view,
+    emoji_art, emoji_data, emoji_picker, emoji_vi, gif_anim, own as own_stickers,
+    sticker_pack_dialog, sticker_store_dialog, sticker_view,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;

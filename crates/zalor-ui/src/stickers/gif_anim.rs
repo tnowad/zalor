@@ -275,11 +275,38 @@ pub fn cover_uv(picture: egui::Vec2, target: egui::Vec2) -> Rect {
     )
 }
 
+/// The "pause animations" choice as last read from the model (`None`: follow "reduce motion").
+#[derive(Clone, Copy)]
+struct Pause(Option<bool>);
+
+fn pause_id() -> Id {
+    Id::unique("zalor-motion-pause")
+}
+
+/// Sets the person's choice, every frame.
+pub(crate) fn set_pause(ctx: &Context, choice: Option<bool>) {
+    ctx.data_mut(|d| d.insert_temp(pause_id(), Pause(choice)));
+}
+
+/// Whether GIFs and stickers stay still until pointed at: the person's choice, else "reduce
+/// motion".
+pub(crate) fn paused(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<Pause>(pause_id()))
+        .and_then(|p| p.0)
+        .unwrap_or_else(|| crate::look::reduced_motion(ctx))
+}
+
+/// Whether anything of the window can be seen: nothing is redrawn for animation otherwise.
+pub(crate) fn window_shown(ctx: &Context) -> bool {
+    ctx.input(|i| i.viewport().visible()) != Some(false)
+}
+
 /// Draws the animation of `url` into `rect` (rounded by `radius`) at the current time; `cover`
 /// crops it to fill `rect` instead of stretching it. Returns `false` when it is not ready (not
 /// downloaded, still decoding, or a one-frame GIF): the caller draws its still then.
 pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: bool) -> bool {
     let ctx = ui.ctx();
+    crate::sticker_view::want_kept(ctx);
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let store = &mut *store;
@@ -306,8 +333,8 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         reason = "clamped at 0"
     )]
     let elapsed = ((now - anim.started).max(0.0) * 1000.0) as u64;
-    // With reduced motion a GIF is its first frame.
-    let still = crate::look::reduced_motion(ctx);
+    // Paused, a GIF is its first frame unless pointed at.
+    let still = paused(ctx) && !ui.rect_contains_pointer(rect);
     let elapsed = if still { 0 } else { elapsed };
     let index = anim.frames.index_at(elapsed);
     if anim.texture.is_none() || anim.shown != index {
@@ -334,7 +361,7 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         .corner_radius(radius)
         .paint_at(ui, rect);
     let wait = anim.frames.until_next(elapsed);
-    if !still {
+    if !still && ui.is_rect_visible(rect) && window_shown(ctx) {
         ctx.request_repaint_after(Duration::from_millis(wait));
     }
     true

@@ -238,6 +238,8 @@ fn menu_list(
         ui.close();
     }
     attachment_items(ui, m, blocked, actions);
+    #[cfg(not(target_arch = "wasm32"))]
+    make_sticker_item(ui, state, conv, m, actions);
     crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
@@ -284,6 +286,44 @@ pub(super) fn sticker_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogActio
         && ui.button(t("sticker.view_pack")).clicked()
     {
         actions.push(LogAction::ShowStickerPack(s.category));
+        ui.close();
+    }
+}
+
+/// The address of `m`'s picture, when a sticker may be made of it. A sticker is kept
+/// unencrypted, sent wherever its owner likes and does not disappear, so not where the chat
+/// blocks sharing, is or may be encrypted, or the message disappears.
+#[cfg(not(target_arch = "wasm32"))]
+fn sticker_source<'a>(state: &State, conv: &ConvId, m: &'a Message) -> Option<&'a str> {
+    let MessageBody::Attachment(a) = &m.body else {
+        return None;
+    };
+    let url = a.viewer_url()?;
+    let refused = !matches!(a.kind, AttachmentKind::Image { .. })
+        || state.sharing_blocked(conv)
+        || !state.may_look_up(conv)
+        || state.message_ttl(m) != 0
+        // A picture sent while the chat was encrypted carries its key in its address.
+        || url.contains("e2esession=");
+    (!refused).then_some(url)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn make_sticker_item(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    actions: &mut Vec<LogAction>,
+) {
+    if let Some(url) = sticker_source(state, conv, m)
+        && ui.button(t("sticker.make_from")).clicked()
+    {
+        actions.push(LogAction::FileAction {
+            url: url.to_owned(),
+            name: "picture".to_owned(),
+            action: crate::files::FileAction::MakeSticker,
+        });
         ui.close();
     }
 }
@@ -396,5 +436,56 @@ pub(super) fn video_menu(
             name: name.to_owned(),
         });
         ui.close();
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use zalor_model::{Attachment, ClientEvent};
+
+    fn picture(url: &str) -> Message {
+        let mut state = crate::responsive_tests::signed_in_state();
+        let attachment = Attachment {
+            kind: AttachmentKind::Image {
+                width: 10,
+                height: 10,
+            },
+            url: Some(url.into()),
+            ..Attachment::default()
+        };
+        state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("u:2"),
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("2"),
+                ts: zalor_model::Timestamp::from_millis(1),
+                body: MessageBody::Attachment(attachment),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let window = state.messages(&ConvId::new("u:2")).expect("the chat");
+        window.last().expect("the message").clone()
+    }
+
+    #[test]
+    fn a_sticker_is_made_only_of_a_picture_that_may_leave_its_chat() {
+        let conv = ConvId::new("u:2");
+        let plain = picture("https://f.zdn.vn/a.jpg");
+        let mut state = crate::responsive_tests::signed_in_state();
+        assert_eq!(sticker_source(&state, &conv, &plain), None, "not yet known");
+        state.apply(ClientEvent::E2eeListed {
+            peers: true,
+            groups: true,
+        });
+        assert!(sticker_source(&state, &conv, &plain).is_some());
+        let keyed = picture("https://f.zdn.vn/a.jpg?e2esession=k");
+        assert_eq!(sticker_source(&state, &conv, &keyed), None);
+        state.apply(ClientEvent::E2eeStatus {
+            conv: conv.clone(),
+            status: Some(zalor_model::E2eeStatus::Ready),
+        });
+        assert_eq!(sticker_source(&state, &conv, &plain), None, "encrypted");
     }
 }

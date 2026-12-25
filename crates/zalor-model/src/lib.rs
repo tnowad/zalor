@@ -89,6 +89,7 @@ pub use media::emoji_set;
 use media::file_types;
 pub use media::gif;
 pub use media::hub as media_hub;
+pub use media::my_stickers;
 pub use media::retention;
 pub use media::sticker;
 pub use media::transfer;
