@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Large text on small phones
+
+- With Android's large font settings (up to 200%) on a narrow phone, chat rows, tabs, headers,
+  badges and date markers grow with the words instead of running into each other; dialogs keep
+  their buttons in view, menus take a second line, and nested lists scroll with their page.
+  Names come first: the time in the chat list, the picture in a chat's header and the pinned
+  messages above an open keyboard make room where they must.
+
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus

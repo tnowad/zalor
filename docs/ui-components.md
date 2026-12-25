@@ -139,6 +139,12 @@ The composer and message bubbles have no component.
   already do.
 - A widget inside a layout you painted yourself goes through `components::place(ui, rect, w)`,
   which leaves the cursor where it is.
+- A list that scrolls inside a page or dialog that scrolls goes in `scroll::inner_list`: with
+  large text it is laid out whole and only what is around it scrolls.
+- Text may be twice its size (Android's largest font). Take row heights from the font
+  (`ui.fonts_mut(|f| f.row_height(..))`, `list_row::chat_row_height`), never from a constant
+  alone, and let words wrap or be cut with the full text reachable. `fits_a_finger` and the menu
+  checks draw at 200% on 320 points.
 - A popup or context menu puts its items in `components::menu_body` (finger-sized, scrolls in a
   short window). `components::touch_rows` alone enlarges egui's buttons in an inline row.
 - Hover must not be the only way to reach an action.
