@@ -64,6 +64,8 @@ pub struct Extracted {
     pub messages: Vec<BackupMessage>,
     /// The tables the messages came from.
     pub tables: Vec<String>,
+    /// A table had more rows than are read: the rest were left out.
+    pub cut: bool,
 }
 
 zalo_redact::redacted_debug!(
@@ -96,6 +98,14 @@ fn to_millis(ts: i64) -> i64 {
 /// Reads the messages of every table that looks like one. `progress(done, total)` counts tables.
 pub fn extract(
     db: &Database<'_>,
+    progress: impl FnMut(usize, usize),
+) -> Result<Extracted, SqliteError> {
+    extract_up_to(db, crate::sqlite::MAX_ROWS, progress)
+}
+
+fn extract_up_to(
+    db: &Database<'_>,
+    max_rows: usize,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<Extracted, SqliteError> {
     let tables = db.tables()?;
@@ -114,7 +124,9 @@ pub fn extract(
         let time = find(table, TIME);
         let id = find(table, ID);
         let before = out.messages.len();
-        for (n, row) in db.rows(table)?.iter().enumerate() {
+        let (rows, cut) = db.rows_up_to(table, max_rows)?;
+        out.cut |= cut;
+        for (n, row) in rows.iter().enumerate() {
             let Some(body) = row.get(text).and_then(Value::as_text) else {
                 continue;
             };
@@ -171,10 +183,27 @@ pub fn extract_from_backup(
         if let Ok(found) = extract(&db, |_, _| {}) {
             out.messages.extend(found.messages);
             out.tables.extend(found.tables);
+            out.cut |= found.cut;
         }
     }
     if !found_db {
         return Err(crate::BackupError::NoDatabase);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    /// A table longer than what is read says that something was left out, and only then.
+    #[test]
+    fn a_table_longer_than_the_limit_says_so() {
+        let data: &[u8] = include_bytes!("../tests/fixtures/msg.db");
+        let db = Database::open(data).expect("the fixture");
+        let all = extract_up_to(&db, usize::MAX - 1, |_, _| {}).expect("read it");
+        assert!(!all.cut && all.messages.len() > 1);
+        let short = extract_up_to(&db, 1, |_, _| {}).expect("read it");
+        assert!(short.cut && short.messages.len() < all.messages.len());
+    }
 }

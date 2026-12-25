@@ -210,7 +210,7 @@ impl BackupRunner {
             Ok(history) => history,
             Err(e) => return BackupOutcome::Failed(format!("{}: {e}", file.display())),
         };
-        let (_, conversations) =
+        let (_, conversations, cut) =
             match import_zalo(&bytes, key, &mut history, |s, f| self.step(s, f)) {
                 Ok(done) => done,
                 Err(outcome) => return outcome,
@@ -223,6 +223,7 @@ impl BackupRunner {
         BackupOutcome::Imported {
             messages: history.message_count(),
             conversations,
+            cut,
         }
     }
 
@@ -241,6 +242,7 @@ impl BackupRunner {
         BackupOutcome::Imported {
             messages: history.message_count(),
             conversations: history.conversations.len(),
+            cut: false,
         }
     }
 

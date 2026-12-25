@@ -63,7 +63,9 @@ changes. Formats were taken from the official clients, so things can fail or beh
 The Android app has not been run on a real phone. Details:
 [api-verification.md](docs/re/api-verification.md) and [live-checks.md](docs/live-checks.md).
 
-<!-- fix/hostile-input adds two sentences to the list above: pictures from other sites wait for a press, and the switch for it. -->
+In the source (not yet in the nightly), a picture that a message keeps on a site that is not
+Zalo's loads only when you press it, so that site does not learn your IP address by itself.
+Settings > General > "Load pictures from other sites" turns that off.
 
 ## Install
 

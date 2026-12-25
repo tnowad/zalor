@@ -355,6 +355,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 - [x] Interface language (English, Vietnamese), applies live — ✅ — — — STR_SETTINGS_MENU_LANGUAGE
 - [x] Light, dark, system theme — ✅ — follows portal accent — — STR_SETTINGS_THEME
+- [x] Pictures from other sites wait for a press — 🟡 — a picture, card or redirect that leads off Zalo shows the host and loads when pressed; "Load pictures from other sites" (Settings, General, off) loads pictures at once; zalor's own rule, the PC has no such setting that we know of
 - [ ] Chat background and personalised themes ("Set up theme", avatar as background) — 🟡 — "Use avatar as background" is in Settings > General (light theme, off by default, as the PC); zalor's own colours, gradients, patterns or a picture for all chats or one, and six accent colours (this device only); Zalo's downloadable themes are not done — M — STR_SETTINGS_BACKGROUND @8659385, STR_USER_AVATAR_AS_BACKGROUND, STR_THEME_TRY_NOW
 - [x] Zoom — ✅ — — — STR_ZOOM_IN
 - [x] Start at login, start minimised, close to tray — ✅ — — — STR_SETTINGS_REMINDER
