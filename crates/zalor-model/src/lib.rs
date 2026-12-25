@@ -25,6 +25,7 @@ mod ids;
 mod media;
 mod message;
 pub mod organizer;
+pub mod planner;
 mod state;
 pub mod storage;
 pub mod text;
