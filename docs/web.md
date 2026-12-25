@@ -41,12 +41,13 @@ Measured with headless Chromium on the build machine (software GL), median of fi
 
 | | before | after |
 |---|---|---|
-| wasm | @WB@ | @WA@ |
-| wasm, gzip (what GitHub Pages sends) | @GB@ | @GA@ |
-| first picture, localhost | 1.04 s | @LA@ |
-| first picture, 20 Mbit/s and 40 ms | 6.08 s | @TA@ |
+| wasm | 22,148,462 bytes | 12,578,954 bytes (-43%) |
+| wasm, gzip (what GitHub Pages sends) | 8,622,259 bytes | 5,098,735 bytes (-41%) |
+| first picture, localhost | 1.04 s | 0.78 s |
+| first picture, 20 Mbit/s and 40 ms | 6.08 s | 3.86 s |
 
-What is left is mostly code (egui, the UI) and egui's own default fonts.
+The times were taken on an otherwise quiet machine. What is left is mostly code (egui, the UI)
+and egui's own default fonts.
 
 ## Installing and offline
 

@@ -15,12 +15,14 @@ export function serve(root,port=0){const state={root,down:false,log:[]};const ca
   h['content-length']=d.length;r.writeHead(200,h);r.end(d)});
  return new Promise(res=>s.listen(port,'127.0.0.1',()=>res({state,url:`http://127.0.0.1:${s.address().port}/zalor/`,close:()=>{s.closeAllConnections();s.close()}})))}
 let n=0;
+// ZALOR_SLOW=4 quadruples every wait, for a busy machine.
+const SLOW=Number(process.env.ZALOR_SLOW??1);
 export async function browser(extra=[]){const name=`zalor-web-plus-${process.pid}-${n++}`;
  const p=spawn('docker',['run','--rm','--network','host','--name',name,'--entrypoint','chromium-browser',process.env.ZALOR_CHROMIUM??'zenika/alpine-chrome:latest','--headless','--no-sandbox','--remote-debugging-port=0','--remote-allow-origins=*','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--user-data-dir=/tmp/p',...extra,'about:blank'],{stdio:['ignore','ignore','pipe']});
  // A run that dies must not leave its container behind.
  const remove=()=>{try{execSync(`docker rm -f ${name}`,{stdio:'ignore'})}catch{}};process.on('exit',remove);
  let err='';p.stderr.on('data',d=>err+=d);let address;
- for(let i=0;i<1500&&!address;i++){address=/DevTools listening on (ws:\S+)/.exec(err)?.[1];if(!address)await sleep(100)}
+ for(let i=0;i<1500*SLOW&&!address;i++){address=/DevTools listening on (ws:\S+)/.exec(err)?.[1];if(!address)await sleep(100)}
  if(!address)throw new Error('no chromium '+err);
  const ws=new WebSocket(address);await new Promise((a,b)=>{ws.onopen=a;ws.onerror=b});
  let id=0;const pend=new Map();const events=[];
@@ -30,7 +32,7 @@ export async function browser(extra=[]){const name=`zalor-web-plus-${process.pid
   const{targetId}=await call('Target.createTarget',{url:'about:blank'});const{sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
   const pg={call:(m,q)=>call(m,q,sessionId),
    js:async e=>{const r=await call('Runtime.evaluate',{expression:e,returnByValue:true,awaitPromise:true},sessionId);if(r.exceptionDetails)throw new Error(JSON.stringify(r.exceptionDetails).slice(0,600));return r.result.value},
-   wait:async(e,t=60000)=>{const end=Date.now()+t;while(Date.now()<end){try{const v=await pg.js(e);if(v)return v}catch{}await sleep(50)}throw new Error('timeout '+e)},
+   wait:async(e,t=60000)=>{const end=Date.now()+t*SLOW;while(Date.now()<end){try{const v=await pg.js(e);if(v)return v}catch{}await sleep(50)}throw new Error('timeout '+e)},
    shot:async f=>fs.writeFileSync(f,Buffer.from((await pg.call('Page.captureScreenshot',{})).data,'base64')),
    click:async(x,y,button='left')=>{await pg.call('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});await sleep(60);for(const type of['mousePressed','mouseReleased']){await pg.call('Input.dispatchMouseEvent',{type,x,y,button,clickCount:1});await sleep(80)}},
    key:async(key,code,vk,mod=0)=>{for(const type of['keyDown','keyUp'])await pg.call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:vk,modifiers:mod})},

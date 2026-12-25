@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // What the built site does in a real browser, on localhost with the fake backend's made-up data.
 //   (cd apps/zalor-web && trunk build --release) && node packaging/web/browser-test.mjs
-// SHOTS=<folder> also writes screenshots there.
+// SHOTS=<folder> also writes screenshots there; ZALOR_SLOW=4 for a busy machine.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -153,6 +153,8 @@ await test('it starts without a network', async () => {
 });
 await test('a new build replaces the old one, offline too', async () => {
     const old = await page.js(`caches.keys().then(k => k[0])`);
+    const open = await b.page({url: server.url});
+    await open.wait(chat);
     fs.appendFileSync(path.join(site, 'page.css'), '\n/* second build */\n');
     const worker = path.join(site, 'sw.js');
     fs.writeFileSync(worker, fs.readFileSync(worker, 'utf8').replace(/VERSION = "[0-9a-f]+"/, 'VERSION = "second"'));
@@ -160,7 +162,7 @@ await test('a new build replaces the old one, offline too', async () => {
     await page.wait(`caches.keys().then(k => k.length === 1 && k[0] === 'zalor-second')`);
     assert.notEqual(old, 'zalor-second');
     // The open tab is told.
-    await page.wait(`document.getElementById('note').dataset.key === 'update'`, 5000);
+    await open.wait(`document.getElementById('note').dataset.key === 'update'`, 5000);
     server.state.down = true;
     const tab = await b.page({url: server.url});
     await tab.wait(chat);
