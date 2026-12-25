@@ -513,10 +513,12 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
   A store whose lock cannot be taken at the start (held for 10 s, or the lock file cannot be
   opened) is not read into memory and not written (`real/e2ee/reopen.rs`). Its key is read
   from the keyring, never made, so that the file says which chats may be written to, and the
-  others send as usual. An encrypted message that arrives then is not acknowledged. The store
-  is tried again with pauses growing from 1 s to 30 s, and at once when the user sends again;
-  what was queued and held for it then goes, each message once and each chat in order. Where the system has no file locks, only the stamp protects. A version of
-  zalor from before the lock does not take it.
+  others send as usual. An encrypted 1-1 or group message that arrives then is not
+  acknowledged, nor is anything after it until the next start. The store is tried again with
+  pauses growing from 1 s to 30 s, and at once when the user sends again; what was queued and
+  held for it then goes, each message once and each chat in order. Where the system has no
+  file locks, only the stamp protects. A version of zalor from before the lock does not take
+  it.
 
 ## 11. What zalor does
 
