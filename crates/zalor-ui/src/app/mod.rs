@@ -809,6 +809,7 @@ impl UiApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
+        self.escape(ui.ctx());
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
@@ -826,6 +827,8 @@ impl UiApp {
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            // Nothing said before the lock is left to be read behind it.
+            self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
             {
                 hold_videos(ui.ctx(), &mut core);
@@ -846,7 +849,9 @@ impl UiApp {
             self.keep_popouts_apart(&mut core);
             self.main_screen(ui, &mut core);
             let now = time_fmt::now().millis();
-            self.announcer.show(ui, &core, &self.app_prefs.mutes, now);
+            let on_screen = self.chat_on_screen(ui.ctx(), &core);
+            self.announcer
+                .show(ui, &core, &self.app_prefs.mutes, on_screen.as_ref(), now);
             // What the main window just opened may be a chat that has its own.
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
@@ -882,6 +887,7 @@ impl UiApp {
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
+        announce::hide_covered(ui.ctx(), ui.unique_id());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }
@@ -1257,5 +1263,11 @@ struct HeldOpen {
 /// How long a notification's conversation is waited for.
 const OPEN_WAIT_MS: i64 = 30_000;
 
+#[cfg(test)]
+mod a11y_keys_tests;
+#[cfg(test)]
+mod a11y_walk_more_tests;
+#[cfg(test)]
+mod a11y_walk_tests;
 #[cfg(test)]
 mod tests;

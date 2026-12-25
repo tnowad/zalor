@@ -591,11 +591,20 @@ pub fn paint(
         } else {
             crate::i18n::t("chat.voice_play")
         });
+    crate::components::named(&button, || {
+        crate::i18n::t(if playing {
+            "chat.voice_pause"
+        } else {
+            "chat.voice_play"
+        })
+        .to_owned()
+    });
     let wave_response = ui
         .interact(
             wave_target,
             ui.scope_id().with(("voice-wave", uid)),
-            Sense::click(),
+            // The play button is the keyboard's.
+            Sense::CLICK,
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut open = false;

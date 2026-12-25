@@ -1,6 +1,7 @@
 //! Messages: the log, what a bubble holds, and what a message's menu and selection open.
 
 pub(crate) mod card_actions;
+pub(crate) mod describe;
 pub mod expired_ui;
 pub(crate) mod forward_dialog;
 pub(crate) mod log_extras;

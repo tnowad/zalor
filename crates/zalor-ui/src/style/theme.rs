@@ -423,6 +423,7 @@ fn visuals_with(theme: Theme, accent: Accent) -> Visuals {
 /// [`fonts::install`].
 pub fn apply(ctx: &egui::Context) {
     crate::input_mode::install(ctx);
+    crate::focus_keys::install(ctx);
     ctx.set_visuals_of(Theme::Light, visuals(Theme::Light));
     ctx.set_visuals_of(Theme::Dark, visuals(Theme::Dark));
 }
@@ -557,6 +558,75 @@ mod tests {
                 }
             }
         }
+        assert!(low.is_empty(), "{}", low.join("\n"));
+    }
+
+    /// The rest of what carries words or icons, in every accent and in high contrast: words at
+    /// 4.5:1, icons and marks at 3:1.
+    #[test]
+    fn every_other_word_and_icon_reads_in_every_look() {
+        use crate::contrast::{HIGH_DARK, HIGH_LIGHT};
+        let mut low = Vec::new();
+        let mut looks = vec![
+            ("light high".to_owned(), &HIGH_LIGHT),
+            ("dark high".to_owned(), &HIGH_DARK),
+        ];
+        for a in Accent::ALL {
+            looks.push((format!("light {a:?}"), palette_with(false, a)));
+            looks.push((format!("dark {a:?}"), palette_with(true, a)));
+        }
+        for (look, p) in looks {
+            let notice = p.chat_bg.blend(p.notice_bg);
+            let floating = p.chat_bg.blend(p.floating_menu);
+            let bubbles = [p.bubble_own, p.bubble_other];
+            let mut words = vec![
+                ("rail selected", p.rail_icon, p.rail_active),
+                ("system line", p.text_secondary, notice),
+                ("system line name", p.text, notice),
+                ("reaction count", p.text, p.reaction_bg),
+                ("new messages", p.primary, p.chat_bg),
+                ("on the chat", p.text_secondary, p.chat_bg),
+                ("warn on a page", p.warn, p.page_bg),
+            ];
+            let mut marks = vec![
+                ("hover button", p.text_secondary, floating),
+                ("reaction button", p.text_secondary, p.reaction_bg),
+            ];
+            for ground in bubbles {
+                words.push(("time", p.time_text, ground));
+                marks.push(("call or done icon", p.positive, ground));
+                marks.push(("warning icon", p.warn, ground));
+            }
+            for ground in [p.surface, p.list_bg, p.page_bg] {
+                marks.push(("done or online", p.positive, ground));
+                marks.push(("unread badge", p.badge, ground));
+            }
+            // The keyboard's ring: the accent on what is around it, and on a button the
+            // accent fills, the line within in the colour of its words.
+            for ground in [p.surface, p.list_bg, p.page_bg, p.chat_bg] {
+                marks.push(("focus ring", p.primary, ground));
+            }
+            marks.push((
+                "focus ring on a filled button",
+                p.on_primary,
+                p.primary_fill,
+            ));
+            // A switch and a checkbox show their state with the white knob or tick.
+            marks.push(("switch knob, on", Color32::WHITE, p.primary_fill));
+            let off = crate::components::switch::off_track(look.starts_with("dark"));
+            marks.push(("switch knob, off", Color32::WHITE, off));
+            marks.push(("switch off, on the page", off, p.surface));
+            for (pairs, least) in [(words, 4.5), (marks, 3.0)] {
+                for (name, ink, ground) in pairs {
+                    let ratio = contrast(ink, ground);
+                    if ratio < least {
+                        low.push(format!("{look} {name}: {ratio:.2} < {least}"));
+                    }
+                }
+            }
+        }
+        low.sort();
+        low.dedup();
         assert!(low.is_empty(), "{}", low.join("\n"));
     }
 

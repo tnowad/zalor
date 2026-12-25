@@ -242,12 +242,12 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
     match &state.my_profile().profile().cover_url {
         Some(url) => {
             crate::profile_media_ui::paint_cover_picture(ui, state, cover, url);
-            if ui
+            let shown = ui
                 .interact(cover, ui.scope_id().with("account-cover"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(t("profile.view_cover"))
-                .clicked()
-            {
+                .on_hover_text(t("profile.view_cover"));
+            crate::components::named(&shown, || t("profile.view_cover").to_owned());
+            if shown.clicked() {
                 crate::profile_media_ui::view(ui.ctx(), url, "zalo-cover.jpg");
                 actions.push(DialogAction::EditProfile);
             }

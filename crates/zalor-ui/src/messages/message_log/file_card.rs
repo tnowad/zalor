@@ -275,6 +275,14 @@ pub(super) fn paint_file_card(
         } else {
             t("common.save_downloads")
         });
+    crate::components::named(&save, || {
+        let what = t(if running {
+            "transfer.cancel"
+        } else {
+            "common.save_downloads"
+        });
+        what.to_owned()
+    });
     painter.rect(
         button,
         CornerRadius::same(radius::CONTROL),

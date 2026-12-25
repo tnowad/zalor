@@ -335,6 +335,10 @@ impl Palette {
                 .note(Some(&item.detail))
                 .selected(n == self.selected);
             let response = row.show(ui);
+            // Enter takes the highlighted row: the one the keyboard is on.
+            if response.gained_focus() {
+                self.selected = n;
+            }
             if (up || down) && n == self.selected {
                 response.scroll_to_me(None);
             }

@@ -48,6 +48,7 @@ pub(crate) fn header_lock(
         .interact(rect, ui.scope_id().with("e2ee-lock"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint);
+    crate::components::named(&lock, || hint.to_string());
     if lock.clicked() {
         ui.data_mut(|d| d.insert_temp(intro_id(), conv.clone()));
     }

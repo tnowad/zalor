@@ -165,6 +165,9 @@ impl CommandStrip {
                                 }
                                 for (i, s) in stickers.iter().enumerate() {
                                     let (cell, r) = ui.allocate_exact_size(CELL, Sense::click());
+                                    crate::components::named(&r, || {
+                                        format!("{} {}", t("preview.sticker"), i + 1)
+                                    });
                                     sticker_view::paint(
                                         ui,
                                         state,

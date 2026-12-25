@@ -272,13 +272,9 @@ pub(crate) fn draw_cell(
     let r = ui
         .interact(cell, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    r.widget_info(|| {
-        let name = if s.text.is_empty() {
-            crate::i18n::t("preview.sticker")
-        } else {
-            &s.text
-        };
-        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+    crate::components::named(&r, || {
+        let kind = crate::i18n::t("preview.sticker");
+        if s.text.is_empty() { kind } else { &s.text }.to_owned()
     });
     let over = r.hovered() || r.has_focus() || focused;
     if over {

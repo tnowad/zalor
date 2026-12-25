@@ -114,6 +114,9 @@ pub fn media_grid(
                     state.display_name(&item.sender),
                     item.name
                 ));
+            crate::components::named(&response, || {
+                format!("{} · {}", state.display_name(&item.sender), item.name)
+            });
             let p = theme::palette(ui);
             focus_ring(ui, &response, tile, radius::CONTROL, p.primary);
             if let Some(selected) = row.selected.as_deref_mut() {

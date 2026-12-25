@@ -178,13 +178,19 @@ impl<'a> ListRow<'a> {
             Sense::click()
         };
         let mut response = ui.interact(rect, self.id, sense);
-        if !self.passive {
+        let words = || {
+            let mut words = self.title.to_owned();
+            for more in [self.subtitle, self.note].into_iter().flatten() {
+                words = format!("{words}, {more}");
+            }
+            words
+        };
+        if self.passive {
+            response.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, words()));
+        } else {
             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             response.widget_info(|| {
-                let name = match self.subtitle {
-                    Some(subtitle) => format!("{}, {subtitle}", self.title),
-                    None => self.title.to_owned(),
-                };
+                let name = words();
                 let mut info = WidgetInfo::labeled(Role::Button, true, name);
                 info.selected = self.selected.then_some(true);
                 info

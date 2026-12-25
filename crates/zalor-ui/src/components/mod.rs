@@ -21,6 +21,38 @@ pub mod text_area;
 pub mod text_field;
 pub mod toast;
 
+/// Names a hand-painted button for screen readers. `name` is only asked for when one listens.
+pub(crate) fn named(response: &egui::Response, name: impl Fn() -> String) {
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), name()));
+}
+
+/// [`named`] for one of several that can be chosen or ticked.
+pub(crate) fn named_choice(response: &egui::Response, chosen: bool, name: impl Fn() -> String) {
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), chosen, name())
+    });
+}
+
+/// Puts words that are painted by hand into the accessibility tree, at `rect`. Not a stop for
+/// the keyboard.
+pub(crate) fn say(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, words: impl Fn() -> String) {
+    let response = ui.interact(rect, id, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words()));
+}
+
+/// Scrolls to what the keyboard moved to, with some of what comes before and after it, so that
+/// an arrow has somewhere to go on to (lists draw only what is in view).
+pub(crate) fn reveal(ui: &egui::Ui, response: &egui::Response) {
+    let around = response.rect.height().min(72.0);
+    // At once: the message log holds its place every frame, which would undo a glide.
+    ui.scroll_to_rect_animation(
+        response.rect.expand2(egui::vec2(0.0, around)),
+        None,
+        egui::style::ScrollAnimation::none(),
+    );
+}
+
 /// The keyboard-focus outline of a hand-painted control (egui's own widgets draw theirs).
 pub(crate) fn focus_ring(
     ui: &egui::Ui,
@@ -29,6 +61,10 @@ pub(crate) fn focus_ring(
     corner: impl Into<egui::CornerRadius>,
     color: egui::Color32,
 ) {
+    // Reached from the keyboard below or above what is in view: brought into it.
+    if crate::focus_keys::arrived(ui.ctx(), response.id) {
+        reveal(ui, response);
+    }
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect,

@@ -133,6 +133,7 @@ impl InfoPanel {
             .show(ctx, |ui| {
                 ui.set_min_size(size);
                 ui.set_max_size(size);
+                crate::modal::name_dialog(ui, t("conv.show_info"));
                 let body = ui.max_rect();
                 intents = self.show(ui, state, conv);
                 let button = if page {
@@ -188,14 +189,16 @@ impl InfoPanel {
         let group = c.is_group();
         let (header, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+        let title = if group {
+            t("info.group_info")
+        } else {
+            t("info.conversation_info")
+        };
+        crate::components::say(ui, ui.scope_id().with("title"), header, || title.to_owned());
         ui.painter().text(
             header.center(),
             Align2::CENTER_CENTER,
-            if group {
-                t("info.group_info")
-            } else {
-                t("info.conversation_info")
-            },
+            title,
             theme::semibold(text::HEADLINE),
             p.text,
         );

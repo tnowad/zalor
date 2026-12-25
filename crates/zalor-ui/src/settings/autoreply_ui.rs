@@ -259,12 +259,14 @@ impl AutoReplyUi {
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
             TextField::new("auto-reply-from", &mut ed.from)
+                .name(t("a11y.reply_from"))
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
                 .kind(crate::keyboard::Kind::Time)
                 .show(ui);
             ui.label("-");
             TextField::new("auto-reply-to", &mut ed.to)
+                .name(t("a11y.reply_until"))
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
                 .kind(crate::keyboard::Kind::Time)

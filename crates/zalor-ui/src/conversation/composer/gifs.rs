@@ -374,6 +374,7 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
         ui.scope_id().with(("gif-tile", &gif.id)),
         Sense::click(),
     );
+    crate::components::named(&response, || crate::i18n::t("preview.gif").to_owned());
     let p = crate::theme::palette(ui);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "GIF"));
     let ring = radius::HAIR;

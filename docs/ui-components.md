@@ -49,8 +49,10 @@ screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static 
 them. `ListRow`'s title and subtitle are cut to one line each: for a two-button row, check it at
 320 wide, where the text gets little room.
 
-Every component has an accessible name and shows keyboard focus; a hand-painted control needs
-`response.widget_info` and `components::focus_ring`.
+Every component has an accessible name and shows keyboard focus. A hand-painted control needs
+`components::named` (or `named_choice`, or its own `response.widget_info`) and
+`components::focus_ring`; words painted by hand go to screen readers with `components::say`. A
+`TextField` is named by its hint, or `.name(..)`. See [accessibility.md](accessibility.md).
 
 The `name` of a `TextArea` is read aloud, not painted: draw a heading above it where one is needed.
 The composer and message bubbles have no component.
@@ -71,7 +73,7 @@ The composer and message bubbles have no component.
 - Text needs 4.5:1 against its ground in both themes; `style/theme.rs` tests the palette's pairs.
   High contrast (`style/look.rs`, 7:1) comes through `theme::palette(ui)`: a screen that names
   `theme::LIGHT` or `palette_of` directly does not get it.
-- Every control needs a name a screen reader can read (`ui_tests/a11y_tests.rs`). Nothing moves
+- Every control needs a name a screen reader can read (`app/a11y_walk_tests.rs`). Nothing moves
   on its own when `look::reduced_motion` says so.
   Login stays light on purpose.
 - `ui_guard_tests/values.rs` fails on a font size, gap, radius or colour written in a screen.

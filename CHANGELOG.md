@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+This nightly is mostly about not losing messages, keeping each account's data its own and being
+honest about encrypted chats.
+
+Limits to know before you rely on it:
+
+- None of this has been tried against live Zalo, and Android and touch screens have not been
+  tried on a real phone.
+- The Android APK is test-signed (there is no release signing key yet). It does not install over
+  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
+- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
+  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
+  chats). How long the server holds messages for an app that is closed is not known.
+
+### Accessibility
+- Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
+  new messages of the open chat are read out, without flooding and never for hidden, muted or
+  covered chats. While a picture, a video or a full-window page is open, what is under it is
+  not handed to screen readers.
+- Keyboard: a focus ring, Shift+F10 or the menu key for context menus, arrows that scroll long
+  lists, dialogs and viewers that keep and give back the keyboard, Escape closing one thing at a
+  time, and Tab leaving the message box (it no longer types a tab character there; in a list or
+  with the format bar it still indents).
+- An off switch is easier to see; the member count stays readable in narrow windows.
+
 - Pictures that a message links to on other sites are no longer fetched just by showing the chat,
   which told that site your IP address: a tile names the site and loads the picture when you press
   it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.

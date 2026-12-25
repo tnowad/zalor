@@ -360,15 +360,20 @@ pub(super) fn row(
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return false;
-    }
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::Button, true, &conv.name);
+        let name = row_sentence(state, conv, now, muted);
+        let mut info = WidgetInfo::labeled(Role::Button, true, name);
         info.selected = selected.then_some(true);
         info
     });
+    // Reached with the arrows or Tab at the edge of the list: scrolled to, so the next one shows.
+    if crate::focus_keys::arrived(ui.ctx(), response.id) {
+        crate::components::reveal(ui, &response);
+    }
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
     response.context_menu(|ui| {
         menu_body(ui, |ui| {
             chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);
@@ -582,6 +587,69 @@ pub(super) fn row(
         crate::emoji_art::paint_galley(painter, at, &galley, color);
     }
     response.clicked()
+}
+
+/// What a chat's row says, as one sentence: what [`row`] shows, in words.
+fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool) -> String {
+    let mut parts = vec![crate::describe::name(&conv.name)];
+    if conv.is_group() {
+        parts.push(t("a11y.group").to_owned());
+    }
+    if conv.unread > 0 {
+        parts.push(tf("a11y.unread", &[("n", &conv.unread.to_string())]));
+    } else if conv.marked_unread {
+        parts.push(t("a11y.marked_unread").to_owned());
+    }
+    if state.has_mention(&conv.id) {
+        parts.push(t("a11y.mentioned").to_owned());
+    }
+    match state.send_state(&conv.id) {
+        Some(SendState::Sending) => parts.push(t("receipt.sending").to_owned()),
+        Some(SendState::Failed) => parts.push(t("receipt.failed").to_owned()),
+        None => {}
+    }
+    let draft = state.draft_preview(&conv.id);
+    if let Some(typing) = crate::presence::list_typing(state, conv, now) {
+        parts.push(typing);
+    } else if let Some(draft) = draft {
+        let text = if draft.is_empty() {
+            t("chats.draft_photo")
+        } else {
+            draft
+        };
+        parts.push(tf("a11y.draft", &[("text", &crate::describe::name(text))]));
+    } else if let Some(line) = state.reaction_line(&conv.id) {
+        let name = crate::describe::name(state.display_name(&line.user));
+        parts.push(tf("list.reacted", &[("name", &name), ("icon", &line.icon)]));
+    } else if let Some(preview) = &conv.last_message {
+        let (_, text) = preview_parts(&preview.text);
+        if state.account().is_some_and(|a| a.user_id == preview.sender) {
+            parts.push(format!("{}: {text}", t("chats.you")));
+        } else if conv.is_group() {
+            let name = crate::describe::name(state.display_name(&preview.sender));
+            parts.push(format!("{name}: {text}"));
+        } else {
+            parts.push(text);
+        }
+    }
+    let ts = conv
+        .last_message
+        .as_ref()
+        .map_or(conv.last_activity, |m| m.ts);
+    if ts.millis() > 0 {
+        parts.push(time_fmt::list_time_relative(ts, now));
+    }
+    if conv.is_pinned() {
+        parts.push(t("a11y.pinned").to_owned());
+    }
+    if muted {
+        parts.push(t("a11y.muted").to_owned());
+    }
+    if let Some(label) = state.label_of(&conv.id) {
+        let label = crate::describe::name(&label.display_name());
+        parts.push(tf("a11y.label", &[("name", &label)]));
+    }
+    crate::describe::plain(&parts.join(", ")).into_owned()
 }
 
 /// Paints the time (and a pin for pinned conversations) right-aligned at `right` on the line

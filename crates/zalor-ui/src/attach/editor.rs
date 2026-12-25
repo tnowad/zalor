@@ -497,7 +497,7 @@ impl EditorDialog {
         if size.y > max_height {
             size = vec2(max_height / aspect.max(f32::EPSILON), max_height);
         }
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK | Sense::DRAG);
         ui.painter().image(
             texture,
             rect,
