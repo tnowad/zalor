@@ -28,10 +28,19 @@ pub const RECEIVED: Bounds = Bounds {
 
 /// For a file the user picked: 200 megapixel phone photos, panoramas and long screenshots, as
 /// sending a photo allows (`zalor-backend`, `attach::photo`).
+#[cfg(not(target_os = "android"))]
 pub const OWN: Bounds = Bounds {
     side: 30_000,
     pixels: 200_000_000,
     alloc: 1024 * 1024 * 1024,
+};
+/// On a phone, decoding 200 megapixels takes up to 970 MB and the app is killed: 108 megapixel
+/// photos and long screenshots still open.
+#[cfg(target_os = "android")]
+pub const OWN: Bounds = Bounds {
+    side: 30_000,
+    pixels: 110_000_000,
+    alloc: 512 * 1024 * 1024,
 };
 
 /// The largest width or height of a received picture.
@@ -380,5 +389,39 @@ pub(crate) mod tests {
             .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Jpeg)
             .unwrap();
         out
+    }
+
+    /// Seeded damage to a small picture of each format: an error or a picture, never a panic.
+    #[test]
+    fn damaged_pictures_do_not_panic() {
+        use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+        let picture = DynamicImage::new_rgba8(24, 16);
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for format in [Png, Jpeg, Gif, WebP] {
+            let mut file = Vec::new();
+            let picture = if format == Jpeg {
+                DynamicImage::ImageRgb8(picture.to_rgb8())
+            } else {
+                picture.clone()
+            };
+            picture
+                .write_to(&mut Cursor::new(&mut file), format)
+                .unwrap();
+            for _ in 0..600 {
+                let mut damaged = file.clone();
+                for _ in 0..=next(6) {
+                    let at = next(damaged.len());
+                    damaged[at] = [0, 1, 0x7f, 0x80, 0xff, 0x3f][next(6)];
+                }
+                damaged.truncate(damaged.len() - next(damaged.len() / 4));
+                let _ = decode(&damaged);
+            }
+        }
     }
 }

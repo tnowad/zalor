@@ -187,9 +187,8 @@ fn copy<W: std::io::Write + Seek>(
     for index in samples {
         let id = u32::try_from(index + 1).map_err(|e| failed(&e))?;
         let mut sample = clip
-            .reader()
-            .read_sample(from, id)
-            .map_err(|e| failed(&e))?
+            .read(from, id)
+            .map_err(|()| ClipError::Damaged("cannot read a sample"))?
             .ok_or(ClipError::Damaged("missing sample"))?;
         let base = *base.get_or_insert(sample.start_time);
         sample.start_time = sample.start_time.saturating_sub(base);

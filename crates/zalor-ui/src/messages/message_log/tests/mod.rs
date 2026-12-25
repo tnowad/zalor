@@ -2,6 +2,7 @@
 
 mod bubbles;
 mod gestures;
+mod hostile;
 mod rows;
 mod scrolling;
 

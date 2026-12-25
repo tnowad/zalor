@@ -71,6 +71,12 @@ pub(super) fn paint_picture(
     if animated.is_some() {
         return None;
     }
+    // A picture from elsewhere waits for a press, which loads it and does not open anything.
+    if let Some(u) = url
+        && media::held_tile(ui, u, rect, radius.nw)
+    {
+        return None;
+    }
     if let Some(texture) = url.and_then(|u| media::texture(ui, state, u)) {
         egui::Image::new(&texture)
             .corner_radius(radius)

@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use opus_pure::OpusDecoder;
 
-use crate::decode::{DecodeError, Pcm};
+use crate::decode::{DecodeError, MAX_PCM_SAMPLES, Pcm};
 use crate::format::Format;
 
 /// Opus always decodes at 48 kHz here.
@@ -65,6 +65,9 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, DecodeError> {
                 .iter()
                 .map(|s| f32::from(*s) / 32768.0),
         );
+        if samples.len() > MAX_PCM_SAMPLES {
+            return Err(DecodeError::Unsupported(Format::Ogg));
+        }
     }
     let skip = (head.pre_skip * head.channels).min(samples.len());
     samples.drain(..skip);

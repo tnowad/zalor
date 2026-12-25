@@ -59,7 +59,18 @@ impl Collections {
     /// A new empty collection; `None` for an empty name.
     pub fn create(&mut self, name: &str) -> Option<u64> {
         let name = clean_name(name)?;
-        let id = self.0.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        // An id from a damaged file may be the highest there is: then the next free one.
+        let id = match self
+            .0
+            .iter()
+            .map(|c| c.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+        {
+            Some(id) => id,
+            None => (1..=u64::MAX).find(|id| self.get(*id).is_none())?,
+        };
         self.0.push(Collection {
             id,
             name,
@@ -119,5 +130,18 @@ impl Collections {
             changed |= c.items.len() != before;
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod damaged_tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_id_at_the_top_does_not_overflow() {
+        let mut all: Collections =
+            serde_json::from_str(r#"[{"id":18446744073709551615,"name":"a"}]"#).unwrap();
+        assert_eq!(all.create("b"), Some(1));
+        assert_eq!(all.create("c"), Some(2));
     }
 }

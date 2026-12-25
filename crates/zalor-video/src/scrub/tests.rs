@@ -391,3 +391,62 @@ fn a_png_and_a_webp_lose_their_text_and_exif() {
         riff(&[part(b"VP8X", &[0, 0, 0, 0, 1, 0, 0, 1, 0, 0]), pixels])
     );
 }
+
+/// What is sent on may be a file somebody else made: every seed above with its numbers
+/// replaced by edge values and then random bytes, through the cleaner and the trimmer.
+/// Seeded; `ZALOR_FUZZ_ROUNDS` runs it longer.
+#[test]
+fn damaged_files_do_not_panic_the_cleaner() {
+    let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xfe\x03abc\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b".to_vec();
+    let jpeg = [
+        vec![0xff, 0xd8],
+        segment(
+            0xe1,
+            b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0",
+        ),
+        segment(0xda, &[1, 2]),
+        vec![7, 0xff, 0xd9],
+    ]
+    .concat();
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x04eXIfdatacrc!\0\0\0\0IENDcrc!".to_vec();
+    let webp = b"RIFF\x1c\0\0\0WEBPVP8X\x04\0\0\0\x0c\0\0\0EXIF\x04\0\0\0abcd".to_vec();
+    let jxl = [atom(*b"JXL ", b"\r\n\x87\n"), atom(*b"Exif", b"abc")].concat();
+    let seeds = [tagged(), heic(), gif, jpeg, png, webp, jxl];
+    let rounds = std::env::var("ZALOR_FUZZ_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(400);
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        usize::try_from(x % n.max(1) as u64).unwrap()
+    };
+    for round in 0..rounds {
+        let seed = &seeds[round % seeds.len()];
+        let mut data = seed.clone();
+        for _ in 0..=next(5) {
+            if data.len() < 5 {
+                break;
+            }
+            let at = next(data.len() - 4);
+            match next(3) {
+                0 => {
+                    let value = [0, 1, 8, 0x7fff_ffff, u32::MAX - 1, u32::MAX][next(6)];
+                    data[at..at + 4].copy_from_slice(&value.to_be_bytes());
+                }
+                1 => data[at] = u8::try_from(next(256)).unwrap(),
+                _ => data.truncate(at + 1),
+            }
+        }
+        let len = data.len() as u64;
+        let _ = plan_file(&mut Cursor::new(&data), len);
+        let file = TempClip::new(&data);
+        let _ = can_clean(file.path());
+        let out = file.path().with_extension("cut.mp4");
+        let _ = crate::trim::trim(file.path(), &out, 0, 500);
+        let _ = std::fs::remove_file(out);
+        let _ = scrub(&mut data);
+    }
+}

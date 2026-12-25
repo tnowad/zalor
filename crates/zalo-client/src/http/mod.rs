@@ -30,7 +30,7 @@ use url::Url;
 
 pub use cookies::{APP_COOKIE_DOMAINS, APP_COOKIE_TTL_SECS, CookieJar, StoredCookie};
 pub use multipart::{Multipart, Part};
-pub use reqwest_transport::ReqwestTransport;
+pub use reqwest_transport::{ReqwestTransport, ZALO_ONLY};
 
 use zalo_proto::session as envelope;
 

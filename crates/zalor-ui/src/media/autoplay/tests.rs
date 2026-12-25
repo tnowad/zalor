@@ -194,3 +194,19 @@ fn nothing_plays_by_itself_under_reduced_motion() {
     assert!(commands.is_empty(), "nothing is fetched to play");
     assert_eq!(counts(), (0, 0));
 }
+
+/// A video kept on another site does not fetch itself by being on screen.
+#[test]
+fn a_video_from_another_site_waits_for_a_press() {
+    let ctx = Context::default();
+    switch(&ctx, true);
+    crate::media::set_hold_foreign(&ctx, true);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let mut run = ctx.run_ui(egui::RawInput::default(), |ui| {
+        super::tile(ui, "https://videos.test/a.mp4", 1000, rect);
+        super::tile(ui, "https://v.dlmd.me/b.mp4", 1000, rect);
+    });
+    run.textures_delta.clear();
+    let wanted: Vec<String> = WANTED.with(|w| w.borrow_mut().drain(..).map(|w| w.url).collect());
+    assert_eq!(wanted, ["https://v.dlmd.me/b.mp4"]);
+}

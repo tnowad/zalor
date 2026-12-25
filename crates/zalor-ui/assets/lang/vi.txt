@@ -2925,6 +2925,14 @@ settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũ
 a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
 
 settings.accessibility = Trợ năng
+widget.load_from = Tải thẻ từ {host}
+widget.picture_from = Ảnh từ {host}, nhấn để tải
+widget.load_failed = Không tải được từ {host}. Thử lại
+editor.too_large = Ảnh quá lớn nên không sửa được: {size}
+widget.shortened = Thẻ này đã được rút ngắn
+settings.foreign_pictures = Tải ảnh từ trang khác
+settings.foreign_pictures_hint = Tắt: ảnh nằm trên trang không phải của Zalo sẽ hiện tên trang và chỉ tải khi bạn nhấn. Bật: ảnh tự tải, và trang đó biết địa chỉ IP của bạn và lúc bạn mở trò chuyện.
+viewer.too_large = {size}: quá lớn để hiển thị. Hãy lưu lại để mở bằng ứng dụng khác.
 
 desktop.sounds = Âm thanh
 desktop.sound_direct = Tin nhắn riêng
@@ -3016,7 +3024,3 @@ export.video = Video
 export.voice = Tin nhắn thoại
 export.file = File
 export.sticker = Sticker
-widget.load_from = Tải thẻ từ {host}
-widget.picture_from = Ảnh từ {host}, nhấn để tải
-editor.too_large = Ảnh quá lớn nên không sửa được: {size}
-widget.shortened = Thẻ này đã được rút ngắn

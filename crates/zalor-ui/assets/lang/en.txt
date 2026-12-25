@@ -2925,6 +2925,14 @@ settings.reduce_motion_hint = No sliding, fading or moving pictures. Also on whe
 a11y.new_message = New message from {name}, {count} unread
 
 settings.accessibility = Accessibility
+widget.load_from = Load card from {host}
+widget.picture_from = Picture from {host}, press to load
+widget.load_failed = Could not load from {host}. Try again
+editor.too_large = The picture is too large to edit: {size}
+widget.shortened = This card is shortened
+settings.foreign_pictures = Load pictures from other sites
+settings.foreign_pictures_hint = Off: a picture kept on a site that is not Zalo's shows the site's name and loads when you press it. On: it loads by itself, and that site learns your IP address and when you open the chat.
+viewer.too_large = {size}: too large to show here. Save it to open it elsewhere.
 
 desktop.sounds = Sounds
 desktop.sound_direct = Direct messages
@@ -3016,7 +3024,3 @@ export.video = Video
 export.voice = Voice message
 export.file = File
 export.sticker = Sticker
-widget.load_from = Load card from {host}
-widget.picture_from = Picture from {host}, press to load
-editor.too_large = The picture is too large to edit: {size}
-widget.shortened = This card is shortened

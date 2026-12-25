@@ -80,14 +80,23 @@ pub fn write_vcards(cards: &[Card]) -> String {
 /// Joins folded lines (and the soft breaks of quoted-printable values).
 fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
+    // Whether the last line's value is quoted-printable, looked up once: a line may be joined
+    // from very many pieces.
+    let mut soft = None;
     for raw in text.lines() {
         match lines.last_mut() {
             Some(last) if raw.starts_with([' ', '\t']) => last.push_str(&raw[1..]),
-            Some(last) if last.ends_with('=') && is_quoted_printable(last) => {
+            Some(last)
+                if last.ends_with('=')
+                    && *soft.get_or_insert_with(|| is_quoted_printable(last)) =>
+            {
                 last.pop();
                 last.push_str(raw);
             }
-            _ => lines.push(raw.to_owned()),
+            _ => {
+                lines.push(raw.to_owned());
+                soft = None;
+            }
         }
     }
     lines

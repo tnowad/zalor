@@ -346,3 +346,18 @@ fn download_cookies_go_to_zalo_over_https_only() {
     jar.store_set_cookie(&Url::parse("https://example.com/").unwrap(), "a=b");
     assert_eq!(cookie("https://example.com/"), None);
 }
+
+#[test]
+fn a_download_nobody_asked_for_stays_with_zalo() {
+    let ok = |u: &str| stays_with_zalo(&Url::parse(u).unwrap());
+    assert!(ok("https://f.zdn.vn/a"));
+    assert!(ok("https://video-stal-1.dlmd.me/a"));
+    assert!(ok("https://file-stal-3.dlfl.vn./a"));
+    for other in [
+        "https://evildlfl.vn/a",
+        "https://dlmd.me.example.com/a",
+        "https://example.com/?u=https://f.zdn.vn",
+    ] {
+        assert!(!ok(other), "{other}");
+    }
+}

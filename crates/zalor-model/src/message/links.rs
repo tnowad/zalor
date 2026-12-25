@@ -144,6 +144,18 @@ pub fn plain_host(url: &str) -> Option<String> {
     (!host.is_empty() && host.bytes().all(plain)).then(|| host.to_ascii_lowercase())
 }
 
+/// Whether a picture at `url` comes from Zalo, so that it may be fetched without the user
+/// asking: Zalo's domains, and the two more its files and videos come from
+/// (`docs/re/message-types.md`).
+pub fn is_zalo_media(url: &str) -> bool {
+    plain_host(url).is_some_and(|host| {
+        ZALO_DOMAINS
+            .iter()
+            .chain(&["dlfl.vn", "dlmd.me"])
+            .any(|d| within(&host, d))
+    })
+}
+
 /// The fragment on an address whose download must not leave Zalo's hosts, redirects
 /// included; the transport (`zalo-client`) reads it. A fragment is never sent to a server.
 pub const ZALO_ONLY: &str = "zalor-zalo-only";
@@ -154,27 +166,40 @@ pub fn zalo_only(url: &str) -> String {
     format!("{bare}#{ZALO_ONLY}")
 }
 
+/// What is asked of the server for a media download that no press asked for, or for one whose
+/// first address is Zalo's: such a download keeps to Zalo's hosts on every redirect. Another
+/// site's address, which only a press fetches, is left as it is.
+pub fn keep_on_zalo(target: &str) -> String {
+    if is_zalo_media(target) {
+        zalo_only(target)
+    } else {
+        target.to_owned()
+    }
+}
+
 /// Whether `url` is an https address of one of Zalo's own domains, the ones a client fetches
 /// from without asking (the official client's widget documents come from `zadn.vn`,
 /// docs/re/pc-network.md).
 pub fn is_zalo_address(url: &str) -> bool {
-    const DOMAINS: [&str; 6] = [
-        "zalo.me",
-        "zaloapp.com",
-        "zalo.vn",
-        "zdn.vn",
-        "zadn.vn",
-        "zapps.vn",
-    ];
     url.get(..8)
         .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
-        && plain_host(url).is_some_and(|host| {
-            DOMAINS.iter().any(|d| {
-                host.trim_end_matches('.')
-                    .strip_suffix(d)
-                    .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
-            })
-        })
+        && plain_host(url).is_some_and(|host| ZALO_DOMAINS.iter().any(|d| within(&host, d)))
+}
+
+const ZALO_DOMAINS: [&str; 6] = [
+    "zalo.me",
+    "zaloapp.com",
+    "zalo.vn",
+    "zdn.vn",
+    "zadn.vn",
+    "zapps.vn",
+];
+
+/// Whether `host` is `domain` or under it.
+fn within(host: &str, domain: &str) -> bool {
+    host.trim_end_matches('.')
+        .strip_suffix(domain)
+        .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
 }
 
 #[cfg(test)]
@@ -234,5 +259,108 @@ mod address_tests {
             Some("a.example.com")
         );
         assert_eq!(plain_host("https://a b/"), None);
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::{is_zalo_address, is_zalo_media, parse_link, plain_host, zalo_only};
+
+    /// Seeded mixtures of the pieces an address is made of.
+    #[test]
+    fn damaged_addresses_do_not_panic() {
+        const PIECES: [&str; 18] = [
+            "https", "http", "zalo", ":", "//", "/", "@", "?", "#", "&", "=", "%", "%ff", ".me",
+            "zalo.me", "g/", "\u{e9}", "[",
+        ];
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for _ in 0..20_000 {
+            let url: String = (0..next(14)).map(|_| PIECES[next(PIECES.len())]).collect();
+            let _ = (parse_link(&url), plain_host(&url), zalo_only(&url));
+            let _ = (is_zalo_address(&url), is_zalo_media(&url));
+        }
+    }
+
+    #[test]
+    fn pictures_from_zalos_hosts_need_no_press() {
+        for ok in [
+            "https://f2-zpg-r.zdn.vn/a.jpg",
+            "http://photo-stal-1.zadn.vn/a",
+            "https://file-stal-3.dlfl.vn/x",
+            "https://video-stal-1.dlmd.me/x",
+            "https://zalo-api.zadn.vn/api/emoticon/sticker",
+        ] {
+            assert!(is_zalo_media(ok), "{ok}");
+        }
+        for foreign in [
+            "https://example.com/a.jpg",
+            "https://evilzdn.vn/a",
+            "https://zdn.vn.example.com/a",
+            "https://zdn.vn@example.com/a",
+            "",
+        ] {
+            assert!(!is_zalo_media(foreign), "{foreign}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    #[test]
+    fn only_zalos_addresses_are_marked() {
+        let marked = super::keep_on_zalo("https://v.dlmd.me/a?x=1#old");
+        assert_eq!(marked, "https://v.dlmd.me/a?x=1#zalor-zalo-only");
+        let other = "https://example.com/a#old";
+        assert_eq!(super::keep_on_zalo(other), other);
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    /// A link comes from a message, a web page or another app: any text is a link or nothing.
+    #[test]
+    fn any_text_is_a_link_or_nothing() {
+        const PARTS: [&str; 16] = [
+            "zalo://",
+            "https://",
+            "zalo.me",
+            "www.",
+            "/",
+            "g/",
+            "phone/",
+            "%",
+            "%2",
+            "%ff",
+            "+84",
+            "?#",
+            "..",
+            "\u{202e}",
+            "é",
+            "912345678",
+        ];
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for _ in 0..20_000 {
+            let text: String = (0..next(10)).map(|_| PARTS[next(PARTS.len())]).collect();
+            match parse_link(&text) {
+                Some(Link::Phone(p)) => assert!(p.chars().all(|c| c.is_ascii_digit()), "{text}"),
+                Some(Link::Username(u)) => assert!(u.is_ascii() && !u.contains('/'), "{text}"),
+                Some(Link::Group(g)) => assert!(g.starts_with("https://zalo.me/g/"), "{text}"),
+                Some(Link::CreateGroup) | None => {}
+            }
+        }
     }
 }

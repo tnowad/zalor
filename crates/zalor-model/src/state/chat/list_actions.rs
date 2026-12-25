@@ -518,8 +518,17 @@ impl State {
         }
         .to_owned();
         self.edit_labels(|labels| {
-            let id = labels.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-            let offset = labels.iter().map(|l| l.offset).max().map_or(0, |o| o + 1);
+            let id = labels
+                .iter()
+                .map(|l| l.id)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let offset = labels
+                .iter()
+                .map(|l| l.offset)
+                .max()
+                .map_or(0, |o| o.saturating_add(1));
             labels.push(Label {
                 id,
                 text,

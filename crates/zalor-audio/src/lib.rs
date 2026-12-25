@@ -20,6 +20,7 @@ mod decode;
 pub mod devices;
 mod format;
 mod mic_access;
+mod mp4_guard;
 mod ogg_opus;
 mod player;
 mod record;
@@ -34,6 +35,7 @@ pub use aac::{AacFrameDecoder, audio_specific_config};
 pub use decode::{DecodeError, Pcm, decode, peaks};
 pub use format::{Format, detect};
 pub use mic_access::{MicAccess, MicGate, set_mic_gate};
+pub use mp4_guard::{MAX_SAMPLES, check_mp4};
 pub use player::{FakeOutput, Feed, Output, OutputError, Player};
 
 pub use record::{
