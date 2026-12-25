@@ -242,7 +242,7 @@ it, and `res/` is about 100 kB. Measured for arm64 (stripped; "in the APK" is de
 | | library | in the APK |
 |---|---|---|
 | thin LTO, 16 codegen units | 53.2 MB | 23.7 MB |
-| fat LTO, 1 codegen unit, packed relocations, identical code folded | 41.6 MB | 21.6 MB |
+| fat LTO, 1 codegen unit, packed relocations, identical code folded | 42.0 MB | 21.8 MB |
 
 `build.rs` of the app always packs the relocations and folds identical code;
 `build-apk.sh` turns on fat LTO for `RELEASE=1` only, as it makes the build three times as long.
