@@ -327,6 +327,12 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
     trust::deliver(&live, None, &[]);
     if result.is_ok() {
         super::pending::retry(&live, None, &item.uid_from);
+        if item.uid_from == live.uid {
+            if item.device == device::MOBILE {
+                super::setup::phone_answered(&live);
+            }
+            super::setup::announce(&live);
+        }
     }
     let Some(rt) = live.e2ee.realtime() else {
         return;

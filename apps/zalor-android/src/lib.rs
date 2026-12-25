@@ -179,6 +179,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
 
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
+        prefs: notify::layout_prefs(&app),
         ..LaunchOptions::default()
     };
     let result = launch_android(&options, &waker, model.clone(), app, Some(desktop));

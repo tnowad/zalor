@@ -9,20 +9,33 @@ checks". Each step is marked Pass, Fail or Skip with a note, and the results go 
 diagnostics report. zalor does nothing by itself there. Keep the two in step when you change one
 (`crates/zalor-ui/src/diagnostics/live.rs`).
 
-## Before you start (desktop)
+## Before you start
 
-Encrypted chats work only when this computer has registered its own keys. That changes the
-account: quit the official Zalo PC first (zalor takes its device slot), then start zalor as
+Encrypted chats work only on a device that has registered its own keys. That changes the
+account: quit the official Zalo PC first (zalor takes its device slot). Start zalor with a log:
 
 ```
-ZALOR_E2EE=register RUST_LOG=info,zalor=debug,zalo_e2ee=debug zalor 2> zalor.log
+RUST_LOG=info,zalor=debug,zalo_e2ee=debug zalor 2> zalor.log
 ```
 
-To undo, start the official Zalo PC again. More detail is in `docs/re/e2ee.md`, section 12.
-The log holds no message text and no keys.
+Then Settings > Privacy > "Set up encrypted chats" (or the button in an encrypted chat's
+notice), with Zalo open on the phone. To undo, start the official Zalo PC again. More detail
+is in `docs/re/e2ee.md`, section 12. The log holds no message text and no keys.
 
-The Android app cannot register, so it cannot take part in encrypted chats. The encryption
-checks below are for the desktop.
+The Android app can set up the same way (its keys are sealed by the Android Keystore). Do the
+checks below on the desktop first.
+
+## Setting up: what to look at
+
+- [ ] Before confirming, Settings says the device is not set up.
+- [ ] After "Set up": the wait for the phone, then "Your phone answered". Note how long it took,
+      and whether the phone showed anything.
+- [ ] Settings says since when, and lists the phone among the other devices.
+- [ ] With the phone offline: the wait stays, also after restarting zalor, and finishes once the
+      phone is back (or after "Ask again").
+- [ ] Start the official Zalo PC: after reconnecting, zalor says another Zalo PC replaced the
+      keys. Does Zalo PC read new encrypted messages again?
+- [ ] What did contacts see, if anything, when this device was set up?
 
 ## First: the disappearing-message times
 

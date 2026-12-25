@@ -172,12 +172,20 @@ pub fn get_key_id_body(device: u32) -> Value {
     json!({"platformType": device})
 }
 
+/// Whether an answer says how the request went (`data.err`).
+pub fn has_result(answer: &Value) -> bool {
+    int(&answer["data"]["err"]).is_some()
+}
+
 /// The 564 answer: the registration id the server has for this device and
 /// when it was submitted. `Ok(None)` for `err` -1 (nothing registered).
 pub fn parse_key_id(answer: &Value) -> std::result::Result<Option<(u32, i64)>, i64> {
     let data = &answer["data"];
     match int(&data["err"]).unwrap_or(0) {
-        0 => Ok(uint(&data["keyId"]).map(|k| (k, int(&data["submitTs"]).unwrap_or(0)))),
+        // Neither a key nor "nothing registered": not an answer to go by.
+        0 => uint(&data["keyId"])
+            .map(|k| Some((k, int(&data["submitTs"]).unwrap_or(0))))
+            .ok_or(0),
         -1 => Ok(None),
         e => Err(e),
     }

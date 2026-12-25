@@ -15,6 +15,15 @@ Limits to know before you rely on it:
   offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
   chats). How long the server holds messages for an app that is closed is not known.
 
+### Setting up encrypted chats
+- Settings > Privacy > "Set up encrypted chats" registers this device's keys, after saying what
+  that does; the same button is in the notice of an encrypted chat that cannot be read, and of
+  one whose keys another Zalo PC replaced. It shows the wait for your phone and why it failed,
+  and picks up where it was after a restart. Android can now set up too. Experimental: never
+  tried against Zalo.
+- Settings shows since when this device is set up and which other devices Zalo listed. Another
+  Zalo PC's replacing the keys is remembered after a restart.
+- A group seen encrypted is remembered also on a device that is not set up.
 ### Fixed
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
@@ -71,6 +80,7 @@ Limits to know before you rely on it:
 - Signing out asks first when messages wait to be sent. Another account never sends them.
 - Android: a notification says how many messages were not sent (no names, no text) when that
   happens while the app is away. Waiting messages are in no backup.
+- Android: the chosen zoom is kept after a restart.
 - Drafts now keep pasted pictures and formatting across restarts.
 - Emoji search in Vietnamese and English, with or without accents, `:name` completion,
   favourite emoji, and recent emoji kept between runs.

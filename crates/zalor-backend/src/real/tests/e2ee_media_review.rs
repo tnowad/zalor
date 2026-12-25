@@ -362,6 +362,12 @@ fn disappearing(h: &mut Harness, conv: &ConvId, ttl: i64) {
         host(DomainType::Conversation)
     );
     h.http.push_ok(&url, 200, &ok(&json!({})));
+    // The read that follows the chat list comes first: the fake's list has no timers, and read
+    // after the change it would take the time back.
+    h.run_until("the times", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::Vanish(zalor_model::VanishEvent::Loaded(_))))
+    });
     // The command itself: the model lets only a group's owner set it.
     h.send(Command::Vanish(zalor_model::VanishCommand::Set {
         conv: conv.clone(),
