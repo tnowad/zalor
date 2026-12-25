@@ -151,9 +151,10 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
 }
 
 /// One line where text of an encrypted chat `conv` is about to go somewhere Zalo keeps it
-/// unencrypted (`docs/re/e2ee.md` §13.4). Nothing for other chats.
+/// unencrypted (`docs/re/e2ee.md` §13.4). Also while it is not known whether the chat is
+/// encrypted; nothing for a chat known not to be.
 pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
-    if state.e2ee(conv).is_some() {
+    if !state.may_look_up(conv) {
         let line = egui::RichText::new(t(key)).weak().size(text::CAPTION);
         ui.add(egui::Label::new(line).wrap());
     }

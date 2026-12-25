@@ -167,6 +167,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let id = u64::try_from(client_id).unwrap_or_default();
     let _work = live.e2ee.work.lock().await;
+    if live.e2ee.busy() {
+        live.outbox.note_unsent(id);
+        return Err(super::trust::STATE_UNKNOWN.to_owned());
+    }
     let prepared = prepare_peer(live, peer).await;
     super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
     if prepared.is_err() {
@@ -206,7 +210,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
                 Err(e) => log::warn!("e2ee: cannot encrypt for a device: {e}"),
             }
         }
-        if !live.e2ee.save(&store) {
+        let saved = live.e2ee.save(&store);
+        // Before the queue is told anything: its lock is never taken with the store held.
+        drop(store);
+        if !saved {
             live.outbox.note_unsent(id);
             return Err(zalor_ui::i18n::t("e2ee.setup_storage").to_owned());
         }

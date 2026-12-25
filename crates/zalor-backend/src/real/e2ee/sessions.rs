@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 
 use super::{
     Address, Arc, ClientEvent, DeleteKind, E2eeSessionEvent, Live, OsRng, PrekeyAction,
@@ -49,6 +50,11 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
         _ => {}
     }
     if !registered(live) {
+        // With the store not open, this may be ours and only unread: nothing from here on is
+        // acknowledged, so that the queue gives it again.
+        if live.e2ee.busy() {
+            live.e2ee.lost.store(true, Ordering::SeqCst);
+        }
         // The items of this slot belong to whoever registered it (maybe the official Zalo
         // PC): neither processed nor acknowledged here.
         return log::debug!("e2ee: session item ignored: this computer is not registered");

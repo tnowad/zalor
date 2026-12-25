@@ -510,9 +510,15 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
   Before anything goes out unencrypted (a message, an upload, a link preview) from a copy that
   may be behind, the file itself is read without the lock: when it says the chat is encrypted
   or turned off, or cannot be read, nothing goes (`e2ee.state_unknown`).
-  A store whose lock cannot be taken within 10 s of opening it shows `e2ee.store_locked` until
-  the next start. Where the system has no file locks, only the stamp protects. A version of
-  zalor from before the lock does not take it.
+  A store whose lock cannot be taken at the start (held for 10 s, or the lock file cannot be
+  opened) is not read into memory and not written (`real/e2ee/reopen.rs`). Its key is read
+  from the keyring, never made, so that the file says which chats may be written to, and the
+  others send as usual. An encrypted 1-1 or group message that arrives then is not
+  acknowledged, nor is anything after it until the next start. The store is tried again with
+  pauses growing from 1 s to 30 s, and at once when the user sends again; what was queued and
+  held for it then goes, each message once and each chat in order. Where the system has no
+  file locks, only the stamp protects. A version of zalor from before the lock does not take
+  it.
 
 ## 11. What zalor does
 
@@ -673,7 +679,7 @@ has arrived.
   their text in the clear from encrypted chats, as PC does (its task creation posts the
   message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
   says so where it copies an encrypted message, and in the poll and note forms of an encrypted
-  chat. A message added to a collection stays on this computer and keeps the mark of an
+  chat, also while it is not known which kind the chat is. A message added to a collection stays on this computer and keeps the mark of an
   encrypted chat. Nothing typed leaves an encrypted chat before it is sent, nor while it is not
   known whether the chat is encrypted: unlike PC, no link preview is looked up, sticker
   suggestions come only from what is already on the computer, and the sticker and GIF

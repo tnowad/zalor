@@ -32,7 +32,7 @@ const LOOK: Duration = Duration::from_millis(1);
 const READS: u32 = 5;
 const READ_AGAIN: Duration = Duration::from_millis(10);
 /// The wait when the store is opened: the other process may be asking the keyring.
-pub(super) const WAIT_OPEN: Duration = Duration::from_secs(10);
+pub(in crate::real) const WAIT_OPEN: Duration = Duration::from_secs(10);
 
 /// The lock file of one store.
 #[derive(Default)]
@@ -164,6 +164,18 @@ pub(super) struct Kept {
     pub(super) seen: Cell<u64>,
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    static HELD: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether this thread has the store. The queue's lock comes before the store's: taking it now
+/// would deadlock with the queue's own thread.
+#[cfg(debug_assertions)]
+pub(in crate::real) fn held_here() -> bool {
+    HELD.get() > 0
+}
+
 /// The store, to read or change. The file lock is held as long as this is: never across
 /// anything that waits.
 pub(in crate::real) struct StoreGuard<'a> {
@@ -196,6 +208,8 @@ impl DerefMut for StoreGuard<'_> {
 
 impl Drop for StoreGuard<'_> {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        HELD.set(HELD.get() - 1);
         if self.locked {
             self.kept.gate.unlock();
         }
@@ -207,7 +221,7 @@ impl E2ee {
     fn shared_path(&self) -> Option<&PathBuf> {
         self.path
             .as_ref()
-            .filter(|_| !matches!(self.vault, Vault::Locked))
+            .filter(|_| !matches!(self.vault(), Vault::Locked))
     }
 
     /// The store, read again first when another process wrote it.
@@ -217,9 +231,11 @@ impl E2ee {
             locked: false,
             current: false,
         };
+        #[cfg(debug_assertions)]
+        HELD.set(HELD.get() + 1);
         let Some(path) = self.shared_path() else {
             // Never opened for another process's lock: what is here is not the file.
-            guard.current = !self.busy;
+            guard.current = !self.busy();
             return guard;
         };
         guard.locked = guard.kept.gate.lock(path, WAIT);
@@ -236,9 +252,9 @@ impl E2ee {
         let Some(path) = &self.path else {
             return false;
         };
-        let key = match &self.vault {
+        let key = match self.vault() {
             Vault::Sealed(k) => Some(&k.0),
-            _ => None,
+            _ => self.peek.as_ref().map(|k| &k.0),
         };
         for tries in 1.. {
             match E2eeStore::load_with(path, key) {
@@ -268,7 +284,7 @@ impl E2ee {
         }
         // Killed between the stamp and the file of a first write: nothing to take.
         if path.exists() {
-            let key = match &self.vault {
+            let key = match self.vault() {
                 Vault::Sealed(k) => Some(&k.0),
                 _ => None,
             };
@@ -310,7 +326,7 @@ impl E2ee {
     /// same keys would then be used a second time.
     pub(super) fn save(&self, guard: &StoreGuard<'_>) -> bool {
         let Some(path) = self.shared_path() else {
-            return !matches!(self.vault, Vault::Locked);
+            return !matches!(self.vault(), Vault::Locked);
         };
         let written = guard.current && self.write(guard, path);
         self.unwritten.store(!written, Ordering::SeqCst);
@@ -326,7 +342,7 @@ impl E2ee {
         let result = match gate.set_stamp(stamp) {
             Ok(()) => {
                 guard.kept.seen.set(stamp);
-                match &self.vault {
+                match self.vault() {
                     Vault::Sealed(k) => guard.kept.store.save_sealed(&mut OsRng, path, &k.0),
                     Vault::Plain => guard.kept.store.save(path),
                     Vault::Locked => Ok(()),

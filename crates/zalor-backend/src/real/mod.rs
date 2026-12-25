@@ -285,6 +285,8 @@ struct Runner<P: Platform> {
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,
+    /// Waits for a key store that cannot be used yet (`e2ee::watch`).
+    store_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
     /// Feeds the password login task (held in `login_task`), while its form is open.
     password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,

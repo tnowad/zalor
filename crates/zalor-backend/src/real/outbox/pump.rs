@@ -24,6 +24,7 @@ use super::{
 use crate::real::attach;
 use crate::real::composer::{self, gif, link};
 use crate::real::e2ee;
+use crate::real::e2ee::trust::STATE_UNKNOWN;
 use crate::real::stores::outbox_store::{self as store, Payload, QueuedFile};
 use crate::real::vanish::Time;
 
@@ -416,6 +417,11 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
                 blocked.push(conv);
                 continue;
             }
+            // It goes first once the store is free: nothing of its chat passes it.
+            Saved::Failed(ref why) if why == STATE_UNKNOWN => {
+                blocked.push(conv);
+                continue;
+            }
             Saved::Unconfirmed | Saved::Failed(_) => continue,
             Saved::AskTime(_) if !blocked.contains(&conv) => {
                 let chat = ConvId::new(conv.as_str());
@@ -472,7 +478,13 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
         }
         if item.encrypted && !e2ee::is_e2ee_chat(live, &ConvId::new(conv.as_str())) {
             // Encryption went since it was written: the user decides, never the queue.
-            inner.items[at].state = Saved::Failed(WAS_ENCRYPTED.to_owned());
+            // While the store is not open, that is not known yet.
+            let why = if live.e2ee.busy() {
+                STATE_UNKNOWN
+            } else {
+                WAS_ENCRYPTED
+            };
+            inner.items[at].state = Saved::Failed(why.to_owned());
             changed = true;
             continue;
         }
@@ -796,8 +808,18 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
     if let Some(why) = e2ee::trust::held(&live, &conv) {
         return fail(why);
     }
-    if item.encrypted && !e2ee::is_e2ee_chat(&live, &conv) {
-        return fail(WAS_ENCRYPTED);
+    if !e2ee::is_e2ee_chat(&live, &conv) {
+        if item.encrypted {
+            return fail(if live.e2ee.busy() {
+                STATE_UNKNOWN
+            } else {
+                WAS_ENCRYPTED
+            });
+        }
+        // Whatever kind it is: a kind's own path asks again before its upload and request.
+        if let Some(why) = e2ee::trust::plain_refusal(&live, &conv) {
+            return fail(why);
+        }
     }
     let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
         return fail("err.no_such_conv");

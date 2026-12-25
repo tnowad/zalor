@@ -139,11 +139,11 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
         return resting(live);
     }
     // A phone has no keyring: without sealed storage the keys would lie in a plain file.
-    let unsealed = cfg!(target_os = "android") && !matches!(live.e2ee.vault, Vault::Sealed(_));
+    let unsealed = cfg!(target_os = "android") && !matches!(live.e2ee.vault(), Vault::Sealed(_));
     // Keys that would not outlive this process, or that another one with its own copy of the
     // store would write over, are not sent.
     let unkept = live.e2ee.path.is_none() || !live.outbox.owns_account();
-    if unkept || unsealed || matches!(live.e2ee.vault, Vault::Locked) {
+    if unkept || unsealed || matches!(live.e2ee.vault(), Vault::Locked) {
         return SetupStep::Failed(SetupProblem::Storage);
     }
     let Some(rt) = live.e2ee.realtime() else {

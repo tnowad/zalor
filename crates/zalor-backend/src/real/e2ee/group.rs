@@ -360,6 +360,9 @@ pub(super) async fn send_entry<T: Transport + 'static>(
         live.outbox.note_unsent(id);
         why
     };
+    if live.e2ee.busy() {
+        return Err(unsent(super::trust::STATE_UNKNOWN.to_owned()));
+    }
     if let E2eeStatus::NotReady(why) = live.e2ee.status() {
         return Err(unsent(why));
     }
@@ -395,17 +398,18 @@ pub(super) async fn send_entry<T: Transport + 'static>(
         };
         send_key(live, group, uid, *d, init, false).await;
     }
-    let entry = {
+    // `unsent` tells the queue, whose lock is never taken with the store held.
+    let written = {
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
-        let mut e = build(&mut enc).map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
-        e.set_ttl(live.ttl_of(ThreadKind::Group, group));
-        if !live.e2ee.save(&store) {
-            return Err(unsent(zalor_ui::i18n::t("e2ee.setup_storage").to_owned()));
-        }
-        e
+        build(&mut enc).map(|e| (e, live.e2ee.save(&store)))
     };
+    let (mut entry, saved) = written.map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
+    if !saved {
+        return Err(unsent(zalor_ui::i18n::t("e2ee.setup_storage").to_owned()));
+    }
+    entry.set_ttl(live.ttl_of(ThreadKind::Group, group));
     let call = SendE2eeGroup {
         kind,
         entry_json: entry.to_json(),
