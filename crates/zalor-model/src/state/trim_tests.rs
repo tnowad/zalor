@@ -266,3 +266,101 @@ fn what_the_log_lost_never_goes() {
     receive(&mut s, 1, message(300, "me"));
     assert_eq!(s.trim_idle_chats(), 0);
 }
+
+fn call(n: usize) -> IncomingMessage {
+    let mut m = message(n, "an");
+    m.body = MessageBody::Call(crate::CallRecord {
+        outgoing: false,
+        video: false,
+        outcome: crate::CallOutcome::Missed,
+        duration_s: 0,
+    });
+    m
+}
+
+/// One chat with a call near its start and 300 messages after it, all read.
+fn a_chat_with_an_old_call(s: &mut State) {
+    receive(s, 1, call(0));
+    for n in 1..300 {
+        receive(s, 1, message(n, "an"));
+    }
+    s.mark_conversation_read(&conv(1));
+}
+
+#[test]
+fn the_call_history_keeps_trimmed_calls_and_only_those_lines() {
+    let mut s = signed_in(true);
+    a_chat_with_an_old_call(&mut s);
+    let before = s.call_log();
+    assert_eq!(s.trim_idle_chats(), 300 - KEPT);
+    assert_eq!(s.call_log(), before);
+    // Read back, it is not listed twice.
+    open(&mut s, 1);
+    s.apply(ClientEvent::LocalHistoryLoaded {
+        conv: conv(1),
+        messages: vec![call(0)],
+        has_older: true,
+    });
+    assert_eq!(s.call_log(), before);
+    s.close_conversation();
+    s.trim_idle_chats();
+    s.trim_idle_chats();
+    s.apply(ClientEvent::MessageRecalled {
+        conv: conv(1),
+        msg: MsgId::new("0"),
+    });
+    assert!(s.call_log().is_empty());
+}
+
+#[test]
+fn a_snoozed_message_and_my_documents_stay() {
+    let mut s = signed_in(true);
+    for chat in [1, 2] {
+        for n in 0..300 {
+            receive(&mut s, chat, message(chat * 1000 + n, "me"));
+        }
+    }
+    assert!(s.snooze_message(&conv(1), &MsgId::new("1000"), Timestamp(i64::MAX)));
+    s.conversations.get_mut(&conv(2)).unwrap().special = crate::SpecialChat::MyCloud;
+    assert_eq!(s.trim_idle_chats(), 0);
+}
+
+/// Catching up takes as many messages, lines of the group not counted, as are unread.
+#[test]
+fn lines_of_the_group_do_not_push_unread_messages_out() {
+    let mut s = signed_in(true);
+    for n in 0..300 {
+        receive(&mut s, 1, message(n, "an"));
+        let mut line = message(1000 + n, "an");
+        line.ts = Timestamp(1_000_000 + i64::try_from(n).unwrap());
+        line.body = MessageBody::Notice("joined".into());
+        receive(&mut s, 1, line);
+    }
+    s.mark_conversation_read(&conv(1));
+    for n in 300..400 {
+        receive(&mut s, 1, message(2000 + n, "an"));
+        let mut line = message(3000 + n, "an");
+        line.ts = Timestamp(1_003_000 + i64::try_from(n).unwrap());
+        line.body = MessageBody::Notice("joined".into());
+        receive(&mut s, 1, line);
+    }
+    let unread = usize::try_from(s.conversation(&conv(1)).unwrap().unread).unwrap();
+    s.trim_idle_chats();
+    let window = s.messages(&conv(1)).unwrap();
+    let arrived = window.iter().filter(|m| !m.body.is_notice()).count();
+    assert!(arrived >= unread, "{arrived} {unread}");
+}
+
+/// Opening a trimmed chat asks this device for what was let go, so that what reads the open
+/// chat (gallery, search, forwarding) has what it had.
+#[test]
+fn opening_a_trimmed_chat_reads_it_back() {
+    let mut s = signed_in(true);
+    for n in 0..300 {
+        receive(&mut s, 1, message(n, "me"));
+    }
+    s.trim_idle_chats();
+    let commands = s.open_conversation(&conv(1));
+    assert!(commands.iter().any(|c| matches!(c,
+        crate::Command::LoadTrimmedHistory { down_to, .. } if *down_to == Timestamp(1_000_000))));
+}

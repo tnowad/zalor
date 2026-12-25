@@ -272,15 +272,18 @@ fn scrolling_up_in_a_trimmed_group_asks_the_server_for_nothing_new() {
     assert_eq!(trim(&mut h), 200 - zalor_model::CACHED_MESSAGES);
     let asked = |h: &Harness| h.http.requests_to(&url::<GetGroupRecent>()).len();
     assert_eq!(asked(&h), 1);
+    // Scrolling up with the chat not open, page by page.
+    let older = h.state.request_older(&g1()).expect("an older page");
+    h.send(older);
+    let kept = zalor_model::CACHED_MESSAGES;
+    h.run_until("an older page", |s, _| {
+        s.messages(&g1()).is_some_and(|w| w.len() > kept)
+    });
+    // Opening it reads the rest back at once.
     open(&mut h, &g1());
-    while h.state.messages(&g1()).unwrap().len() < 200 {
-        let held = h.state.messages(&g1()).unwrap().len();
-        let older = h.state.request_older(&g1()).expect("an older page");
-        h.send(older);
-        h.run_until("an older page", |s, _| {
-            s.messages(&g1()).is_some_and(|w| w.len() > held)
-        });
-    }
+    h.run_until("all of it", |s, _| {
+        s.messages(&g1()).is_some_and(|w| w.len() == 200)
+    });
     assert_eq!(asked(&h), 1, "everything that was trimmed is on the device");
     // Past that, the server, as before.
     h.http.push_ok(
@@ -366,7 +369,9 @@ fn the_global_search_finds_what_was_trimmed() {
     assert_eq!(trim(&mut h), 2 * (200 - zalor_model::CACHED_MESSAGES));
     assert!(found(&h.state, "hạt dẻ").is_empty(), "not in memory");
     for (word, conv) in [("hạt dẻ", &direct), ("bí mật", &g1())] {
-        let search = h.state.search_stored(word, &zalor_model::search_filter::Filter::default());
+        let search = h
+            .state
+            .search_stored(word, &zalor_model::search_filter::Filter::default());
         h.send(search.expect("a search command"));
         h.run_until("the stored hits", |s, _| {
             s.search_scope().is_some_and(|(q, _)| q == word)

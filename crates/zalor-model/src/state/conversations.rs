@@ -216,6 +216,7 @@ impl State {
         if let Some(left) = left {
             self.shrink_window(&left);
         }
+        commands.extend(self.read_back_trimmed(conv));
         let window = self.windows.entry(conv.clone()).or_default();
         if !window.requested {
             window.requested = true;

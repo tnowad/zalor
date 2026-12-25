@@ -84,10 +84,11 @@ impl<P: Platform> Runner<P> {
                 down_to,
                 limit,
             } => {
-                if let (Some(live), Some((_, group))) = (live, map::parse_conv(&conv)) {
-                    let group = group.to_owned();
+                if let Some(live) = live
+                    && map::parse_conv(&conv).is_some()
+                {
                     tokio::spawn(local_history::load_trimmed(
-                        live, conv, group, before, down_to, limit,
+                        live, conv, before, down_to, limit,
                     ));
                 } else {
                     self.emit(ClientEvent::HistoryUnavailable {

@@ -365,21 +365,29 @@ impl State {
     /// The calls in the loaded chats, newest first: the call lines, so it is kept, cleared at
     /// sign-out and covered by a chat's deletion as they are. Hidden chats are left out.
     pub fn call_log(&self) -> Vec<CallLogEntry> {
+        let entry = |conv: &ConvId, m: &crate::domain::Message| match &m.body {
+            MessageBody::Call(record) => Some(CallLogEntry {
+                conv: conv.clone(),
+                ts: m.ts,
+                record: record.clone(),
+            }),
+            _ => None,
+        };
         let mut log: Vec<CallLogEntry> = self
             .conversations()
             .filter(|c| !self.is_hidden(&c.id))
             .filter_map(|c| Some((&c.id, self.messages(&c.id)?)))
-            .flat_map(|(conv, window)| {
-                window.iter().filter_map(move |m| match &m.body {
-                    MessageBody::Call(record) => Some(CallLogEntry {
-                        conv: conv.clone(),
-                        ts: m.ts,
-                        record: record.clone(),
-                    }),
-                    _ => None,
-                })
-            })
+            .flat_map(|(conv, window)| window.iter().filter_map(move |m| entry(conv, m)))
             .collect();
+        // Those let go of to save memory, unless read back since.
+        log.extend(self.trimmed_calls.iter().filter_map(|c| {
+            let listed = self.conversations.contains_key(&c.conv) && !self.is_hidden(&c.conv);
+            let back = c.line.server_id.as_ref().is_some_and(|id| {
+                self.messages(&c.conv)
+                    .is_some_and(|w| w.by_server_id(id).is_some())
+            });
+            (listed && !back).then(|| entry(&c.conv, &c.line)).flatten()
+        }));
         log.sort_by_key(|e| std::cmp::Reverse(e.ts.millis()));
         log.truncate(CALL_LOG_LIMIT);
         log

@@ -167,6 +167,8 @@ pub struct State {
     active: Option<ConvId>,
     /// Opened since the last [`State::trim_idle_chats`].
     opened_lately: HashSet<ConvId>,
+    /// Calls of messages no longer loaded ([`State::trim_idle_chats`]), newest first.
+    trimmed_calls: Vec<trim::TrimmedCall>,
     /// The chats in windows of their own ([`State::set_shown_apart`]).
     shown_apart: Vec<ConvId>,
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the

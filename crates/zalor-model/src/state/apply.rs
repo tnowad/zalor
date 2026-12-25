@@ -404,6 +404,7 @@ impl State {
         self.active = None;
         self.watched = None;
         self.opened_lately.clear();
+        self.trimmed_calls.clear();
         self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();

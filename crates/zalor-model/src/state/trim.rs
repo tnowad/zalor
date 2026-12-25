@@ -9,9 +9,10 @@
 //! ([`MessageWindow::forgot`]): the same message arriving again is still not news.
 
 use super::State;
+use crate::Command;
 use crate::MentionKind;
 use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
-use crate::domain::{DeliveryStatus, Message, MessageBody};
+use crate::domain::{DeliveryStatus, Message, MessageBody, SpecialChat};
 use crate::ids::ConvId;
 use crate::window::MessageWindow;
 
@@ -49,6 +50,7 @@ impl State {
             .extend(self.active.clone().into_iter().chain(self.watched.clone()));
         let mut gone = 0;
         for (conv, cut) in cuts {
+            self.keep_calls(&conv, cut);
             if let Some(window) = self.windows.get_mut(&conv) {
                 gone += window.forget_oldest(cut);
             }
@@ -58,13 +60,22 @@ impl State {
 
     /// How many of the oldest messages of `window` can go.
     fn cut(&self, conv: &ConvId, window: &MessageWindow) -> usize {
-        let unread = self.conversations.get(conv).map_or(0, |c| c.unread);
-        // The "new messages" divider goes above the first unread one.
-        let keep = KEPT.max(
-            usize::try_from(unread)
-                .unwrap_or(usize::MAX)
-                .saturating_add(1),
-        );
+        let chat = self.conversations.get(conv);
+        // My Documents lists its chat without opening it.
+        if chat.is_some_and(|c| c.special == SpecialChat::MyCloud) {
+            return 0;
+        }
+        let unread = usize::try_from(chat.map_or(0, |c| c.unread)).unwrap_or(usize::MAX);
+        // The "new messages" divider goes above the first unread one, and catching up counts
+        // as many messages that arrived, not counting lines of the group itself.
+        let arrived = window
+            .iter()
+            .rev()
+            .enumerate()
+            .filter(|(_, m)| !m.outgoing && !m.body.is_notice())
+            .nth(unread.wrapping_sub(1))
+            .map_or(0, |(back, _)| back + 1);
+        let keep = KEPT.max(arrived.max(unread).saturating_add(1));
         let most = window.len().saturating_sub(keep);
         // Still on its way to the disk, or the write failed.
         let unsaved = window.unsaved(self.history_saved_to());
@@ -97,7 +108,70 @@ impl State {
             .pending_reactions
             .iter()
             .any(|p| &p.conv == conv && m.server_id.as_ref() == Some(&p.msg));
-        only_here || disappears || unreadable || mentions_me || reacting
+        // Its words go into the notification when it is due, and into catching up after.
+        let snoozed = m.server_id.as_ref().is_some_and(|id| {
+            let due =
+                |s: &crate::organizer::arrange::MessageSnooze| &s.conv == conv && &s.msg == id;
+            self.arrangement.messages.iter().any(due)
+                || self.woken(conv).and_then(|w| w.msg.as_ref()) == Some(id)
+        });
+        only_here || disappears || unreadable || mentions_me || reacting || snoozed
+    }
+}
+
+/// A call line that was let go of with the rest: the call history still lists it.
+#[derive(Clone)]
+pub(super) struct TrimmedCall {
+    pub(super) conv: ConvId,
+    pub(super) line: Message,
+    /// The account wrote in the chat after it: not a missed call to catch up on.
+    pub(super) answered: bool,
+}
+
+impl State {
+    /// Keeps the call lines among the `cut` oldest messages of `conv`; the newest
+    /// [`super::CALL_LOG_LIMIT`] of all chats, which is what the call history lists.
+    fn keep_calls(&mut self, conv: &ConvId, cut: usize) {
+        let Some(window) = self.windows.get(conv) else {
+            return;
+        };
+        let calls = window
+            .iter()
+            .take(cut)
+            .filter(|m| matches!(m.body, MessageBody::Call(_)))
+            .map(|line| TrimmedCall {
+                conv: conv.clone(),
+                line: line.clone(),
+                answered: window.iter().any(|m| m.outgoing && m.ts > line.ts),
+            });
+        self.trimmed_calls.extend(calls);
+        self.trimmed_calls
+            .sort_by_key(|c| std::cmp::Reverse(c.line.ts.millis()));
+        self.trimmed_calls.truncate(super::CALL_LOG_LIMIT);
+    }
+
+    /// Drops the kept call lines that `gone` names: recalled, deleted or cleared.
+    pub(super) fn drop_trimmed_calls(&mut self, gone: impl Fn(&ConvId, &Message) -> bool) {
+        self.trimmed_calls.retain(|c| !gone(&c.conv, &c.line));
+    }
+
+    /// What opening `conv` reads back from the history on this device: what was let go of, so
+    /// that the gallery, a search and the rest of the open chat have what they had.
+    pub(super) fn read_back_trimmed(&mut self, conv: &ConvId) -> Option<Command> {
+        let window = self.windows.get_mut(conv)?;
+        let oldest = window.iter().next()?;
+        let (down_to, ts) = (window.trimmed_to?, oldest.ts);
+        let before = oldest.server_id.clone()?;
+        if ts <= down_to || window.loading_older {
+            return None;
+        }
+        window.loading_older = true;
+        Some(Command::LoadTrimmedHistory {
+            conv: conv.clone(),
+            before,
+            down_to,
+            limit: u32::try_from(crate::MAX_WINDOW_MESSAGES).unwrap_or(u32::MAX),
+        })
     }
 }
 
