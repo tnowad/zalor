@@ -121,6 +121,7 @@ impl State {
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
+            ClientEvent::WritingLoaded(data) => self.writing_read(*data),
             ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
             ClientEvent::SearchWordsLoaded(words) => self.search_words_read(words),
             ClientEvent::ComposerLoadFailed { what, reason } => {

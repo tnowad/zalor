@@ -6,7 +6,7 @@ use crate::real::{
     e2ee, emit_to, fetch_media, files, gif, group_admin, group_cache, group_create, group_invite,
     group_tools, link, load_conversations, load_group_history, load_synced_history, local_history,
     map, mark_group_read, my_profile, outbox, presence, privacy, read_local_photo, recent_store,
-    social, t, todo, translate, vanish, voice_text,
+    social, t, todo, translate, vanish, voice_text, writing_store,
 };
 
 impl<P: Platform> Runner<P> {
@@ -352,6 +352,28 @@ impl<P: Platform> Runner<P> {
                 if let Some(live) = live {
                     live.drafts
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
+                }
+            }
+            Command::SaveWriting { data, seq } => {
+                if let Some(live) = live {
+                    let ok = if let Some(root) = live.sync_root.clone() {
+                        let writer = live.writing_writer.clone();
+                        let (ticket, uid) = (writer.ticket(), live.uid.clone());
+                        // Awaited: what follows may count on it being on disk.
+                        tokio::task::spawn_blocking(move || {
+                            let mut written = false;
+                            writer.run(ticket, || {
+                                written = writing_store::save(&root, &uid, &data);
+                            });
+                            written
+                        })
+                        .await
+                        .unwrap_or(false)
+                    } else {
+                        true
+                    };
+                    let at = map::now();
+                    live.emit(ClientEvent::WritingSaved { seq, ok, at });
                 }
             }
             Command::SaveRecentSearches(list) => {

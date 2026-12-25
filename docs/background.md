@@ -57,8 +57,8 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
-| `crates/zalor-backend/src/real/session/commands.rs` | 19 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
-| `crates/zalor-backend/src/real/session/sign_in.rs` | 19 | Start-up cleanups, store loads, login flows, the sign-in's long tasks (receipts, key store watch, sync, calls) | Session, account files, events | Login and long tasks aborted or their channel closed (`end_session`); a finished login still queued is dropped | Same | Same |
+| `crates/zalor-backend/src/real/session/commands.rs` | 20 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
+| `crates/zalor-backend/src/real/session/sign_in.rs` | 20 | Start-up cleanups, store loads, login flows, the sign-in's long tasks (receipts, key store watch, sync, calls) | Session, account files, events | Login and long tasks aborted or their channel closed (`end_session`); a finished login still queued is dropped | Same | Same |
 | `crates/zalor-backend/src/real/session/runner.rs` | 3 | Looks for `zalor logout` every 5 s; removes the files, and the imported messages when asked | Removes | Is the sign-out | A removal cut short is finished at the next start (`signed-out/`) | Per uid |
 | `crates/zalor-backend/src/real/session/events.rs` | 1 | Pins after an event | Events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/session/maintenance.rs` | 1 | Periodic maintenance | Requests, account files under the fence | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
@@ -170,6 +170,8 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/platform/android_ime.rs` | 3 | Android text input | Text to the focused field | Fields reset with their views | - | Same |
 | `crates/zalor-ui/src/platform/files/mod.rs` | 1 | Save-as dialog | Path to the model | A request for a file the model no longer has does nothing | - | Same |
 | `crates/zalor-ui/src/platform/files/portal.rs` | 1 | Desktop portal calls (open, print, share) | Hands a file to the system | The click already happened | - | - |
+| `crates/zalor-ui/src/writing/panel.rs` | 2 | Export and import dialogs of own quick messages | The user's file; the file's text to the library window | The window is reset | - | Same |
+| `crates/zalor-ui/src/writing/spell.rs` | 1 | Reads the system's English dictionary, once | Memory | Nothing of an account | - | - |
 | `crates/zalor-ui/src/style/system_font.rs` | 1 | Loads system fonts | Nothing of an account | - | - | - |
 
 ## Other crates

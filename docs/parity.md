@@ -191,7 +191,7 @@ is given while zalor runs, else at its next start; on Android not while it is in
 - [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`
 - [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted chats get the card encrypted (docs/re/e2ee.md §5.6) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
 - [x] Mark as important or urgent when sending (urgent notifies 5 times in 10 minutes) — ✅ — text only (a marked link goes without a card), offered when the server enables `important_msg_config` (from the next sign-in), not in E2EE chats; the mark is not drawn on messages; unverified on the wire — — STR_MARK_IMPORTANT_MESSAGE @6645988, STR_MARK_URGENT_MESSAGE; `metaData.urgency`
-- [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string) — — (searched: `schedule` in lang and the endpoint table)
+- [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string); zalor has its own "Send later" that works only while it runs (`zalor-model/src/chat/writing.rs`) — — (searched: `schedule` in lang and the endpoint table)
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
 - [ ] Translate while typing (suggestion bar) — ⛔ — needs a paid zCloud plan — — STR_AI_TRANS_SETTINGS_SUGGEST, STR_AI_TRANS_SEND_USE
 - [x] Reply bar with cancel — ✅ — — — STR_QUOTE_*

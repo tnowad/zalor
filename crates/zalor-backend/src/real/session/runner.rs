@@ -132,6 +132,7 @@ impl<P: Platform> Runner<P> {
                 live.versions_writer.clone(),
                 live.drafts.writer(),
                 live.outbox.writer(),
+                live.writing_writer.clone(),
             ];
             self.ended
                 .push((live.fence.clone(), writers, live.uid.clone()));

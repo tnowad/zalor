@@ -8,5 +8,6 @@ pub(super) mod recent_store;
 pub(super) mod synced_search;
 pub(super) mod versions_live;
 pub(super) mod versions_store;
+pub(super) mod writing_store;
 
 use super::{Live, map};

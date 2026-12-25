@@ -22,6 +22,14 @@ always start a new line, turn off **Press Enter to send** in **Settings**.
 - **Format text** makes text bold, italic or coloured.
 - In a group, type @ to mention someone.
 
+## Help with writing
+
+The **Large editor**, **Send later**, **Planned messages** and **My quick messages** are under the
+three dots of the input. A message planned with **Send later** waits on this device and goes only
+while zalor is running. A right click or long press on a marked word offers corrections,
+**Add to dictionary** and **Don't check this chat**. **Check spelling** in Settings turns the marks
+off.
+
 ## Without a connection
 
 What you write or attach while offline is kept on this device and sent in order when the

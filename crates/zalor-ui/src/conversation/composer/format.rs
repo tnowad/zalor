@@ -47,6 +47,11 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     changed
 }
 
+/// [`bar`] with every button in view, on as many lines as it takes: for a window of its own.
+pub fn bar_wrapped(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
+    ui.horizontal_wrapped(|ui| buttons(ui, draft, sel)).inner
+}
+
 #[allow(clippy::too_many_lines)] // the bar, button by button, in the official order
 fn buttons(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     let mut changed = false;

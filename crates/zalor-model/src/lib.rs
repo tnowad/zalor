@@ -82,6 +82,7 @@ pub use chat::search_text;
 pub use chat::segments;
 pub use chat::starred;
 pub use chat::vanish;
+pub use chat::writing;
 pub use group::admin as group_admin;
 pub use group::invite as group_invite;
 pub use group::stats as group_stats;

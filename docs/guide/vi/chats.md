@@ -23,6 +23,13 @@ tắt **Nhấn Enter để gửi** trong **Cài đặt**.
 - **Định dạng văn bản** để in đậm, in nghiêng hoặc tô màu chữ.
 - Trong nhóm, gõ @ để nhắc tên ai đó.
 
+## Trợ giúp khi soạn
+
+**Khung soạn lớn**, **Gửi sau**, **Tin hẹn gửi** và **Tin nhắn nhanh của tôi** nằm ở dấu ba chấm
+của ô nhập. Tin hẹn bằng **Gửi sau** chờ trên thiết bị này và chỉ được gửi khi zalor đang chạy.
+Bấm chuột phải hoặc nhấn giữ một từ được đánh dấu để xem gợi ý, **Thêm vào từ điển** và
+**Không kiểm tra trò chuyện này**. **Kiểm tra chính tả** trong Cài đặt tắt việc đánh dấu.
+
 ## Khi mất mạng
 
 Những gì bạn viết hoặc đính kèm khi không có mạng được giữ trên thiết bị này và gửi theo thứ tự

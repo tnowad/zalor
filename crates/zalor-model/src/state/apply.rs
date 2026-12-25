@@ -229,8 +229,10 @@ impl State {
             ClientEvent::MessageRecalled { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_recalled(&conv, &msg);
+                self.planned_recalled(&conv, &msg);
                 self.expired_in.insert(conv);
             }
+            ClientEvent::WritingSaved { seq, ok, at } => self.writing_saved(seq, ok, at),
             ClientEvent::MessageUnreadable { conv, msg, raw } => {
                 self.reject(super::Rejected::Unparsed { conv, msg, raw });
             }
@@ -262,6 +264,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::WritingLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
@@ -306,6 +309,8 @@ impl State {
                 }
             }
         }
+        // Stops made by this event are saved, and what waited for it goes on.
+        follow_ups.extend(self.writing_advance());
         follow_ups
     }
 
@@ -368,6 +373,7 @@ impl State {
         self.notes.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
+        self.writing = crate::writing::Writing::default();
         self.outbox = crate::outbox::Outbox::default();
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
@@ -462,6 +468,8 @@ impl State {
                 | ClientEvent::LocalIdChanged { .. }
                 | ClientEvent::OutboxNotSaved
                 | ClientEvent::DraftsLoaded(_)
+                | ClientEvent::WritingLoaded(_)
+                | ClientEvent::WritingSaved { .. }
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }

@@ -126,6 +126,12 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("zalor-video-editor", "zalor-video-editor"),
     ("discard recording", "zalor-voice-discard"),
     ("zalor-who-reacted", "zalor-who-reacted"),
+    ("ask before @All", "zalor-ask-all"),
+    ("writing editor", "zalor-editor"),
+    ("own quick messages", "zalor-library"),
+    ("planned messages", "zalor-planned"),
+    ("send later", "zalor-send-later"),
+    ("spelling", "zalor-spelling"),
 ];
 
 /// Places that open a modal whose id is not written there, by file: each is checked through the

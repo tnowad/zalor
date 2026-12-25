@@ -248,6 +248,8 @@ pub struct State {
     pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// What is kept for writing ([`crate::writing`]).
+    pub(crate) writing: crate::writing::Writing,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
     pub(crate) search_words: crate::recent_search::SearchWords,
@@ -269,9 +271,9 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
-    group_admin: crate::group_admin::GroupAdmin,
+    pub(crate) group_admin: crate::group_admin::GroupAdmin,
     invites: crate::group_invite::Invites,
-    contacts: crate::contacts::Contacts,
+    pub(crate) contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
     pub(crate) security: crate::account_security::Security,
     translator: crate::translate::Translator,

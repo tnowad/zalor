@@ -168,6 +168,14 @@ impl ModelCore {
     }
 
     pub fn dispatch(&mut self, command: Command) {
+        // What was stopped is on disk before anything else is asked.
+        if let Some(save) = self.state.writing_flush() {
+            self.send_command(save);
+        }
+        self.send_command(command);
+    }
+
+    fn send_command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
         if !self.commands.send(command) {
             self.client_gone = true;
@@ -558,6 +566,7 @@ impl ModelCore {
             .next_task_reminder(now)
             .into_iter()
             .chain(self.state.next_snooze())
+            .chain(self.state.next_planned().map(zalor_model::Timestamp))
             .chain(crate::catch_up_notice::next(&self.state))
             .chain(birthday)
             .min()
@@ -596,6 +605,8 @@ impl ModelCore {
             .into_iter()
             .map(|task| self.task_notice(&task))
             .collect();
+        let planned = self.state.run_planned(now);
+        self.dispatch_all(planned);
         for due in self.state.take_due_snoozes(now) {
             notices.push(self.snooze_notice(&due));
         }

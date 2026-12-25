@@ -130,7 +130,7 @@ impl State {
         }
     }
 
-    fn was_recalled(&self, conv: &ConvId, msg: &MsgId) -> bool {
+    pub(crate) fn was_recalled(&self, conv: &ConvId, msg: &MsgId) -> bool {
         self.recalled_early
             .iter()
             .any(|(c, m)| c == conv && m == msg)

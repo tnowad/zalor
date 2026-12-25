@@ -474,6 +474,15 @@ pub enum ClientEvent {
     },
     /// The drafts stored for this account, when it signs in.
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// What is kept for writing ([`crate::writing`]), when the account signs in.
+    WritingLoaded(Box<crate::writing::WritingData>),
+    /// The answer to [`crate::Command::SaveWriting`].
+    WritingSaved {
+        seq: u64,
+        ok: bool,
+        /// When it was answered.
+        at: Timestamp,
+    },
     /// The stored recent searches ([`crate::recent_search`]).
     RecentSearchesLoaded(Vec<ConvId>),
     /// The stored search keywords (at sign-in).
@@ -699,6 +708,8 @@ zalo_redact::redacted_debug!(
         QuickMessagesLoaded,
         QuickMessageChanged,
         DraftsLoaded,
+        WritingLoaded,
+        WritingSaved,
         RecentSearchesLoaded,
         ComposerLoadFailed,
         Contacts,

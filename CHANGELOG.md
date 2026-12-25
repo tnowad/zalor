@@ -55,6 +55,17 @@
 - Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
   pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
 
+- Writing, all on this device: spelling marks for English (the system's Hunspell dictionary,
+  Linux and macOS) and impossible Vietnamese syllables, with suggestions on right click or long
+  press, a personal dictionary and a per-chat off switch. Emoji offered for the typed word.
+- Own quick messages with folders, search, `{date}`, `{time}`, `{clipboard}`, export and import
+  (Ctrl+; opens them).
+- Send later: the message waits on this device and goes only while zalor runs; a missed one is
+  not sent until you say so.
+- A large editor with formatting, preview, undo and earlier versions. Typed lists continue on a
+  new line; pasted text is tidied.
+- A question before mentioning everybody in a large group or sending many files at once
+  (optionally also files to a rarely written chat).
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
 
