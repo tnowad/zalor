@@ -519,6 +519,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
             if size == Size::Full {
                 cache.keep_full(url, &bytes);
             }
+            crate::ocr::index::seen(ctx, url, &bytes);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let done = cache.done.clone();

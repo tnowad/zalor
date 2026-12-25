@@ -3,6 +3,7 @@
 
 mod actions;
 pub(crate) mod dialog;
+pub(crate) mod index;
 #[cfg(test)]
 mod tests;
 pub(crate) mod viewer;
@@ -175,5 +176,6 @@ pub(crate) fn marks_note(info: Info) -> Option<&'static str> {
 pub(crate) fn clear(ctx: &Context) {
     viewer::stop(ctx);
     dialog::close(ctx);
+    index::clear(ctx);
     crate::media::forget_full(ctx);
 }

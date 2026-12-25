@@ -23,6 +23,7 @@
 
 pub mod history;
 mod marks;
+mod photo_text;
 mod store;
 #[cfg(test)]
 mod tests;

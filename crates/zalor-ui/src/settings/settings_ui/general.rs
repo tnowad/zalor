@@ -267,6 +267,16 @@ fn messages_card(
             None,
             true,
         );
+        // Only with a text recognition engine; and while on, so that it can be turned off.
+        if prefs.chat.photo_search || crate::ocr::engine(ui.ctx()).is_some() {
+            switch::setting(
+                ui,
+                &mut prefs.chat.photo_search,
+                t("ocr.search_setting"),
+                Some(t("ocr.search_setting_hint")),
+                true,
+            );
+        }
         #[cfg(not(target_arch = "wasm32"))]
         switch::setting(
             ui,

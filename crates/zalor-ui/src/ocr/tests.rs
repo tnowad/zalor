@@ -403,3 +403,90 @@ fn snapshot_copy_text() {
     }
     crate::i18n::set_language(crate::i18n::Lang::En);
 }
+
+#[test]
+fn seen_photos_are_read_for_search_only_when_turned_on() {
+    use zalor_model::{
+        Attachment, AttachmentKind, Conversation, ConversationKind, IncomingMessage, MessageBody,
+        Reactions, Timestamp,
+    };
+    let mut s = Screen::new();
+    let conv = ConvId::new("a");
+    s.state
+        .apply(ClientEvent::ConversationsLoaded(vec![Conversation {
+            id: conv.clone(),
+            kind: ConversationKind::Direct {
+                peer: UserId::new("a"),
+            },
+            name: "An".into(),
+            avatar_url: None,
+            last_message: None,
+            last_activity: Timestamp(1),
+            unread: 0,
+            marked_unread: false,
+            pin_ts: None,
+            tab: zalor_model::ChatTab::default(),
+            top_members: Vec::new(),
+            stranger: false,
+            special: zalor_model::SpecialChat::None,
+            rev: 0,
+        }]));
+    s.state.apply(ClientEvent::MessageReceived {
+        conv: conv.clone(),
+        message: IncomingMessage {
+            server_id: MsgId::new("5"),
+            local_id: None,
+            sender: UserId::new("a"),
+            ts: Timestamp(1),
+            body: MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Image {
+                    width: 4,
+                    height: 4,
+                },
+                name: String::new(),
+                size: 0,
+                url: Some(URL.into()),
+                thumb_url: None,
+                full_url: None,
+                duration_ms: 0,
+                album: None,
+                folder: false,
+                urgency: None,
+            }),
+            reactions: Reactions::default(),
+        },
+    });
+    let bytes: Arc<[u8]> = png(8, 8).into();
+    let run = |s: &mut Screen| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(300) {
+            super::index::tick(&s.ctx, &mut s.state);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    super::index::seen(&s.ctx, URL, &bytes);
+    run(&mut s);
+    assert_eq!(s.state.photo_texts().count(), 0, "off by default");
+
+    crate::chat_prefs::set(
+        &s.ctx,
+        crate::chat_prefs::ChatPrefs {
+            photo_search: true,
+            ..Default::default()
+        },
+    );
+    s.state.set_photo_search(true);
+    super::index::seen(&s.ctx, URL, &bytes);
+    let start = Instant::now();
+    while s.state.photo_texts().count() == 0 {
+        assert!(start.elapsed() < Duration::from_secs(20), "never read");
+        super::index::tick(&s.ctx, &mut s.state);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        zalor_model::search::search(&s.state, "xin chao")
+            .messages
+            .len(),
+        1
+    );
+}

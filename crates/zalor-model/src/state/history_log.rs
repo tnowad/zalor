@@ -117,6 +117,8 @@ impl State {
     }
 
     pub(crate) fn log_history(&mut self, op: HistoryOp) {
+        // Whether or not a history is kept, and while stored messages go in.
+        self.photo_texts.follow(&op);
         if self.history_log.keep && !self.history_log.paused {
             self.history_log.ops.push(op);
         }

@@ -56,6 +56,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.auto_voice_text", Page::General),
     ("settings.open_at_last_seen", Page::General),
     ("settings.detect_qr", Page::General),
+    ("ocr.search_setting", Page::General),
     ("settings.undo_delete", Page::General),
     ("settings.text_size", Page::General),
     ("settings.avatar_background", Page::General),

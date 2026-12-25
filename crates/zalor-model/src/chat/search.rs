@@ -360,6 +360,7 @@ impl SearchJob {
             return None;
         }
         stored_hits(state, q, &self.filter, &mut self.found);
+        photo_hits(state, q, &self.filter, &mut self.found);
         let mut out = self.out.take().unwrap_or_default();
         // What was hidden or deleted while the search ran.
         let shown = |conv: &ConvId| !state.is_hidden(conv);
@@ -569,6 +570,46 @@ fn stored_hits(state: &State, q: &Query, filter: &Filter, found: &mut Found) {
             let name = state.conversation(&h.conv).map_or("", |c| c.name.as_str());
             let candidate = (&h.conv, name, &m.server_id, &m.sender, m.ts, &m.body);
             push_hit(state, q, filter, found, candidate);
+        }
+    }
+}
+
+/// Marks a snippet that was read in a photo.
+pub const PHOTO_MARK: &str = "\u{1f5bc} ";
+
+/// The photos whose words match ([`crate::PhotoText`]), unless the message's own text does.
+fn photo_hits(state: &State, q: &Query, filter: &Filter, found: &mut Found) {
+    for photo in state.photo_texts() {
+        let said = state
+            .messages(&photo.conv)
+            .and_then(|w| w.by_server_id(&photo.msg))
+            .and_then(|m| searchable(&m.body));
+        if said.is_some_and(|t| q.score(&t).is_some()) || q.score(&photo.text).is_none() {
+            continue;
+        }
+        let name = state
+            .conversation(&photo.conv)
+            .map_or("", |c| c.name.as_str());
+        let body = MessageBody::Text(photo.text.clone());
+        let candidate = (
+            &photo.conv,
+            name,
+            &photo.msg,
+            &photo.sender,
+            photo.ts,
+            &body,
+        );
+        push_hit(state, q, filter, found, candidate);
+        // Not there when better hits fill the list.
+        let marked = found
+            .hits
+            .iter_mut()
+            .find(|h| h.conv == photo.conv && h.msg == photo.msg);
+        if let Some(hit) = marked {
+            hit.snippet.insert_str(0, PHOTO_MARK);
+            for r in &mut hit.ranges {
+                *r = r.start + PHOTO_MARK.len()..r.end + PHOTO_MARK.len();
+            }
         }
     }
 }

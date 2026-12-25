@@ -3286,3 +3286,5 @@ ocr.open = Mở {x}
 ocr.find = Tìm {x} trên Zalo
 ocr.copy_number = Sao chép {x}
 ocr.copy_account = Sao chép số tài khoản {x}
+ocr.search_setting = Tìm ảnh theo chữ trong ảnh
+ocr.search_setting_hint = Đọc chữ trong những ảnh bạn xem và chỉ lưu trên thiết bị này.

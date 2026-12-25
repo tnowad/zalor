@@ -126,6 +126,13 @@ impl UiApp {
                     desktop.hooks.check_for_updates();
                 }
             } else if let DialogAction::Storage(job) = action {
+                // What goes with the history goes from the photo search too.
+                if matches!(
+                    job,
+                    crate::StorageJob::ClearHistory | crate::StorageJob::ClearConversations { .. }
+                ) {
+                    core.state_mut().forget_photo_texts();
+                }
                 let account = core
                     .state()
                     .account()

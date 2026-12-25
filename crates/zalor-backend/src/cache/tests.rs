@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use zalor_model::group_admin::AdminEvent;
 use zalor_model::vanish::VanishEvent;
 use zalor_model::{
-    Account, Command, ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent,
-    MessageBody, MsgId, Profile, Reactions, SaveMark, Timestamp, UserId,
+    Account, Attachment, AttachmentKind, Command, ConvId, Conversation, ConversationKind,
+    IncomingMessage, ListEvent, MessageBody, MsgId, Profile, Reactions, SaveMark, Timestamp,
+    UserId,
 };
 use zalor_ui::{CommandSink, ModelOptions};
 
@@ -1967,4 +1968,58 @@ fn damaged_cache_files_do_not_panic() {
         }
         restore(&quiet_model().0, copy.path());
     }
+}
+
+/// The words read in photos are written with the cache, go with their message, and go when the
+/// setting is turned off.
+#[test]
+fn photo_words_are_written_and_go_with_their_message() {
+    let d = dir("photo-words");
+    let model = populated();
+    let conv = ConvId::new("g:1");
+    let mut photo = message("77", 20_000);
+    photo.body = MessageBody::Attachment(Attachment {
+        kind: AttachmentKind::Image {
+            width: 4,
+            height: 4,
+        },
+        name: String::new(),
+        size: 0,
+        url: Some("https://p.zdn.vn/a.jpg".into()),
+        thumb_url: None,
+        full_url: None,
+        duration_ms: 0,
+        album: None,
+        folder: false,
+        urgency: None,
+    });
+    apply(
+        &model,
+        ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: photo,
+        },
+    );
+    let file = d.path().join("ocr-index").join("me.json");
+    let mut writer = save_model(&model, d.path());
+    assert!(!file.exists(), "off: nothing");
+
+    model.lock().state_mut().set_photo_search(true);
+    let msg = MsgId::new("77");
+    model
+        .lock()
+        .state_mut()
+        .add_photo_text(&conv, &msg, "hoá đơn");
+    writer.tick(&model, d.path());
+    assert!(fs::read_to_string(&file).unwrap().contains("hoá đơn"));
+
+    // A new start reads it back.
+    let again = populated();
+    again.lock().state_mut().set_photo_search(true);
+    save_model(&again, d.path());
+    assert_eq!(again.lock().state().photo_texts().count(), 1);
+
+    model.lock().state_mut().set_photo_search(false);
+    writer.tick(&model, d.path());
+    assert!(!file.exists(), "turned off: erased");
 }

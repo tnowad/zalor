@@ -3286,3 +3286,5 @@ ocr.open = Open {x}
 ocr.find = Find {x} on Zalo
 ocr.copy_number = Copy {x}
 ocr.copy_account = Copy account {x}
+ocr.search_setting = Find photos by their text
+ocr.search_setting_hint = Reads the photos you see and keeps their words on this device only.

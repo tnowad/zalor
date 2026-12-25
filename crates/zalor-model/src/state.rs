@@ -16,6 +16,7 @@ mod message;
 mod messaging;
 #[cfg(test)]
 mod order_random_tests;
+mod photo_text;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;
@@ -57,6 +58,7 @@ pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
+pub use photo_text::{MAX_PHOTOS, PhotoText};
 use presence::Presence;
 
 /// Messages requested per history page.
@@ -222,6 +224,7 @@ pub struct State {
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
     history_queries: history_query::HistoryQueries,
+    photo_texts: photo_text::PhotoTexts,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     /// Ends of live locations whose message is not here yet, oldest first.
