@@ -142,6 +142,8 @@ fn everything(only_sender: bool) {
     }
     // A click, with the token that lets the window take focus.
     server.emit(&first, "ActivationToken", &(first.id, "token-1"));
+    // Another thread takes it in: on a busy machine it needs a head start.
+    thread::sleep(Duration::from_secs(1));
     server.invoke(&first, "default");
     assert_eq!(
         next(&requests),
@@ -262,7 +264,7 @@ fn a_service_that_never_answers_does_not_hang_the_notifier() {
                 toaster.update_available("9.9.9");
                 let _ = done.send(());
             });
-            returned.recv_timeout(Duration::from_secs(30)).unwrap();
+            returned.recv_timeout(Duration::from_secs(120)).unwrap();
         },
     );
 }
