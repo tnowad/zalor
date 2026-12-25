@@ -310,6 +310,7 @@ impl Backend for FakeBackend {
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
                 Command::SaveDraft { .. }
+                | Command::SaveWriting(_)
                 | Command::SaveRecentSearches(_)
                 | Command::SaveSearchWords(_) => {}
                 Command::MarkRead { conv, up_to } => {
@@ -661,6 +662,7 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         ..zalor_model::UrgencyConfig::default()
     }));
     shared.emit(ClientEvent::ProfilesLoaded(profiles()));
+    shared.emit(ClientEvent::WritingLoaded(Box::default()));
     shared.emit(ClientEvent::E2eeSetup(E2eeSetup {
         keys: SetupKeys::None,
         step: SetupStep::Idle,

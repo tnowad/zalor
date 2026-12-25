@@ -1,6 +1,7 @@
 //! The UI's commands, one arm each.
 
 use crate::real::{
+    writing_store,
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
     fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
@@ -337,6 +338,22 @@ impl<P: Platform> Runner<P> {
                 if let Some(live) = live {
                     live.drafts
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
+                }
+            }
+            Command::SaveWriting(data) => {
+                if let Some(live) = live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    let writer = live.writing_writer.clone();
+                    let (ticket, uid) = (writer.ticket(), live.uid.clone());
+                    // Awaited: a planned message is off the list on disk before it is sent.
+                    let written = tokio::task::spawn_blocking(move || {
+                        writer.run(ticket, || writing_store::save(&root, &uid, &data));
+                    })
+                    .await;
+                    if let Err(e) = written {
+                        log::warn!("cannot keep what was written: {e}");
+                    }
                 }
             }
             Command::SaveRecentSearches(list) => {

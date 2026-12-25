@@ -1,6 +1,7 @@
 //! What one account keeps on disk between runs.
 
 pub(super) mod draft_store;
+pub(super) mod writing_store;
 pub(super) mod list_store;
 pub(super) mod outbox_store;
 pub(super) mod recent_store;
