@@ -69,7 +69,8 @@ fn model() -> (SharedModel, mpsc::Receiver<Command>) {
                     };
                     let mut c = Conversation::new(conv(i), kind, format!("Chat số {i} Gia Đình"));
                     c.unread = u32::from(i % 7 == 0);
-                    c.last_activity = Timestamp(1_600_000_000_000 + (i as i64 * 7919) % 5000);
+                    c.last_activity =
+                        Timestamp(1_600_000_000_000 + i64::try_from(i * 7919 % CHATS).unwrap());
                     c.last_message = Some(Preview {
                         sender: UserId::new("1"),
                         text: format!("tin nhắn cuối cùng {i}"),

@@ -51,7 +51,7 @@ fn receive(model: &SharedModel, chat: usize, n: usize) {
                 server_id: MsgId::new(format!("{n}")),
                 local_id: None,
                 sender: UserId::new(format!("{chat}")),
-                ts: Timestamp(1_700_000_000_000 + n as i64),
+                ts: Timestamp(1_700_000_000_000 + i64::try_from(n).unwrap()),
                 body: MessageBody::Text("một tin nhắn thử, không có gì đặc biệt".to_owned()),
                 reactions: Reactions::default(),
             },
