@@ -12,7 +12,7 @@ use crate::group_admin::{Request, StorageTab};
 use crate::my_profile_ui;
 use crate::snooze;
 
-type Open = fn(&mut Screen);
+pub(super) type Open = fn(&mut Screen);
 
 const LATER: Timestamp = Timestamp(4_000_000_000_000);
 
@@ -61,7 +61,7 @@ fn snooze(s: &mut Screen) {
 }
 
 /// Each with whether it wants a chat open beside it.
-const SURFACES: [(&str, bool, Open); 17] = [
+pub(super) const SURFACES: [(&str, bool, Open); 17] = [
     ("group storage media", true, |s| {
         storage(s, StorageTab::Media);
     }),
@@ -110,7 +110,7 @@ const SURFACES: [(&str, bool, Open); 17] = [
     }),
 ];
 
-fn shown(size: (f32, f32), with_chat: bool, open: Open) -> Screen {
+pub(super) fn shown(size: (f32, f32), with_chat: bool, open: Open) -> Screen {
     let mut s = mixed(size);
     if with_chat {
         s.open_chat();

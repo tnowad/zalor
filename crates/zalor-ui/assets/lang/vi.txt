@@ -363,7 +363,6 @@ banners.reconnecting_in = Kết nối lại sau {s} giây…
 banners.disconnected = Mất kết nối: {reason}
 banners.connection_lost = Mất kết nối. Đang thử lại lần {attempt}.
 attach.err_screenshot = Không thể chụp màn hình: {e}
-attach.err_paste = Không thể dán hình ảnh: {e}
 attach.err_screenshot_failed = Chụp màn hình thất bại: {e}
 attach.err_capture_empty = ảnh chụp trống (đã hủy chụp hoặc hệ thống không trả về ảnh)
 attach.err_no_capture = bản này không chụp được màn hình
