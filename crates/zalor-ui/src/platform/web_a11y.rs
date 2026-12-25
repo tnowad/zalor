@@ -145,7 +145,11 @@ pub(crate) fn action(node: &str, name: &str, value: Option<&str>) -> Option<egui
 mod tests {
     use super::*;
 
-    fn tree(ctx: &egui::Context, input: egui::RawInput, mut ui: impl FnMut(&mut egui::Ui)) -> Value {
+    fn tree(
+        ctx: &egui::Context,
+        input: egui::RawInput,
+        mut ui: impl FnMut(&mut egui::Ui),
+    ) -> Value {
         let out = ctx.run_ui(input, |u| ui(u));
         let mut out = out;
         out.textures_delta.clear();
