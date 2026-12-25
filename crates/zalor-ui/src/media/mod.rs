@@ -109,6 +109,8 @@ struct Job {
     bytes: Arc<[u8]>,
     /// Also look for QR codes (the viewer's pictures, when the preference is on).
     qr: bool,
+    /// The picture is there already: only the frames of the animation are wanted.
+    frames_only: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,9 +204,19 @@ fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
 fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
     loop {
         let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
-        let Ok(Job { key, bytes, qr }) = job else {
+        let Ok(Job {
+            key,
+            bytes,
+            qr,
+            frames_only,
+        }) = job
+        else {
             return;
         };
+        if frames_only {
+            crate::gif_anim::decode_into(ctx, &key.0, &bytes);
+            continue;
+        }
         let result = decode_max(&bytes, key.1.max_side());
         if key.1 == Size::Inline && crate::gif_anim::is_gif(&bytes) {
             // An animated GIF also keeps all its frames for the chat log.
@@ -483,6 +495,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
                         key: key.clone(),
                         bytes,
                         qr: size == Size::Full && crate::chat_prefs::get(ctx).detect_qr,
+                        frames_only: false,
                     })
                     .is_err()
                 {
@@ -538,6 +551,39 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
     cache.frame += 1;
     evict(&mut cache);
     crate::gif_anim::after_frame(ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    commands.extend(animate_again(ctx, &mut cache, state));
+    commands
+}
+
+/// Starts decoding the animations that fit again, fetching their bytes first where needed.
+#[cfg(not(target_arch = "wasm32"))]
+fn animate_again(ctx: &Context, cache: &mut Cache, state: &mut State) -> Vec<Command> {
+    let mut commands = Vec::new();
+    for url in crate::gif_anim::wanted_again(ctx) {
+        match state.media(&url) {
+            None => commands.extend(state.request_media(&url)),
+            Some(Media::Pending) => {}
+            Some(Media::Failed) => crate::gif_anim::decoding(ctx, &url, true),
+            Some(Media::Loaded(_)) => {
+                let Some(bytes) = state.take_media(&url) else {
+                    continue;
+                };
+                let done = cache.done.clone();
+                let jobs = cache
+                    .jobs
+                    .get_or_insert_with(|| spawn_decoders(ctx, &done));
+                let job = Job {
+                    key: (url.clone(), Size::Inline),
+                    bytes,
+                    qr: false,
+                    frames_only: true,
+                };
+                let lost = jobs.send(job).is_err();
+                crate::gif_anim::decoding(ctx, &url, lost);
+            }
+        }
+    }
     commands
 }
 

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### A whole day open
+- With more animations on screen than fit in memory, the ones furthest from the middle stand
+  still and move again when you scroll to them; before, some stopped for good.
 - Chats that have not been opened for half an hour keep only their newest messages in memory;
   the older ones are read again from this device when you scroll up to them.
 
