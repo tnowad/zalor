@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Web demo
+- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
+- Installable, starts offline and updates itself; shared text, opened pictures and an unread
+  badge where the browser supports them.
+- Paste or drop a picture into the message box; screen readers can read and use the app; the
+  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
+- A strict content security policy; browser zoom is no longer blocked.
+
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or

@@ -8,17 +8,107 @@ It is a **chat-only demo**. You get the real UI — chat list, message view, the
 the "backend" is the fake, scripted data used for screenshots and tests, not a live Zalo
 session. There is no login, no network, and no account.
 
-## What is gated out
+## What the web build can and cannot do
 
-The web build is the UI without the native-only or network-only parts. Gated out (or otherwise
-unavailable) on the web:
+The browser gives a page no raw sockets, no threads here (no cross-origin isolation on GitHub
+Pages), no file system and no way to set the headers Zalo's servers want on a request, and
+Zalo's servers do not allow another site to read their answers (CORS). A real session in the
+browser would therefore need a proxy that sees the account's traffic, which zalor does not run.
 
-- **Calls** (voice and video) and their audio/video media.
-- **Voice/video message playback** and the audio/video decoding crates.
-- **Screenshots / screen capture** and the screen-share stack.
-- **Native file dialogs** and filesystem access.
-- **System tray, desktop notifications, and single-instance** behaviour.
-- **Login, realtime sync and any network** — the fake backend replaces all of it.
+| Area | On the web | Why, where it is less than the desktop |
+|---|---|---|
+| Chats, messages, search, settings, themes, English and Vietnamese | yes, on the fake backend | |
+| Sign-in, realtime, sync, sending anything | no | see above; the fake backend replaces it |
+| Calls, voice and video messages | no | the media crates are native (OpenH264, audio devices) |
+| Screenshots, sticker maker, export, backup | no | no screen capture or file system |
+| Sending files and videos | no | the send path takes file paths |
+| Pictures: paste, drop, "open with" | yes, into the message box | |
+| Copying text and pictures | yes | the browser may ask |
+| Keeping settings or history between visits | no | nothing is stored (see "Safety") |
+| Desktop notifications, tray | no | the fake backend has nothing to notify of after the page closes; the unread count goes to the title and the installed app's badge |
+| App lock | works for the visit | nothing is stored, so a reload removes it |
+
+## Start-up
+
+The page shows the app as soon as the wasm module is compiled (the browser compiles it while it
+downloads). Release builds use the `web` profile (root `Cargo.toml`: size first, fat LTO) and
+binaryen, which also drops the name section. The colour emoji font (2.4 MB, already compressed)
+is not in the module: `page.js` fetches it after the first picture and egui's one-colour emoji
+stand in until then.
+
+Measured with headless Chromium on the build machine (software GL), median of five cold starts,
+"first picture" being the first frame after WebGL first draws:
+
+| | before | after |
+|---|---|---|
+| wasm | @WB@ | @WA@ |
+| wasm, gzip (what GitHub Pages sends) | @GB@ | @GA@ |
+| first picture, localhost | 1.04 s | @LA@ |
+| first picture, 20 Mbit/s and 40 ms | 6.08 s | @TA@ |
+
+What is left is mostly code (egui, the UI) and egui's own default fonts.
+
+## Installing and offline
+
+`manifest.webmanifest` and `web/sw.js` make the site installable and start it without a network.
+While there is a network it wins (only trunk's hashed files are taken from the cache first), so
+a page cannot be stuck on an old version. The cache holds exactly one build, taken whole when its
+worker installs; a new worker takes over at once, removes the old cache and the open page offers
+a reload. `packaging/web/postbuild.py` (a trunk hook) writes the worker's version and file list.
+
+Where the browser supports it (Chromium), the installed app also:
+
+- takes shared text and links (`share_target`) and asks which chat to send them to;
+- opens PNG, JPEG, WebP and GIF files (`file_handlers`): they wait for the message box;
+- shows the unread count on its icon.
+
+Shared files are not taken: the "Send to..." picker works on file paths, which the web has not.
+
+## Input
+
+- Touch, long press, swipes and pinch are the app's (`touch-action: none`; the page itself does
+  not scroll or zoom under them). The browser's own zoom (Ctrl +/-, accessibility settings) is
+  left to the browser; egui's zoom keys are off.
+- The on-screen keyboard shrinks the app (`visualViewport`), notches are kept clear
+  (`safe-area-inset-*`), and the layout works from 320 px wide.
+- Input methods (Vietnamese Telex and VNI included) compose in a hidden text field that eframe
+  keeps at the caret.
+- A picture pasted, dropped or opened becomes a chip in the message box, and waits until that box
+  has the keyboard: nothing is sent by the gesture alone.
+- Right click opens the app's menus.
+
+## Accessibility
+
+egui's accessibility tree is mirrored into DOM elements under the canvas (`web/a11y.js`,
+`platform/web_a11y.rs`): roles, names, states, values and live regions, placed where they are
+drawn, so that a screen reader can read the app, explore it by touch and act on it (click, focus,
+adjust). Password fields' contents are left out, and what a lock or hidden chat keeps off the
+screen is not in the tree. The mirror is out of the Tab order: the keyboard stays the app's.
+
+The browser's colour scheme, `prefers-contrast` or forced colours, `prefers-reduced-motion` and
+language are followed, unless the app's own settings say otherwise.
+
+## Safety
+
+- Content security policy (release builds): scripts only from the site and trunk's inline start
+  script by hash, `wasm-unsafe-eval` and nothing else of eval, styles only from the site, no
+  requests to anywhere else. A `<meta>` policy cannot forbid framing (`frame-ancestors`), and
+  GitHub Pages sends no headers of ours.
+- Nothing of an account is stored: no `localStorage`, `sessionStorage`, IndexedDB or cookies.
+  The only cache holds the site's own files. A reload or sign-out leaves nothing behind.
+- Tabs do not share anything but that cache; each runs its own demo.
+
+## Testing
+
+```sh
+(cd apps/zalor-web && trunk build --release)
+node packaging/web/browser-test.mjs    # node 22 and docker (a headless Chromium image)
+python3 packaging/web/postbuild.py --check
+cargo test -p zalor-ui --lib web_
+```
+
+Not verified: real phones and iOS Safari, Firefox, real screen readers, the system's share sheet
+and "open with" (they need an installed app), and the icon badge.
 
 ## Back
 
@@ -31,7 +121,7 @@ returns to the Messages tab. On the chat list it leaves the site. Where the conv
 not cover the chat list, the list's search and selection close before it. The list is `Layer` in
 `crates/zalor-ui/src/app/back.rs`.
 
-A page cannot cancel Back, so the script in `index.html` keeps one history entry for each level
+A page cannot cancel Back, so `web/page.js` keeps one history entry for each level
 the app can go back. `WebBack` (given to `launch_web`) reports that depth, which the script matches
 with `pushState` or `history.go`, and takes a request for each level Back went up (`zalor_back`,
 exported by `apps/zalor-web`). Limits:

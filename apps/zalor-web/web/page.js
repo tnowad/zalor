@@ -225,11 +225,13 @@
 
     // The service worker: offline start, and installing as an app.
     if ("serviceWorker" in navigator) {
-        const had = navigator.serviceWorker.controller !== null;
+        // The first worker of a first visit is not an update.
+        let had = navigator.serviceWorker.controller !== null;
         navigator.serviceWorker.addEventListener("controllerchange", () => {
             if (had) {
                 say("update", null, () => location.reload());
             }
+            had = true;
         });
         window.addEventListener("load", async () => {
             try {

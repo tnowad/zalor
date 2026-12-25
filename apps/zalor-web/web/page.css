@@ -73,7 +73,8 @@ textarea {
     position: fixed;
     left: 50%;
     transform: translateX(-50%);
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    /* At the top: the message box it may ask for is at the bottom. */
+    top: calc(var(--viewport-top, 0px) + 12px + env(safe-area-inset-top, 0px));
     box-sizing: border-box;
     width: max-content;
     max-width: calc(100% - 24px);

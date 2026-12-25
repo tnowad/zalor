@@ -25,8 +25,9 @@
     const request = (id, action, value) => window.wasmBindings?.zalor_action(id, action, value);
 
     const create = (id, role) => {
-        const element = document.createElement(role === "button" ? "button" : "div");
-        if (role === "button") {
+        const isButton = ROLES[role] === "button";
+        const element = document.createElement(isButton ? "button" : "div");
+        if (isButton) {
             element.type = "button";
         }
         element.id = `a11y-${id}`;
@@ -59,7 +60,9 @@
         const aria = ROLES[role] ?? null;
         set(element, "role", data.modal && !aria ? "dialog" : aria);
         set(element, "aria-modal", data.modal ? "true" : null);
-        const name = data.label ?? data.value ?? "";
+        const name = data.label
+            ?? (aria === "textbox" || aria === "searchbox" ? data.placeholder : data.value)
+            ?? "";
         const leaf = !data.children;
         const fromText = aria === null || TEXT_NAMED.has(aria) || data.live !== undefined;
         const content = fromText
@@ -70,8 +73,11 @@
         }
         const needsLabel = !(fromText && leaf) && (aria !== null || data.modal);
         set(element, "aria-label", needsLabel && name ? name : null);
-        set(element, "aria-description", data.description);
-        set(element, "aria-checked", data.checked);
+        set(element, "aria-description", data.description === name ? null : data.description);
+        set(element, "aria-placeholder", data.placeholder === name ? null : data.placeholder);
+        // A button that is on or off is pressed, not checked.
+        set(element, "aria-checked", aria === "button" ? null : data.checked);
+        set(element, "aria-pressed", aria === "button" ? data.checked : null);
         set(element, "aria-selected", data.selected);
         set(element, "aria-expanded", data.expanded);
         set(element, "aria-disabled", data.disabled ? "true" : null);
@@ -140,7 +146,7 @@
             // The hidden field that takes the typing: it is named after the field on screen.
             if (active.tagName === "INPUT" || active.tagName === "TEXTAREA") {
                 const data = entry && JSON.parse(entry.data);
-                set(active, "aria-label", data?.label ?? data?.description ?? null);
+                set(active, "aria-label", data?.label ?? data?.placeholder ?? data?.description ?? null);
             }
         }
         if (id === focused) {

@@ -21,8 +21,12 @@ const ACTIONS: [(&str, Action); 7] = [
     ("setValue", Action::SetValue),
 ];
 
+/// `s` for a screen reader: without the icon font's glyphs (Private Use Area), which it would
+/// spell out as nonsense.
 fn text(s: &str) -> String {
-    s.chars().take(MAX_TEXT).collect()
+    let icon = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
+    let kept: String = s.chars().filter(|c| !icon(*c)).take(MAX_TEXT).collect();
+    kept.trim().to_owned()
 }
 
 fn node_json(id: NodeId, node: &Node, scale: f64) -> Value {
@@ -38,6 +42,10 @@ fn node_json(id: NodeId, node: &Node, scale: f64) -> Value {
     }
     if let Some(value) = value {
         out.insert("value".into(), json!(text(value)));
+    }
+    // A text field with no label of its own is named by its hint.
+    if let Some(placeholder) = node.placeholder().filter(|s| !s.is_empty()) {
+        out.insert("placeholder".into(), json!(text(placeholder)));
     }
     if let Some(description) = node.description().or_else(|| node.tooltip()) {
         out.insert("description".into(), json!(text(description)));
@@ -120,7 +128,9 @@ pub(crate) fn action(node: &str, name: &str, value: Option<&str>) -> Option<egui
     let target_node = NodeId(node.parse().ok()?);
     let action = ACTIONS.iter().find(|(n, _)| *n == name)?.1;
     let data = match action {
-        Action::SetValue => Some(ActionData::Value(text(value?).into())),
+        Action::SetValue => Some(ActionData::Value(
+            value?.chars().take(MAX_TEXT).collect::<String>().into(),
+        )),
         _ => None,
     };
     Some(egui::Event::AccessKitActionRequest(ActionRequest {
@@ -186,6 +196,12 @@ mod tests {
         tree(&ctx, egui::RawInput::default(), &mut draw);
         let seen = tree(&ctx, egui::RawInput::default(), &mut draw);
         assert!(!seen.to_string().contains("hunter2"), "{seen}");
+    }
+
+    #[test]
+    fn icon_glyphs_are_not_spelled_out() {
+        assert_eq!(text("\u{e42a} Log out"), "Log out");
+        assert_eq!(text("Tiếng Việt 👋"), "Tiếng Việt 👋");
     }
 
     #[test]

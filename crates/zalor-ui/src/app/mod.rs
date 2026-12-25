@@ -659,9 +659,12 @@ impl UiApp {
     }
 
     /// Hands changed preferences to the app, and takes changes the app made (the tray menu).
-    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults.
+    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults. The
+    /// web has none either, but what is set there, or by the browser, holds for the visit.
     fn sync_app_prefs(&mut self, ctx: &egui::Context) {
         let Some(desktop) = &mut self.desktop else {
+            #[cfg(target_arch = "wasm32")]
+            self.apply_app_prefs(ctx);
             return;
         };
         if self.app_prefs != self.reported_app_prefs {
