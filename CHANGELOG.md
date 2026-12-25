@@ -1,12 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-
-- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
-  focus is being drawn.
-
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy
@@ -203,6 +196,8 @@
 
 ### Fixed
 
+- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
+  focus is being drawn.
 - With push to talk, a Space that closed a dialog or pressed a button no longer opens the
   microphone while it is held on: release it and press again to talk.
 - With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
