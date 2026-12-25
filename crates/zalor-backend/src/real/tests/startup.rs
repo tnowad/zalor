@@ -461,3 +461,30 @@ fn session_taken_over_is_a_terminal_error() {
     });
     assert!(again.is_err(), "the client reconnected after cmd 3000");
 }
+
+/// Source: PC `sendDelivered` (`compact-app-pc`): the receipts of a burst go fifty to a
+/// request (`splice(0, 50)`), one after another.
+#[test]
+fn receipts_of_a_burst_go_fifty_to_a_request() {
+    let (mut h, conn) = restored();
+    let burst: Vec<Value> = (0..120)
+        .map(|i| {
+            json!({"msgId": (900 + i).to_string(), "cliMsgId": (5000 + i).to_string(),
+                "uidFrom": "u2", "idTo": "g1", "msgType": "webchat", "content": "m",
+                "ts": (1_800_000_000_000_i64 + i).to_string(), "cmd": 521, "st": 3, "at": 5})
+        })
+        .collect();
+    conn.push(521, 0, &json!({"lastActionId": "9", "groupMsgs": burst}));
+    let sent = h.requests_to(&url::<GroupDelivered>(), 3);
+    let sizes: Vec<usize> = sent
+        .iter()
+        .map(|r| {
+            let infos = params(r)["msgInfos"].as_str().unwrap().to_owned();
+            serde_json::from_str::<Value>(&infos).unwrap()["data"]
+                .as_array()
+                .unwrap()
+                .len()
+        })
+        .collect();
+    assert_eq!(sizes, [50, 50, 20]);
+}
