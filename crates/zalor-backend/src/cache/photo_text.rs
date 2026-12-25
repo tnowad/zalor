@@ -1,11 +1,13 @@
 //! The words read in photos, for search, on disk: one 0600 JSON file per account,
-//! `ocr-index/<uid>.json` (`docs/ocr.md`). The cache writer reads it once and writes it with the
-//! cache, under the files' lock; sign-out removes it (it is on `PER_ACCOUNT`).
+//! `ocr-index/<uid>.json` (`docs/ocr.md`), sealed like the other files kept on this device when
+//! the account has a key (`zalo_client::at_rest`). The cache writer reads it once and writes it
+//! with the cache, under the files' lock; sign-out removes it (it is on `PER_ACCOUNT`).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use zalo_client::at_rest::{self, Blob};
 use zalor_model::{PhotoText, Timestamp};
 use zalor_ui::SharedModel;
 
@@ -13,6 +15,8 @@ use zalor_ui::SharedModel;
 const DIR: &str = "ocr-index";
 /// A larger file than the model's limits can make is not read.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// What the file is sealed as.
+const CONTEXT: &str = "ocr-index";
 
 fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     zalo_client::session::is_account_id(uid).then(|| root.join(DIR).join(format!("{uid}.json")))
@@ -25,7 +29,10 @@ pub(super) fn load_once(model: &SharedModel, root: &Path, account: &(String, u64
         return;
     }
     // Outside the model's lock: it reads a file.
-    let stored = path(root, &account.0).map_or_else(Vec::new, |p| read(&p));
+    let Some(stored) = read(root, &account.0) else {
+        // Sealed and no key yet: the file stays as it is, and it is asked again later.
+        return;
+    };
     let mut core = model.lock();
     let state = core.state_mut();
     if state.data_epoch() == account.1 {
@@ -33,24 +40,37 @@ pub(super) fn load_once(model: &SharedModel, root: &Path, account: &(String, u64
     }
 }
 
-fn read(path: &Path) -> Vec<PhotoText> {
-    let bytes = match fs::metadata(path) {
-        Ok(m) if m.len() > MAX_BYTES => return Vec::new(),
-        Ok(_) => fs::read(path),
+/// The stored list, empty for none and for one that is of no use; `None` when it is locked.
+fn read(root: &Path, uid: &str) -> Option<Vec<PhotoText>> {
+    let Some(path) = path(root, uid) else {
+        return Some(Vec::new());
+    };
+    let bytes = match fs::metadata(&path) {
+        Ok(m) if m.len() > MAX_BYTES => return Some(Vec::new()),
+        Ok(_) => fs::read(&path),
         Err(e) => Err(e),
     };
-    match bytes {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-            log::warn!("the photo text index is not valid; it is made again");
-            Vec::new()
-        }),
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
                 log::warn!("cannot read the photo text index: {}", e.kind());
             }
-            Vec::new()
+            return Some(Vec::new());
         }
-    }
+    };
+    let list = match at_rest::open_blob(root, uid, CONTEXT, bytes) {
+        Blob::Bytes { bytes, .. } => serde_json::from_slice(&bytes).ok(),
+        Blob::Locked => return None,
+        Blob::Damaged => None,
+    };
+    Some(list.unwrap_or_else(|| {
+        log::warn!("the photo text index is not readable; it is set aside and made again");
+        let mut aside = path.clone().into_os_string();
+        aside.push(".damaged");
+        drop(fs::rename(&path, aside));
+        Vec::new()
+    }))
 }
 
 /// Removes every account's file, and what an interrupted write left. Says whether nothing
@@ -87,6 +107,9 @@ pub(super) fn write(root: &Path, uid: &str, list: &[PhotoText]) -> bool {
     } else {
         serde_json::to_vec(list)
             .map_err(|e| e.to_string())
+            .and_then(|plain| {
+                at_rest::seal_blob(root, uid, CONTEXT, &plain).map_err(|e| e.to_string())
+            })
             .and_then(|bytes| {
                 zalo_client::session::write_private_with(&path, &bytes, false)
                     .map_err(|e| e.to_string())

@@ -2036,3 +2036,47 @@ fn photo_words_are_written_and_go_with_their_message() {
     Writer::new(None).tick(&nobody, d.path());
     assert!(!other.exists());
 }
+
+/// With the account's key the list is sealed on disk; without it the file is left alone.
+#[test]
+fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
+    use zalo_client::at_rest::{DataKey, set_key};
+    let d = dir("photo-words-sealed");
+    let file = d.path().join("ocr-index").join("me.json");
+    set_key(d.path(), "me", Some(DataKey::new([7; 32])));
+    let entry = zalor_model::PhotoText {
+        conv: ConvId::new("g:1"),
+        msg: MsgId::new("77"),
+        sender: UserId::new("an"),
+        ts: Timestamp(20_000),
+        text: "made-up words".into(),
+    };
+    let with_list = || {
+        let model = populated();
+        model.lock().state_mut().set_photo_search(true);
+        model
+    };
+    let first = with_list();
+    let mut writer = save_model(&first, d.path());
+    first
+        .lock()
+        .state_mut()
+        .load_photo_texts(vec![entry.clone()]);
+    first.lock().state_mut().forget_photo_texts();
+    first.lock().state_mut().load_photo_texts(vec![entry]);
+    writer.tick(&first, d.path());
+    let sealed = fs::read(&file).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("made-up"));
+
+    let again = with_list();
+    save_model(&again, d.path());
+    assert_eq!(again.lock().state().photo_texts().count(), 1);
+
+    set_key(d.path(), "me", None);
+    let locked = with_list();
+    let mut writer = save_model(&locked, d.path());
+    assert!(!locked.lock().state().photo_texts_loaded());
+    locked.lock().state_mut().forget_photo_texts();
+    writer.tick(&locked, d.path());
+    assert_eq!(fs::read(&file).unwrap(), sealed, "not written over");
+}
