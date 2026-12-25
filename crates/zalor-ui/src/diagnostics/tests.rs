@@ -230,6 +230,7 @@ fn the_pages_work_under_a_finger() {
         super::page::View::Diagnostics,
         super::page::View::LiveChecks,
         super::page::View::WhatsNew,
+        super::page::View::DeviceCheck,
     ] {
         let mut page = super::page::HelpState::default();
         let mut opened: Option<Context> = None;

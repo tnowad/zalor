@@ -17,6 +17,8 @@ pub struct Offered {
     pub id: u64,
     /// The app was locked then: nothing may be made to sound.
     pub locked: bool,
+    /// The device check's own clip: of no account and no chat.
+    pub check: bool,
     /// Whose it is.
     pub account: UserId,
     pub conv: ConvId,
@@ -30,16 +32,17 @@ impl Offered {
     /// hidden, or once the message was recalled, deleted or has disappeared.
     pub fn may_sound(&self, state: &State, now_ms: i64) -> bool {
         !self.locked
-            && state.account().is_some_and(|a| a.user_id == self.account)
-            && !state.is_hidden(&self.conv)
-            && state.messages(&self.conv).is_some_and(|log| {
-                log.iter().any(|m| {
-                    m.server_id == self.message
-                        && matches!(&m.body, MessageBody::Attachment(a)
+            && (self.check
+                || (state.account().is_some_and(|a| a.user_id == self.account)
+                    && !state.is_hidden(&self.conv)
+                    && state.messages(&self.conv).is_some_and(|log| {
+                        log.iter().any(|m| {
+                            m.server_id == self.message
+                                && matches!(&m.body, MessageBody::Attachment(a)
                             if a.url.as_deref() == Some(&self.url))
-                        && !zalor_model::vanish::expired(state.message_ttl(m), m.ts, now_ms)
-                })
-            })
+                                && !zalor_model::vanish::expired(state.message_ttl(m), m.ts, now_ms)
+                        })
+                    })))
     }
 }
 
@@ -118,6 +121,7 @@ mod tests {
             audio: player.remote().expect("loaded"),
             id: 1,
             locked: false,
+            check: false,
             account: me(),
             conv,
             message: Some(MsgId::new("7")),

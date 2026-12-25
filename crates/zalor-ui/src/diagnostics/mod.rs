@@ -7,6 +7,7 @@
 
 pub mod checks;
 pub mod crash;
+pub(crate) mod device_check;
 pub(crate) mod features;
 pub(crate) mod hints;
 pub(crate) mod live;

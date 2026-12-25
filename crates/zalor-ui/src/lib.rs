@@ -95,6 +95,7 @@ use conversation::{
     chat_bg, composer, e2ee, info_panel, jump_buttons, last_pos, pin_banner, presence, sharing_ui,
     special_chat, vanish_ui,
 };
+pub use diagnostics::device_check::{Answers, DeviceProbe, Part, set_device_probe};
 use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
 #[cfg(not(target_arch = "wasm32"))]
 use media::video_viewer;
@@ -104,7 +105,7 @@ use media::voice_remote;
 pub use media::voice_remote::{Offered, left_alone, offered};
 use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
 /// What a voice message is called outside the app: never whose it is.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 pub fn voice_title() -> String {
     i18n::t("chat.voice_message").to_owned()
 }
@@ -537,6 +538,13 @@ fn gpu_configuration(safe: bool) -> eframe::WgpuConfiguration {
 fn wayland_session(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
     let set = |var: &str| env(var).is_some_and(|v| !v.is_empty());
     cfg!(all(unix, not(target_os = "macos"))) && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
+}
+
+/// How long the start took until the first frame, for the device check.
+pub(crate) fn vitals_start() -> Option<String> {
+    diagnostics::vitals::lines()
+        .into_iter()
+        .find(|line| line.starts_with("first frame:"))
 }
 
 #[cfg(test)]

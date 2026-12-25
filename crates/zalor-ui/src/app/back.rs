@@ -217,6 +217,9 @@ impl UiApp {
 
     /// Closes the topmost layer.
     pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
+        if crate::diagnostics::device_check::take_back(ctx) {
+            return Back::Done;
+        }
         let Some(&top) = self.layers(ctx).first() else {
             return Back::Leave;
         };

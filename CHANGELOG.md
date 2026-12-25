@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Check this device
+- Settings, Help, Diagnostics, "Check this device": about three minutes of steps that try sound,
+  microphone, notifications, reminders, keyboard, back, pickers, camera, sharing, fingerprint,
+  drag, key storage and drawing speed on a phone (four of them on a computer), without an
+  account and without contacting Zalo, and give a report to copy or save.
+
 ### Android on a small phone (not tried on a real phone)
 - A library a fifth smaller, with nothing taken out.
 - With little memory (under about 3.5 GB) picture, animation and voice caches are smaller.
