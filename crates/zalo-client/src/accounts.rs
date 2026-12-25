@@ -76,6 +76,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("messages", Holds::Data, true, false),
     // The sticker sets kept, and the stickers made here.
     dir("my-stickers", Holds::Data, true, true),
+    // The words read in photos, for search.
+    dir("ocr-index", Holds::Cache, true, false),
     dir("outbox", Holds::Data, true, false),
     dir("own-stickers", Holds::Data, true, true),
     dir("queues", Holds::Data, true, false),
