@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use egui::epaint::text::cursor::CCursor;
-use egui::{Context, FontId, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
+use egui::{Context, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
 use zalor_model::recall::{MAX_PER_DELETE, MAX_PER_RECALL, MAX_SELECTED};
 use zalor_model::{ConvId, Message, State};
 

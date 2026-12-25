@@ -6,7 +6,7 @@
 use crate::i18n::{t, tf};
 use crate::time_fmt::Duration;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{ConnectionState, State, SyncPhase, SyncStatus, Timestamp};
 

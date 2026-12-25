@@ -10,7 +10,6 @@ use crate::tokens::{space, text};
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
-use egui::FontId;
 use egui::Rect;
 use egui::Ui;
 use zalor_model::AttachmentKind;

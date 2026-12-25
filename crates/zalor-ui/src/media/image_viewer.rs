@@ -21,8 +21,7 @@ use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::tokens::{overlay, radius, size, text};
 use egui::{
-    Align2, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-    vec2,
+    Align2, Context, CornerRadius, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2,
 };
 use zalor_model::{ConvId, MsgId, State};
 

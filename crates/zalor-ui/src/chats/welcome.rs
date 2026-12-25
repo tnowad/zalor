@@ -114,6 +114,7 @@ pub fn show(ui: &mut Ui) {
     finger_scroll(ui, &scrolled);
 }
 
+#[expect(clippy::too_many_lines, reason = "one page, top to bottom")]
 fn carousel(ui: &mut Ui, area: Rect) {
     let p = theme::palette(ui);
     let (cx, cy) = (area.center().x, area.center().y);

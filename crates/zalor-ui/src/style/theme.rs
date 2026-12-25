@@ -355,7 +355,7 @@ pub(crate) fn text_scale() -> f32 {
 /// Sets the factor of [`scaled`], egui's own text styles with it.
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn set_text_scale(ctx: &egui::Context, scale: f32) {
-    let id = egui::Id::new("zalor-text-scale");
+    let id = egui::Id::unique("zalor-text-scale");
     let styled: f32 = ctx.data(|d| d.get_temp(id)).unwrap_or(1.0);
     TEXT_SCALE.set(scale);
     if (styled - scale).abs() < 0.001 {
