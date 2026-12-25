@@ -94,6 +94,8 @@ pub enum ClientEvent {
     },
     /// What the user took back could not be written to disk: it is kept, and held.
     OutboxNotSaved,
+    /// Another zalor on this computer sends the queue and could not be told to stop.
+    OutboxOtherNotTold,
     /// The queue had another message under the id a new one came with, and gave the new one
     /// `to`. Told before the queue that lists it.
     LocalIdChanged {
@@ -650,6 +652,7 @@ zalo_redact::redacted_debug!(
         OutboxRemoved,
         LocalIdChanged,
         OutboxNotSaved,
+        OutboxOtherNotTold,
         ProfilesLoaded,
         GroupsListed,
         ConversationsLoaded,

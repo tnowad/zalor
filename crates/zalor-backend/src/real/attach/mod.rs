@@ -455,6 +455,8 @@ pub(in crate::real) async fn send_photos<T: Transport + 'static>(
             }
             Err(e) => Err(e),
         };
+        #[cfg(test)]
+        crate::real::outbox::wait_at_gate(&item.source.name()).await;
         prepared.push((token, result));
     }
     let album_len = prepared
@@ -534,6 +536,7 @@ async fn send_one_photo<T: Transport + 'static>(
         data: data.into(),
         chunk_size: CHUNK_SIZE,
     };
+    super::e2ee::attach::reachable(live, dest)?;
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -704,6 +707,7 @@ async fn send_voice_encrypted<T: Transport + 'static>(
         data: data.into(),
         chunk_size: CHUNK_SIZE,
     };
+    super::e2ee::attach::reachable(live, dest)?;
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -887,6 +891,7 @@ async fn send_one_file<T: Transport + 'static>(
         data,
         chunk_size: CHUNK_SIZE,
     };
+    super::e2ee::attach::reachable(live, &dest)?;
     let uploaded = upload::upload(
         &live.api,
         &live.codec,

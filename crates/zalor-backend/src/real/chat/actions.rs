@@ -176,6 +176,10 @@ pub(super) async fn forward_each<T: Transport + 'static>(
 }
 
 /// One message to `targets`: where it arrived and where it did not. `noted`: a note follows.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one message to its targets, kind by kind"
+)]
 async fn forward_one<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     conv: &ConvId,
@@ -216,19 +220,26 @@ async fn forward_one<T: Transport + 'static>(
     let mut sent = Vec::new();
     let mut failed = Vec::new();
     let mut targets = targets;
-    targets.retain(|t| match super::e2ee::trust::held(live, t) {
-        Some(why) => {
-            failed.push((t.clone(), why.to_owned()));
-            false
+    targets.retain(|t| {
+        match live
+            .outbox
+            .may_send(t)
+            .err()
+            .or_else(|| super::e2ee::trust::held(live, t))
+        {
+            Some(why) => {
+                failed.push((t.clone(), why.to_owned()));
+                false
+            }
+            None => true,
         }
-        None => true,
     });
     let timed = timed_targets(live, targets, noted, &mut failed).await;
     let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = timed
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
-        match send_again(live, &target, &source, text.as_deref(), drop_caption).await {
+        match to_encrypted(live, &target, &source, text.as_deref(), drop_caption).await {
             Ok(()) => sent.push((target, String::new())),
             Err(reason) => failed.push((target, reason)),
         }
@@ -281,6 +292,18 @@ async fn forward_one<T: Transport + 'static>(
         }
     }
     (sent.into_iter().map(|(c, _)| c).collect(), failed)
+}
+
+/// [`send_again`], unless the chat has been closed meanwhile: the sends before took a while.
+async fn to_encrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    target: &ConvId,
+    source: &GroupMsg,
+    text: Option<&str>,
+    drop_caption: bool,
+) -> Result<(), String> {
+    live.outbox.may_send(target).map_err(str::to_owned)?;
+    send_again(live, target, source, text, drop_caption).await
 }
 
 /// What is written here again (encrypted, or the note) carries its chat's disappearing time:

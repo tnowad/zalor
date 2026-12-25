@@ -30,6 +30,14 @@
   not up to half a minute later.
 - A message that arrived is no longer shown as failed when the server's answer to sending it
   is lost, also in an encrypted chat.
+- With two copies of zalor on one account, deleting a chat, blocking, leaving a group, "stop" or
+  a recall in the one that does not send also stops the other's queue.
+- A block or a removal from a group that happens while something is on its way through zalor
+  (a forward to several chats, a picture or video being prepared) stops it, and a block made on
+  another device stops what waits here. While the block list cannot be read after such a change,
+  messages to people wait and ask.
+- A slow disk no longer holds up the app while something is taken back; a write that fails is
+  said and tried again, also for a recall and a cancelled upload.
 
 ### Search
 

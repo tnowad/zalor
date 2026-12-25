@@ -619,7 +619,8 @@ fn a_caption_that_cannot_be_written_waits_and_goes_later() {
 fn a_caption_stopped_while_it_is_written_is_not_sent() {
     let (_mine, mut h, mut conn, mut others) = captioned_video("chỉ bài này");
     let (release, held) = tokio::sync::oneshot::channel();
-    *crate::real::outbox::CAPTION_GATE.lock().unwrap() = Some(("chỉ bài này", held));
+    let gate = ("chỉ bài này", held);
+    crate::real::outbox::CAPTION_GATE.lock().unwrap().push(gate);
     forward_captioned(&mut h);
     serve_until(&h, &mut conn, &mut others, &api("forward"), 0);
     h.run_until("the caption, queued", |s, _| !s.outbox().is_empty());

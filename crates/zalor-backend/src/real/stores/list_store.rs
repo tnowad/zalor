@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zalo_client::list_cache::ListCache;
@@ -80,6 +80,7 @@ pub(in crate::real) struct Writer(Arc<WriterState>);
 #[derive(Default)]
 struct WriterState {
     next: AtomicU64,
+    closing: AtomicBool,
     inner: Mutex<WriterInner>,
 }
 
@@ -121,7 +122,13 @@ impl Writer {
     /// No write starts after this returns (one in flight has finished): call before removing
     /// the file at sign-out.
     pub(in crate::real) fn close(&self) {
+        self.0.closing.store(true, Ordering::SeqCst);
         self.lock().closed = true;
+    }
+
+    /// [`Self::is_closed`], or about to be: without waiting for a write under way.
+    pub(in crate::real) fn is_closing(&self) -> bool {
+        self.0.closing.load(Ordering::SeqCst)
     }
 
     pub(in crate::real) fn is_closed(&self) -> bool {

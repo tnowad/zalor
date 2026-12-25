@@ -828,3 +828,76 @@ fn a_chat_deleted_on_a_full_disk_is_said_and_the_next_start_asks() {
     assert!(marker(&h, "dirty").exists());
     assert!(sent(&h).is_empty());
 }
+
+/// A recall that stops a reply, on a disk that will not take it: said, and written once it can.
+#[test]
+fn a_recall_the_disk_will_not_take_is_said_and_written_later() {
+    let mut reply = item("u:u3", 1, "đúng vậy", Saved::Held);
+    reply.payload = Payload::Rich {
+        text: zalor_model::RichText::plain("đúng vậy".to_owned()),
+        quote: Some(zalor_model::Quote {
+            msg: MsgId::new("60"),
+            owner: zalor_model::UserId::new("u3"),
+            cli_msg_id: 2,
+            msg_type: 1,
+            ts: Timestamp(1_700_000_000_060),
+            text: "hi".into(),
+            preview: "hi".into(),
+            partial: None,
+        }),
+        urgency: None,
+    };
+    let mut h = offline(|root| store::save_ok(root, UID, &[reply]), acks);
+    h.run_until("the queue", |s, _| states(s) == [OutboxState::Held]);
+    let conn = online(&mut h);
+    let full = marker(&h, "full");
+    std::fs::write(&full, b"").unwrap();
+    let recall = json!({"msgs": [{"msgId": "990", "cliMsgId": "99", "uidFrom": "u3",
+        "idTo": UID, "msgType": "chat.delete", "ts": "1700000000099",
+        "content": [{"globalDelMsgId": "60", "uidTo": UID, "uidFrom": "u3", "actionType": 1,
+            "type": 1}]}]});
+    assert!(conn.push(501, 0, &recall));
+    h.run_until("said", |_, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+    });
+    assert!(marker(&h, "dirty").exists());
+    std::fs::remove_file(full).unwrap();
+    wait_until("written", || {
+        !marker(&h, "dirty").exists() && matches!(&on_disk(&h)[..], [(1, Saved::Failed(_))])
+    });
+}
+
+#[test]
+fn other_things_go_on_while_a_slow_disk_takes_a_delete() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "slow"), b"").unwrap();
+    h.send(DELETE);
+    say(&mut h, &g1(), "thêm");
+    // Queued and shown while the delete is still being written.
+    h.run_until("both", |s, _| {
+        s.outbox().len() == 3 && states(s)[0] == OutboxState::Deleting
+    });
+    h.run_until("gone", |s, _| s.outbox().len() == 2);
+}
+
+#[test]
+fn a_cancel_the_disk_will_not_take_leaves_the_file_held() {
+    let mut h = offline(|_| {}, |_| {});
+    let files = vec![file(11), file(12)];
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: u3(),
+        items: files,
+    }));
+    h.run_until("queued", |s, _| {
+        s.outbox().first().is_some_and(|e| e.rows.len() == 2)
+    });
+    std::fs::write(marker(&h, "full"), b"").unwrap();
+    h.send(Command::Attach(AttachCommand::Cancel {
+        local_id: LocalId(11),
+    }));
+    h.run_until("kept", |s, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+            && states(s) == [OutboxState::Held]
+            && s.outbox()[0].rows.len() == 2
+    });
+}
