@@ -4,14 +4,14 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::accesskit::{Live, Node, NodeId, Role, TreeUpdate};
-use egui::{Context, LayerId, Memory, ViewportId};
+use egui::{Context, LayerId, Memory, Order, ViewportId};
 
 /// Whether `layer` lies under the dialog on top, or under `viewer`.
 pub(crate) fn is_covered(memory: &Memory, layer: LayerId, viewer: Option<LayerId>) -> bool {
     !memory.allows_interaction(layer) || viewer.is_some_and(|front| below(memory, layer, front))
 }
 
-fn below(memory: &Memory, layer: LayerId, front: LayerId) -> bool {
+pub(crate) fn below(memory: &Memory, layer: LayerId, front: LayerId) -> bool {
     if layer.order != front.order {
         return layer.order < front.order;
     }
@@ -19,28 +19,50 @@ fn below(memory: &Memory, layer: LayerId, front: LayerId) -> bool {
     at(layer) < at(front)
 }
 
-/// Takes what is hidden or covered out of the tree of the pass just drawn in `viewport`, for
-/// every system alike, and returns what is left to act on.
-pub(crate) fn cut_tree(
+/// Whether each widget of a window's pass is covered. To be asked while egui's memory is that
+/// window's: during its pass (`ended` false), or after it for the root window.
+pub(crate) fn covered_widgets(
     ctx: &Context,
     viewport: ViewportId,
     viewer: Option<LayerId>,
-    update: &mut TreeUpdate,
-) -> HashSet<NodeId> {
+    ended: bool,
+) -> HashMap<NodeId, bool> {
     let layers: Vec<(NodeId, LayerId)> = ctx.viewport_for(viewport, |v| {
-        let widgets = &v.prev_pass.widgets;
+        let pass = if ended { &v.prev_pass } else { &v.this_pass };
+        let widgets = &pass.widgets;
         widgets
             .layer_ids()
             .flat_map(|layer| widgets.get_layer(layer))
             .map(|w| (w.id.accesskit_id(), w.layer_id))
             .collect()
     });
-    let covered: HashMap<NodeId, bool> = ctx.memory(|m| {
+    // Within a pass egui still names the dialog of the pass before: one that is gone by now
+    // covers nothing, and what is under it is looked at again.
+    let gone = !ended
+        && ctx.memory(Memory::top_modal_layer).is_some_and(|modal| {
+            modal.order == Order::Foreground && !layers.iter().any(|(_, l)| *l == modal)
+        });
+    if gone {
+        ctx.request_repaint();
+    }
+    ctx.memory(|m| {
         layers
             .into_iter()
-            .map(|(id, layer)| (id, is_covered(m, layer, viewer)))
+            .map(|(id, layer)| {
+                let covered = if gone {
+                    viewer.is_some_and(|front| below(m, layer, front))
+                } else {
+                    is_covered(m, layer, viewer)
+                };
+                (id, covered)
+            })
             .collect()
-    });
+    })
+}
+
+/// Takes what is hidden or covered out of the tree of the pass just drawn, for every system
+/// alike, and returns what is left to act on.
+pub(crate) fn cut_tree(covered: HashMap<NodeId, bool>, update: &mut TreeUpdate) -> HashSet<NodeId> {
     let Some(root) = update.tree.as_ref().map(|t| t.root) else {
         return HashSet::new();
     };

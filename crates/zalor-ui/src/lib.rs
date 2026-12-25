@@ -141,7 +141,7 @@ use stickers::{
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
 use style::{
-    brand, covered, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets,
+    brand, covered, focus_keys, front, input_mode, layout, modal, swipe, texture, tokens, widgets,
 };
 #[cfg(test)]
 use ui_tests::{
@@ -401,8 +401,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
-        let (signed_in, unread) = self.inner.web_status();
-        web_bridge::follow(signed_in, unread);
+        let (signed_in, unread, chat, shown) = self.inner.web_status(ctx);
+        web_bridge::follow(signed_in, unread, chat, shown);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
