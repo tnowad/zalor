@@ -1,5 +1,9 @@
 # Trò chuyện
 
+Những gì chưa được thử với Zalo thật: đăng nhập và hiện danh sách trò chuyện đã chạy được với một
+tài khoản thật, còn việc gửi, trả lời, chuyển tiếp, thu hồi, xóa, ghim, đánh dấu sao và các thao
+tác trên cả cuộc trò chuyện mới chỉ chạy với dữ liệu giả. Chúng có thể lỗi hoặc hoạt động khác.
+
 ## Mở hoặc bắt đầu trò chuyện
 
 Bấm vào một cuộc trò chuyện trong danh sách. Muốn nhắn cho người mới, mở **Danh bạ** rồi chọn bạn

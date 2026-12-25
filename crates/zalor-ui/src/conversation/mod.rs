@@ -164,7 +164,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         NAME_MIN_WIDTH
     };
     let room = rect.max.x - text_left - space::M - lock_room - name_min;
-    let tools = HeaderTools::fit(ui.ctx(), direct, calls, !chrome.alone, room);
+    let tools = HeaderTools::fit(ui.ctx(), direct, calls, !chrome.alone, room, chrome.compact);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
     let mut name =
         crate::emoji_art::single_line(&c.name, crate::theme::semibold(text::TITLE), p.text);
@@ -334,7 +334,7 @@ fn has_calls(c: &Conversation) -> bool {
 /// name ("Nguyễn Thị Minh Khai"). A phone's header keeps less, or it would have neither the
 /// call buttons nor the details toggle left.
 const NAME_MIN_WIDTH: f32 = 180.0;
-const NAME_MIN_WIDTH_COMPACT: f32 = 80.0;
+const NAME_MIN_WIDTH_COMPACT: f32 = 120.0;
 /// Between two header buttons.
 const TOOL_GAP: f32 = 3.0;
 
@@ -360,7 +360,14 @@ struct HeaderTools {
 impl HeaderTools {
     /// The actions of a chat in `room` points: all of them when they fit, else those used most
     /// and a "more" button.
-    fn fit(ctx: &egui::Context, direct: bool, calls: bool, info: bool, room: f32) -> Self {
+    fn fit(
+        ctx: &egui::Context,
+        direct: bool,
+        calls: bool,
+        info: bool,
+        room: f32,
+        compact: bool,
+    ) -> Self {
         use HeaderTool::{AddMember, Call, Info, Search, Video};
         let pitch = input_mode::target(ctx, size::CONTROL) + TOOL_GAP;
         let has = |tool: &HeaderTool| match tool {
@@ -379,7 +386,13 @@ impl HeaderTools {
             // Room for the "more" button itself comes first.
             let mut left = room - pitch;
             let mut keep = Vec::new();
-            for tool in [Call, Video, Info, Search, AddMember] {
+            // A narrow header keeps the way to the details before the second way to ring.
+            let order = if compact {
+                [Call, Info, Video, Search, AddMember]
+            } else {
+                [Call, Video, Info, Search, AddMember]
+            };
+            for tool in order {
                 if !has(&tool) {
                     continue;
                 }

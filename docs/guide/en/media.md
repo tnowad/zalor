@@ -1,5 +1,9 @@
 # Photos, files and voice
 
+What has not been tried against real Zalo: sending photos, files, folders, voice messages, name
+cards and screenshots, and downloading, playing and saving what you receive, have only run against
+made-up data. They may fail or behave differently.
+
 ## Send
 
 - Photos: **Send photos**. Turn on **Send photos in HD** for better quality.

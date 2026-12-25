@@ -250,6 +250,7 @@ pub fn import_zalo(
     .map_err(|e| match e {
         BackupError::BadMagic | BackupError::BadCiphertext => BackupOutcome::WrongKeyOrFile,
         BackupError::NoDatabase => BackupOutcome::NothingFound,
+        BackupError::TooLarge { size, limit } => BackupOutcome::TooLarge { size, limit },
         other => BackupOutcome::Failed(other.to_string()),
     })?;
     step("backup.step_read", 0.6);

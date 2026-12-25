@@ -2,10 +2,10 @@
 
 use std::io::Write;
 
-/// The most a backup's payload may unpack to: some gigabytes of history. A phone cannot hold
-/// that, and dies trying.
+/// The most a backup's payload may unpack to, however much memory there is. It is held in
+/// memory, so [`memory_budget`] lowers this to what the device has free.
 #[cfg(all(target_pointer_width = "64", not(target_os = "android")))]
-pub const MAX_PAYLOAD: u64 = 8 << 30;
+pub const MAX_PAYLOAD: u64 = 4 << 30;
 #[cfg(not(all(target_pointer_width = "64", not(target_os = "android"))))]
 pub const MAX_PAYLOAD: u64 = 1 << 30;
 
@@ -14,6 +14,31 @@ const FLOOR: u64 = 256 << 20;
 /// How much larger than the file a payload may be: databases shrink some ten times, a file
 /// made to fill the memory thousands.
 const RATIO: u64 = 200;
+
+/// What is taken for the free memory where the system does not say (Windows, macOS).
+const UNKNOWN_BUDGET: u64 = 2 << 30;
+
+/// The most a payload may unpack to now. Reading it takes about three times its size at the
+/// peak (the file, its decrypted copy, the unpacked databases and the messages read from them),
+/// so a third of the free memory, where the system says how much that is.
+pub fn memory_budget() -> u64 {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok();
+    budget(meminfo.as_deref().and_then(available))
+}
+
+fn budget(free: Option<u64>) -> u64 {
+    free.map_or(UNKNOWN_BUDGET, |free| free / 3)
+        .clamp(FLOOR, MAX_PAYLOAD)
+}
+
+/// `MemAvailable` of `/proc/meminfo`, in bytes.
+fn available(meminfo: &str) -> Option<u64> {
+    let line = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kib.saturating_mul(1024))
+}
 
 /// The most `packed` bytes may unpack to.
 fn limit(packed: usize) -> u64 {
@@ -39,9 +64,9 @@ impl Write for Capped<'_> {
     }
 }
 
-/// An `.lzma` stream into `out`.
-pub fn lzma(mut data: &[u8], out: &mut Vec<u8>) -> bool {
-    let max = limit(data.len());
+/// An `.lzma` stream into `out`, at most `budget` bytes.
+pub fn lzma(mut data: &[u8], out: &mut Vec<u8>, budget: u64) -> bool {
+    let max = limit(data.len()).min(budget);
     let options = lzma_rs::decompress::Options {
         memlimit: usize::try_from(max).ok(),
         ..Default::default()
@@ -51,8 +76,8 @@ pub fn lzma(mut data: &[u8], out: &mut Vec<u8>) -> bool {
 
 /// An `.xz` stream into `out`. The decoder keeps a whole block in memory before it writes it,
 /// so the sizes the chunks declare are added up first.
-pub fn xz(mut data: &[u8], out: &mut Vec<u8>) -> bool {
-    let max = limit(data.len());
+pub fn xz(mut data: &[u8], out: &mut Vec<u8>, budget: u64) -> bool {
+    let max = limit(data.len()).min(budget);
     xz_size(data).is_some_and(|size| size <= max)
         && lzma_rs::xz_decompress(&mut data, &mut Capped(out, max)).is_ok()
 }
@@ -117,13 +142,24 @@ mod tests {
     }
 
     #[test]
+    fn the_budget_follows_the_free_memory() {
+        let meminfo = "MemTotal:       16000000 kB\nMemAvailable:    9000000 kB\n";
+        assert_eq!(available(meminfo), Some(9_000_000 * 1024));
+        assert_eq!(budget(available(meminfo)), 3_000_000 * 1024);
+        assert_eq!(budget(Some(0)), FLOOR);
+        assert_eq!(budget(Some(u64::MAX)), MAX_PAYLOAD);
+        assert_eq!(budget(None), UNKNOWN_BUDGET.min(MAX_PAYLOAD));
+    }
+
+    #[test]
     fn declared_sizes_are_added_up_and_a_bomb_is_refused() {
         let text = vec![7_u8; 300_000];
         let mut packed = Vec::new();
         lzma_rs::xz_compress(&mut &text[..], &mut packed).unwrap();
         assert_eq!(xz_size(&packed), Some(text.len() as u64));
         let mut out = Vec::new();
-        assert!(xz(&packed, &mut out));
+        assert!(xz(&packed, &mut out, MAX_PAYLOAD));
+        assert!(!xz(&packed, &mut Vec::new(), 299_999), "over the budget");
         assert_eq!(out, text);
         // 5000 chunks of 2 MiB each, a handful of bytes apiece.
         let mut bomb = b"\xfd7zXZ\0\0\0\0\0\0\0".to_vec();
@@ -132,6 +168,6 @@ mod tests {
             bomb.extend_from_slice(&[0xff, 0xff, 0xff, 0, 0, 0x5d, 0]);
         }
         assert!(xz_size(&bomb).unwrap() > limit(bomb.len()));
-        assert!(!xz(&bomb, &mut Vec::new()));
+        assert!(!xz(&bomb, &mut Vec::new(), MAX_PAYLOAD));
     }
 }

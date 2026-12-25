@@ -388,14 +388,21 @@ impl ChatList {
 
         let rows = self.lines(state);
         if rows.is_empty() && favorite.is_none() {
-            EmptyState::new(if !self.filters.is_empty() {
-                self.filters.nothing_found()
+            let (said, next) = if !self.filters.is_empty() {
+                (self.filters.nothing_found(), None)
             } else if matches!(self.view, Slot::Folder(_) | Slot::MediaBox) {
-                t("folders.empty")
+                (t("folders.empty"), None)
             } else {
-                t("chats.no_conversations")
-            })
-            .show(ui);
+                (
+                    t("chats.no_conversations"),
+                    Some(t("chats.no_conversations_next")),
+                )
+            };
+            let mut empty = EmptyState::new(said);
+            if let Some(next) = next {
+                empty = empty.detail(next);
+            }
+            empty.show(ui);
             return None;
         }
 
