@@ -43,6 +43,12 @@ pub trait CameraIo: Send + 'static {
         frames: FrameSink,
         errors: UnboundedSender<String>,
     ) -> Box<dyn CaptureGuard>;
+
+    /// Whether starting it may put a question of the system's in front of the user, so that only
+    /// something the user did may start it: not a call that somebody else makes ring.
+    fn asks_first(&self) -> bool {
+        false
+    }
 }
 
 /// The default camera through nokhwa.
@@ -50,6 +56,12 @@ pub struct SystemCamera;
 
 #[cfg(feature = "call-camera")]
 impl CameraIo for SystemCamera {
+    #[cfg(target_os = "linux")]
+    fn asks_first(&self) -> bool {
+        use zalo_call_media::video::camera::list_cameras;
+        crate::platform_media::camera().is_none() && list_cameras().is_empty()
+    }
+
     fn start(
         &mut self,
         frames: FrameSink,
@@ -64,7 +76,9 @@ impl CameraIo for SystemCamera {
         let wanted = zalor_audio::devices::current().camera;
         let cameras = list_cameras();
         #[cfg(target_os = "linux")]
-        if through_portal(in_sandbox(), cameras.is_empty()) {
+        if cameras.is_empty() {
+            // The portal, only where no camera can be opened directly (the Flatpak): every
+            // other install opens its camera as before.
             return open_portal_camera(wanted, frames, errors);
         }
         let choice = CameraChoice {
@@ -91,24 +105,11 @@ impl CameraIo for SystemCamera {
 pub fn camera_names() -> Vec<String> {
     let direct = zalo_call_media::video::camera::list_cameras();
     #[cfg(target_os = "linux")]
-    if through_portal(in_sandbox(), direct.is_empty()) {
+    if direct.is_empty() {
         // What was seen when the camera was last switched on: listing does not ask.
         return zalo_call_media::video::portal::known_cameras();
     }
     direct.into_iter().map(|(_, n)| n).collect()
-}
-
-/// Flatpak or Snap.
-#[cfg(all(target_os = "linux", feature = "call-camera"))]
-fn in_sandbox() -> bool {
-    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("SNAP").is_some()
-}
-
-/// The camera portal is for a sandbox, and for where no camera can be opened directly; every
-/// other install opens its camera as before.
-#[cfg(any(all(target_os = "linux", feature = "call-camera"), test))]
-fn through_portal(sandbox: bool, none_direct: bool) -> bool {
-    sandbox || none_direct
 }
 
 #[cfg(all(target_os = "linux", feature = "call-camera"))]
@@ -869,15 +870,5 @@ mod held_tests {
         let bright = private.y()[0];
         let out = held.pass(private, Instant::now()).unwrap();
         assert!(out.y().iter().all(|&p| p != bright));
-    }
-}
-
-#[cfg(test)]
-mod portal_choice_tests {
-    #[test]
-    fn a_camera_that_opens_directly_is_not_asked_of_the_portal() {
-        assert!(!super::through_portal(false, false));
-        assert!(super::through_portal(true, false));
-        assert!(super::through_portal(false, true));
     }
 }

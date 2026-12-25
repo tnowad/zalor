@@ -268,5 +268,6 @@ you are signed in, and one chat and one setting. No step needs a second person e
     light goes out at once. Repeat with a camera that only gives MJPEG, then the document scanner,
     then pick a second camera in Settings > Calls (listed after the first use). On a desktop
     without the camera portal the call says there is no camera. Outside the Flatpak with a camera
-    under `/dev/video*`, the system must not ask anything.
+    under `/dev/video*`, the system must not ask anything. A video call that rings here must not
+    ask either; the question comes on "Answer".
 

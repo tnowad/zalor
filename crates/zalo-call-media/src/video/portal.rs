@@ -254,6 +254,17 @@ fn stream(
             *pw::keys::MEDIA_ROLE => "Camera",
         },
     )?;
+    // PipeWire going away mid-call is said, not left as a frozen picture.
+    let (gone, lost) = (mainloop.clone(), on_trouble.clone());
+    let _core_listener = core
+        .add_listener_local()
+        .error(move |id, _, _, message| {
+            if id == pw::core::PW_ID_CORE {
+                lost(Trouble::Failed(format!("PipeWire: {message}")));
+                gone.quit();
+            }
+        })
+        .register();
     let stopped = stop.clone();
     let (ended, unreadable) = (mainloop.clone(), on_trouble.clone());
     let failed = on_trouble;

@@ -513,7 +513,7 @@ impl<A: AudioIo> CallDriver<A> {
                     members: Vec::new(),
                 }));
                 if video {
-                    self.start_preview();
+                    self.start_ring_preview();
                 }
             }
             GroupEvent::Phase { call_id, phase } => {

@@ -359,6 +359,16 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        Self::with_camera(crate::video::PatternCamera {
+            width: 640,
+            height: 360,
+            fps: 15,
+            tint: 0,
+        })
+        .await
+    }
+
+    async fn with_camera(camera: impl crate::video::CameraIo) -> Self {
         let relay = fake_relay().await;
         let sfu = FakeSfu::start().await;
         let (sink, events) = zalor_ui::event_channel();
@@ -374,12 +384,6 @@ impl Rig {
         });
         let audio = FakeAudio::default();
         let feed = VideoFeed::new();
-        let camera = crate::video::PatternCamera {
-            width: 640,
-            height: 360,
-            fps: 15,
-            tint: 0,
-        };
         // The fake relay echoes our own tone back: echo cancellation would rightly remove it.
         let driver = CallDriver::new("imei-1".into(), sink, conv_for, audio.clone())
             .with_video(feed.clone(), camera)
