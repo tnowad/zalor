@@ -1,7 +1,7 @@
 //! The client side of the app: a [`Backend`] running on a tokio runtime on its own thread.
 //!
 //! The UI thread stays the eframe/winit main thread and never blocks on the runtime
-//! (docs/stage2-ui.md §4.2). Commands go UI and model → client over an unbounded tokio channel;
+//! (docs/architecture.md). Commands go UI and model → client over an unbounded tokio channel;
 //! events go client → model thread through [`EventSink`] (`zalor_ui::ModelThread` applies them,
 //! then wakes the UI).
 

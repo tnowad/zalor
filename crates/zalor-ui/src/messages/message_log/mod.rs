@@ -1,4 +1,4 @@
-//! `MessageLog`: the virtualised, bottom-pinned message list (docs/stage2-ui.md §3), laid out
+//! `MessageLog`: the virtualised, bottom-pinned message list laid out
 //! after the official client's message view (docs/ui-message-view.md).
 //!
 //! - Built on `ScrollArea::vertical().stick_to_bottom(true).show_viewport(..)`; only rows that

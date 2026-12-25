@@ -489,7 +489,7 @@ bar (in `conversation/mod.rs`, `app/mod.rs` and zalor-model). To avoid conflicts
 - **Noto Color Emoji 2.057** (Unicode 18.0, SIL OFL 1.1, ~5.0 MB COLRv1) is bundled as
   `assets/fonts/Noto-COLRv1.ttf` with its `NotoColorEmoji-OFL.txt`, after Inter and before the
   monochrome `NotoEmoji-Regular` in the proportional family. The fork's epaint `color_fonts`
-  feature (see `docs/stage2-ui.md` §3 table, "Colour emoji") is enabled, so UI text renders
+  feature (see `docs/architecture.md`, "Fonts") is enabled, so UI text renders
   colour emoji. The picker and reactions still prefer Zalo's sprite sheet when it is loaded.
 - Do not bundle any official artwork, wordmark, mascot or sticker image.
 
@@ -631,7 +631,7 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
   Appearance, Sync, About) and content cards on `page_bg`. Appearance: theme Light/Dark/System
   (`ctx.set_theme`). Sync: the start/cancel/progress controls moved from `app/mod.rs`.
   About: the zalor icon (`packaging/icons/png/128x128.png`, include as bytes), version, licence.
-  Persist choices once the app crate has a settings store (stage2-ui §1.4 `craft-settings`).
+  Persist choices once the app crate has a settings store (`settings.json`, `docs/settings.md`).
 
 ### Step 12. Contacts screen
 

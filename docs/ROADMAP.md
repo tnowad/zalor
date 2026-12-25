@@ -94,7 +94,7 @@ Unverified (from zca-js and the endpoints table, not seen on the wire by zalor):
 - Control `act`/`act_type` routing strings (taken from the official bundle).
 
 ## Stage 2 — desktop UI — in progress
-See `docs/stage2-ui.md` (§5 is the current status). egui on storytold's egui/winit
+See `docs/architecture.md`. egui on storytold's egui/winit
 fork (Vietnamese IME on Wayland), `rust-version` 1.95; craft-ui is not adopted yet.
 
 Done:
@@ -124,7 +124,7 @@ single-instance modules).
    `docs/re/sync-v2-flow.md`).
 3. Captures for 1-1 send, receipts, reactions, recall, image/file upload and calls,
    then move those calls and events out of "unverified".
-4. The Vietnamese IME matrix (`docs/stage2-ui.md` §3.1) on Wayland, X11, Windows
+4. The Vietnamese IME matrix (`docs/architecture.md`) on Wayland, X11, Windows
    and macOS.
 5. Packaging: Windows MSI, and a signed apt/rpm repository for the `.deb`/`.rpm` packages.
 
