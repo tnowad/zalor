@@ -63,7 +63,9 @@ impl Gallery {
             &mut form,
             |ui, (search, targets, note)| {
                 ui.add_space(space::L);
-                limits(ui, picks.len(), able, "gal.cannot_forward");
+                crate::components::dialog::body(ui, |ui| {
+                    limits(ui, picks.len(), able, "gal.cannot_forward");
+                });
                 picker::search_field(ui, search, t("chat.forward_search"));
                 ui.add_space(space::S);
                 let rows = crate::forward_dialog::candidates(state, search);

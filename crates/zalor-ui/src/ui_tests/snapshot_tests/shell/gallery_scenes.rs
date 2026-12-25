@@ -7,6 +7,7 @@ use zalor_model::{
 };
 
 use super::{PICTURES, Shell, me, scenes};
+use crate::i18n::{Lang, with_lang};
 use crate::model::ModelCore;
 
 fn attachment(kind: AttachmentKind, name: &str, url: String) -> MessageBody {
@@ -138,5 +139,42 @@ fn the_gallery_draws_at_every_size() {
             }));
         shell.frames(5);
         save(&shell, &format!("gallery-review-{w}x{h}.png"));
+    }
+}
+
+/// The dialogs and the notice; in the dark theme, in Vietnamese and at twice the size (the
+/// window then has half the points).
+#[test]
+fn the_gallery_dialogs_draw_in_every_variant() {
+    let variants: [(&str, Lang, bool, usize); 4] = [
+        ("en", Lang::En, false, 1),
+        ("dark", Lang::En, true, 1),
+        ("vi", Lang::Vi, false, 1),
+        ("vi-200", Lang::Vi, false, 2),
+    ];
+    for (name, lang, dark, scale) in variants {
+        for size in [[320, 568], [360, 800], [800, 600], [1280, 800]] {
+            // Twice the size is not offered where it would leave less than a phone's width.
+            if size[0] / scale < 320 {
+                continue;
+            }
+            with_lang(lang, || {
+                let [w, h] = size;
+                let mut shell = Shell::build(setup, &[], [w / scale, h / scale]);
+                shell.set_dark(dark);
+                shell.app.show_gallery();
+                shell.settle();
+                let file = |what: &str| format!("gallery-{name}-{what}-{w}x{h}.png");
+                save(&shell, &file("list"));
+                shell.app.show_gallery_notice();
+                shell.settle();
+                save(&shell, &file("notice"));
+                for dialog in ["forward", "delete", "remove", "memories"] {
+                    shell.app.show_gallery_dialog(dialog);
+                    shell.frames(40);
+                    save(&shell, &file(dialog));
+                }
+            });
+        }
     }
 }

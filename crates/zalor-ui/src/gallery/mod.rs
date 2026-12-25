@@ -168,6 +168,32 @@ impl Gallery {
 
     /// The deletion whose time is up. Taken back, or dropped when the app is locked or another
     /// account is signed in: what was not sent then is never sent later.
+    /// Selects the first two items and opens one of the dialogs, for the screenshots.
+    #[cfg(test)]
+    pub(crate) fn show_dialog(&mut self, which: &str) {
+        self.selecting = true;
+        self.selection = self
+            .view
+            .items
+            .iter()
+            .take(2)
+            .map(|i| view::key(i))
+            .collect();
+        let picks: Vec<_> = self
+            .view
+            .items
+            .iter()
+            .take(2)
+            .map(|i| (i.conv.clone(), i.msg.clone()))
+            .collect();
+        self.dialog = Some(match which {
+            "forward" => dialogs::Dialog::forward(picks),
+            "delete" => dialogs::Dialog::Delete(picks),
+            "remove" => dialogs::Dialog::RemoveCopies(vec!["u".to_owned()]),
+            _ => dialogs::Dialog::Memories,
+        });
+    }
+
     #[cfg(test)]
     pub(crate) fn review_similar(&mut self) {
         self.similar.open();
@@ -485,11 +511,12 @@ impl Gallery {
             return;
         };
         let mut dismissed = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(space::L);
-            crate::components::note::error(ui, words.as_str());
-            dismissed = Button::text(t("common.dismiss")).show(ui).clicked();
-        });
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad::L, 0))
+            .show(ui, |ui| {
+                crate::components::note::error(ui, words.as_str());
+                dismissed = Button::text(t("common.dismiss")).show(ui).clicked();
+            });
         if dismissed {
             self.notice = None;
         }

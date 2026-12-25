@@ -265,6 +265,16 @@ impl UiApp {
         self.section = Section::Gallery;
     }
 
+    pub(crate) fn show_gallery_dialog(&mut self, which: &str) {
+        self.gallery.show_dialog(which);
+    }
+
+    /// As after a removal that left a file behind.
+    pub(crate) fn show_gallery_notice(&mut self) {
+        self.gallery
+            .removal_failed(&zalor_model::UserId::new("me"), Some(3), &["u".to_owned()]);
+    }
+
     /// Opens the review of look-alike pictures.
     pub(crate) fn show_gallery_review(&mut self) {
         self.gallery.review_similar();
