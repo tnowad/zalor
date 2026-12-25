@@ -29,7 +29,7 @@ Press **Accept**, or **Decline**. For a video call, **Voice only** answers with 
 In a group call, **Ring again** calls someone who did not join.
 
 A big group call shows as many people as fit. Somebody who speaks comes into view; the others stay
-where they are. Press the **more** tile to see who else is there and choose a name to keep that
+where they are. Press the tile that says how many more there are to see who else is there and choose a name to keep that
 person on screen, or use **Keep on screen** on a tile. zalor has no "raise hand".
 
 ## Sound, connection and notes

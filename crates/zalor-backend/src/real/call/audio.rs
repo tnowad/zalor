@@ -339,23 +339,20 @@ impl Devices {
             return news;
         };
         while let Ok(seen) = watch.seen.try_recv() {
-            match seen {
-                Some(now) => {
-                    self.blind = false;
-                    self.moving = false;
-                    news.lost |= self
-                        .route
-                        .as_ref()
-                        .is_some_and(|was| left_private(was, &now));
-                    self.route = Some(now);
-                }
-                None => {
-                    // Moved, and no telling where to: as good as gone.
-                    news.lost |= std::mem::take(&mut self.moving);
-                    if self.route.is_none() && !self.blind {
-                        self.blind = true;
-                        news.blind = true;
-                    }
+            if let Some(now) = seen {
+                self.blind = false;
+                self.moving = false;
+                news.lost |= self
+                    .route
+                    .as_ref()
+                    .is_some_and(|was| left_private(was, &now));
+                self.route = Some(now);
+            } else {
+                // Moved, and no telling where to: as good as gone.
+                news.lost |= std::mem::take(&mut self.moving);
+                if self.route.is_none() && !self.blind {
+                    self.blind = true;
+                    news.blind = true;
                 }
             }
         }

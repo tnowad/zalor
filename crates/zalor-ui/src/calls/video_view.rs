@@ -469,8 +469,11 @@ impl VideoView {
         } else {
             seats::capacity(area.size(), GAP)
         };
-        // Ours takes one; where somebody is left out, so does the tile that names them.
-        let room = if everyone.len() < room {
+        // A small group is shown whole, whatever the screen. Else ours takes one tile, and
+        // the one that names those left out another.
+        let room = if everyone.len() < seats::SMALL_GROUP {
+            everyone.len()
+        } else if everyone.len() < room {
             room - 1
         } else {
             room.saturating_sub(2).max(1)

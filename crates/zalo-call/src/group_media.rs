@@ -212,6 +212,10 @@ struct Init {
 }
 
 /// The group media session.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the session"
+)]
 pub struct GroupSession {
     cfg: GroupMediaConfig,
     params: GroupMediaParams,

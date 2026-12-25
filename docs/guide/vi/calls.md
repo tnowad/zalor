@@ -29,7 +29,7 @@ Bấm **Chấp nhận** hoặc **Từ chối**. Với cuộc gọi video, **Ch�
 Trong cuộc gọi nhóm, **Gọi lại** đổ chuông lần nữa cho người chưa vào.
 
 Cuộc gọi nhóm đông người hiện số người vừa với màn hình. Người đang nói được đưa vào khung nhìn;
-những người khác giữ nguyên chỗ. Bấm ô **Còn ... người** để xem ai còn lại và chọn tên để giữ
+những người khác giữ nguyên chỗ. Bấm ô ghi số người còn lại để xem ai còn lại và chọn tên để giữ
 người đó trên màn hình, hoặc dùng **Giữ trên màn hình** ở một ô. zalor không có "giơ tay".
 
 ## Âm thanh, kết nối và ghi chú

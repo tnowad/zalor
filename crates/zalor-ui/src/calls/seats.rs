@@ -11,6 +11,8 @@ use zalor_model::{CallMember, CallMemberState, UserId};
 const MIN_TILE: Vec2 = Vec2::new(130.0, 76.0);
 /// Tiles at most, ours included: no more pictures than this are decoded.
 const MOST: usize = 16;
+/// With this many tiles or fewer, ours included, nobody is left out.
+pub(crate) const SMALL_GROUP: usize = 8;
 
 /// Who a tile is of: the media id, and the account for those who have none yet.
 pub(crate) type Seat = (u32, Option<UserId>);
@@ -97,16 +99,12 @@ impl Seats {
         if let Some(pin) = self.pinned.clone()
             && room > 0
         {
-            match self.shown.iter().position(|k| *k == pin) {
-                Some(i) => {
-                    let k = self.shown.remove(i);
-                    self.shown.insert(0, k);
-                }
-                None => {
-                    self.shown.truncate(room - 1);
-                    self.shown.insert(0, pin);
-                }
+            if let Some(i) = self.shown.iter().position(|k| *k == pin) {
+                self.shown.remove(i);
+            } else {
+                self.shown.truncate(room - 1);
             }
+            self.shown.insert(0, pin);
         }
         self.shown
             .iter()
