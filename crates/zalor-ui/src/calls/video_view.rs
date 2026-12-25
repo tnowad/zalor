@@ -924,14 +924,9 @@ impl VideoView {
         } else {
             self.remote.handle.as_ref()
         };
-        let size = picture.map_or(vec2(width, width * 9.0 / 16.0), |t| {
-            let s = t.size_vec2();
-            vec2(width, width * s.y / s.x.max(1.0))
-        });
-        let pos = pos2(
-            screen.max.x - size.x - MARGIN,
-            screen.max.y - size.y - MARGIN - 40.0,
-        );
+        let rect = mini_rect(screen, width, picture.map(egui::TextureHandle::size_vec2));
+        let (pos, size) = (rect.min, rect.size());
+        ctx.data_mut(|d| d.insert_temp(mini_id(), (ctx.cumulative_pass_nr(), rect)));
         egui::Area::new(egui::Id::unique("zalor-video-mini"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -959,6 +954,31 @@ impl VideoView {
                 }
             });
     }
+}
+
+fn mini_id() -> egui::Id {
+    egui::Id::unique("zalor-video-mini-rect")
+}
+
+/// Where the minimized call goes in `screen`, `width` wide for a `picture` of that shape. A tall
+/// picture (a phone held upright) is made narrower, so that the top of the app stays free.
+fn mini_rect(screen: Rect, width: f32, picture: Option<egui::Vec2>) -> Rect {
+    let size = picture.map_or(vec2(width, width * 9.0 / 16.0), |s| {
+        let size = vec2(width, width * s.y / s.x.max(1.0));
+        size * (screen.height() * 0.4 / size.y).min(1.0)
+    });
+    let pos = pos2(
+        screen.max.x - size.x - MARGIN,
+        screen.max.y - size.y - MARGIN - 40.0,
+    );
+    Rect::from_min_size(pos, size)
+}
+
+/// Where the minimized call is on screen now, if it is: the video's corner window keeps off it.
+pub fn mini_on_screen(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<(u64, Rect)>(mini_id()))
+        .filter(|(pass, _)| pass + 1 >= ctx.cumulative_pass_nr())
+        .map(|(_, rect)| rect)
 }
 
 /// Over the peer's picture, which otherwise says nothing of it: the connection is poor.

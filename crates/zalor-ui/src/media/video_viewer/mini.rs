@@ -12,16 +12,40 @@ use crate::{icons, input_mode};
 /// Room left below for the composer.
 const ABOVE: f32 = 96.0;
 
+/// Room left above for the window's and the chat's bars.
+const BELOW_BARS: f32 = 112.0;
+
 /// Where the corner window goes for a video of `picture` size in `screen`, moved to `at` if it
-/// was dragged, never leaving the screen.
-pub(super) fn place(screen: Rect, picture: Vec2, at: Option<egui::Pos2>, button: f32) -> Rect {
+/// was dragged, never leaving the screen. Until it is dragged it keeps off `taken`, the corner
+/// window of a call, and off its controls.
+pub(super) fn place(
+    screen: Rect,
+    picture: Vec2,
+    at: Option<egui::Pos2>,
+    button: f32,
+    taken: Option<Rect>,
+) -> Rect {
     let least = 3.0 * button + 4.0 * space::S;
     let width = (screen.width() * 0.4).clamp(least, least.max(320.0));
     let most = vec2(width, (screen.height() * 0.4).max(button * 2.0));
     let mut size = fit(picture, most);
     size.x = size.x.max(width);
     size.y = size.y.max(button + 2.0 * space::S);
-    let corner = screen.max - vec2(size.x + space::L, size.y + ABOVE);
+    let mut corner = screen.max - vec2(size.x + space::L, size.y + ABOVE);
+    if let Some(taken) = taken
+        && Rect::from_min_size(corner, size).intersects(taken)
+    {
+        // Above the call; else beside it; else at the top left, under the bars.
+        let above = taken.min.y - size.y - space::S;
+        let beside = taken.min.x - size.x - space::S;
+        corner = if above >= screen.min.y + BELOW_BARS {
+            egui::pos2(corner.x, above)
+        } else if beside >= screen.min.x {
+            egui::pos2(beside, corner.y)
+        } else {
+            screen.min + vec2(space::S, BELOW_BARS)
+        };
+    }
     let min = at
         .unwrap_or(corner)
         .max(screen.min)
@@ -37,7 +61,8 @@ pub(super) fn show(ctx: &Context, s: &mut Session) -> bool {
         .texture
         .as_ref()
         .map_or(vec2(16.0, 9.0), egui::TextureHandle::size_vec2);
-    let rect = place(screen, picture, s.mini_at, size);
+    let taken = crate::video_view::mini_on_screen(ctx);
+    let rect = place(screen, picture, s.mini_at, size, taken);
     let mut closed = false;
     Area::new(id().with("video-mini-area"))
         .order(Order::Foreground)
@@ -103,12 +128,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_corner_window_keeps_off_the_minimized_call() {
+        for (w, h) in [
+            (320.0, 568.0),
+            (360.0, 800.0),
+            (800.0, 360.0),
+            (1280.0, 800.0),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            // The call's tile: at least 140 wide, bottom right, upright or lying.
+            let width: f32 = (w * 0.22_f32).clamp(140.0, 240.0);
+            for tall in [width * 9.0 / 16.0, h * 0.4] {
+                let call =
+                    Rect::from_min_size(pos2(w - width - 16.0, h - tall - 56.0), vec2(width, tall));
+                for picture in [vec2(16.0, 9.0), vec2(9.0, 16.0)] {
+                    let r = place(screen, picture, None, 44.0, Some(call));
+                    assert!(screen.contains_rect(r), "{w}x{h} {picture:?}: {r:?}");
+                    assert!(
+                        !r.intersects(call),
+                        "{w}x{h} {picture:?}: {r:?} on {call:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_corner_window_stays_on_screen_and_holds_its_buttons() {
         for (w, h) in [(320.0, 568.0), (800.0, 360.0), (1280.0, 800.0)] {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
             for picture in [vec2(16.0, 9.0), vec2(9.0, 16.0)] {
                 for at in [None, Some(pos2(-50.0, 5000.0))] {
-                    let r = place(screen, picture, at, 44.0);
+                    let r = place(screen, picture, at, 44.0, None);
                     assert!(screen.contains_rect(r), "{w}x{h} {picture:?} {at:?}: {r:?}");
                     assert!(r.width() >= 3.0 * 44.0 && r.height() >= 44.0);
                 }
