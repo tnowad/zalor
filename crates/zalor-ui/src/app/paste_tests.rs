@@ -41,7 +41,7 @@ fn copied_files() -> egui::Event {
 }
 
 /// What left that carries content.
-fn sends(s: &Screen) -> Vec<String> {
+pub(super) fn sends(s: &Screen) -> Vec<String> {
     s.rig
         .commands
         .try_iter()
@@ -75,10 +75,10 @@ fn gestures(s: &mut Screen) -> (usize, bool) {
     )
 }
 
-type Open = Box<dyn Fn(&mut Screen)>;
+pub(super) type Open = Box<dyn Fn(&mut Screen)>;
 
 /// Everything that lies over an open chat or takes the keyboard from its box.
-fn covers() -> Vec<(String, Open)> {
+pub(super) fn covers() -> Vec<(String, Open)> {
     let mut covers: Vec<(String, Open)> = Vec::new();
     let mut add = |name: &str, open: Open| covers.push((name.to_owned(), open));
     for page in [
@@ -165,7 +165,10 @@ fn nothing_reaches_a_covered_chat() {
             sends(&s);
             let left = gestures(&mut s);
             let sent = sends(&s);
-            if left != (0, false) || !sent.is_empty() {
+            // Only another field has the keyboard there: a drop still asks, a paste does not
+            // (`a_field_keeps_what_is_pasted_and_a_drop_is_still_asked_about`).
+            let asks = name == "search in the chat";
+            if left != (0, asks) || !sent.is_empty() {
                 found.push(format!("{width} {name}: {left:?} {sent:?}"));
             }
         }
@@ -242,6 +245,25 @@ fn a_chip_leaves_only_with_enter_and_stays_with_its_chat() {
     s.settle();
     assert_eq!(sends(&s).len(), 1);
     assert_eq!(s.rig.app.conversation.composer().pictures(&conv), 0);
+}
+
+#[test]
+fn a_field_keeps_what_is_pasted_and_a_drop_is_still_asked_about() {
+    let mut s = mixed((1280.0, 800.0));
+    s.open_chat();
+    s.rig.app.conversation.toggle_search();
+    s.settle();
+    s.settle();
+    s.frame(vec![picture()]);
+    s.frame(vec![copied_files()]);
+    s.settle();
+    let conv = ConvId::new(CONV);
+    assert_eq!(s.rig.app.conversation.composer().pictures(&conv), 0);
+    assert!(!s.rig.app.attach.asking_to_send());
+    s.frame_dropping(Vec::new(), vec![Arc::new(Dropped(file()))]);
+    s.settle();
+    assert!(s.rig.app.attach.asking_to_send());
+    assert_eq!(sends(&s), Vec::<String>::new());
 }
 
 #[test]
