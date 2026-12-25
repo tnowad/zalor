@@ -27,7 +27,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/account/catalog.rs` | 2 | Catalog calls; photo preparation | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/account/privacy.rs` | 1 | Privacy settings | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/chat/actions.rs` | 5 | Forward, recall, delete, add members | Sends to Zalo; events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
-| `crates/zalor-backend/src/real/chat/chat_list.rs` | 6 | Chat list actions, reloads, labels | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
+| `crates/zalor-backend/src/real/chat/chat_list.rs` | 8 | Chat list actions, reloads, labels; making the missing search signatures 45 s after sign-in (not after sign-out: `Files::signed_out`) | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/chat/row_sync.rs` | 2 | Row changes and nicknames | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/chat/social.rs` | 5 | Reactions and pins | Sends to Zalo; events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/chat/translate.rs` | 1 | Translation | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
@@ -57,7 +57,7 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
-| `crates/zalor-backend/src/real/session/commands.rs` | 18 | Load, send, download, group dial; recent searches are awaited by the command loop | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
+| `crates/zalor-backend/src/real/session/commands.rs` | 19 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
 | `crates/zalor-backend/src/real/session/sign_in.rs` | 19 | Start-up cleanups, store loads, login flows, the sign-in's long tasks (receipts, key store watch, sync, calls) | Session, account files, events | Login and long tasks aborted or their channel closed (`end_session`); a finished login still queued is dropped | Same | Same |
 | `crates/zalor-backend/src/real/session/runner.rs` | 3 | Looks for `zalor logout` every 5 s; removes the files, and the imported messages when asked | Removes | Is the sign-out | A removal cut short is finished at the next start (`signed-out/`) | Per uid |
 | `crates/zalor-backend/src/real/session/events.rs` | 1 | Pins after an event | Events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
@@ -74,7 +74,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/e2ee/reopen.rs` | 1 | Reopening held messages | Key store | Events dropped | Runtime ends | Earlier sign-in muted |
 | `crates/zalor-backend/src/real/files/autodl.rs` | 3 | Automatic and kept downloads | `media/<uid>/`, index | `Fence::run` and `Fence::write` | Aborted; partial files swept at start | Per sign-in |
 | `crates/zalor-backend/src/real/files/decrypted.rs` | 1 | Decrypts a download | Temporary file, removed on drop | Its task is fenced | Swept at start | Same |
-| `crates/zalor-backend/src/real/files/media.rs` | 2 | Picture cache reads and writes | Shared picture cache | `Fence::write` | Aborted | Shared cache, removed at sign-out |
+| `crates/zalor-backend/src/real/files/media.rs` | 3 | Picture cache reads and writes | Shared picture cache | `Fence::write` | Aborted | Shared cache, removed at sign-out |
 | `crates/zalor-backend/src/real/files/mod.rs` | 5 | File save and open | User's folder, `media/<uid>/` | `Fence::write`, tracked and fenced | Partial files swept at start | Per sign-in |
 | `crates/zalor-backend/src/real/files/tasks.rs` | 2 | The registry of cancellable downloads | - | `fenced` | Aborted | - |
 | `crates/zalor-backend/src/real/composer/emoji.rs` | 2 | Emoji sheet, public | Shared cache, event | Not of an account | Runtime ends | Not of an account |
@@ -88,6 +88,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalor-backend/src/backend.rs` | 1 | The thread the runner lives on | - | - | `Shutdown` | - |
 | `crates/zalor-backend/src/service.rs` | 1 | systemd watchdog ping | Nothing of an account | - | Ends with the process | - |
+| `crates/zalor-backend/src/cache/history/index.rs` | 1 | Parallel reads of the history for a search | - | Scoped: ends with the search | - | - |
 | `crates/zalor-backend/src/cache/store.rs` | 1 | Parallel reads of the cache at start | - | Scoped: ends at once | - | - |
 | `crates/zalor-backend/src/video.rs` | 4 | Camera, decoder and frame pump of calls and players | Frames to the screen | Ends with the call or the player | Ends with the process | Dropped with the views |
 | `crates/zalor-backend/src/storage.rs` | 2 | Storage page jobs | Deletes account files; report | Report and outcome not published | Cut short; deleting again is harmless | Report only for the sign-in that asked |
@@ -176,6 +177,8 @@ the row, or update it, after thinking through the three columns.
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
 | `crates/zalo-realtime/src/client.rs` | 1 | The connection driver | Events; queue cursors under the fence | `shutdown` | Same | New client per sign-in |
+| `crates/zalor-ocr/src/engine.rs` | 1 | Text recognition by the system's engine, with a time limit | Words of one picture, to who asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
+| `crates/zalor-ocr/src/tesseract.rs` | 2 | Feeds and reads the `tesseract` program | Same | Cancelled: the program is killed | Ends with the process | Same |
 | `crates/zalor-audio/src/cpal_out.rs` | 1 | Audio output | Sound | Ends with what plays | - | - |
 | `crates/zalor-video/src/player.rs` | 1 | Video player | Frames | Dropped with the view | - | - |
 | `crates/zalor-video/src/clip.rs` | 1 | Video trimming | A new file | Editor dropped | - | - |

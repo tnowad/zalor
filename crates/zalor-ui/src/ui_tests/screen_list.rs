@@ -73,6 +73,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("delete selected", "zalor-multi-confirm"),
     ("new group", "zalor-new-group"),
     ("zalor-note", "zalor-note"),
+    ("copy text dialog", "zalor-ocr-text"),
     ("zalor-open-file", "zalor-open-file"),
     ("outbox sheet", "zalor-outbox"),
     ("send again", "zalor-outbox-again"),
