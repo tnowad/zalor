@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Writing, all on this device: spelling marks for English (the system's Hunspell dictionary,
+  Linux and macOS) and impossible Vietnamese syllables, with suggestions on right click or long
+  press, a personal dictionary and a per-chat off switch. Emoji offered for the typed word.
+- Own quick messages with folders, search, `{date}`, `{time}`, `{clipboard}`, export and import
+  (Ctrl+; opens them).
+- Send later: the message waits on this device and goes only while zalor runs; a missed one is
+  not sent until you say so.
+- A large editor with formatting, preview, undo and earlier versions. Typed lists continue on a
+  new line; pasted text is tidied.
+- A question before mentioning everybody in a large group or sending many files at once
+  (optionally also files to a rarely written chat).
+
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or

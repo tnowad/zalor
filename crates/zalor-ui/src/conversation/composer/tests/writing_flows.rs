@@ -1,0 +1,193 @@
+//! The writing tools in the composer: nothing acts while a word is composed; lists, offers,
+//! own quick messages, the question before `@All` and sending later.
+
+use zalor_model::writing::{LocalQuick, WritingData, WritingOp};
+use zalor_model::{Command, Timestamp};
+
+use super::*;
+use crate::conversation::composer::writing::Tool;
+
+fn rig() -> Rig {
+    let mut rig = Rig::new();
+    rig.state
+        .apply(ClientEvent::WritingLoaded(Box::new(WritingData {
+            quick: vec![LocalQuick {
+                id: 1,
+                folder: "Việc".into(),
+                keyword: "hop".into(),
+                text: "Họp ngày {date} nhé {name}".into(),
+            }],
+            next_id: 1,
+            ..WritingData::default()
+        })));
+    rig
+}
+
+fn shift_enter() -> Event {
+    key(Key::Enter, Modifiers::SHIFT)
+}
+
+#[test]
+fn nothing_is_offered_or_changed_while_a_word_is_composed() {
+    let mut rig = rig();
+    rig.type_text("u:2", "buon");
+    rig.frame("u:2", vec![]);
+    assert!(rig.composer.writing.offering(), "offered when typed");
+    rig.frame("u:2", vec![preedit("ơ")]);
+    assert!(!rig.composer.writing.offering(), "gone while composing");
+    // Keys of the writing tools belong to the input method then.
+    let out = rig.frame(
+        "u:2",
+        vec![
+            key(Key::Semicolon, Modifiers::COMMAND),
+            key(Key::Escape, Modifiers::NONE),
+            shift_enter(),
+        ],
+    );
+    assert!(sent(&out).is_none());
+    assert!(
+        !out.iter().any(|o| matches!(o, ComposerOutput::Writing(_))),
+        "nothing kept or changed"
+    );
+}
+
+#[test]
+fn escape_closes_the_emoji_offers_until_the_word_changes() {
+    let mut rig = rig();
+    rig.type_text("u:2", "buon");
+    rig.frame("u:2", vec![]);
+    rig.frame("u:2", vec![key(Key::Escape, Modifiers::NONE)]);
+    rig.frame("u:2", vec![]);
+    assert!(!rig.composer.writing.offering());
+    assert_eq!(rig.text("u:2"), "buon");
+    rig.type_text("u:2", " ngu");
+    rig.frame("u:2", vec![]);
+    assert!(rig.composer.writing.offering(), "another word");
+}
+
+#[test]
+fn a_typed_list_goes_on_and_an_empty_item_ends_it() {
+    let mut rig = rig();
+    rig.type_text("u:2", "1. a");
+    rig.frame("u:2", vec![shift_enter()]);
+    rig.frame("u:2", vec![]);
+    assert_eq!(rig.text("u:2"), "1. a\n2. ");
+    rig.frame("u:2", vec![shift_enter()]);
+    rig.frame("u:2", vec![]);
+    assert_eq!(rig.text("u:2"), "1. a\n");
+}
+
+#[test]
+fn pasted_text_is_tidied() {
+    let mut rig = rig();
+    rig.frame("u:2", vec![]);
+    rig.frame(
+        "u:2",
+        vec![Event::Paste("a\u{a0}b\r\n\r\n\r\n\r\nc".into())],
+    );
+    assert_eq!(rig.text("u:2"), "a b\n\nc");
+}
+
+#[test]
+fn an_own_quick_message_is_picked_with_slash_and_filled() {
+    let mut rig = rig();
+    rig.type_text("u:2", "/hop");
+    rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    let text = rig.text("u:2");
+    assert!(
+        text.starts_with("Họp ngày ") && text.ends_with(" nhé Bình"),
+        "{text}"
+    );
+    assert!(!text.contains('{'), "{text}");
+}
+
+#[test]
+fn mentioning_everybody_in_a_large_group_asks_first() {
+    let mut rig = rig();
+    rig.state
+        .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("g:1"),
+            ConversationKind::Group { member_count: 50 },
+            "Nhóm",
+        )]));
+    let conv = ConvId::new("g:1");
+    let mut draft = Draft::default();
+    draft.insert_mention(0..0, "All", zalor_model::Mention::ALL_UID, MentionKind::All);
+    rig.composer.drafts.insert(conv.clone(), draft);
+    rig.frame("g:1", vec![]);
+    let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none(), "asked first");
+    assert!(!rig.text("g:1").is_empty(), "the draft stays");
+}
+
+#[test]
+fn sending_later_is_only_offered_for_text() {
+    let mut rig = rig();
+    rig.type_text("u:2", "mai nhé");
+    let conv = ConvId::new("u:2");
+    let draft = &rig.composer.drafts[&conv];
+    rig.composer
+        .writing
+        .run(Tool::Later, &rig.state, &conv, draft);
+    let out = rig.frame("u:2", vec![]);
+    assert!(sent(&out).is_none());
+    let commands = rig.state.writing_op(
+        WritingOp::Plan {
+            conv,
+            text: RichText::plain("mai nhé"),
+            quote: None,
+            at: 10,
+        },
+        Timestamp(0),
+    );
+    assert!(matches!(commands[..], [Command::SaveWriting(_)]));
+}
+
+/// With `ZALOR_SNAPSHOT_DIR` set, pictures of the input with its marks and offers, the large
+/// editor, the planned list and the own quick messages.
+#[test]
+fn snapshot_writing_tools() {
+    for (name, tool) in [
+        ("writing-input", None),
+        ("writing-editor", Some(Tool::Editor)),
+        ("writing-planned", Some(Tool::Planned)),
+        ("writing-library", Some(Tool::Library)),
+        ("writing-later", Some(Tool::Later)),
+    ] {
+        let mut rig = rig();
+        let conv = ConvId::new("u:2");
+        rig.state.writing_op(
+            WritingOp::Plan {
+                conv: conv.clone(),
+                text: RichText::plain("Chúc mừng sinh nhật bạn nhé, chiều nay mình qua"),
+                quote: None,
+                at: 4_102_444_800_000,
+            },
+            Timestamp(0),
+        );
+        let text = "Danh sách:\n- tiềt học ngàiy mai\n- mang theo áo mưa\nmình buồn ngủ";
+        let mut composer = Composer::default();
+        let state = &rig.state;
+        crate::ui_tests::snapshot_tests::look_at(name, &|_, _| Vec::new(), &mut |ui| {
+            // A new context for each size: start over.
+            if ui.ctx().cumulative_frame_nr() == 0 {
+                composer = Composer::default();
+                composer.type_text(&conv, text);
+                if let Some(tool) = tool {
+                    let draft = composer.drafts.entry(conv.clone()).or_default();
+                    composer.writing.run(tool, state, &conv, draft);
+                }
+            }
+            ui.ctx().memory_mut(|m| {
+                if m.focused().is_none() {
+                    m.request_focus(input_id());
+                }
+            });
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    composer.show(ui, state, &conv);
+                });
+            });
+        });
+    }
+}

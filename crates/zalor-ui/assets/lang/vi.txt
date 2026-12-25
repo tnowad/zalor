@@ -3268,7 +3268,7 @@ hub.confirm_downloads = Xóa các file zalor đã tải khi bạn mở hoặc gi
 hub.confirm_pictures = Xóa ảnh, ảnh đại diện, bộ sticker đã tải, chỉ mục tìm kiếm và các bản sao tạm. Ảnh và ảnh đại diện là bộ nhớ đệm chung của mọi tài khoản trên máy này nên của tài khoản khác cũng bị xóa. Chúng được tạo hoặc tải lại khi cần, nếu Zalo còn giữ.
 hub.confirm_reports = Xóa nhật ký, ghi chép sự cố và báo cáo chẩn đoán của zalor. Không thể hoàn tác.
 hub.sign_out = Đăng xuất
-hub.sign_out_removes = Đăng xuất sẽ xóa trò chuyện, lịch sử tin nhắn, bản nháp, tin chưa gửi, công việc, thư mục, mục lưu trữ và hẹn nhắc, lịch sử tìm kiếm, file đã tải, ảnh, sticker tự tạo và danh sách GIF, bản sao tạm của tài khoản này, cùng nhật ký và báo cáo của zalor.
+hub.sign_out_removes = Đăng xuất sẽ xóa trò chuyện, lịch sử tin nhắn, bản nháp, tin chưa gửi, công việc, thư mục, mục lưu trữ và hẹn nhắc, lịch sử tìm kiếm, file đã tải, ảnh, sticker tự tạo và danh sách GIF, bản sao tạm của tài khoản này, tin nhắn nhanh riêng, tin hẹn gửi, từ đã thêm vào từ điển và các phiên bản bản nháp, cùng nhật ký và báo cáo của zalor.
 hub.sign_out_keeps = Giữ lại file, file xuất và bản sao lưu bạn đã lưu, tin nhắn bạn đã nhập (trừ khi bạn chọn “Xóa cả tin nhắn đã nhập” lúc đăng xuất), cài đặt tệp đính kèm, các lựa chọn cho tài khoản này trên máy (tắt thông báo, mã khóa, v.v.), cài đặt ứng dụng, dữ liệu của tài khoản khác, và khóa mã hóa; không có khóa này, tin mã hóa cũ có thể không mở lại được.
 
 writing.add_word = Thêm vào từ điển

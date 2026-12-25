@@ -808,3 +808,5 @@ fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
     assert_eq!(first[0].1.id(), again[0].1.id());
     assert!(thumbnails(&ctx, &ConvId::new("u:1"), &[]).is_empty());
 }
+
+mod writing_flows;

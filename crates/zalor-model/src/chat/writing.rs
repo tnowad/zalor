@@ -287,7 +287,12 @@ impl State {
             WritingOp::CancelPlan(id) => self.writing.data.planned.retain(|p| p.id != id),
             WritingOp::SendPlanNow(id) => send = self.take_planned(id, now),
             WritingOp::KeepVersion { conv, text } => {
-                self.writing.data.keep_version(conv, text, now.0);
+                // Nothing of a chat with disappearing messages is kept past them.
+                if self.conv_ttl(&conv) > 0 {
+                    self.writing.data.versions.retain(|v| v.conv != conv);
+                } else {
+                    self.writing.data.keep_version(conv, text, now.0);
+                }
             }
         }
         self.writing_commands(&before, send)
@@ -398,6 +403,9 @@ impl State {
     /// The chat was deleted, blocked or left: nothing planned for it goes by itself, also
     /// should the chat come back.
     pub(crate) fn planned_stop(&mut self, conv: &ConvId) {
+        let versions = self.writing.data.versions.len();
+        self.writing.data.versions.retain(|v| v.conv != *conv);
+        self.writing.dirty |= versions != self.writing.data.versions.len();
         for p in &mut self.writing.data.planned {
             if p.conv == *conv && p.state == PlanState::Waiting {
                 p.state = PlanState::CannotSend;

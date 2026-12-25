@@ -4,7 +4,7 @@
 use egui::text::CCursorRange;
 use egui::text_edit::{TextEditOutput, TextEditState};
 use egui::{Context, Id, Rect, Ui};
-use zalor_model::writing::{PlanState, WritingOp};
+use zalor_model::writing::{MAX_PLANNED, MAX_TEXT, PlanState, WritingOp};
 use zalor_model::{ConvId, State, Timestamp};
 
 use super::ComposerOutput;
@@ -143,8 +143,8 @@ impl Tools {
         let mut close = false;
         egui::Area::new(Id::unique("zalor-emoji-offers"))
             .order(egui::Order::Foreground)
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .fixed_pos(input.left_top())
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(input.right_top())
             .constrain(true)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -170,7 +170,15 @@ impl Tools {
 
     pub(super) fn run(&mut self, tool: Tool, state: &State, conv: &ConvId, draft: &Draft) {
         match tool {
-            Tool::Later if !draft.text.trim().is_empty() && draft.attachments.is_empty() => {
+            // Only what the list will take: the input is emptied into it.
+            Tool::Later
+                if !draft.text.trim().is_empty()
+                    && draft.text.chars().count() <= MAX_TEXT
+                    && draft.attachments.is_empty()
+                    && state.writing_loaded()
+                    && state.writing().planned.len() < MAX_PLANNED
+                    && state.conversation(conv).is_some() =>
+            {
                 self.schedule = Some((conv.clone(), Schedule::new(None)));
             }
             // Nothing to plan: show what is planned.

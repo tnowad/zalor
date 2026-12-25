@@ -3268,7 +3268,7 @@ hub.confirm_downloads = Deletes the files zalor downloaded when you opened or ke
 hub.confirm_pictures = Deletes pictures, avatars, downloaded sticker sets, the search index and temporary copies. Pictures and avatars are one cache for every account on this device, so those of other accounts go too. All are made or downloaded again when needed, if Zalo still has them.
 hub.confirm_reports = Deletes zalor's log, crash records and diagnostics report. This cannot be undone.
 hub.sign_out = Signing out
-hub.sign_out_removes = Signing out removes this account's chats, message history, drafts, unsent messages, to-dos, folders, archive and snoozes, searches, downloaded files, pictures, your own stickers and GIF lists, temporary copies, and zalor's logs and reports.
+hub.sign_out_removes = Signing out removes this account's chats, message history, drafts, unsent messages, to-dos, folders, archive and snoozes, searches, downloaded files, pictures, your own stickers and GIF lists, temporary copies, your own quick messages, planned messages, dictionary words and draft versions, and zalor's logs and reports.
 hub.sign_out_keeps = It keeps the files, exports and backups you saved, messages you imported (unless you tick “Also delete imported messages” when signing out), your attachment settings, your choices for this account on this device (muted chats, passcode and so on), app settings, other accounts' data, and the encryption keys, without which old encrypted messages may not open again.
 
 writing.add_word = Add to dictionary
