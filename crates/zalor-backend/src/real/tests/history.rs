@@ -182,3 +182,34 @@ fn live_messages_land_in_the_open_conversation() {
     assert_eq!(h.state.conversation(&g1()).unwrap().unread, 0);
     assert!(h.state.conversation(&ConvId::new("u:u9")).is_some());
 }
+
+/// What a long absence leaves in the queue arrives at once: its unknown senders are asked
+/// about together, not one request each.
+#[test]
+fn many_unknown_senders_are_looked_up_together() {
+    let (mut h, conn) = restored();
+    h.http
+        .route(&url::<GetMiniProfiles>(), |_| Ok(reply(ok(&json!({})))));
+    let msgs: Vec<_> = (0..250)
+        .map(|i| {
+            json!({"msgId": (7000 + i).to_string(), "cliMsgId": i.to_string(),
+                "uidFrom": format!("u{}", 100 + i), "idTo": "0", "dName": "",
+                "msgType": "webchat", "content": "riêng", "ts": "1796000006002"})
+        })
+        .collect();
+    conn.push(
+        501,
+        0,
+        &json!({"lastActionId": "12", "more": 0, "groupMsgs": [], "msgs": msgs}),
+    );
+    h.run_until("the last message", |s, _| {
+        s.messages(&ConvId::new("u:u349")).is_some()
+    });
+    let asked = h.requests_to(&url::<GetMiniProfiles>(), 3);
+    let uids: usize = asked
+        .iter()
+        .filter_map(|r| params(r)["friend_ids"].as_array().map(Vec::len))
+        .filter(|n| *n > 1)
+        .sum();
+    assert!(asked.len() <= 8 && uids >= 250, "{} requests, {uids}", asked.len());
+}

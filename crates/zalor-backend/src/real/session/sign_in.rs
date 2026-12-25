@@ -232,6 +232,7 @@ impl<P: Platform> Runner<P> {
         let live = Arc::new(Live {
             outbox: Arc::new(queue),
             history_searches: std::sync::atomic::AtomicU64::default(),
+            name_queue: crate::real::chat::name_queue::NameQueue::default(),
             hidden_retry: std::sync::Mutex::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),

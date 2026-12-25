@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### A whole day open
+- Coming back after a long time offline, the names of senders who arrive without one are asked
+  for together instead of one request each.
 - Much less wakes up while nothing happens: the start page's pictures turn only while zalor is
   the window in front, and the media keys, Do Not Disturb and power saving are followed only
   when there is something to follow them for.
