@@ -109,3 +109,8 @@ text" works there with nothing installed on the host: the sandbox cannot run the
 and tessdata_fast Apache-2.0. No new permission; one variable names the models' folder. The same
 build options were tried outside the Flatpak and read the test pictures (15 px Vietnamese: 4%
 wrong, more than the 1% of Ubuntu's 5.3.4). The Flatpak itself has not been built.
+
+## Size
+
+The Linux x86_64 release binary grew by 0.22 MB with all of this (80.78 MB before, 81.00 MB
+after). Tesseract is not inside it.

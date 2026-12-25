@@ -699,3 +699,89 @@ fn the_text_dialog_fits_a_finger() {
         });
     }
 }
+
+/// Draws `screen` until it is still and saves it as `<name>-<width>.png` in
+/// `ZALOR_SNAPSHOT_DIR`, dark, English at 1280x800 and Vietnamese at 360x800.
+pub(crate) fn snapshot_dark(
+    name: &str,
+    vietnamese: bool,
+    screen: impl Fn(&Context) -> Box<dyn FnMut(&mut egui::Ui)>,
+) {
+    use crate::ui_tests::snapshot_tests::{Canvas, Textures};
+    let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
+        return;
+    };
+    for (size, lang) in [
+        ([1280usize, 800usize], crate::i18n::Lang::En),
+        ([360, 800], crate::i18n::Lang::Vi),
+    ] {
+        // Held for this thread: other tests set the language of the process.
+        crate::i18n::with_lang(lang, || {
+            let ctx = Context::default();
+            crate::fonts::install(&ctx);
+            crate::theme::apply(&ctx);
+            ctx.set_theme(egui::Theme::Dark);
+            let engine = Fake {
+                vietnamese,
+                ..Default::default()
+            };
+            super::set_engine(&ctx, Some(Arc::new(engine)));
+            let mut draw = screen(&ctx);
+            let mut textures = Textures::default();
+            let mut canvas = Canvas::new(size, egui::Color32::BLACK);
+            #[allow(clippy::cast_precision_loss, reason = "a window's size")]
+            let window = vec2(size[0] as f32, size[1] as f32);
+            for frame in 0..40 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, window)),
+                    time: Some(f64::from(frame) * 0.1),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| draw(ui));
+                textures.apply(
+                    out.textures_delta
+                        .set
+                        .iter()
+                        .map(|(id, d)| (id, d.as_slice())),
+                );
+                out.textures_delta.clear();
+                canvas = Canvas::new(size, egui::Color32::BLACK);
+                canvas.draw(&ctx.tessellate(out.shapes, out.pixels_per_point), &textures);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::fs::create_dir_all(&dir).unwrap();
+            canvas.save(&std::path::Path::new(&dir).join(format!("{name}-{}.png", size[0])));
+        });
+    }
+}
+
+/// A made-up capture: a grey window with two darker bars.
+fn made_up_capture() -> image::RgbaImage {
+    image::RgbaImage::from_fn(960, 600, |x, y| {
+        let bar = (80..120).contains(&y) && x < 640 || (180..210).contains(&y) && x < 420;
+        image::Rgba(if bar {
+            [40, 40, 40, 255]
+        } else {
+            [225, 228, 232, 255]
+        })
+    })
+}
+
+#[test]
+fn snapshot_screenshot_tool() {
+    snapshot_dark("screenshot-tool", true, |_| {
+        let mut dialog = crate::attach::dialogs::CropDialog::new(made_up_capture());
+        let mut hide = false;
+        Box::new(move |ui| {
+            let _ = dialog.show(ui.ctx(), &mut hide);
+        })
+    });
+}
+
+#[test]
+fn snapshot_text_dialog() {
+    snapshot_dark("text-dialog", false, |ctx| {
+        super::dialog::open(ctx, || vec![made_up_capture()]);
+        Box::new(|ui| super::dialog::show(ui.ctx()))
+    });
+}
