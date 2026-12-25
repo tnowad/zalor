@@ -2,25 +2,13 @@
 
 ## Unreleased
 
-### Security
 ### Agenda
-- To-do has an "Agenda": today, seven days or a month of tasks, your own reminders, the chats'
-  reminders and poll ends seen on this device, snoozed chats and messages and birthdays, with
-  filters, jump to the message, done, postpone and edit with Undo.
-- The Vietnamese lunar date beside every day, with the usual holidays, and reminders that repeat
-  every lunar month or year. Your own reminders stay on this device and go at sign-out.
-- A quick entry field that understands "mai 3h chiều" or "tomorrow 5pm"; a message that names a
-  time offers a reminder, never on its own.
-- Reminders wait out the quiet hours, are said once after a restart or sleep (several missed
-  ones together) and keep their clock time in another time zone.
-- The end of a poll is told too.
 - Android: with zalor closed, the system's alarms still remind, without saying of what; they
   are set again after a restart of the phone, a change of its clock or time zone (a repeat
   keeps its time of day, a one-off its moment), and removed at sign-out. On a computer zalor
   has to be running, and the agenda says so.
 - Reminders and polls seen in a group you are no longer in go when zalor next reads the group
   list.
-- Import and export as .ics files; nothing is sent anywhere.
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
   that stays behind. A bus started earlier and still running is used as before. If your keyring
@@ -34,68 +22,11 @@
   code and a number to compare. No cloud. On Android the document scanner can now use the camera.
 
 ### Consistency
-- Dialogs: Enter presses the main button from the fields that finish a form (never one that
-  deletes), and a dialog opened to fill a field starts in it. The nickname and hidden-chat PIN
-  dialogs have the usual button row.
-- The chat list's row menu has icons; unfriend and report are in the error colour like delete.
-- Error messages say what failed and what to do; errors and remarks look alike everywhere.
-- Button labels are centred. The to-do month view fits a phone with large text.
-- Every menu is made of the same entries: an icon each, removals in the error colour.
-- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
-  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
-  call-problem button that were too small for a finger.
 - Every menu and section of the main window is checked too. On the narrowest phones the account
   button no longer lies over Messages, and screen readers name the poll's due date.
 - A reaction without an emoji of its own is drawn as a picture also before Zalo's pictures are
   loaded, not as its letters.
 
-### Accessibility
-- Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
-  new messages of the open chat are read out, without flooding and never for hidden, muted or
-  covered chats. While a picture, a video or a full-window page is open, what is under it is
-  not handed to screen readers.
-- Keyboard: a focus ring, Shift+F10 or the menu key for context menus, arrows that scroll long
-  lists, dialogs and viewers that keep and give back the keyboard, Escape closing one thing at a
-  time, and Tab leaving the message box (it no longer types a tab character there; in a list or
-  with the format bar it still indents).
-- An off switch is easier to see; the member count stays readable in narrow windows.
-
-### Places
-- A received place is a card with its name, address and coordinates, and a dialog that copies
-  them or opens a map when pressed (the phone's map app on Android; OpenStreetMap or Google Maps
-  elsewhere). No map picture is fetched from anyone but Zalo.
-- A live location says who shares it and, once stopped, when; it changes in place.
-- A chat's places are listed in its info panel and found by search, name or address.
-- Notifications say that a location was sent, never where.
-
-### Stickers and GIFs
-- Make a sticker from a picture: crop, remove a background by colour or by hand, add a white
-  outline. It is kept on this device per account, is in the backup, and is sent as a picture.
-  A picture can also be dropped or pasted on the maker, or taken from a chat's picture (not in
-  chats that are or may be encrypted, block sharing, or for disappearing messages).
-- Hide sticker sets on this device.
-- The sticker search also finds stickers already loaded, with or without Vietnamese marks. In
-  an encrypted chat, typed words go to Zalo only on Enter or "Search Zalo".
-- GIF favourites and recently sent GIFs, a note that a GIF search goes to Zalo, and a button to
-  pause animations (follows "reduce motion" until pressed).
-- Favourite stickers are no longer lost by "clear cache".
-- Sticker animations are not restarted after the window was idle, and are not redrawn while the
-  window is hidden.
-
-### Organising chats (on this device only; Zalo does not see any of it)
-- Filters over the list: unread, mentions, groups, people, "their message is last" and waiting
-  to be sent, combined with each other and a label (Ctrl+Shift+L; Ctrl+Shift+M for unread).
-- Folders with a name, an icon and rules (labels, people or groups, chosen chats), as tabs or,
-  in a wide column, a side list; in your order, with unread counts. Focused, Other and, if you
-  like, the Media Box are entries of the same list.
-- Archive a chat: it leaves the list and its counts, and by default comes back with a new
-  message. Archived chats are under "…" and at the end of the list, and search finds them.
-  Archived and snoozed chats are in no unread count: tabs, tray, window title, widget, badge.
-- Snooze a chat or a message until tonight, tomorrow morning, next week or a time of your own;
-  it comes back to the top with a notification, also when the chat is muted. A new message
-  does not end a snooze early. zalor has to be running (on Android, in front).
-- Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
-  A bulk "mark as read" is sent only once "Undo" is gone.
 ## 0.1.1-nightly.20261225.2
 ## Unreleased
 
