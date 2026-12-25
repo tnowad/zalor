@@ -79,6 +79,26 @@ pub(crate) fn watch() {
 
 #[cfg(test)]
 mod tests {
+    /// The thread behind it is woken once per half minute of use, and never without use.
+    #[test]
+    fn an_answer_is_asked_for_again_only_when_it_is_old() {
+        let (poke, pokes) = std::sync::mpsc::channel();
+        let now = std::time::Instant::now();
+        *super::ASKED.lock().unwrap() = Some((poke, now));
+        for _ in 0..100 {
+            super::restricted();
+        }
+        assert_eq!(pokes.try_iter().count(), 0);
+        let Some(old) = now.checked_sub(super::EVERY) else {
+            return;
+        };
+        super::ASKED.lock().unwrap().as_mut().unwrap().1 = old;
+        for _ in 0..100 {
+            super::restricted();
+        }
+        assert_eq!(pokes.try_iter().count(), 1);
+    }
+
     #[test]
     fn metered_is_yes_or_a_guess_of_yes() {
         let yes: Vec<u32> = (0..5).filter(|v| super::metered(*v)).collect();
