@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
+  a phone or another computer of the same account straight over the local network, with a QR
+  code and a number to compare. No cloud. On Android the document scanner can now use the camera.
+
 ### Calls (tested on a made-up network, never on a live call)
 - Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
   encoder follows the loss, and a call now survives 90 seconds without audio.

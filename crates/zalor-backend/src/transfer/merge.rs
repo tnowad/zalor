@@ -11,10 +11,10 @@ use zalor_ui::move_api::Failure;
 
 use super::Watch;
 use super::payload::{Item, Kind, Manifest};
-use crate::backup::{
-    HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR, without_old_snoozes,
-};
+use crate::backup::{HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR, without_old_snoozes};
 use crate::real::download_index;
+
+type Drafts = std::collections::BTreeMap<String, StoredDraft>;
 
 pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Result<(), Failure> {
     let transfer = &watch.transfer;
@@ -27,6 +27,20 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
             .ok_or(Failure::NotSignedIn)?
     };
     let has_history = manifest.items.iter().any(|i| i.kind == Kind::History);
+    // What can be unreadable is read before anything changes: a move is added whole or not at
+    // all.
+    let mut chats = None;
+    let mut unsent = None;
+    for (i, part) in manifest.items.iter().enumerate() {
+        match part.kind {
+            Kind::Snapshot => chats = Some(read_snapshot(watch, read(i)?, has_history)?),
+            Kind::Drafts => unsent = Some(read_drafts(&read(i)?)?),
+            Kind::Imported => {
+                serde_json::from_slice::<Value>(&read(i)?).map_err(|_| Failure::Damaged)?;
+            }
+            _ => {}
+        }
+    }
     for (i, part) in manifest.items.iter().enumerate() {
         watch.check()?;
         match part.kind {
@@ -36,13 +50,11 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
                 // What was removed here since does not come back through another copy.
                 crate::real::scrub_restored(data, uid);
             }
-            Kind::Snapshot => snapshot(watch, read(i)?, has_history)?,
             Kind::Imported => {
                 let path = data.join(HISTORY_DIR).join(format!("{uid}.json"));
                 let new = read(i)?;
                 write(&|| imported(&path, &new))?;
             }
-            Kind::Drafts => drafts(watch, &read(i)?)?,
             Kind::OwnStickers | Kind::MyStickers => {
                 let own = part.kind == Kind::OwnStickers;
                 let dir = if own {
@@ -54,13 +66,25 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
                 let new = read(i)?;
                 write(&|| {
                     fs::create_dir_all(data.join(dir)).map_err(|_| Failure::Disk)?;
-                    crate::real::restore_stickers(&path, own, &new).map_err(|_| Failure::Damaged)
+                    // What is here stays as it is when theirs cannot be read.
+                    if let Err(e) = crate::real::restore_stickers(&path, own, &new) {
+                        log::warn!("the stickers are not added: {}", e.kind());
+                    }
+                    Ok(())
                 })?;
             }
-            // The settings are the user's to decide: the window merges them.
-            Kind::Prefs => {}
+            // The settings are the user's to decide: the window merges them. The chats and
+            // drafts go into the running app, below.
+            Kind::Prefs | Kind::Snapshot | Kind::Drafts => {}
             Kind::File => write(&|| file(data, uid, &item(i), part))?,
         }
+    }
+    watch.check()?;
+    if let Some(snapshot) = chats {
+        add_snapshot(watch, snapshot);
+    }
+    if let Some(drafts) = unsent {
+        add_drafts(watch, drafts);
     }
     transfer.dispatch(Command::MyStickers(
         zalor_model::my_stickers::MyStickersCommand::Load,
@@ -68,12 +92,21 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
     Ok(())
 }
 
-/// Chats, names, stars, folders and notes go into the running app, which keeps its own where
-/// both have one, and saves them.
-fn snapshot(watch: &Watch, mut bytes: Vec<u8>, has_history: bool) -> Result<(), Failure> {
+fn read_snapshot(
+    watch: &Watch,
+    mut bytes: Vec<u8>,
+    has_history: bool,
+) -> Result<Snapshot, Failure> {
     let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
     without_old_snoozes(&mut bytes, now);
-    let mut snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| Failure::Damaged)?;
+    let mut snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|e| {
+        log::warn!(
+            "the chats cannot be read: {:?} at {}",
+            e.classify(),
+            e.column()
+        );
+        Failure::Damaged
+    })?;
     if snapshot.account.user_id.as_str() != watch.uid {
         return Err(Failure::Damaged);
     }
@@ -81,12 +114,17 @@ fn snapshot(watch: &Watch, mut bytes: Vec<u8>, has_history: bool) -> Result<(), 
     if has_history {
         snapshot.messages.clear();
     }
+    Ok(snapshot)
+}
+
+/// Chats, names, stars, folders and notes go into the running app, which keeps its own where
+/// both have one, and saves them.
+fn add_snapshot(watch: &Watch, snapshot: Snapshot) {
     let mut core = watch.transfer.model.lock();
     let follow_ups = core
         .state_mut()
         .apply(ClientEvent::Restored(Box::new(snapshot)));
     core.dispatch_all(follow_ups);
-    Ok(())
 }
 
 /// Adds the imported messages that are not here, by id.
@@ -115,9 +153,11 @@ fn imported(path: &Path, new: &[u8]) -> Result<(), Failure> {
             .iter()
             .filter_map(|m| m.get("id")?.as_str().map(str::to_owned))
             .collect();
-        let added = messages
-            .iter()
-            .filter(|m| m.get("id").and_then(Value::as_str).is_some_and(|id| !ids.contains(id)));
+        let added = messages.iter().filter(|m| {
+            m.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !ids.contains(id))
+        });
         list.extend(added.cloned());
     }
     let bytes = serde_json::to_vec(&here).map_err(|_| Failure::Damaged)?;
@@ -125,10 +165,12 @@ fn imported(path: &Path, new: &[u8]) -> Result<(), Failure> {
     zalo_client::session::write_private_with(path, &bytes, true).map_err(|_| Failure::Disk)
 }
 
+fn read_drafts(bytes: &[u8]) -> Result<Drafts, Failure> {
+    serde_json::from_slice(bytes).map_err(|_| Failure::Damaged)
+}
+
 /// A draft is added where there is none here. The pictures pasted into one stay behind.
-fn drafts(watch: &Watch, bytes: &[u8]) -> Result<(), Failure> {
-    let theirs: std::collections::BTreeMap<String, StoredDraft> =
-        serde_json::from_slice(bytes).map_err(|_| Failure::Damaged)?;
+fn add_drafts(watch: &Watch, theirs: Drafts) {
     let mut core = watch.transfer.model.lock();
     let new: Vec<(ConvId, StoredDraft)> = theirs
         .into_iter()
@@ -136,7 +178,9 @@ fn drafts(watch: &Watch, bytes: &[u8]) -> Result<(), Failure> {
             draft.images.clear();
             (ConvId::new(conv), draft)
         })
-        .filter(|(conv, d)| core.state().draft(conv).is_none() && (d.has_text() || d.quote.is_some()))
+        .filter(|(conv, d)| {
+            core.state().draft(conv).is_none() && (d.has_text() || d.quote.is_some())
+        })
         .collect();
     let follow_ups = core
         .state_mut()
@@ -148,7 +192,6 @@ fn drafts(watch: &Watch, bytes: &[u8]) -> Result<(), Failure> {
             draft: Some(draft),
         });
     }
-    Ok(())
 }
 
 /// Puts a downloaded file into this account's downloads under a name of its own, unless this
@@ -207,7 +250,9 @@ mod tests {
         let dir = zalo_client::testing::TempDir::new("zalor-move-imported");
         let path = dir.path().join("h/1.json");
         let file = |id: &str, text: &str| {
-            format!(r#"{{"version":1,"conversations":{{"u:1":[{{"id":"{id}","text":"{text}"}}]}}}}"#)
+            format!(
+                r#"{{"version":1,"conversations":{{"u:1":[{{"id":"{id}","text":"{text}"}}]}}}}"#
+            )
         };
         imported(&path, file("1", "mine").as_bytes()).unwrap();
         imported(&path, file("1", "theirs").as_bytes()).unwrap();

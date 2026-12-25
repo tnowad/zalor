@@ -315,11 +315,14 @@ pub(super) fn collect(
         alive()?;
         // The history is not deleted by hand while a copy of it is made.
         let _history = zalor_model::storage::use_history(uid);
-        if let Some(history) = crate::cache::history::export(data, uid, HISTORY_BUDGET)
-            .map_err(|_| Failure::Disk)?
+        if let Some(history) =
+            crate::cache::history::export(data, uid, HISTORY_BUDGET).map_err(|_| Failure::Disk)?
         {
             cut = history.cut;
-            add(Kind::History, history_lines(&history.data, &hidden, &mut seen));
+            add(
+                Kind::History,
+                history_lines(&history.data, &hidden, &mut seen),
+            );
         }
         let of = |dir: &str| data.join(dir).join(format!("{uid}.json"));
         for (kind, dir) in [(Kind::Imported, HISTORY_DIR), (Kind::Drafts, DRAFTS_DIR)] {

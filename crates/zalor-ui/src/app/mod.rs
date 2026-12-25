@@ -1165,6 +1165,7 @@ impl UiApp {
     /// in the composer, searches, open forms and lists. Conversation ids repeat across
     /// accounts (a friend or a group of both), so none of it may stay.
     fn forget_previous_account(&mut self) {
+        self.settings_page.moving = Default::default();
         self.conversation = ConversationView::default();
         self.chat_list = ChatList::default();
         self.palette = crate::palette::Palette::default();

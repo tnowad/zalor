@@ -57,7 +57,9 @@ impl Device {
     fn hide(&self, conv: &str) {
         let mut core = self.transfer.model.lock();
         core.state_mut()
-            .apply(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(conv)])));
+            .apply(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+                conv,
+            )])));
     }
 
     fn history(&self, conv: &str, id: &str, text: &str) {
@@ -153,7 +155,9 @@ fn confirm_both(sender: &dyn Session, receiver: &dyn Session) {
 }
 
 fn received(receiver: &dyn Session) {
-    wait(receiver, "everything", |s| matches!(s, Stage::Received { .. }));
+    wait(receiver, "everything", |s| {
+        matches!(s, Stage::Received { .. })
+    });
 }
 
 fn done(session: &dyn Session) {
@@ -236,6 +240,8 @@ fn full_device() -> Device {
     let a = device("42");
     a.history("u:7", "1", "hello from the computer");
     a.history("u:8", "2", "a hidden word");
+    // The message the downloaded file came with.
+    a.history("u:7", "4", "https://f/kept");
     a.hide("u:8");
     a.download("https://f/kept", "report.pdf", &vec![7; 3 * 1024 * 1024]);
     {
@@ -244,12 +250,15 @@ fn full_device() -> Device {
             .organize(|o| o.set_note(&UserId::new("7"), "likes tea"));
     }
     std::fs::create_dir_all(a.dir.path().join("drafts")).unwrap();
-    std::fs::write(
-        a.dir.path().join("drafts/42.json"),
-        br#"{"u:7":{"text":{"text":"half written"},"quote":null,"time":5},
-            "u:9":{"text":{"text":"theirs"},"quote":null,"time":5}}"#,
-    )
-    .unwrap();
+    let draft = |text: &str| zalor_model::StoredDraft {
+        text: zalor_model::RichText::plain(text),
+        quote: None,
+        time: Timestamp(5),
+        images: Vec::new(),
+    };
+    let drafts = std::collections::BTreeMap::from([("u:7", draft("half written"))]);
+    let drafts = serde_json::to_vec(&drafts).unwrap();
+    std::fs::write(a.dir.path().join("drafts/42.json"), drafts).unwrap();
     // Never moved.
     for secret in ["session.json", "e2ee/42.json", "outbox/42.json"] {
         let path = a.dir.path().join(secret);
@@ -275,9 +284,19 @@ fn a_move_merges_everything_but_the_hidden_chat_after_both_numbers_agree() {
     done(receiver.as_ref());
     let mut texts = b.texts("u:7");
     texts.sort();
-    assert_eq!(texts, ["already on the phone", "hello from the computer"]);
+    assert_eq!(
+        texts,
+        [
+            "already on the phone",
+            "hello from the computer",
+            "https://f/kept"
+        ]
+    );
     assert!(b.texts("u:8").is_empty(), "the hidden chat stayed");
-    assert_eq!(b.downloaded("https://f/kept").map(|f| f.len()), Some(3 * 1024 * 1024));
+    assert_eq!(
+        b.downloaded("https://f/kept").map(|f| f.len()),
+        Some(3 * 1024 * 1024)
+    );
     {
         let core = b.transfer.model.lock();
         assert_eq!(
@@ -309,12 +328,17 @@ fn a_false_code_gets_nothing_and_a_saying_no_ends_it() {
     assert_eq!(failed(receiver.as_ref()), Failure::Unreachable);
     assert!(matches!(sender.stage(), Stage::Waiting { .. }));
     // Not a code at all, or one that leads off the local network.
-    assert_eq!(failed(b.transfer.receive("hello").as_ref()), Failure::BadCode);
+    assert_eq!(
+        failed(b.transfer.receive("hello").as_ref()),
+        Failure::BadCode
+    );
     let away = through(&shown, "93.184.216.34:80".parse().unwrap());
     assert_eq!(failed(b.transfer.receive(&away).as_ref()), Failure::BadCode);
 
     let receiver = b.transfer.receive(&shown);
-    wait(sender.as_ref(), "the number", |s| matches!(s, Stage::Confirm { .. }));
+    wait(sender.as_ref(), "the number", |s| {
+        matches!(s, Stage::Confirm { .. })
+    });
     sender.confirm(false);
     assert_eq!(failed(receiver.as_ref()), Failure::Refused);
     assert_eq!(failed(sender.as_ref()), Failure::Cancelled);
@@ -328,7 +352,9 @@ fn another_account_and_a_second_device_get_nothing() {
     let shown = shown_code(sender.as_ref());
     let first = device("42");
     let receiver = first.transfer.receive(&shown);
-    wait(sender.as_ref(), "the number", |s| matches!(s, Stage::Confirm { .. }));
+    wait(sender.as_ref(), "the number", |s| {
+        matches!(s, Stage::Confirm { .. })
+    });
     let second = device("42");
     let late = second.transfer.receive(&shown);
     assert_eq!(failed(late.as_ref()), Failure::Unreachable);
@@ -352,9 +378,13 @@ fn a_recording_played_again_is_not_answered_with_anything() {
     let to = code::parse(&shown).unwrap().address;
     let listening = proxy(to, |_, b| Some(b));
     let receiver = b.transfer.receive(&through(&shown, listening.address));
-    wait(sender.as_ref(), "the number", |s| matches!(s, Stage::Confirm { .. }));
+    wait(sender.as_ref(), "the number", |s| {
+        matches!(s, Stage::Confirm { .. })
+    });
     drop(receiver);
-    wait(sender.as_ref(), "the code again", |s| matches!(s, Stage::Waiting { .. }));
+    wait(sender.as_ref(), "the code again", |s| {
+        matches!(s, Stage::Waiting { .. })
+    });
     let recorded = listening.recorded.lock().unwrap().clone();
     let mut replay = TcpStream::connect(to).unwrap();
     replay.write_all(&recorded).unwrap();
@@ -380,7 +410,10 @@ fn a_cut_connection_goes_on_where_it_stopped() {
     assert!(cutting.connections.load(Ordering::SeqCst) >= 2);
     receiver.apply();
     done(receiver.as_ref());
-    assert_eq!(b.downloaded("https://f/kept"), Some(vec![7; 3 * 1024 * 1024]));
+    assert_eq!(
+        b.downloaded("https://f/kept"),
+        Some(vec![7; 3 * 1024 * 1024])
+    );
 }
 
 #[test]
@@ -406,12 +439,18 @@ fn pausing_waits_and_cancelling_leaves_nothing() {
     let sender = a.send();
     let receiver = b.transfer.receive(&shown_code(sender.as_ref()));
     receiver.pause(true);
-    wait(receiver.as_ref(), "the pause", |s| matches!(s, Stage::Paused { .. }));
+    wait(receiver.as_ref(), "the pause", |s| {
+        matches!(s, Stage::Paused { .. })
+    });
     receiver.pause(false);
-    wait(sender.as_ref(), "the number", |s| matches!(s, Stage::Confirm { .. }));
+    wait(sender.as_ref(), "the number", |s| {
+        matches!(s, Stage::Confirm { .. })
+    });
     receiver.pause(true);
     sender.confirm(true);
-    wait(receiver.as_ref(), "the pause", |s| matches!(s, Stage::Paused { .. }));
+    wait(receiver.as_ref(), "the pause", |s| {
+        matches!(s, Stage::Paused { .. })
+    });
     assert!(!b.staging_is_empty());
     drop(receiver);
     let until = Instant::now() + Duration::from_secs(10);
@@ -441,7 +480,11 @@ fn the_port_closes_with_the_page_at_sign_out_and_when_its_time_is_over() {
 
     let sender = a.send();
     let at = address(sender.as_ref());
-    a.transfer.model.lock().state_mut().apply(ClientEvent::LoggedOut { reason: None });
+    a.transfer
+        .model
+        .lock()
+        .state_mut()
+        .apply(ClientEvent::LoggedOut { reason: None });
     assert_eq!(failed(sender.as_ref()), Failure::NotSignedIn);
     closed(at);
 

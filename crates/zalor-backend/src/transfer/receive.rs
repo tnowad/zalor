@@ -236,9 +236,7 @@ impl Guest<'_> {
         let end = self.end;
         let alive = || {
             watch.check()?;
-            (Instant::now() < end)
-                .then_some(())
-                .ok_or(Failure::Expired)
+            (Instant::now() < end).then_some(()).ok_or(Failure::Expired)
         };
         wire::ask(channel, &Ask::Get { item, offset, len })?;
         let mut left = len;

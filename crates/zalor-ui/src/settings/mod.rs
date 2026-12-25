@@ -2,8 +2,6 @@
 
 pub mod app_prefs;
 pub mod auto_backup;
-pub mod move_api;
-pub mod move_prefs;
 pub(crate) mod autoreply_ui;
 pub(crate) mod backdrop_ui;
 pub(crate) mod backup_ui;
@@ -15,6 +13,9 @@ pub(crate) mod dialogs;
 pub(crate) mod e2ee_setup_ui;
 pub mod keys_ui;
 pub(crate) mod maintenance_ui;
+pub mod move_api;
+pub mod move_prefs;
+pub(crate) mod move_ui;
 pub(crate) mod muted_callers_ui;
 pub(crate) mod outside;
 pub(crate) mod privacy_hub;

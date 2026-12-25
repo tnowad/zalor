@@ -25,6 +25,6 @@ pub fn set_still_camera(camera: Arc<dyn StillCamera>) {
     let _ = CAMERA.set(camera);
 }
 
-pub(super) fn still_camera() -> Option<Arc<dyn StillCamera>> {
+pub(crate) fn still_camera() -> Option<Arc<dyn StillCamera>> {
     CAMERA.get().cloned()
 }

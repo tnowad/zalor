@@ -284,8 +284,7 @@ impl Host {
                     }
                     if !manifest {
                         self.done = self.starts[item as usize] + last;
-                        let (start, from) =
-                            *since.get_or_insert((Instant::now(), self.done - len));
+                        let (start, from) = *since.get_or_insert((Instant::now(), self.done - len));
                         watch.shared.set(Stage::Running {
                             done: self.done,
                             total,

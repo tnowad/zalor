@@ -86,19 +86,31 @@ pub enum Stage {
     /// Receiving side: looking for the other device.
     Connecting,
     /// Receiving side: the number to compare, while the other side decides.
-    Compare { number: String },
+    Compare {
+        number: String,
+    },
     Running {
         done: u64,
         total: u64,
         seconds_left: Option<u64>,
     },
-    Paused { done: u64, total: u64 },
+    Paused {
+        done: u64,
+        total: u64,
+    },
     /// The connection is lost; it goes on by itself when it is back.
-    Lost { done: u64, total: u64 },
+    Lost {
+        done: u64,
+        total: u64,
+    },
     /// Receiving side: everything is here and nothing is changed yet.
-    Received { prefs: Arc<Vec<u8>> },
+    Received {
+        prefs: Arc<Vec<u8>>,
+    },
     Applying,
-    Done { cut: bool },
+    Done {
+        cut: bool,
+    },
     Failed(Failure),
 }
 

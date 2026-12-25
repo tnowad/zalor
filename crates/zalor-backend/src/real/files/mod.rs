@@ -18,7 +18,6 @@ pub(super) mod sign_out;
 mod tasks;
 pub(super) mod temp;
 mod write;
-pub(crate) use write::{candidates, safe_name};
 use super::files;
 pub(super) use decrypted::fetch_into;
 pub(super) use partial::sweep_staging;
@@ -31,6 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 pub(super) use tasks::*;
 pub(super) use write::*;
+pub(crate) use write::{candidates, safe_name};
 
 use tokio::sync::watch;
 use tokio::task::AbortHandle;

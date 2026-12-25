@@ -83,11 +83,7 @@ fn read_all(
     Ok(())
 }
 
-fn read_frame(
-    stream: &mut TcpStream,
-    wait: Duration,
-    alive: Alive<'_>,
-) -> Result<Vec<u8>, Broken> {
+fn read_frame(stream: &mut TcpStream, wait: Duration, alive: Alive<'_>) -> Result<Vec<u8>, Broken> {
     let deadline = Instant::now() + wait;
     let mut len = [0; 2];
     read_all(stream, &mut len, deadline, alive)?;
