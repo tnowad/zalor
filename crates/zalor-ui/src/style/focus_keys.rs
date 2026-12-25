@@ -309,8 +309,10 @@ fn ring(ctx: &Context, id: Id) {
     let p = crate::theme::palette_in(ctx, ctx.global_style().visuals.dark_mode);
     let painter = ctx.layer_painter(response.layer_id);
     let corner = CornerRadius::same(radius::CONTROL);
-    let inner = Stroke::new(2.0, p.primary);
-    painter.rect_stroke(rect, corner, inner, StrokeKind::Inside);
-    let outer = Stroke::new(1.0, p.surface);
-    painter.rect_stroke(rect, corner, outer, StrokeKind::Outside);
+    painter.rect_stroke(rect, corner, Stroke::new(2.0, p.primary), StrokeKind::Inside);
+    // Within it, a line of the colour of words on the accent: on a button the accent fills
+    // only this one shows.
+    let within = CornerRadius::same(radius::CONTROL.saturating_sub(2));
+    let line = Stroke::new(1.0, p.on_primary);
+    painter.rect_stroke(rect.shrink(2.0), within, line, StrokeKind::Inside);
 }

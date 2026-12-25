@@ -601,6 +601,12 @@ mod tests {
                 marks.push(("done or online", p.positive, ground));
                 marks.push(("unread badge", p.badge, ground));
             }
+            // The keyboard's ring: the accent on what is around it, and on a button the
+            // accent fills, the line within in the colour of its words.
+            for ground in [p.surface, p.list_bg, p.page_bg, p.chat_bg] {
+                marks.push(("focus ring", p.primary, ground));
+            }
+            marks.push(("focus ring on a filled button", p.on_primary, p.primary_fill));
             // A switch and a checkbox show their state with the white knob or tick.
             marks.push(("switch knob, on", Color32::WHITE, p.primary_fill));
             let off = crate::components::switch::off_track(look.starts_with("dark"));
