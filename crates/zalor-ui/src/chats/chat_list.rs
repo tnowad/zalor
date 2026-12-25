@@ -300,6 +300,21 @@ impl ChatList {
     }
 
     #[cfg(test)]
+    #[cfg(test)]
+    pub(crate) fn open_folders(&mut self) {
+        self.folder_dialog.open();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_archive(&mut self) {
+        self.folder = Some(folder::Folder::Archive);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_snoozed(&mut self) {
+        self.folder = Some(folder::Folder::Snoozed);
+    }
+
     pub(crate) fn start_selection(&mut self, conv: ConvId) {
         self.select.start(conv);
     }

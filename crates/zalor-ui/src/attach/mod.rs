@@ -806,6 +806,17 @@ impl AttachUi {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_doodle(&mut self, conv: &ConvId) {
+        self.doodle(conv);
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn open_video_editor(&mut self, conv: &ConvId) {
+        let clip = std::env::temp_dir().join("zalor-a11y-walk-no-such-clip.mp4");
+        self.video_edit = Some(video_edit::VideoEdit::new(conv, vec![clip]));
+    }
+
     /// The video editor: photos picked with it go first.
     #[cfg(not(target_arch = "wasm32"))]
     fn video_edit_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
