@@ -66,18 +66,47 @@ impl CameraIo for SystemCamera {
             index: index_of(wanted.as_deref(), &list_cameras()),
             ..CameraChoice::default()
         };
+        let (frames, running) = note_frames(frames);
         match CameraCapture::start(&choice, frames, move |e| {
-            let _ = errs.send(e.to_string());
+            let _ = errs.send(camera_error(&running, &e.to_string()));
         }) {
             Ok(capture) => {
                 log::info!("call video: camera opened");
                 Box::new(capture)
             }
             Err(e) => {
-                let _ = errors.send(format!("cannot open the camera: {e}"));
+                let _ = errors.send(format!("{CAMERA_OPEN_FAILED}: {e}"));
                 Box::new(())
             }
         }
+    }
+}
+
+/// How the errors of a camera that does not open begin.
+pub const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
+
+/// A camera that was running stopped giving pictures (unplugged, taken by another program).
+pub const CAMERA_STOPPED: &str = "the camera stopped";
+
+/// A sink that notes that pictures came.
+#[cfg(feature = "call-camera")]
+fn note_frames(mut frames: FrameSink) -> (FrameSink, Arc<AtomicBool>) {
+    let running = Arc::new(AtomicBool::new(false));
+    let seen = running.clone();
+    let sink: FrameSink = Box::new(move |f| {
+        seen.store(true, Ordering::Relaxed);
+        frames(f);
+    });
+    (sink, running)
+}
+
+/// A camera that failed before its first picture did not open; after it, it stopped.
+#[cfg_attr(not(feature = "call-camera"), allow(dead_code))]
+fn camera_error(running: &AtomicBool, e: &str) -> String {
+    if running.load(Ordering::Relaxed) {
+        format!("{CAMERA_STOPPED}: {e}")
+    } else {
+        format!("{CAMERA_OPEN_FAILED}: {e}")
     }
 }
 
@@ -329,9 +358,11 @@ impl Uplink {
                     frame.height()
                 );
             }
-            let small = frame.scale_to_fit(PREVIEW_MAX_SIDE);
-            let rgba = small.to_rgba();
-            if let Some(img) = VideoImage::new(rgba.width, rgba.height, rgba.pixels) {
+            // No preview is made while nobody can see it; the picture still goes out.
+            let small = (!preview.unseen()).then(|| frame.scale_to_fit(PREVIEW_MAX_SIDE).to_rgba());
+            if let Some(rgba) = small
+                && let Some(img) = VideoImage::new(rgba.width, rgba.height, rgba.pixels)
+            {
                 let on = live
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -515,6 +546,8 @@ fn decode_loop(
     let mut stats_at = Instant::now();
     let mut shown = 0u64;
     let mut first = true;
+    // Nobody could see the pictures: the decoder starts afresh from a key frame after.
+    let mut asleep = false;
     loop {
         let wait = receiver
             .poll_timeout()
@@ -523,6 +556,17 @@ fn decode_loop(
             });
         match rx.recv_timeout(wait) {
             Ok(p) => {
+                if feed.unseen() {
+                    asleep = true;
+                    continue;
+                }
+                if std::mem::take(&mut asleep) {
+                    let Ok(fresh) = VideoReceiver::new() else {
+                        return;
+                    };
+                    receiver = if svc { fresh.with_svc_filter() } else { fresh };
+                    want_key();
+                }
                 if first {
                     first = false;
                     log::info!(
@@ -825,5 +869,55 @@ mod held_tests {
         let bright = private.y()[0];
         let out = held.pass(private, Instant::now()).unwrap();
         assert!(out.y().iter().all(|&p| p != bright));
+    }
+}
+
+#[cfg(test)]
+mod unseen_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use super::{Downlink, VideoFeed, VideoPacket, VideoSource};
+
+    #[test]
+    fn a_camera_that_does_not_open_is_not_one_that_stopped() {
+        let running = std::sync::atomic::AtomicBool::new(false);
+        let failed = super::camera_error(&running, "busy");
+        assert!(failed.starts_with(super::CAMERA_OPEN_FAILED), "{failed}");
+        running.store(true, Ordering::SeqCst);
+        assert!(super::camera_error(&running, "gone").starts_with(super::CAMERA_STOPPED));
+    }
+
+    #[test]
+    fn nothing_is_decoded_that_nobody_can_see() {
+        let feed = VideoFeed::new();
+        feed.set_unseen(true);
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        let down = Downlink::start_for(
+            feed.clone(),
+            VideoSource::Remote,
+            false,
+            Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap();
+        let packet = |n: u16| VideoPacket {
+            ssrc: 1,
+            pt: 97,
+            index: u64::from(n),
+            ts: u32::from(n) * 3000,
+            marker: true,
+            payload: vec![0x65, 1, 2, 3],
+        };
+        down.push(packet(1));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        // Seen again: a key frame is asked for.
+        feed.set_unseen(false);
+        down.push(packet(2));
+        drop(down);
+        assert!(asked.load(Ordering::SeqCst) >= 1);
     }
 }

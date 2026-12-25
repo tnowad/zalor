@@ -20,4 +20,6 @@
     <string name="playback_play">Play</string>
     <string name="playback_pause">Pause</string>
     <string name="playback_stop">Stop</string>
+    <string name="call_headset_gone_earpiece">Headset disconnected. The call is on the phone\'s earpiece.</string>
+    <string name="call_headset_gone_speaker">Headset disconnected. The call is on the loudspeaker.</string>
 </resources>

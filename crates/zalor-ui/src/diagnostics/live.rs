@@ -38,6 +38,11 @@ pub(crate) const STEPS: &[(&str, &str, &str)] = &[
         "live.call_window.do",
         "live.call_window.expect",
     ),
+    (
+        "call-network",
+        "live.call_network.do",
+        "live.call_network.expect",
+    ),
     ("media-box", "live.media_box.do", "live.media_box.expect"),
     ("notify", "live.notify.do", "live.notify.expect"),
     ("background", "live.background.do", "live.background.expect"),

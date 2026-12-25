@@ -84,6 +84,16 @@
 
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
+### Calls on a weak network (tested on a made-up network, never on a live call)
+- Sound first: when the network cannot carry both, your video pauses with a note and comes back
+  by itself.
+- A group call that stops receiving anything says it is reconnecting and, after 90 seconds, asks
+  whether to leave. A group call lost while others are in it can be rejoined.
+- Headphones that go away no longer hand the call to a loudspeaker unasked (Linux: with
+  PulseAudio or PipeWire; plain ALSA cannot tell, and the call says so). A camera that stops is
+  turned off and said.
+- Nothing is decoded while nobody can see the call (app locked, hidden or minimized).
+- **Show details** in **Sound and notes** shows loss, delay and the size of your video.
 
 ### Calls (tested on a made-up network, never on a live call)
 - Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the

@@ -68,6 +68,11 @@ impl AudioReceiver {
         })
     }
 
+    /// How long sound is held to smooth out the network.
+    pub fn target_ms(&self) -> u32 {
+        self.jitter.target_frames() * 20
+    }
+
     pub fn stats(&self) -> JitterStats {
         self.jitter.stats()
     }

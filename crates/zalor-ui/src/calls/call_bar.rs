@@ -841,6 +841,19 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
     } else {
         t("call.not_answered")
     };
+    // A group call that goes on without us is joined again; only when there is none is
+    // everybody rung.
+    let running = state.ongoing_group_call(&r.conv).map(|o| o.call_id);
+    let again = if running.is_some() {
+        t("call.rejoin")
+    } else if state
+        .conversation(&r.conv)
+        .is_some_and(zalor_model::Conversation::is_group)
+    {
+        t("call.call_everyone")
+    } else {
+        t("call.call_again")
+    };
     let mut action = None;
     let p = theme::palette(ui);
     strip(ui, "zalor-call-redial", |ui, narrow| {
@@ -855,11 +868,14 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
             {
                 action = Some(CallAction::LeaveVoiceMessage);
             }
-            if ui
-                .add(call_button(ui, t("call.call_again"), status::ACCEPT))
-                .clicked()
-            {
-                action = Some(CallAction::CallAgain);
+            if ui.add(call_button(ui, again, status::ACCEPT)).clicked() {
+                action = Some(match running {
+                    Some(call_id) => CallAction::Join {
+                        call_id,
+                        video: r.video,
+                    },
+                    None => CallAction::CallAgain,
+                });
             }
         };
         let label = egui::Label::new(RichText::new(what).color(p.on_primary));

@@ -80,6 +80,19 @@ pub fn output_devices() -> Vec<String> {
     }
 }
 
+/// The default output's name, and whether it is one only its user hears (where the system
+/// tells).
+pub fn default_output() -> Option<(String, bool)> {
+    #[cfg(feature = "cpal")]
+    {
+        crate::cpal_out::default_output()
+    }
+    #[cfg(not(feature = "cpal"))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

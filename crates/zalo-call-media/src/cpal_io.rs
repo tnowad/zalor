@@ -188,7 +188,11 @@ fn build_output(
                     }
                 },
                 move |e| {
-                    if broke(&e) {
+                    // The system moved the stream to another output (macOS): it runs on,
+                    // but the app has to know.
+                    if e.kind() == cpal::ErrorKind::DeviceChanged {
+                        on_error(AudioError::Device("the output moved".into()));
+                    } else if broke(&e) {
                         on_error(dev_err(e));
                     }
                 },

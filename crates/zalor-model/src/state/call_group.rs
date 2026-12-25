@@ -116,6 +116,7 @@ impl State {
             .conversations
             .get(&o.conv)
             .map_or_else(|| o.title.clone(), |c| c.name.clone());
+        self.redial = None;
         self.desk = super::CallDesk::default();
         self.call = Some(group_call(
             Some(call_id),
@@ -472,6 +473,39 @@ impl State {
             CallUpdate::PeerHold { call_id, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
                     c.peer_held = on;
+                }
+            }
+            CallUpdate::VideoHeld { call_id, on } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.video_held = on;
+                }
+            }
+            CallUpdate::Figures { call_id, figures } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.figures = Some(figures);
+                }
+            }
+            CallUpdate::CameraLost { call_id } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
+                    c.camera_on = false;
+                }
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.camera_lost = true;
+                }
+            }
+            CallUpdate::Silent { call_id, on } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.silent = on;
+                }
+            }
+            CallUpdate::OutputUnwatched { call_id } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.output_unwatched = true;
+                }
+            }
+            CallUpdate::OutputLost { call_id } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.output_lost = true;
                 }
             }
             CallUpdate::Link { call_id, link } => {

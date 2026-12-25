@@ -404,6 +404,8 @@ impl UiApp {
         if core.state().call().is_none() {
             self.video.forget_tile_widths();
         }
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        core.video().set_unseen(minimized && !self.video.popped());
         self.call_tools.show(ctx, core, time_fmt::now(), private);
         let widths = self.video.take_tile_widths();
         if let Some(widths) = widths {
@@ -433,6 +435,7 @@ impl UiApp {
         let private = self.video.shares_us();
         self.protect_window(ctx, core, private);
         core.call_intent(|state| state.set_talking(false));
+        core.video().set_unseen(!self.video.popped());
         if core.state().call().is_some_and(|c| c.sharing) {
             core.call_intent(|state| state.set_share_paused(private));
         }
@@ -460,6 +463,8 @@ impl UiApp {
 
     /// In picture in picture a running call is all there is to draw.
     pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        // The small window shows the pictures: they are decoded, whatever came before.
+        core.video().set_unseen(false);
         let Some(call) = core.state().call().cloned() else {
             // The call ended and the window is about to go: chats never float over other apps.
             egui::CentralPanel::default()

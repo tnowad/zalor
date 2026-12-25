@@ -8,6 +8,7 @@ use std::path::Path;
 
 /// (what [`crate::responsive_tests::fits_a_finger`] is called with, the modal's id).
 pub(crate) const DRAWN: &[(&str, &str)] = &[
+    ("call sound and notes", "zalor-call-tools"),
     ("card-action", "card-action"),
     ("catalogs", "catalogs"),
     ("chat-delete", "chat-delete"),

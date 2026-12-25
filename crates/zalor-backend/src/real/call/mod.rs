@@ -70,6 +70,11 @@ mod desk;
 mod group;
 pub(super) mod group_cards;
 mod input;
+#[cfg_attr(
+    not(all(feature = "call-audio", target_os = "linux")),
+    allow(dead_code)
+)]
+mod output_watch;
 mod relay;
 mod route;
 mod signal;
@@ -101,6 +106,9 @@ pub enum CallInput {
     BoostVolume,
     /// The settings' camera check.
     TestCamera(bool),
+    /// As the bandwidth estimate would.
+    #[cfg(test)]
+    HoldVideo(bool),
     Camera(bool),
     /// Group calls: dial or join.
     Group(GroupInput),
@@ -116,6 +124,7 @@ pub enum CallInput {
     /// Push to talk: our voice goes out although muted.
     Talk(bool),
     /// Black instead of the shared screen.
+    ResumeSound,
     PauseShare(bool),
     /// How wide the group members' tiles are drawn, by media UID.
     TileWidths(Vec<(u32, u32)>),
@@ -161,6 +170,8 @@ struct Media {
     /// The connection notices, sampled once a second.
     quality: zalo_call::quality::Monitor,
     sampled_at: Instant,
+    /// Frames played and lost at the last look, for the figures.
+    counted: (u64, u64),
 }
 
 /// The video of a running video call.
@@ -181,6 +192,8 @@ struct Video {
     sender: SenderConfig,
     /// Frames handed to the relay, packets out, for the stats line.
     sent_frames: u64,
+    /// The bandwidth estimate stopped our video.
+    held: bool,
     stats_at: Instant,
 }
 
@@ -487,6 +500,15 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::AudioError(Some(e)) => {
                     log::warn!("call audio: {e}");
+                    if e == crate::platform_media::OUTPUT_LOST {
+                        // Android saw the headset go and there is no earpiece to move to.
+                        self.lose_output();
+                        continue;
+                    }
+                    if e.contains(crate::platform_media::OUTPUT_MOVED) {
+                        self.output_moved();
+                        continue;
+                    }
                     if self.repairs_audio(&e, now) {
                         continue;
                     }
@@ -509,6 +531,8 @@ impl<A: AudioIo> CallDriver<A> {
                             CallProblem::DeviceFailed
                         };
                         self.problem(problem, false);
+                    } else if e.starts_with(crate::video::CAMERA_STOPPED) {
+                        self.lose_camera();
                     } else {
                         self.emit(ClientEvent::Error {
                             message: zalor_ui::i18n::tf("err.call_video", &[("e", &e.clone())]),
@@ -545,6 +569,19 @@ impl<A: AudioIo> CallDriver<A> {
         }
         self.signals = None;
         let _ = tokio::time::timeout(Duration::from_secs(3), worker).await;
+    }
+
+    fn output_moved(&mut self) {
+        let one = self.media.as_mut().and_then(|m| m.audio.as_mut());
+        let group = self
+            .group_state
+            .as_mut()
+            .and_then(|g| g.audio.as_mut())
+            .map(|a| &mut a.audio);
+        if let Some(a) = one.or(group) {
+            a.devices.output_moved();
+            self.desk.output_moving = a.devices.moving;
+        }
     }
 
     fn emit(&self, event: ClientEvent) {

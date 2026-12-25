@@ -764,9 +764,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
-                self.model
-                    .lock()
-                    .call_intent(|state| state.set_talking(false));
+                let mut core = self.model.lock();
+                core.call_intent(|state| state.set_talking(false));
+                core.video().set_unseen(!self.video.popped());
                 return;
             }
         }

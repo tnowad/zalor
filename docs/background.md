@@ -69,6 +69,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/call/mod.rs` | 1 | Call signalling worker | Call requests | `calls` dropped, which hangs up | Runtime ends | New task per sign-in |
 | `crates/zalor-backend/src/real/call/audio.rs` | 1 | Call audio thread | Microphone and speaker | Ends with the call | Ends with the process | Same |
 | `crates/zalor-backend/src/real/chat/gallery.rs` | 3 | Lists shared items, compares downloaded pictures, forwards and deletes a selection | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
+| `crates/zalor-backend/src/real/call/output_watch.rs` | 1 | Looks at the sound output once a second during a call (Linux runs `pactl` or `pw-dump`) | Nothing of an account | Ends with the call | Ends with the process | Same |
 | `crates/zalor-backend/src/real/chat/local_history.rs` | 3 | Reads and searches the history | History files (not after sign-out: `Files::signed_out`) | Waits for nothing; writes refused | Runtime ends | Per uid |
 | `crates/zalor-backend/src/real/chat/vanish/times.rs` | 2 | Reads and tells disappearing times | Cache read, requests | Requests refused; events dropped | Runtime ends | Per sign-in |
 | `crates/zalor-backend/src/real/e2ee/attach.rs` | 1 | Attachment encryption | Temporary data | Upload refused | Runtime ends | Same |

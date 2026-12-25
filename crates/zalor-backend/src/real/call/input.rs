@@ -142,9 +142,12 @@ impl<A: AudioIo> CallDriver<A> {
             CallInput::Volume { uid, percent } => self.desk.set_volume(uid, percent),
             CallInput::Talk(on) => self.talk(on),
             CallInput::PauseShare(on) => self.pause_share(on),
+            CallInput::ResumeSound => self.desk.output_lost = false,
             CallInput::TileWidths(widths) => self.tile_widths(&widths, now),
             CallInput::BoostVolume => self.boost_volume(),
             CallInput::TestCamera(on) => self.test_camera(on),
+            #[cfg(test)]
+            CallInput::HoldVideo(on) => self.hold_video(on),
             CallInput::Hold(on) => {
                 self.engine.set_held(on);
             }

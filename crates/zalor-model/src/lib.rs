@@ -126,7 +126,7 @@ pub use call::{
     CallCommand, CallLink, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
     GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
-pub use call::{CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
+pub use call::{CallFigures, CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
 pub use card_action::{CardAction, QuickReply};
 pub use catalog::{
     Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product, ProductDraft,
