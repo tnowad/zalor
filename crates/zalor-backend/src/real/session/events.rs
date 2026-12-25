@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 
 use zalo_realtime::ChatMessage;
+use zalor_model::LocalId;
 
 use crate::real::session::delivery;
 use crate::real::{
@@ -53,6 +54,7 @@ impl<P: Platform> Runner<P> {
                 return;
             }
             let Some(plain) = e2ee::incoming(live, &mut m) else {
+                Self::sent_after_all(live, &m);
                 return;
             };
             #[cfg(test)]
@@ -73,6 +75,24 @@ impl<P: Platform> Runner<P> {
         if handled.is_err() && !shown.get() {
             live.unreadable(&m);
         }
+    }
+
+    /// A message of ours that is not shown (what this computer sends encrypted comes back to
+    /// it unreadable) still says that its send arrived, also when the answer to it was lost.
+    fn sent_after_all(live: &Live<P::Transport>, m: &ChatMessage) {
+        if !m.is_self {
+            return;
+        }
+        let id = m.cli_msg_id.parse().ok().map(LocalId);
+        let Some(local_id) = id.filter(|&id| live.outbox.holds(id)) else {
+            return;
+        };
+        live.emit(ClientEvent::SendAcked {
+            conv: map::conv_id(m.thread, &m.thread_id),
+            local_id,
+            server_id: MsgId::new(m.msg_id.as_str()),
+            ts: map::now(),
+        });
     }
 
     /// Handles one event off the socket. A panic costs that event, never the backend, which

@@ -454,6 +454,11 @@ impl Outbox {
         true
     }
 
+    /// Whether `local_id` is still in the queue.
+    pub(super) fn holds(&self, local_id: LocalId) -> bool {
+        self.lock().find(local_id.0).is_some()
+    }
+
     /// The server has these: they leave the queue.
     fn arrived(&self, ids: &[u64], events: &EventSink, fence: &Fence) {
         let mut inner = self.lock();

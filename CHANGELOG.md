@@ -200,6 +200,8 @@
   A bulk "mark as read" is sent only once "Undo" is gone.
 
 ### Fixed
+- A message that arrived is no longer shown as failed when the server's answer to sending it
+  is lost, also in an encrypted chat.
 
 - A message taken back (deleted, cancelled, its chat deleted or blocked, "Stop") is shown as
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you

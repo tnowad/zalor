@@ -25,7 +25,9 @@ impl<T: Transport + 'static> Live<T> {
         // the failure of its send's answer could land in between and mark it failed.
         let arrived = matches!(
             event,
-            ClientEvent::MessageReceived { .. } | ClientEvent::HistoryLoaded { .. }
+            ClientEvent::MessageReceived { .. }
+                | ClientEvent::HistoryLoaded { .. }
+                | ClientEvent::SendAcked { .. }
         );
         if arrived {
             self.fence.send(|| emit_to(events, event.clone()));

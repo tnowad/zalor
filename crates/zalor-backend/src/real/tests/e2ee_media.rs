@@ -60,7 +60,7 @@ pub(super) fn uploads(h: &Harness) {
 }
 
 /// Pushes the control of every upload made since the last call: `https://f.zdn.vn/<id>`.
-fn name_uploads(h: &Harness, conn: &mut ServerConn, named: &mut usize) {
+pub(super) fn name_uploads(h: &Harness, conn: &mut ServerConn, named: &mut usize) {
     let made: Vec<bool> = h
         .http
         .requests()
