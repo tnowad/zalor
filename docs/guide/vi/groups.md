@@ -11,7 +11,7 @@ Việc tạo và quản lý nhóm chưa được kiểm tra với máy chủ Zal
 
 ## Quản lý nhóm
 
-Mở nhóm, hiện khung thông tin (**Hiện thông tin hội thoại**) rồi bấm
+Mở nhóm, hiện khung thông tin (**Hiện thông tin trò chuyện**) rồi bấm
 **Quản lý nhóm**. Bạn làm được gì tùy vào việc bạn là trưởng nhóm, phó nhóm hay thành viên.
 
 - **Thành viên**: xem mọi người; trưởng và phó nhóm có thể **Xóa khỏi nhóm** hoặc

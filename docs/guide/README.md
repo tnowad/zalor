@@ -8,6 +8,10 @@ The guide describes the current source code. A downloaded release can be older a
 everything yet. / Hướng dẫn mô tả mã nguồn hiện tại. Bản phát hành đã tải về có thể cũ hơn và
 chưa có đủ các tính năng.
 
+Most of zalor has only run against made-up data, not against real Zalo; each page says so where
+it matters. / Phần lớn zalor mới chỉ chạy với dữ liệu giả, chưa chạy với Zalo thật; mỗi trang
+ghi rõ ở chỗ cần thiết.
+
 | English | Tiếng Việt |
 |---|---|
 | [Accounts and signing in](en/accounts.md) | [Tài khoản và đăng nhập](vi/accounts.md) |
@@ -20,6 +24,7 @@ chưa có đủ các tính năng.
 | [Privacy and app lock](en/privacy.md) | [Quyền riêng tư và khóa ứng dụng](vi/privacy.md) |
 | [Backup and export](en/backup.md) | [Sao lưu và xuất dữ liệu](vi/backup.md) |
 | [Keyboard shortcuts](en/shortcuts.md) | [Phím tắt](vi/shortcuts.md) |
+| [On a computer](en/desktop.md) | [Trên máy tính](vi/desktop.md) |
 | [Problems](en/problems.md) | [Khi gặp trục trặc](vi/problems.md) |
 
 ## For whoever edits these pages

@@ -27,12 +27,14 @@ that failed.
 
 ## Report a problem
 
-zalor has no report button in this version. On Linux, start it from a terminal and keep what it
-prints:
+1. Open **Settings** > **Help** > **Diagnostics**. **Self-checks** shows what works on this
+   device.
+2. If you can make the problem happen again, turn on **Detailed log** first.
+3. Press **Make report**, read it, then **Save report** or **Copy**.
+4. Open an issue at <https://github.com/tnowad/zalor/issues>. Write what you did, what you
+   expected and what happened, and attach the report.
 
-`zalor-desktop 2> zalor.log`
+The report holds no message text, names, phone numbers or file names, apart from what you type in
+your own notes. zalor never sends it: you do. Never post your login files or a backup file.
 
-Then open an issue at <https://github.com/tnowad/zalor/issues>. Write what you did, what you
-expected, what happened, your system and the zalor version (**Settings** > **About**). zalor tries
-to leave messages, names and passwords out of the log, but read it before you share it. Never post
-your login files or a backup file.
+After a crash, the next start offers to **Show** what happened.

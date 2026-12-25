@@ -7,16 +7,16 @@ Nhấn Ctrl+/ trong zalor để xem danh sách. Trên máy Mac, dùng Cmd ở ch
 | Phím | Tác dụng |
 |---|---|
 | Ctrl+K | **Bảng lệnh** |
-| Ctrl+F | **Tìm kiếm hội thoại** |
+| Ctrl+F | **Tìm kiếm trò chuyện** |
 | Ctrl+N | **Tạo nhóm** |
-| Ctrl+Shift+O | **Mở hội thoại trong cửa sổ riêng** |
-| Ctrl+Tab hoặc Ctrl+PageDown | **Hội thoại kế tiếp** |
-| Ctrl+Shift+Tab hoặc Ctrl+PageUp | **Hội thoại trước đó** |
-| Ctrl+1 đến Ctrl+9 | **Đến hội thoại 1-9** |
+| Ctrl+Shift+O | **Mở trò chuyện trong cửa sổ riêng** |
+| Ctrl+Tab hoặc Ctrl+PageDown | **Trò chuyện kế tiếp** |
+| Ctrl+Shift+Tab hoặc Ctrl+PageUp | **Trò chuyện trước đó** |
+| Ctrl+1 đến Ctrl+9 | **Đến cuộc trò chuyện 1-9** |
 | Ctrl+Shift+B | **Hiện hoặc ẩn thanh bên** |
 | Ctrl+, | **Mở Cài đặt** |
 | Ctrl+/ | **Hiện danh sách này** |
-| Ctrl+L | **Khóa màn hình Zalo** |
+| Ctrl+L | **Khóa ứng dụng** |
 | Ctrl + và Ctrl - | **Phóng to**, **Thu nhỏ** |
 | Ctrl+0 | **Đặt lại mức thu phóng** |
 | Esc | **Đóng hộp thoại hoặc ảnh** |

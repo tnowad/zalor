@@ -2,7 +2,7 @@
 
 ## Lock zalor with a code
 
-1. Open **Settings** > **General**, then **Zalo Lock**.
+1. Open **Settings** > **General**, then **App lock**.
 2. Type a code of 4 characters, type it again, and press **Set passcode**.
 3. Lock at any time with Ctrl+L (Cmd+L on a Mac).
 
@@ -25,6 +25,8 @@ The lock hides zalor on screen. It does not encrypt the files on your disk.
 In **Settings** > **Notifications**, turn off **Show message previews**. Use **Do not disturb**
 for quiet hours.
 
+<!-- fix/hostile-input adds two sentences here: pictures from other sites wait for a press, and the switch for it. -->
+
 ## Who can reach you
 
 Open **Settings** > **Privacy** to set **Show online status**, **Show "Seen" status**,
@@ -36,5 +38,5 @@ To block someone, open their profile and choose **Block messages and calls**. Un
 
 ## Your login
 
-With **Store login in system keyring** on (**Settings** > **General**), your login is kept in the
+With **Keep my sign-in in the system password store** on (**Settings** > **General**), your login is kept in the
 system's password store. Without one, it is kept in a private file.
