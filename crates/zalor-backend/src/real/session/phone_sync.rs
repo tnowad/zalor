@@ -105,6 +105,12 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
         return;
     }
     apply_synced(&live, &result).await;
+    live.note_sync_keys(&result.sender_keys);
+    live.sync_progress(SyncPhase::Done, done_text(&result, saved));
+}
+
+/// What the line under the sync says when it is over.
+fn done_text(result: &SyncResult, saved: Result<(), String>) -> String {
     let mut text = tf(
         "sync.done",
         &[
@@ -126,11 +132,10 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
             tf("sync.stopped_early", &[("why", &why.clone())])
         );
     }
-    live.note_sync_keys(&result.sender_keys);
     if let Err(e) = saved {
         let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
     }
-    live.sync_progress(SyncPhase::Done, text);
+    text
 }
 
 /// Writes a sync result to the synced history, unless signed out meanwhile.
