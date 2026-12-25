@@ -339,7 +339,9 @@ fn a_missing_session_or_a_failed_key_fetch_never_falls_back() {
     ] {
         let id = say(&mut h, &u3(), "secret");
         answer(&h, &mut conn, 541, &answer_541);
-        failure(&mut h, id);
+        // Its own reason: a send task that panics (the lock order) fails too.
+        let why = failure(&mut h, id);
+        assert!(why.starts_with("e2ee."), "{answer_541}: {why}");
     }
     no_clear_text(&h);
     assert!(h.http.requests_to(&url::<SendE2eeText>()).is_empty());

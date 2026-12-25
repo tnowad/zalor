@@ -164,6 +164,18 @@ pub(super) struct Kept {
     pub(super) seen: Cell<u64>,
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    static HELD: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether this thread has the store. The queue's lock comes before the store's: taking it now
+/// would deadlock with the queue's own thread.
+#[cfg(debug_assertions)]
+pub(in crate::real) fn held_here() -> bool {
+    HELD.get() > 0
+}
+
 /// The store, to read or change. The file lock is held as long as this is: never across
 /// anything that waits.
 pub(in crate::real) struct StoreGuard<'a> {
@@ -196,6 +208,8 @@ impl DerefMut for StoreGuard<'_> {
 
 impl Drop for StoreGuard<'_> {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        HELD.set(HELD.get() - 1);
         if self.locked {
             self.kept.gate.unlock();
         }
@@ -217,6 +231,8 @@ impl E2ee {
             locked: false,
             current: false,
         };
+        #[cfg(debug_assertions)]
+        HELD.set(HELD.get() + 1);
         let Some(path) = self.shared_path() else {
             // Never opened for another process's lock: what is here is not the file.
             guard.current = !self.busy();

@@ -227,6 +227,11 @@ impl Outbox {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
+        #[cfg(debug_assertions)]
+        assert!(
+            !super::e2ee::shared::held_here(),
+            "lock order: the queue is taken before the key store, never while it is held"
+        );
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

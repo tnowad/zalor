@@ -231,11 +231,11 @@ fn nothing_encrypted_is_sent_while_the_key_store_cannot_be_written() {
         panic!("{command:?}")
     };
     h.send(command);
-    h.run_until("the failure", |s, _| {
-        s.messages(&u3())
-            .and_then(|w| w.by_local_id(local_id))
-            .is_some_and(|m| matches!(&m.status, DeliveryStatus::Failed { .. }))
-    });
+    // The reason, not only a failure: a send task that panics (the lock order) fails too.
+    assert_eq!(
+        refused(&mut h, &u3(), local_id),
+        zalor_ui::i18n::t("e2ee.setup_storage")
+    );
     assert!(h.http.requests_to(&url::<SendE2eeText>()).is_empty());
     assert!(h.http.requests_to(&url::<SendText>()).is_empty());
 }
@@ -972,7 +972,10 @@ fn no_sender_key_or_group_message_leaves_while_the_store_cannot_be_written() {
         541,
         &json!({"err": 0, "keys": [{"uid": "u2", "err": 0, "keys": [bundle_item(&member)]}]}),
     );
-    refused(&mut h, &g1(), id);
+    assert_eq!(
+        refused(&mut h, &g1(), id),
+        zalor_ui::i18n::t("e2ee.setup_storage")
+    );
     let group_url = format!("{}/api/e2ee/pc/group/sms", host(DomainType::ChatE2eeGroup));
     assert!(h.http.requests_to(&group_url).is_empty());
 }
