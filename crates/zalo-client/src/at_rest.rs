@@ -252,6 +252,11 @@ pub enum Blob {
     Damaged,
 }
 
+/// How long the file [`seal_blob`] makes of `plain` bytes is.
+pub fn sealed_len(plain: u64) -> u64 {
+    plain + (HEADER + 4 + NONCE + TAG) as u64
+}
+
 /// Whether a file's bytes are sealed.
 pub fn is_sealed(file: &[u8]) -> bool {
     file.starts_with(MAGIC)

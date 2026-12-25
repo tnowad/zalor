@@ -278,7 +278,10 @@ impl Disk {
     fn intact(&self) -> bool {
         let whole = |path: PathBuf, digest: Option<Digest>| {
             digest.is_none_or(|digest| {
-                fs::symlink_metadata(path).is_ok_and(|m| m.len() == digest.len())
+                // The digest is of the words; a sealed file is longer by its wrapping.
+                let sealed = zalo_client::at_rest::sealed_len(digest.len());
+                fs::symlink_metadata(path)
+                    .is_ok_and(|m| m.len() == digest.len() || m.len() == sealed)
             })
         };
         (self.stub.is_none() || fs::symlink_metadata(&self.single).is_ok())

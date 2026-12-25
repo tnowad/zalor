@@ -62,6 +62,11 @@ fn receive(model: &SharedModel, chat: usize, n: usize) {
 #[ignore = "writes a large cache; for a release build"]
 fn scale_cache() {
     let dir = PathBuf::from(std::env::var_os("ZALOR_SCALE_DIR").expect("ZALOR_SCALE_DIR"));
+    // With `ZALOR_SCALE_SEALED=1` everything is sealed, under a made-up key.
+    if std::env::var_os("ZALOR_SCALE_SEALED").is_some() {
+        let key = zalo_client::at_rest::DataKey::new([7; 32]);
+        zalo_client::at_rest::set_key(&dir, "scale", Some(key));
+    }
     let first = model();
     {
         let mut core = first.lock();

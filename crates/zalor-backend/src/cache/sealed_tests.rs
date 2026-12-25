@@ -21,6 +21,20 @@ fn on_disk(folder: &Path, needle: &str) -> bool {
         .any(|e| String::from_utf8_lossy(&fs::read(e.unwrap().path()).unwrap()).contains(needle))
 }
 
+/// A writer must not take its own sealed files for somebody else's work and read them all
+/// again at every look.
+#[test]
+fn the_wrapping_of_a_sealed_file_has_the_length_told() {
+    let d = tempfile::tempdir().unwrap();
+    lock_with(d.path(), Some(1));
+    let folder = path_for(d.path(), "me").unwrap();
+    store::private_dir(&folder).unwrap();
+    store::write_file(&folder.join("part"), b"some words").unwrap();
+    let on_disk = fs::metadata(folder.join("part")).unwrap().len();
+    assert_eq!(on_disk, zalo_client::at_rest::sealed_len(10));
+    lock_with(d.path(), None);
+}
+
 #[test]
 fn the_cache_changes_over_and_a_locked_one_waits_for_its_key() {
     let d = tempfile::tempdir().unwrap();
