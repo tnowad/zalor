@@ -1,4 +1,4 @@
-//! The contacts screen (docs/ui-reference.md §2 S7, §5 step 12; docs/re/contacts.md §7): a nav
+//! The contacts screen (docs/ui-reference.md §2 S7; docs/re/contacts.md §7): a nav
 //! column and the page of the chosen entry.
 //!
 //! | Entry | Page |

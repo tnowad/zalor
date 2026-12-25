@@ -180,7 +180,7 @@ pub(crate) fn shown(state: &State, mut call: Call) -> Call {
 }
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
-/// as a top panel of `ui` (docs/ui-reference.md §5 step 0).
+/// as a top panel of `ui`.
 pub fn show(
     ui: &mut Ui,
     state: &State,
