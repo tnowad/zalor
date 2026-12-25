@@ -162,6 +162,8 @@ impl Setup {
 #[derive(Default)]
 struct Shared {
     account: Option<String>,
+    /// [`Files::sign_outs`](crate::cache::Files::sign_outs) of it when it was followed.
+    session: u64,
     /// The signed-in account's setup, as last read or written.
     setup: Setup,
     /// Keys the secret store does not hold, by account: gone when zalor ends.
@@ -289,26 +291,59 @@ impl AutoBackup {
         }
     }
 
-    /// Changes `uid`'s setup and writes it, if `uid` is still signed in: nothing of an account
-    /// is written after it signed out.
-    fn change(&self, uid: &str, change: impl FnOnce(&mut Setup)) {
+    /// How often `uid` has been signed out in this run.
+    fn session_of(&self, uid: &str) -> u64 {
+        let data = self.0.dirs.data.as_deref();
+        data.and_then(|data| {
+            let folder = crate::cache::path_for(data, uid)?;
+            Some(crate::cache::files(data).sign_outs(&folder))
+        })
+        .unwrap_or_default()
+    }
+
+    /// Whether the sign-in of `uid` that was followed as `session` has ended. The model hears
+    /// of a sign-out a moment after the files may be going, so what removes them is asked too.
+    fn gone(&self, uid: &str, session: u64) -> bool {
+        (self.0.app.account)().as_deref() != Some(uid) || self.session_of(uid) != session
+    }
+
+    /// Changes `uid`'s setup and writes it, if the sign-in `session` of it still stands: nothing
+    /// of an account is written after it signed out. Returns whether it was.
+    fn change(&self, uid: &str, session: u64, change: impl FnOnce(&mut Setup)) -> bool {
         // Asked before locking: it locks the model, under which the UI calls `view`.
         let signed_in = (self.0.app.account)();
+        // Held over the write: a sign-out removes the files before it or after it.
+        let data = self.0.dirs.data.as_deref();
+        let files = data.map(crate::cache::files);
+        let ended = data
+            .and_then(|data| crate::cache::path_for(data, uid))
+            .zip(files.as_ref())
+            .is_some_and(|(folder, files)| files.sign_outs(&folder) != session);
         let mut shared = self.shared();
-        if shared.account.as_deref() != Some(uid) || signed_in.as_deref() != Some(uid) {
-            return;
+        if ended
+            || shared.account.as_deref() != Some(uid)
+            || shared.session != session
+            || signed_in.as_deref() != Some(uid)
+        {
+            return false;
         }
         change(&mut shared.setup);
         if let Some(path) = self.path(uid) {
             write_setup(&path, &shared.setup);
         }
+        true
     }
 
     /// Takes in a sign-in or sign-out. Returns whether someone else is signed in now.
     pub fn follow_account(&self) -> bool {
         let account = (self.0.app.account)();
-        if self.shared().account == account {
-            return false;
+        // Before the setup is read: a sign-out from here on makes it be read again.
+        let session = account.as_deref().map_or(0, |uid| self.session_of(uid));
+        {
+            let shared = self.shared();
+            if shared.account == account && shared.session == session {
+                return false;
+            }
         }
         let setup = account.as_deref().map(|uid| self.load(uid));
         let knows = (
@@ -321,6 +356,7 @@ impl AutoBackup {
         }
         shared.history_bytes = account.as_deref().map_or(0, |uid| self.history_size(uid));
         shared.account = account;
+        shared.session = session;
         shared.setup = setup.unwrap_or_default();
         shared.waiting = None;
         (shared.knows_wifi, shared.knows_charging) = knows;
@@ -337,16 +373,16 @@ impl AutoBackup {
 
     /// Makes the backup that is due at `now`, if its conditions hold.
     pub fn check(&self, now: i64) {
-        let setup = {
+        let (setup, session) = {
             let shared = self.shared();
             if shared.busy || shared.account.is_none() {
                 return;
             }
-            shared.setup.clone()
+            (shared.setup.clone(), shared.session)
         };
         let due = setup.due(now);
         if due && !self.has_key(&setup) {
-            self.ask_passphrase(now, &setup);
+            self.ask_passphrase(now, &setup, session);
             return;
         }
         let waiting = if due {
@@ -375,15 +411,17 @@ impl AutoBackup {
     }
 
     /// The due backup has no key: says so, once.
-    fn ask_passphrase(&self, now: i64, setup: &Setup) {
+    fn ask_passphrase(&self, now: i64, setup: &Setup, session: u64) {
         let asked = setup
             .last
             .is_some_and(|(o, _)| o == Outcome::NeedPassphrase);
         let Some(uid) = self.shared().account.clone().filter(|_| !asked) else {
             return;
         };
-        self.change(&uid, |s| s.last = Some((Outcome::NeedPassphrase, now)));
-        if !setup.last.is_some_and(|(o, _)| o.failed()) {
+        let noted = self.change(&uid, session, |s| {
+            s.last = Some((Outcome::NeedPassphrase, now));
+        });
+        if noted && !setup.last.is_some_and(|(o, _)| o.failed()) {
             self.0.host.failed();
         }
         (self.0.app.wake)();
@@ -397,13 +435,13 @@ impl AutoBackup {
     }
 
     /// Derives the key of a new passphrase and keeps it.
-    fn set_passphrase(&self, uid: &str, password: &Password) {
+    fn set_passphrase(&self, uid: &str, session: u64, password: &Password) {
         let Some(new) = Key::new(&password.0) else {
             log::warn!("cannot derive the backup key");
             return;
         };
         // Signed out meanwhile: nothing of the account is stored.
-        if (self.0.app.account)().as_deref() != Some(uid) {
+        if self.gone(uid, session) {
             return;
         }
         let secrets = self.0.host.secrets();
@@ -412,14 +450,15 @@ impl AutoBackup {
         if !kept {
             self.shared().held.insert(uid.to_owned(), new);
         }
-        self.change(uid, |s| {
+        self.change(uid, session, |s| {
             s.salt = salt;
             s.kept = kept;
             s.last = None;
             // The next backup is made with the new passphrase.
             s.saved_ms = None;
         });
-        if (self.0.app.account)().as_deref() != Some(uid) {
+        // Asked after storing: a sign-out from here on removes the key itself.
+        if self.gone(uid, session) {
             self.shared().held.remove(uid);
             if let Some(secrets) = secrets
                 && let Err(e) = key::forget(secrets.as_ref(), uid)
@@ -431,34 +470,39 @@ impl AutoBackup {
 
     fn start(&self, job: Job) {
         // Together: another account may be followed before the thread runs.
-        let (uid, setup) = {
+        let (uid, session, setup) = {
             let mut shared = self.shared();
             let Some(uid) = shared.account.clone().filter(|_| !shared.busy) else {
                 return;
             };
             shared.busy = true;
-            (uid, shared.setup.clone())
+            (uid, shared.session, shared.setup.clone())
         };
         let backups = self.clone();
         let spawned = std::thread::Builder::new()
             .name("zalor-autobackup-job".into())
-            .spawn(move || backups.run(&uid, &setup, job));
+            .spawn(move || backups.run(&uid, session, &setup, job));
         if let Err(e) = spawned {
             log::warn!("cannot start the backup: {e}");
             self.shared().busy = false;
         }
     }
 
-    fn run(&self, uid: &str, setup: &Setup, job: Job) {
+    fn run(&self, uid: &str, session: u64, setup: &Setup, job: Job) {
         let now = chrono::Utc::now();
         let at = now.timestamp_millis();
         match job {
-            Job::Passphrase(password) => self.set_passphrase(uid, &password),
+            Job::Passphrase(password) => self.set_passphrase(uid, session, &password),
             Job::Backup { by_itself } => {
-                let (outcome, cut) = self.back_up(uid, setup, now);
+                let (outcome, cut) = self.back_up(uid, session, setup, now);
                 let size = self.history_size(uid);
-                self.shared().history_bytes = size;
-                self.change(uid, |s| {
+                {
+                    let mut shared = self.shared();
+                    if shared.account.as_deref() == Some(uid) && shared.session == session {
+                        shared.history_bytes = size;
+                    }
+                }
+                let noted = self.change(uid, session, |s| {
                     s.last = Some((outcome, at));
                     s.used = None;
                     if outcome == Outcome::Saved {
@@ -470,7 +514,9 @@ impl AutoBackup {
                     }
                 });
                 // Once, not at every retry of the same trouble.
-                if by_itself && outcome.failed() && !setup.last.is_some_and(|(l, _)| l.failed()) {
+                // Nothing is said of an account that signed out.
+                let first = !setup.last.is_some_and(|(l, _)| l.failed());
+                if noted && by_itself && outcome.failed() && first {
                     self.0.host.failed();
                 }
                 log::info!("automatic backup: {outcome:?}");
@@ -480,14 +526,14 @@ impl AutoBackup {
                     Ok((_, used)) => (Outcome::Tested, Some(used)),
                     Err(e) => (e, None),
                 };
-                self.change(uid, |s| {
+                self.change(uid, session, |s| {
                     s.last = Some((outcome, at));
                     s.used = used;
                 });
             }
             Job::Restore(password) => {
-                let (outcome, used) = self.restore(uid, setup, &password);
-                self.change(uid, |s| {
+                let (outcome, used) = self.restore(uid, session, setup, &password);
+                self.change(uid, session, |s| {
                     s.last = Some((outcome, at));
                     s.used = used;
                 });
@@ -500,17 +546,19 @@ impl AutoBackup {
     fn back_up(
         &self,
         uid: &str,
+        session: u64,
         setup: &Setup,
         now: chrono::DateTime<chrono::Utc>,
     ) -> (Outcome, bool) {
         let mut cut = false;
-        let outcome = self.write_backup(uid, setup, now, &mut cut);
+        let outcome = self.write_backup(uid, session, setup, now, &mut cut);
         (outcome, cut)
     }
 
     fn write_backup(
         &self,
         uid: &str,
+        session: u64,
         setup: &Setup,
         now: chrono::DateTime<chrono::Utc>,
         cut: &mut bool,
@@ -551,7 +599,7 @@ impl AutoBackup {
             return Outcome::Data;
         };
         // Signed out meanwhile: the account's data must not leave after that.
-        if (self.0.app.account)().as_deref() != Some(uid) {
+        if self.gone(uid, session) {
             return Outcome::Data;
         }
         let host = self.0.host.as_ref();
@@ -560,8 +608,12 @@ impl AutoBackup {
             key.open(back)
                 .and_then(|plain| archive::read_archive(&plain).ok())
                 .is_some_and(|back| back == collected)
+                // Signed out while it was written: it goes again.
+                && !self.gone(uid, session)
         });
         match written {
+            // Signed out since: no older backup goes on its account.
+            Ok(_) if self.gone(uid, session) => Outcome::Saved,
             Ok(file) => {
                 let keep = usize::from(setup.schedule.keep.max(1));
                 files::prune(host, folder, uid, &file, keep, now.timestamp_millis());
@@ -611,12 +663,18 @@ impl AutoBackup {
     }
 
     /// Brings back the chats cache and the drafts: only this account's, and only those.
-    fn restore(&self, uid: &str, setup: &Setup, password: &Password) -> (Outcome, Option<Used>) {
+    fn restore(
+        &self,
+        uid: &str,
+        session: u64,
+        setup: &Setup,
+        password: &Password,
+    ) -> (Outcome, Option<Used>) {
         let ((snapshot, drafts, messages), used) = match self.open_newest(uid, setup, password) {
             Ok(opened) => opened,
             Err(e) => return (e, None),
         };
-        if (self.0.app.account)().as_deref() != Some(uid) {
+        if self.gone(uid, session) {
             return (Outcome::Data, None);
         }
         if let (Some(messages), Some(data)) = (messages, self.0.dirs.data.as_deref()) {
@@ -744,11 +802,14 @@ impl AutoBackup {
             }
             edit(&mut shared.setup);
         }
+        let session = self.shared().session;
         let backups = self.clone();
         let uid = uid.to_owned();
         let spawned = std::thread::Builder::new()
             .name("zalor-autobackup-save".into())
-            .spawn(move || backups.change(&uid, |_| {}));
+            .spawn(move || {
+                backups.change(&uid, session, |_| {});
+            });
         if let Err(e) = spawned {
             log::warn!("the backup settings are not saved: {e}");
         }
