@@ -872,7 +872,7 @@ fn a_long_menu_is_shown_whole_in_a_tall_window() {
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| {
-            egui::Area::new(egui::Id::new("menu"))
+            egui::Area::new(egui::Id::unique("menu"))
                 .fixed_pos(egui::pos2(0.0, 0.0))
                 .show(ui.ctx(), |ui| {
                     crate::components::menu_body(ui, |ui| {
