@@ -89,6 +89,13 @@ impl<T: Transport + 'static> Live<T> {
         })
     }
 
+    /// Says which drafts a late key has made readable.
+    pub(in crate::real) fn drafts_recovered(&self, found: Vec<(ConvId, zalor_model::StoredDraft)>) {
+        if !found.is_empty() {
+            self.emit(ClientEvent::DraftsRecovered(found));
+        }
+    }
+
     pub(in crate::real) fn sync_progress(&self, phase: SyncPhase, text: impl Into<String>) {
         self.emit(ClientEvent::SyncProgress(SyncStatus {
             phase,

@@ -459,6 +459,8 @@ pub enum ClientEvent {
     },
     /// The drafts stored for this account, when it signs in.
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// Stored drafts that could be opened only later (their key came late).
+    DraftsRecovered(Vec<(ConvId, crate::drafts::StoredDraft)>),
     /// The stored recent searches ([`crate::recent_search`]).
     RecentSearchesLoaded(Vec<ConvId>),
     /// The stored search keywords (at sign-in).
@@ -681,6 +683,7 @@ zalo_redact::redacted_debug!(
         QuickMessagesLoaded,
         QuickMessageChanged,
         DraftsLoaded,
+        DraftsRecovered,
         RecentSearchesLoaded,
         ComposerLoadFailed,
         Contacts,

@@ -139,6 +139,8 @@ pub enum ComposerOutput {
         /// The pictures pasted into the input.
         images: Vec<zalor_model::DraftImage>,
     },
+    /// The older draft of `conv` was taken over or discarded.
+    DropOlderDraft(ConvId),
     /// A quick-message manager action.
     Quick(quick_manager::QuickAction),
     /// The draft changed to `text` (`pasted`: by a paste; `has_quote`: a reply is pending):
@@ -161,6 +163,7 @@ pub enum ComposerOutput {
 zalo_redact::redacted_debug!(
     enum ComposerOutput {
         Send,
+        DropOlderDraft,
         Sticker,
         Action,
         Request,
@@ -228,6 +231,7 @@ pub fn apply(
             draft,
             images,
         } => core.state_mut().save_draft_with(&conv, draft, images, now),
+        ComposerOutput::DropOlderDraft(conv) => core.state_mut().drop_older_draft(&conv),
         ComposerOutput::Outbox(OutboxAction::Took) => {
             core.state_mut().taken_back_done(conv);
             None

@@ -31,6 +31,9 @@ pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 
 type Map = BTreeMap<String, StoredDraft>;
 
+/// Stored drafts that a late key has made readable.
+type Found = Vec<(ConvId, StoredDraft)>;
+
 /// `<root>/drafts/<uid>/`: the pasted pictures of the account's drafts, `<hash>.png`.
 pub(in crate::real) fn files_dir(root: &Path, uid: &str) -> Option<PathBuf> {
     path(root, uid).map(|p| p.with_extension(""))
@@ -98,7 +101,7 @@ fn save_images(root: &Path, uid: &str, drafts: &Map, beside: bool) {
     let sealing = !beside && at_rest::key(root, uid).is_some();
     let dir = if sealing { &sealed } else { &plain };
     let mut kept = Vec::new();
-    for image in drafts.values().flat_map(|d| &d.images) {
+    for image in drafts.values().flat_map(StoredDraft::all_images) {
         let Some(path) = image_path(dir, image) else {
             continue;
         };
@@ -136,6 +139,9 @@ fn save_images(root: &Path, uid: &str, drafts: &Map, beside: bool) {
 
 /// Reads the pixels of a stored draft's pictures; one whose file is gone is dropped.
 fn load_images(root: &Path, uid: &str, draft: &mut StoredDraft) {
+    if let Some(older) = &mut draft.older {
+        load_images(root, uid, older);
+    }
     let dirs = [sealed_files_dir(root, uid), files_dir(root, uid)];
     draft.images.retain_mut(|image| {
         let Some(pixels) = dirs
@@ -199,8 +205,14 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Loaded {
         Sealed::Nothing => (Map::new(), false),
         Sealed::Unreadable => (Map::new(), true),
     };
-    // A plain file beside the sealed one is the newer: its drafts replace those of their chats.
-    map.extend(stored.plain.map(parse).unwrap_or_default());
+    // A plain file beside the sealed one is the newer: its drafts are those of their chats, and
+    // what the sealed one says otherwise is kept beside them.
+    for (conv, mut draft) in stored.plain.map(parse).unwrap_or_default() {
+        if let Some(old) = map.remove(&conv) {
+            draft.put_under(old);
+        }
+        map.insert(conv, draft);
+    }
     for draft in map.values_mut() {
         load_images(root, uid, draft);
     }
@@ -244,7 +256,7 @@ pub(crate) fn export(root: &Path, uid: &str) -> io::Result<Option<Exported>> {
         return Ok(None);
     }
     let mut pictures = Vec::new();
-    for image in stored.map.values().flat_map(|d| &d.images) {
+    for image in stored.map.values().flat_map(StoredDraft::all_images) {
         if !image.rgba.is_empty() {
             let png = png_of(image).map_err(io::Error::other)?;
             pictures.push((format!("{}.png", image.hash), png));
@@ -314,21 +326,34 @@ impl Store {
         }
     }
 
-    /// Takes in the sealed drafts once the key is there; what was written meanwhile stays.
-    /// Whether they are still out of reach.
-    fn join(&self, root: &Path, uid: &str, map: &mut Map) -> bool {
+    /// Takes in the sealed drafts once the key is there, each beside what was written
+    /// meanwhile. Whether they are still out of reach, and what was taken in.
+    fn join(&self, root: &Path, uid: &str, map: &mut Map) -> (bool, Found) {
         if !self.unjoined.load(Ordering::SeqCst) {
-            return false;
+            return (false, Vec::new());
         }
         let stored = load(root, uid);
         if stored.unreadable {
-            return true;
+            return (true, Vec::new());
         }
-        for (conv, draft) in stored.map {
-            map.entry(conv).or_insert(draft);
+        let mut found = Vec::new();
+        for (conv, old) in stored.map {
+            found.push((ConvId::new(conv.as_str()), old.clone()));
+            map.entry(conv)
+                .or_insert_with(|| {
+                    let mut empty = StoredDraft::holding(Box::new(old.clone()));
+                    empty.older = None;
+                    empty
+                })
+                .put_under(old);
         }
         self.unjoined.store(false, Ordering::SeqCst);
-        false
+        (false, found)
+    }
+
+    /// [`Self::join`] on its own, when a late key has arrived.
+    pub(in crate::real) fn recover(&self, root: &Path, uid: &str) -> Found {
+        self.join(root, uid, &mut self.lock()).1
     }
 
     /// What was stored, as the model's event wants it.
@@ -350,37 +375,65 @@ impl Store {
     }
 
     /// Records `draft` for `conv` (`None` removes it) and writes the file in the background.
+    /// An older draft held for the chat stays. Returns what a late key made readable.
     pub(in crate::real) fn set(
         &self,
         root: Option<PathBuf>,
         uid: &str,
         conv: &ConvId,
         draft: Option<StoredDraft>,
-    ) {
-        let mut beside = false;
-        let (ticket, snapshot) = {
-            let mut map = self.lock();
-            // Before the change, so that a draft cleared now stays cleared.
-            if let Some(root) = &root {
-                beside = self.join(root, uid, &mut map);
-            }
-            match draft {
-                Some(d) => {
-                    map.insert(conv.as_str().to_owned(), d);
+    ) -> Found {
+        self.change(root, uid, |map| {
+            let older = map.remove(conv.as_str()).and_then(|d| d.older);
+            let new = match draft {
+                Some(mut d) => {
+                    d.older = older;
+                    Some(d)
                 }
-                None => {
+                None => older.map(StoredDraft::holding),
+            };
+            if let Some(d) = new {
+                map.insert(conv.as_str().to_owned(), d);
+            }
+        })
+    }
+
+    /// Forgets `conv`'s older draft.
+    pub(in crate::real) fn drop_older(
+        &self,
+        root: Option<PathBuf>,
+        uid: &str,
+        conv: &ConvId,
+    ) -> Found {
+        self.change(root, uid, |map| {
+            if let Some(d) = map.get_mut(conv.as_str()) {
+                d.older = None;
+                if d.is_blank() {
                     map.remove(conv.as_str());
                 }
             }
+        })
+    }
+
+    fn change(&self, root: Option<PathBuf>, uid: &str, change: impl FnOnce(&mut Map)) -> Found {
+        let mut beside = false;
+        let mut found = Vec::new();
+        let (ticket, snapshot) = {
+            let mut map = self.lock();
+            // Before the change, so that what is forgotten now stays forgotten.
+            if let Some(root) = &root {
+                (beside, found) = self.join(root, uid, &mut map);
+            }
+            change(&mut map);
             (self.writer.ticket(), map.clone())
         };
-        let Some(root) = root else {
-            return;
-        };
-        let (uid, writer) = (uid.to_owned(), self.writer.clone());
-        drop(tokio::task::spawn_blocking(move || {
-            writer.run(ticket, || save(&root, &uid, &snapshot, beside));
-        }));
+        if let Some(root) = root {
+            let (uid, writer) = (uid.to_owned(), self.writer.clone());
+            drop(tokio::task::spawn_blocking(move || {
+                writer.run(ticket, || save(&root, &uid, &snapshot, beside));
+            }));
+        }
+        found
     }
 }
 
@@ -395,6 +448,7 @@ mod tests {
             quote: None,
             time: Timestamp(5),
             images: Vec::new(),
+            older: None,
         }
     }
 

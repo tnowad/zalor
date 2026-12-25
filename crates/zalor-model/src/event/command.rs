@@ -128,6 +128,11 @@ pub enum Command {
         conv: ConvId,
         draft: Option<crate::drafts::StoredDraft>,
     },
+    /// Forget the older draft kept beside `conv`'s ([`crate::drafts::StoredDraft::older`]); no
+    /// answer.
+    DropOlderDraft {
+        conv: ConvId,
+    },
     MarkRead {
         conv: ConvId,
         up_to: MsgId,
@@ -382,6 +387,7 @@ zalo_redact::redacted_debug!(
         DeleteQuickMessage,
         SaveRecentSearches,
         SaveDraft,
+        DropOlderDraft,
         MarkRead,
         React,
         PinToTop,

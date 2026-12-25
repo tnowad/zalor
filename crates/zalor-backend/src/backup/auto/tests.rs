@@ -85,6 +85,7 @@ fn drafts_file() -> Vec<u8> {
         quote: None,
         time: zalor_model::Timestamp(7),
         images: Vec::new(),
+        older: None,
     };
     serde_json::to_vec(&Drafts::from([("u:1".to_owned(), draft)])).unwrap()
 }

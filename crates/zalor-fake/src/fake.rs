@@ -310,6 +310,7 @@ impl Backend for FakeBackend {
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
                 Command::SaveDraft { .. }
+                | Command::DropOlderDraft { .. }
                 | Command::SaveRecentSearches(_)
                 | Command::SaveSearchWords(_) => {}
                 Command::MarkRead { conv, up_to } => {

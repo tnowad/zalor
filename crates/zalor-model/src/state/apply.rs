@@ -260,6 +260,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::DraftsRecovered(_)
             | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
@@ -449,6 +450,7 @@ impl State {
                 | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::OutboxRemoved { .. }
                 | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::DraftsRecovered(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }

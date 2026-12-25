@@ -335,8 +335,18 @@ impl<P: Platform> Runner<P> {
             },
             Command::SaveDraft { conv, draft } => {
                 if let Some(live) = live {
-                    live.drafts
+                    let found = live
+                        .drafts
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
+                    live.drafts_recovered(found);
+                }
+            }
+            Command::DropOlderDraft { conv } => {
+                if let Some(live) = live {
+                    let found = live
+                        .drafts
+                        .drop_older(live.sync_root.clone(), &live.uid, &conv);
+                    live.drafts_recovered(found);
                 }
             }
             Command::SaveRecentSearches(list) => {

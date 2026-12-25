@@ -729,7 +729,7 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
     let find = |wanted: &str| files.iter().find(|(name, _)| name == wanted);
     let drafts = match find(&drafts).map(|(_, data)| serde_json::from_slice::<Drafts>(data)) {
         Some(Ok(mut drafts)) => {
-            for draft in drafts.values_mut() {
+            let decode = |draft: &mut StoredDraft| {
                 draft.images.retain_mut(|image| {
                     let name = format!("{DRAFTS_DIR}/{uid}/{}.png", image.hash);
                     let pixels = find(&name)
@@ -744,6 +744,12 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
                         None => false,
                     }
                 });
+            };
+            for draft in drafts.values_mut() {
+                decode(draft);
+                if let Some(older) = &mut draft.older {
+                    decode(older);
+                }
             }
             drafts
         }

@@ -68,6 +68,10 @@ pub struct StoredDraft {
     /// Pasted pictures, in the order they will be sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<DraftImage>,
+    /// A draft that could not be opened while this one was written: kept beside it until the
+    /// user takes it over or discards it ([`State::drop_older_draft`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older: Option<Box<StoredDraft>>,
 }
 
 zalo_redact::redacted_debug!(struct StoredDraft { time });
@@ -81,7 +85,57 @@ impl StoredDraft {
 
     /// Whether the chat list says there is a draft: text or pictures.
     pub fn is_listed(&self) -> bool {
-        self.has_text() || !self.images.is_empty()
+        self.has_text() || !self.images.is_empty() || self.older.is_some()
+    }
+
+    /// Whether there is nothing of its own to send: no text, reply or picture.
+    pub fn is_blank(&self) -> bool {
+        self.text.text.trim().is_empty() && self.quote.is_none() && self.images.is_empty()
+    }
+
+    /// An empty draft that only holds `older`.
+    pub fn holding(older: Box<Self>) -> Self {
+        Self {
+            text: RichText::default(),
+            quote: None,
+            time: older.time,
+            images: Vec::new(),
+            older: Some(older),
+        }
+    }
+
+    /// Puts `old` under this draft, losing neither: a second older one is joined to the first.
+    pub fn put_under(&mut self, mut old: Self) {
+        if let Some(older) = old.older.take() {
+            self.put_under(*older);
+        }
+        if old.is_blank()
+            || (old.text == self.text && old.quote == self.quote && old.images == self.images)
+        {
+            return;
+        }
+        let Some(kept) = &mut self.older else {
+            self.older = Some(Box::new(old));
+            return;
+        };
+        if kept.text != old.text && !old.text.text.trim().is_empty() {
+            // The second text's formatting is dropped: its offsets are of its own text.
+            let joined = format!("{}\n{}", kept.text.text, old.text.text);
+            joined.trim().clone_into(&mut kept.text.text);
+        }
+        kept.quote = kept.quote.take().or(old.quote);
+        for image in old.images {
+            if !kept.images.contains(&image) {
+                kept.images.push(image);
+            }
+        }
+    }
+
+    /// The pictures of this draft and of the older one.
+    pub fn all_images(&self) -> impl Iterator<Item = &DraftImage> {
+        self.images
+            .iter()
+            .chain(self.older.iter().flat_map(|o| &o.images))
     }
 }
 
@@ -114,7 +168,10 @@ impl State {
     pub fn draft_preview(&self, conv: &ConvId) -> Option<&str> {
         self.draft(conv)
             .filter(|d| d.is_listed())
-            .map(|d| d.text.text.trim())
+            .map(|d| match &d.older {
+                Some(older) if d.is_blank() => older.text.text.trim(),
+                _ => d.text.text.trim(),
+            })
     }
 
     /// Whether the stored drafts have arrived (the composer waits for them before it fills a
@@ -160,8 +217,18 @@ impl State {
                     text,
                     quote,
                     images,
+                    older: None,
                 }
             });
+        // The older draft stays until it is taken over or discarded.
+        let older = self.drafts.map.get(conv).and_then(|d| d.older.clone());
+        let new = match (new, older) {
+            (Some(mut new), older) => {
+                new.older = older;
+                Some(new)
+            }
+            (None, older) => older.map(StoredDraft::holding),
+        };
         if self.drafts.map.get(conv) == new.as_ref() {
             return None;
         }
@@ -183,6 +250,26 @@ impl State {
         })
     }
 
+    /// Drafts that could not be opened when the others were read: each is offered beside what
+    /// was written meanwhile ([`crate::ClientEvent::DraftsRecovered`]).
+    pub(crate) fn drafts_recovered(&mut self, list: Vec<(ConvId, StoredDraft)>) {
+        for (conv, old) in list {
+            recover(&mut self.drafts.map, conv, old);
+        }
+        self.resort();
+    }
+
+    /// Forgets `conv`'s older draft, taken over or not wanted.
+    pub fn drop_older_draft(&mut self, conv: &ConvId) -> Option<Command> {
+        let draft = self.drafts.map.get_mut(conv)?;
+        draft.older.take()?;
+        if draft.is_blank() {
+            self.drafts.map.remove(conv);
+        }
+        self.resort();
+        Some(Command::DropOlderDraft { conv: conv.clone() })
+    }
+
     /// The drafts read from disk. A draft written in this run is kept over the stored one.
     pub(crate) fn drafts_read(&mut self, list: Vec<(ConvId, StoredDraft)>) {
         for (conv, draft) in list {
@@ -191,6 +278,24 @@ impl State {
         self.drafts.loaded = true;
         self.resort();
     }
+}
+
+/// Puts `old`, a draft opened late, beside what `map` has for `key`.
+pub fn recover<K: std::hash::Hash + Eq, S: std::hash::BuildHasher>(
+    map: &mut HashMap<K, StoredDraft, S>,
+    key: K,
+    old: StoredDraft,
+) {
+    if old.is_blank() && old.older.is_none() {
+        return;
+    }
+    map.entry(key)
+        .or_insert_with(|| {
+            let mut empty = StoredDraft::holding(Box::new(old.clone()));
+            empty.older = None;
+            empty
+        })
+        .put_under(old);
 }
 
 #[cfg(test)]
@@ -281,17 +386,49 @@ mod tests {
             quote: None,
             time: Timestamp(1),
             images: Vec::new(),
+            older: None,
         };
         let other = StoredDraft {
             text: RichText::plain("other"),
             quote: Some(quote()),
             time: Timestamp(2),
             images: Vec::new(),
+            older: None,
         };
         s.drafts_read(vec![(c.clone(), old), (conv("u:2"), other)]);
         assert!(s.drafts_loaded());
         assert_eq!(s.draft_preview(&c), Some("new"));
         assert_eq!(s.draft_preview(&conv("u:2")), Some("other"));
+    }
+
+    #[test]
+    fn a_draft_opened_late_is_offered_and_outlives_typing_and_erasing() {
+        let mut s = State::new();
+        let c = conv("u:1");
+        s.save_draft(&c, Some((RichText::plain("new"), None)), Timestamp(5));
+        let old = StoredDraft {
+            text: RichText::plain("old"),
+            quote: None,
+            time: Timestamp(1),
+            images: Vec::new(),
+            older: None,
+        };
+        s.drafts_recovered(vec![(c.clone(), old.clone()), (conv("u:2"), old)]);
+        let held = |s: &State, c: &ConvId| {
+            let older = s.draft(c).unwrap().older.as_ref().unwrap();
+            older.text.text.clone()
+        };
+        assert_eq!(s.draft_preview(&c), Some("new"));
+        assert_eq!(held(&s, &c), "old");
+        assert_eq!(s.draft_preview(&conv("u:2")), Some("old"));
+        s.save_draft(&c, None, Timestamp(6));
+        assert_eq!(held(&s, &c), "old");
+        s.save_draft(&c, Some((RichText::plain("again"), None)), Timestamp(7));
+        assert_eq!(held(&s, &c), "old");
+        assert!(s.drop_older_draft(&c).is_some());
+        assert!(s.draft(&c).unwrap().older.is_none());
+        assert!(s.drop_older_draft(&conv("u:2")).is_some());
+        assert!(s.draft(&conv("u:2")).is_none());
     }
 
     #[test]
@@ -352,6 +489,7 @@ mod tests {
     #[test]
     fn stored_draft_round_trips_through_json() {
         let d = StoredDraft {
+            older: None,
             text: RichText {
                 quick_replies: Vec::new(),
                 text: "Chào @An".into(),

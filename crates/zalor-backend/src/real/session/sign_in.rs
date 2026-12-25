@@ -9,11 +9,39 @@ use crate::real::{
     password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
     versions_live, voice_text, watch,
 };
+use zalo_client::Transport;
 use zalo_client::at_rest::NoKey;
 use zalo_client::at_rest::account as data_key;
 
 /// How long a sign-in waits for the secret store.
+/// Offers the drafts that were out of reach once a late key is there.
+fn recover_drafts<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &Arc<Live<T>>) {
+    let live = Arc::downgrade(live);
+    drop(tokio::spawn(async move {
+        if !matches!(fetch.await, Ok(Ok(()))) {
+            return;
+        }
+        let Some(live) = live.upgrade() else {
+            return;
+        };
+        let found = tokio::task::spawn_blocking({
+            let live = live.clone();
+            move || {
+                live.sync_root
+                    .as_deref()
+                    .map_or_else(Vec::new, |root| live.drafts.recover(root, &live.uid))
+            }
+        })
+        .await
+        .unwrap_or_default();
+        live.drafts_recovered(found);
+    }));
+}
+
 const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A key fetch that outlasted the sign-in's wait.
+type KeyFetch = tokio::task::JoinHandle<Result<(), NoKey>>;
 
 impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn startup(&mut self) {
@@ -192,9 +220,10 @@ impl<P: Platform> Runner<P> {
             }
         };
         // Before anything stored of the account is read.
-        if let Some(root) = sync_root.clone() {
-            self.open_data_key(root, &session.uid).await;
-        }
+        let late_key = match sync_root.clone() {
+            Some(root) => self.open_data_key(root, &session.uid).await,
+            None => None,
+        };
         let keyring = self.platform.e2ee_keyring();
         let uid = session.uid.clone();
         let root = sync_root.clone();
@@ -303,6 +332,9 @@ impl<P: Platform> Runner<P> {
             // Held sends have their way out in the notice, also while offline.
             e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            if let Some(fetch) = late_key {
+                recover_drafts(fetch, live);
+            }
             live.outbox.show(&self.events, &live.fence);
             if let Some(root) = live.sync_root.clone() {
                 let uid = live.uid.clone();
@@ -348,13 +380,13 @@ impl<P: Platform> Runner<P> {
     }
 
     /// The key of what is kept encrypted on this device. A secret store that does not answer
-    /// does not hold up the sign-in: a key that comes late is used by what opens files later.
-    async fn open_data_key(&self, root: std::path::PathBuf, uid: &str) {
+    /// does not hold up the sign-in: the fetch still under way is returned.
+    async fn open_data_key(&self, root: std::path::PathBuf, uid: &str) -> Option<KeyFetch> {
         let keyring = self.platform.e2ee_keyring();
         let uid = uid.to_owned();
-        let fetch =
+        let mut fetch =
             tokio::task::spawn_blocking(move || data_key::open(&root, &uid, keyring.as_deref()));
-        let locked = match tokio::time::timeout(KEY_WAIT, fetch).await {
+        let locked = match tokio::time::timeout(KEY_WAIT, &mut fetch).await {
             Ok(Ok(Ok(()))) => false,
             Ok(Ok(Err(NoKey::NoStore))) => {
                 log::info!("no secret store: the message history is not encrypted");
@@ -367,6 +399,7 @@ impl<P: Platform> Runner<P> {
                 message: t("err.history_locked").into(),
             });
         }
+        (!fetch.is_finished()).then_some(fetch)
     }
 
     pub(in crate::real) fn connect_realtime(&mut self, session: &Session, device: &DeviceId) {

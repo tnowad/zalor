@@ -116,6 +116,10 @@ async fn a_key_that_comes_late_costs_no_draft() {
 
     for wrong in [None, Some(2)] {
         lock_with(&root, wrong);
+        draft_store::save(&root, "7", &Default::default(), false);
+        lock_with(&root, Some(1));
+        draft_store::save(&root, "7", &old, false);
+        lock_with(&root, wrong);
         let loaded = draft_store::load(&root, "7");
         assert!(loaded.unreadable && loaded.map.is_empty());
         // Typed, and cleared again, without the key.
@@ -135,8 +139,49 @@ async fn a_key_that_comes_late_costs_no_draft() {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let all = draft_store::load(&root, "7").map;
         assert_eq!(all.len(), 3, "{wrong:?}");
-        assert_eq!(all["u:1"].images[0].rgba.as_ref(), [9, 8, 7, 255]);
+        let older = all["u:1"].older.as_ref().unwrap();
+        assert_eq!(older.images[0].rgba.as_ref(), [9, 8, 7, 255]);
     }
+    lock_with(&root, None);
+}
+
+/// Typing into a chat whose sealed draft was never shown, and erasing it again, keeps that
+/// draft beside; only dropping it removes it.
+#[tokio::test]
+async fn a_draft_nobody_saw_is_not_written_over() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().to_owned();
+    let conv = zalor_model::ConvId::new("u:1");
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(200));
+    lock_with(&root, Some(1));
+    let old = [("u:1".to_owned(), typed("secret old"))].into();
+    draft_store::save(&root, "7", &old, false);
+
+    lock_with(&root, None);
+    let store = draft_store::Store::with(draft_store::load(&root, "7"));
+    let found = store.set(Some(root.clone()), "7", &conv, Some(typed("new")));
+    assert!(found.is_empty());
+    lock_with(&root, Some(1));
+    assert_eq!(store.recover(&root, "7").len(), 1);
+    store.set(Some(root.clone()), "7", &conv, None);
+    store.set(Some(root.clone()), "7", &conv, Some(typed("newer")));
+    pause().await;
+    let kept = draft_store::load(&root, "7").map;
+    assert_eq!(kept["u:1"].text.text, "newer");
+    assert_eq!(kept["u:1"].older.as_ref().unwrap().text.text, "secret old");
+    store.drop_older(Some(root.clone()), "7", &conv);
+    pause().await;
+    assert!(draft_store::load(&root, "7").map["u:1"].older.is_none());
+
+    // The same when the key is there only at the next start.
+    lock_with(&root, None);
+    let store = draft_store::Store::with(draft_store::load(&root, "7"));
+    store.set(Some(root.clone()), "7", &conv, Some(typed("unkeyed")));
+    pause().await;
+    lock_with(&root, Some(1));
+    let kept = draft_store::load(&root, "7").map;
+    assert_eq!(kept["u:1"].text.text, "unkeyed");
+    assert_eq!(kept["u:1"].older.as_ref().unwrap().text.text, "newer");
     lock_with(&root, None);
 }
 
