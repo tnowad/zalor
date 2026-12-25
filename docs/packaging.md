@@ -334,6 +334,11 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
 5. Review the draft and publish it. If CI failed for a reason that a re-run cures, re-run it,
    then re-run the failed release job.
 
+If a package job fails after compiling (a disk image that would not mount, a download), use
+"Re-run failed jobs": the Linux, macOS and Windows jobs keep what they compiled on the run for
+three days, and the second attempt only packages it. Downloads and the macOS disk image are
+already tried several times within one attempt.
+
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
 artifacts without creating a release. Package builds save no build cache unless `save_cache` is
 ticked: GitHub keeps 10 GB per repository, which CI's caches need.
