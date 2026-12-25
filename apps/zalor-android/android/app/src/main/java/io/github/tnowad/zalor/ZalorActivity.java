@@ -12,6 +12,7 @@ import android.view.ViewGroup;
  * called from the Rust thread (crates/zalor-ui/src/platform/android_ime.rs) and run on the UI thread.
  */
 public class ZalorActivity extends NativeActivity {
+    private static final String PLACE = "zalor.place";
     // NativeActivity loads the library with dlopen, which does not resolve Java's native
     // methods; loading it here as well does.
     static {
@@ -40,7 +41,16 @@ public class ZalorActivity extends NativeActivity {
         backups = new BackupFolder(this);
         // Before the first frame: the recent apps must not see a locked app's window.
         guard = new Guard(this);
-        if (savedInstanceState == null) {
+        if (savedInstanceState != null) {
+            String place = savedInstanceState.getString(PLACE);
+            if (place != null && !place.isEmpty()) {
+                SystemUi.nativeRestore(place);
+            }
+        }
+        // An intent replayed from the recent apps was carried out when it first came: sharing
+        // it again would send the same files twice.
+        if (savedInstanceState == null
+                && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             files.receive(getIntent());
             link(getIntent());
         }
@@ -55,6 +65,18 @@ public class ZalorActivity extends NativeActivity {
         systemUi = new SystemUi(this);
         systemUi.attach();
         Notify.attach(this, savedInstanceState == null);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString(PLACE, SystemUi.nativeResume());
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        SystemUi.nativeTrimMemory();
     }
 
     @Override

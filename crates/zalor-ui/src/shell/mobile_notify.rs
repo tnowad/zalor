@@ -467,6 +467,11 @@ impl NetworkGate {
         }
     }
 
+    /// Whether the last network that was reported is gone.
+    pub fn offline(&self) -> bool {
+        self.started && self.current.is_none()
+    }
+
     /// The device left Doze.
     pub fn woke(&mut self, now: Instant) -> bool {
         self.ask(now)

@@ -33,7 +33,10 @@ pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
 
+pub mod budget;
 pub mod outward;
+#[cfg(any(target_os = "android", test))]
+pub mod resume;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -284,6 +287,7 @@ pub(crate) fn set_waker(ctx: Context) {
 
 /// Asks for a frame: something arrived. Callable from any thread.
 pub fn wake() {
+    crate::diagnostics::vitals::woken();
     if let Some(ctx) = WAKER.get() {
         ctx.request_repaint();
     }

@@ -27,6 +27,11 @@ pub fn set_autoplay_restriction(restricted: fn() -> bool) {
     let _ = RESTRICTED.set(restricted);
 }
 
+/// Whether the app said to hold back ([`set_autoplay_restriction`]).
+pub(crate) fn restricted() -> bool {
+    RESTRICTED.get().is_some_and(|f| f())
+}
+
 /// A video the log painted in this frame.
 #[derive(Clone, PartialEq, Eq)]
 struct Wanted {

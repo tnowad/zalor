@@ -11,6 +11,7 @@
 //! 4001, 5011, 5012) and the client goes back to the first one after
 //! `reset_endpoint` (300 s).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, SystemTime};
@@ -61,6 +62,18 @@ impl Default for RetryPolicy {
     }
 }
 
+/// Whether the system says there is no network at all.
+static OFFLINE: AtomicBool = AtomicBool::new(false);
+
+/// The longest wait while offline: the system says when a network is back, and asks for a
+/// reconnect then.
+const OFFLINE_DELAY: Duration = Duration::from_mins(5);
+
+/// Told by an app that hears about the network (Android). Offline, retries are far apart.
+pub fn set_offline(offline: bool) {
+    OFFLINE.store(offline, Ordering::Relaxed);
+}
+
 impl RetryPolicy {
     /// Delay before retry number `failures` (1-based, consecutive failures)
     /// after a disconnect for `reason`. `random` is any u64, for the noise.
@@ -69,6 +82,11 @@ impl RetryPolicy {
             FailureClass::Immediate => return Duration::ZERO,
             FailureClass::Kicked => self.kicked_delay,
             FailureClass::Endpoint | FailureClass::Other => self.base_delay(failures),
+        };
+        let base = if OFFLINE.load(Ordering::Relaxed) {
+            OFFLINE_DELAY
+        } else {
+            base
         };
         self.with_noise(base, random)
     }

@@ -38,10 +38,6 @@ const TIME_BUDGET: Duration = Duration::from_secs(2);
 /// Frames read from one GIF, however small they are.
 #[cfg(any(not(target_arch = "wasm32"), test))]
 const MAX_FRAMES: usize = 1000;
-/// Frame bytes kept over all animations.
-const MAX_TOTAL_BYTES: usize = 128 * 1024 * 1024;
-/// Animations kept at most; the least recently shown go first.
-const MAX_ANIMATIONS: usize = 24;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 /// A delay of this many ms or less plays as [`SLOW`]: what browsers do with `0` and `1` cs.
 const MIN_DELAY_MS: u32 = 10;
@@ -291,6 +287,10 @@ pub(crate) fn set_pause(ctx: &Context, choice: Option<bool>) {
 /// Whether GIFs and stickers stay still until pointed at: the person's choice, else "reduce
 /// motion".
 pub(crate) fn paused(ctx: &Context) -> bool {
+    // A battery or data saver stills them whatever was chosen: every frame costs.
+    if crate::media::autoplay::restricted() {
+        return true;
+    }
     ctx.data(|d| d.get_temp::<Pause>(pause_id()))
         .and_then(|p| p.0)
         .unwrap_or_else(|| crate::look::reduced_motion(ctx))
@@ -387,16 +387,17 @@ pub(crate) fn trim(ctx: &Context) {
 /// Drops the animations shown least recently until their number and their frames are within
 /// bounds. The one shown last stays.
 fn evict(anims: &mut HashMap<String, Anim>) {
+    let (bytes, most) = crate::platform::budget::animations();
     let size = |a: &Anim| a.frames.bytes();
     let mut total: usize = anims.values().map(size).sum();
-    if anims.len() <= MAX_ANIMATIONS && total <= MAX_TOTAL_BYTES {
+    if anims.len() <= most && total <= bytes {
         return;
     }
     let mut by_use: Vec<(u64, String)> = anims.iter().map(|(u, a)| (a.used, u.clone())).collect();
     by_use.sort_unstable();
     by_use.pop();
     for (_, url) in by_use {
-        if anims.len() <= MAX_ANIMATIONS && total <= MAX_TOTAL_BYTES {
+        if anims.len() <= most && total <= bytes {
             break;
         }
         if let Some(gone) = anims.remove(&url) {

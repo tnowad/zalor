@@ -5,6 +5,8 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+#[cfg(any(target_os = "android", test))]
+mod resume;
 mod desktop;
 #[cfg(test)]
 pub(crate) use desktop::counted_unread;
@@ -173,6 +175,9 @@ pub struct UiApp {
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
+    /// Where to take the user back to after the system ended the app.
+    #[cfg(any(target_os = "android", test))]
+    resume: Option<crate::resume::Place>,
     contacts: ContactsView,
     info: InfoPanel,
     /// Photos, files, cards and screenshots for the open conversation.
@@ -357,6 +362,8 @@ impl UiApp {
             collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
+            #[cfg(any(target_os = "android", test))]
+            resume: None,
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
             // The composer toolbar drives the attachments and draws the upload chips.

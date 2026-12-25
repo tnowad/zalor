@@ -302,6 +302,21 @@ impl Deck {
         }
     }
 
+    /// Lets go of decoded messages past `most`, but the one in the player.
+    fn keep_decoded(&mut self, most: usize) {
+        let spare: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(url, e)| {
+                matches!(e, Entry::Ready { .. }) && self.active.as_ref() != Some(*url)
+            })
+            .map(|(url, _)| url.clone())
+            .collect();
+        for url in spare.iter().take(spare.len().saturating_sub(most)) {
+            self.entries.remove(url);
+        }
+    }
+
     /// Takes finished decodes in, starting the ones that were clicked. Returns whether
     /// anything changed.
     pub fn poll(&mut self) -> bool {
@@ -479,6 +494,7 @@ pub fn after_frame(
             deck.click(&next);
             ctx.request_repaint();
         }
+        deck.keep_decoded(crate::platform::budget::decoded_voices());
         if deck.poll() {
             ctx.request_repaint();
         } else if deck.is_busy() {

@@ -2,9 +2,11 @@ package io.github.tnowad.zalor;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -29,12 +31,37 @@ final class SystemUi {
 
     static native void nativeTrimMemory();
 
+    /** How much the phone has: little memory, and the screen's long side in pixels. */
+    private static native void nativeDevice(boolean lowMemory, int screen);
+
+    /** Before Android 11: the window was laid out anew. */
+    private static native void nativeLayout();
+
+    /** The place to come back to, for the saved instance state; empty for none. */
+    static native String nativeResume();
+
+    static native void nativeRestore(String place);
+
+    /** Phones sold with 3 GB report less than this. */
+    private static final long LITTLE = 3_500_000_000L;
+
     private final Activity activity;
     SystemUi(Activity activity) {
         this.activity = activity;
     }
 
     void attach() {
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        ActivityManager manager = activity.getSystemService(ActivityManager.class);
+        manager.getMemoryInfo(memory);
+        DisplayMetrics screen = activity.getResources().getDisplayMetrics();
+        nativeDevice(manager.isLowRamDevice() || memory.totalMem < LITTLE,
+                Math.max(screen.widthPixels, screen.heightPixels));
+        if (Build.VERSION.SDK_INT < 30) {
+            // Nothing else tells that the keyboard or the bars moved the content.
+            activity.getWindow().getDecorView().getViewTreeObserver()
+                    .addOnGlobalLayoutListener(SystemUi::nativeLayout);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             edgeToEdge();
         }

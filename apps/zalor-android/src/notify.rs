@@ -1259,6 +1259,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeNetworkAvailable<'lo
     _class: JClass<'local>,
     network: i64,
 ) {
+    zalo_realtime::set_offline(false);
     reconnect(hub(|h| h.network.available(network, Instant::now())));
 }
 
@@ -1269,7 +1270,11 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeNetworkLost<'local>(
     _class: JClass<'local>,
     network: i64,
 ) {
-    hub(|h| h.network.lost(network));
+    let offline = hub(|h| {
+        h.network.lost(network);
+        h.network.offline()
+    });
+    zalo_realtime::set_offline(offline);
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

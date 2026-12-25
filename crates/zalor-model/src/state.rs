@@ -13,6 +13,7 @@ mod guard;
 mod history_log;
 mod history_query;
 mod media;
+pub use media::limit_held_media;
 mod message;
 mod messaging;
 #[cfg(test)]

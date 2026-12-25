@@ -11,6 +11,7 @@ pub(crate) mod live;
 pub(crate) mod page;
 pub(crate) mod report;
 pub mod ring;
+pub mod vitals;
 #[cfg(test)]
 mod tests;
 pub(crate) mod welcome;
