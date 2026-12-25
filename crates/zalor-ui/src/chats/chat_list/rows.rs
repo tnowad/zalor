@@ -199,10 +199,7 @@ fn filter_menu(
             }
         });
     }
-    // Without labels there is nothing to set apart from "manage".
-    if !state.labels().is_empty() {
-        ui.separator();
-    }
+    ui.separator();
     for l in state.labels() {
         if chat_list_menu::label_entry(ui, l, current == Some(l.id), false).clicked() {
             *picked = Some(FilterPick::Label(l.id));
