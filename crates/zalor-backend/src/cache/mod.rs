@@ -29,9 +29,7 @@ mod tests;
 mod writer;
 
 use crate::lock_order;
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -106,6 +104,8 @@ struct Held {
     /// heard of the sign-out must not bring their files back, since the app may end before the
     /// writer looks again.
     signed_out: BTreeSet<PathBuf>,
+    /// How often each was signed out, also when it has signed in again since.
+    sign_outs: BTreeMap<PathBuf, u64>,
     /// How many removals there have been.
     removals: u64,
 }
@@ -121,6 +121,7 @@ impl Lock {
         Self {
             held: Mutex::new(Held {
                 signed_out: BTreeSet::new(),
+                sign_outs: BTreeMap::new(),
                 removals: 0,
             }),
             waiting: AtomicUsize::new(0),
@@ -168,6 +169,12 @@ pub(crate) struct Files {
 impl Files {
     pub(crate) fn signed_out(&self, folder: &Path) -> bool {
         self.held.signed_out.contains(folder)
+    }
+
+    /// How often this run has signed the account of `folder` out. Work that began under one
+    /// count writes nothing under another.
+    pub(crate) fn sign_outs(&self, folder: &Path) -> u64 {
+        self.held.sign_outs.get(folder).copied().unwrap_or_default()
     }
 
     /// Says that files are about to be removed: a write that lets go of the lock on its way
@@ -226,8 +233,38 @@ pub(crate) fn files(data_dir: &Path) -> Files {
 pub(crate) fn signing_out(data_dir: &Path, uid: &str) -> Files {
     let mut files = files(data_dir);
     files.removing();
-    files.held.signed_out.extend(path_for(data_dir, uid));
+    if let Some(folder) = path_for(data_dir, uid) {
+        *files.held.sign_outs.entry(folder.clone()).or_default() += 1;
+        files.held.signed_out.insert(folder);
+    }
     files
+}
+
+/// How often this run has signed `uid` out. Long work of an account takes this as it starts
+/// and writes what is the account's only through [`unless_signed_out`] with it.
+pub fn sign_outs(data_dir: &Path, uid: &str) -> u64 {
+    path_for(data_dir, uid).map_or(0, |folder| files(data_dir).sign_outs(&folder))
+}
+
+/// Runs `write` (which blocks, and takes no lock of the account files) if `uid` was not signed
+/// out since [`sign_outs`] gave `session`. A sign-out removes the files before it or after it.
+/// Never called with the model locked.
+pub fn unless_signed_out<R>(
+    data_dir: &Path,
+    uid: &str,
+    session: u64,
+    write: impl FnOnce() -> R,
+) -> Option<R> {
+    let folder = path_for(data_dir, uid)?;
+    let files = files(data_dir);
+    (files.sign_outs(&folder) == session).then(write)
+}
+
+/// Marks `uid` as signing out, as the removal of its files does. For tests of what must then
+/// write nothing.
+#[doc(hidden)]
+pub fn mark_signed_out(data_dir: &Path, uid: &str) {
+    drop(signing_out(data_dir, uid));
 }
 
 /// `uid` has signed in again: its cache is wanted.
