@@ -1,5 +1,6 @@
 use super::*;
 use crate::contacts::{BlockedUser, ContactsCommand, ContactsEvent};
+use crate::group_admin::AdminEvent;
 use crate::{Account, ClientEvent, Conversation, IncomingMessage};
 
 /// The client's side of it: the disk and the server's block list.
@@ -469,4 +470,28 @@ fn quick_messages_and_versions_are_bounded() {
         );
     }
     assert_eq!(s.writing().versions.len(), MAX_VERSIONS_PER_CHAT);
+}
+
+#[test]
+fn leaving_the_group_stops_it_for_good() {
+    for removed in [false, true] {
+        let mut s = state();
+        let mut w = World::new();
+        let g = ConvId::new("g:7");
+        plan_in(&mut s, &mut w, g.clone(), None);
+        let event = if removed {
+            AdminEvent::MembersRemoved {
+                conv: g,
+                users: vec![UserId::new("1")],
+                blocked: false,
+            }
+        } else {
+            AdminEvent::Disbanded { conv: g }
+        };
+        let commands = s.apply(ClientEvent::GroupAdmin(event));
+        w.run(&mut s, commands);
+        // At once, not only when its time comes: being let in again must not send it.
+        assert_eq!(states(&s), [PlanState::CannotSend], "removed: {removed}");
+        assert!(w.sent.is_empty());
+    }
 }

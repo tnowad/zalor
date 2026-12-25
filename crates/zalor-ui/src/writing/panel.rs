@@ -117,7 +117,14 @@ fn when(at: i64) -> String {
         .map_or_else(String::new, |d| d.format("%H:%M %d/%m/%Y").to_string())
 }
 
-fn status(p: &Planned) -> String {
+fn status(state: &State, p: &Planned) -> String {
+    let left = state
+        .group_admin()
+        .info(&p.conv)
+        .is_some_and(|i| i.removed || i.disbanded);
+    if p.state == PlanState::CannotSend && left {
+        return t("writing.left_group").to_owned();
+    }
     let key = match p.state {
         PlanState::Waiting => return tf("writing.goes_at", &[("time", &when(p.at))]),
         PlanState::Missed => "writing.missed",
@@ -176,7 +183,7 @@ pub(crate) fn planned(ctx: &Context, state: &State, out: &mut Vec<Done>) -> (boo
                     let line = if stopped && !state.writing_on_disk() {
                         t("writing.saving").to_owned()
                     } else {
-                        status(p)
+                        status(state, p)
                     };
                     ui.add(egui::Label::new(egui::RichText::new(line).small()).wrap());
                     ui.horizontal_wrapped(|ui| {

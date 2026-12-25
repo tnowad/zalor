@@ -616,6 +616,12 @@ impl State {
         let versions = self.writing.data.versions.len();
         self.writing.data.versions.retain(|v| v.conv != *conv);
         self.writing.dirty |= versions != self.writing.data.versions.len();
+        self.planned_stop_sends(conv);
+    }
+
+    /// The account may not send in the chat any more: what is planned for it stays stopped,
+    /// also should it be let in again.
+    pub(crate) fn planned_stop_sends(&mut self, conv: &ConvId) {
         for p in &mut self.writing.data.planned {
             if p.conv == *conv && matches!(p.state, PlanState::Waiting | PlanState::Going) {
                 p.state = PlanState::CannotSend;

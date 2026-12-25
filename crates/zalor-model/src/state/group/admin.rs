@@ -244,6 +244,7 @@ impl State {
             }
             AdminEvent::Left { conv } => self.forget_group(&conv),
             AdminEvent::Disbanded { conv } => {
+                self.planned_stop_sends(&conv);
                 self.planner_left(&conv);
                 self.group_admin.entry(&conv).disbanded = true;
             }
@@ -356,6 +357,7 @@ impl State {
         }
         if removed_me {
             info.removed = true;
+            self.planned_stop_sends(conv);
             self.planner_left(conv);
         }
         self.count_members(conv, -i64::try_from(gone).unwrap_or(0));
