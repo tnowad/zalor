@@ -387,3 +387,52 @@ fn sections_fold_and_a_jump_opens_the_one_it_goes_to() {
     frame(vec![button(false)]);
     assert!(painted(&frame(Vec::new()), "one"));
 }
+
+/// Offline, or before Zalo answered, the settings cannot be changed, but a folded section of
+/// them still opens to show what is there.
+#[test]
+fn a_folded_section_of_zalo_settings_opens_before_they_are_loaded() {
+    use crate::components::section;
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    let state = State::default();
+    let mut view = crate::privacy_ui::PrivacyView::default();
+    let mut actions = Vec::new();
+    let mut frame = |events: Vec<Event>| {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 1600.0))),
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            section::fold_cards(ui.ctx(), true);
+            crate::privacy_ui::privacy(ui, &state, &mut view, &mut actions);
+        });
+        out.textures_delta.clear();
+        for shape in &out.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                seen.push((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                ));
+            }
+        }
+        seen
+    };
+    frame(Vec::new());
+    let seen = frame(Vec::new());
+    let title = crate::i18n::t("privacy.personal");
+    let row = crate::i18n::t("privacy.show_status");
+    assert!(!seen.iter().any(|(s, _)| s == row));
+    let at = seen.iter().find(|(s, _)| s == title).expect("a title").1;
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(at), button(true)]);
+    frame(vec![button(false)]);
+    assert!(frame(Vec::new()).iter().any(|(s, _)| s == row));
+}
