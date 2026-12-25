@@ -619,6 +619,24 @@ public final class FileActions {
                 || (network != null && network.isActiveNetworkMetered());
     }
 
+    /** For the battery page: 1 power saver, 2 data saver, 4 metered, 8 no battery optimisation. */
+    public int powerState() {
+        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        ConnectivityManager network =
+                (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+        int bits = 0;
+        if (power != null) {
+            bits |= power.isPowerSaveMode() ? 1 : 0;
+            bits |= power.isIgnoringBatteryOptimizations(activity.getPackageName()) ? 8 : 0;
+        }
+        if (network != null) {
+            bits |= network.getRestrictBackgroundStatus()
+                    == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED ? 2 : 0;
+            bits |= network.isActiveNetworkMetered() ? 4 : 0;
+        }
+        return bits;
+    }
+
     /** Rust has checked the scheme (web, mail, phone, a place on the map). */
     public void openUrl(String url) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme());

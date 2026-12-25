@@ -76,3 +76,13 @@ extern "system" fn Java_io_github_tnowad_zalor_SystemUi_nativeBack<'local>(
     BACK.store(true, Ordering::Relaxed);
     crate::platform::wake();
 }
+
+/// `onTrimMemory`, from the UI thread of the activity: also while no frame is drawn.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_SystemUi_nativeTrimMemory<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    crate::platform::trim_memory();
+}

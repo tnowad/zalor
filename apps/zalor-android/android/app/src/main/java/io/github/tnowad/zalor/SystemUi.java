@@ -26,6 +26,8 @@ final class SystemUi {
 
     private static native void nativeBack();
 
+    static native void nativeTrimMemory();
+
     private final Activity activity;
     /** An OnBackInvokedCallback while registered; Object so that the class loads before 33. */
     private Object back;

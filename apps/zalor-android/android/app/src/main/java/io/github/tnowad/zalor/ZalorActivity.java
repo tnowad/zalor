@@ -99,6 +99,16 @@ public class ZalorActivity extends NativeActivity {
         }
     }
 
+    /** Android is short of memory, or zalor is out of sight: the pictures go back. */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            SystemUi.nativeTrimMemory();
+        }
+    }
+
     /** The manifest keeps the activity for these changes; the Rust side follows them. */
     @Override
     public void onConfigurationChanged(Configuration configuration) {

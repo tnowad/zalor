@@ -110,7 +110,7 @@ use platform::web_back;
 use platform::{android, android_a11y, android_ime, android_window};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
+    autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
     maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search, settings_ui,
     storage_job, storage_ui,
 };
@@ -143,6 +143,7 @@ pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use settings::auto_backup;
+pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,

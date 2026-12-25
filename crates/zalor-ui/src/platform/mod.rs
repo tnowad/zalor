@@ -275,6 +275,14 @@ pub fn wake() {
     }
 }
 
+/// Gives back the pictures not on screen.
+#[cfg(target_os = "android")]
+pub(crate) fn trim_memory() {
+    if let Some(ctx) = WAKER.get() {
+        crate::media::trim(ctx);
+    }
+}
+
 /// Takes `incoming` for the next frame. Callable from any thread; a picture is decoded here, so
 /// not from the UI's.
 pub fn deliver(incoming: Incoming) {

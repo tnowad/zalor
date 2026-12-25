@@ -71,6 +71,26 @@ pub(crate) fn watch_saving() {
     });
 }
 
+/// What the battery page shows (`FileActions.powerState`).
+pub(crate) fn watch_power() {
+    zalor_ui::set_power_reader(|| {
+        let mut bits = None;
+        PLATFORM.get()?.with_files(|env, files| {
+            bits = Some(
+                env.call_method(files, jni_str!("powerState"), jni_sig!(() -> jint), &[])?
+                    .i()?,
+            );
+            Ok(())
+        });
+        bits.map(|bits| zalor_ui::PowerState {
+            power_saver: bits & 1 != 0,
+            data_saver: bits & 2 != 0,
+            metered: bits & 4 != 0,
+            unrestricted: bits & 8 != 0,
+        })
+    });
+}
+
 struct Android(AndroidApp);
 
 impl Android {
