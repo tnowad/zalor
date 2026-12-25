@@ -43,6 +43,8 @@ pub mod login;
 pub mod realtime;
 pub mod seal;
 pub mod session;
+#[cfg(all(feature = "keyring", not(target_os = "android")))]
+mod session_bus;
 pub mod sync2;
 pub mod versions;
 

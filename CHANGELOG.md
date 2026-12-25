@@ -136,6 +136,10 @@
 - The export dialog shows how strong a zip password is and what a zip does not hide.
 - The share dialog names the chat it ticked and, when the system says, the sharing app.
 - A notification's buttons and clicks count only when they come from the notification server.
+- On Linux without a session bus, zalor goes without the keyring instead of starting a bus
+  that stays behind.
+- Desktop notification clicks, buttons and replies arrive (GNOME, dunst, KDE), and a silent
+  notification service no longer stops the app's notifications and ringing.
 - `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
   readable by you only.
 - A hostile backup database or an oversized archive is refused instead of filling the memory.
