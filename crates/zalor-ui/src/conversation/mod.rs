@@ -1,5 +1,6 @@
 //! The conversation screen: header, [`MessageLog`] and composer.
 
+pub(crate) mod away_bar;
 pub(crate) mod chat_bg;
 pub(crate) mod composer;
 pub(crate) mod e2ee;
@@ -551,6 +552,8 @@ pub struct ConversationView {
     log: MessageLog,
     composer: Composer,
     pins: PinBanner,
+    /// "Since you were away" ([`away_bar`]).
+    away: away_bar::AwayBar,
     /// The open "who reacted" dialog.
     who: Option<WhoReacted>,
     /// A pinned message that is not loaded, shown from the pin's own copy.
@@ -659,6 +662,9 @@ impl ConversationView {
         }
         self.log.set_highlight(self.search.highlight());
         crate::e2ee::notice(ui, state, conv);
+        if let Some(uid) = self.away.show(ui, state, conv) {
+            self.log.jump_to(uid);
+        }
 
         if PinBanner::has_pins(state, conv) {
             // A white card on the page background: 6 px at the sides, 5 px above and below.

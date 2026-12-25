@@ -5,9 +5,35 @@ so only you can do these. Use an account you can afford to have trouble with, an
 text.
 
 The same checks, shorter, are a guided page in the app under Settings, Help, Diagnostics, "Live
-checks". Each step is marked Pass, Fail or Skip with a note, and the results go into the
-diagnostics report. zalor does nothing by itself there. Keep the two in step when you change one
-(`crates/zalor-ui/src/diagnostics/live.rs`).
+checks": the ten below first and in this order, then finer ones. Each step is marked Pass, Fail or
+Skip with a note, and the results go into the diagnostics report. zalor does nothing by itself
+there. Keep the two in step when you change one (`crates/zalor-ui/src/diagnostics/live.rs`).
+
+## Start here: ten checks
+
+In this order: the first three only read, the next ones send to yourself, and the last one
+changes the account. Use a second account of your own as "the other side", with harmless text.
+Stop at the first one that goes wrong in a way you do not like.
+
+**What to report**, for each: pass or fail, what you saw in your own words, and for a failure the
+number after "Zalo error" or "HTTP", and the line of the log that has it. No names, ids, phone
+numbers, message text, links or screenshots of chats. zalor's diagnostics report (Settings,
+Help) is made to be shared and holds none of these; read it before you send it.
+
+| # | Do | Should happen | Report | Settles |
+|---|---|---|---|---|
+| 1 | Sign in by QR. Look at the chat list and open a group. | Names, pictures, groups and the hidden chats as on the phone. | Anything missing or unnamed; whether you have more than 100 groups. | sign-in, the lists, group batches |
+| 2 | Keep the log on (below) and, on the phone, have one chat with a disappearing time. | No "cannot read the disappearing-message times" line; zalor shows the time. | That line, if there. | `autodelete/getConvers`, which every send waits for |
+| 3 | Only look: scroll up in a group, open the sticker and GIF pickers, the contacts tab, the block list, a group's board, Settings, Privacy. | Each fills as on the phone, or says it could not load. | Which screens stayed empty or failed. | most of the read requests |
+| 4 | Send a short text to the other account, then to a group of only your own accounts. | It appears once on the other side and on your phone; the row stops saying "Sending". | Error number; "unconfirmed" or a double message. | 1-1 send, the websocket echo |
+| 5 | Type in zalor; let the other side write to you; open the chat. | The other side sees typing and "seen"; your phone marks the chat read. | Which of the three did not happen. | typing, `seenv2`, `deliveredv2` |
+| 6 | Send one small photo, a small text file, a short video, a sticker, a GIF and a voice message. | Each opens on the other side. | Which failed, at which point (upload or send), with the error number. | the upload chain; voice is the least certain |
+| 7 | React to a text and to a photo, reply to each, mention yourself in the group, recall one message, delete another for yourself. | The other side and the phone show the same. | Which did not arrive or looked different. | reactions, quotes, mentions, recall |
+| 8 | Pin, mute, mark unread and hide a chat with the other account, check the phone, then undo all four. | The phone follows both ways. | Which did not follow. | chat list changes |
+| 9 | Call the other account, answer, mute, hang up; then let it call you. | Ringing and sound both ways. | How far it got and the reason shown. | call signalling and media |
+| 10 | Set up encrypted chats (below; it signs out the official Zalo PC) and run "Encrypted chats" and "Turning encryption off" below. | No "Not encrypted" mark; nothing leaves unencrypted. | The `e2ee:` log lines from the table below. | encryption |
+
+The sections after this one have the finer checks.
 
 ## Before you start
 

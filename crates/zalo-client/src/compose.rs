@@ -11,13 +11,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    ArchivedChats, GetFriends, GetGroupInfo, GetGroupList, GetGroupRecent, GetLastMsgs,
-    GetUnreadMarks, GroupInfo, GroupInfoResp, GroupList, GroupMsg, GroupRecent, HiddenConvs,
-    JsonString, LastMsgs, ListArchived, ListHidden, ListPinned, PinnedConvs, Profile,
-    UnreadMarksResp, VerifyFriends, from_value_lenient,
+    ArchivedChats, GetFriends, GetGroupList, GetGroupRecent, GetLastMsgs, GetUnreadMarks,
+    GroupInfo, GroupInfoResp, GroupList, GroupMsg, GroupRecent, HiddenConvs, JsonString, LastMsgs,
+    ListArchived, ListHidden, ListPinned, PinnedConvs, Profile, UnreadMarksResp, VerifyFriends,
+    from_value_lenient,
 };
 use crate::codec::SessionCodec;
 use crate::error::Result;
+use crate::group_sync::group_infos;
 use crate::http::{ApiClient, Transport};
 use crate::list_cache::ListCache;
 
@@ -43,9 +44,8 @@ pub async fn fetch_groups<T: Transport>(
     if list.grid_ver_map.is_empty() {
         return Ok((list_raw, Value::Null, BTreeMap::new()));
     }
-    let info_raw = client
-        .call_api_raw(&GetGroupInfo::all(list.grid_ver_map.keys()), codec)
-        .await?;
+    let ids: Vec<String> = list.grid_ver_map.keys().cloned().collect();
+    let info_raw = group_infos(client, codec, &ids).await?;
     let info: GroupInfoResp = parse(info_raw.clone())?;
     Ok((list_raw, info_raw, info.grid_info_map))
 }
@@ -505,10 +505,7 @@ async fn fetch_group_infos<T: Transport>(
     if need.is_empty() {
         return;
     }
-    match client
-        .call_api_raw(&GetGroupInfo::all(need.iter()), codec)
-        .await
-    {
+    match group_infos(client, codec, &need).await {
         Ok(answer) => {
             match parse::<GroupInfoResp>(answer.clone()) {
                 Ok(info) => cache.store_groups(info.grid_info_map, now_ms),

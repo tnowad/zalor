@@ -317,6 +317,7 @@ fn background_delivery_switch(ui: &mut Ui) {
         true,
     );
     crate::mobile_notify::set_background_delivery(on);
+    crate::battery_ui::show(ui, on);
 }
 
 pub(crate) fn notifications(

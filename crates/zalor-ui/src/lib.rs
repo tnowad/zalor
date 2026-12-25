@@ -22,6 +22,7 @@ pub mod diagnostics;
 pub mod export_ui;
 mod groups;
 pub mod i18n;
+mod leaving;
 mod media;
 mod messages;
 pub mod picture;
@@ -78,7 +79,7 @@ use account::{
 use app::{frame_stats, lifecycle, model, window_state, wiring};
 use calls::{call_bar, call_text, group_call_add, video_view};
 use chats::{
-    banners, busy_ui, chat_list, chat_list_menu, chat_select, collections_ui, favorites,
+    banners, busy_ui, catch_up, chat_list, chat_list_menu, chat_select, collections_ui, favorites,
     folder_dialog, hidden_chats, my_docs_picker, my_docs_ui, noti_center, pin_limit, rail,
     reversal, row_dialogs, snooze, starred_list, sync_suggest, undo_delete, welcome,
 };
@@ -95,24 +96,28 @@ use messages::{
     msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
     send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
 };
+#[cfg(any(target_os = "android", test))]
+use platform::a11y_bridge;
 #[cfg(not(target_arch = "wasm32"))]
 use platform::files;
-#[cfg(target_os = "android")]
-use platform::ime_bridge;
 use platform::keyboard;
 use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
+#[cfg(target_arch = "wasm32")]
+use platform::web_bridge;
 #[cfg(target_os = "android")]
-use platform::{android, android_ime};
+use platform::{android, android_a11y, android_ime, android_window};
+#[cfg(target_os = "android")]
+use platform::{ime_bridge, pointer};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
-    maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search, settings_ui,
-    storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
+    e2ee_setup_ui, maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search,
+    settings_ui, storage_job, storage_ui,
 };
-use shell::{activation, extra_notices, media_session};
+use shell::{activation, catch_up_notice, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
 use stickers::maker as sticker_maker;
 use stickers::{
@@ -121,7 +126,9 @@ use stickers::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
-use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
+use style::{
+    brand, covered, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets,
+};
 #[cfg(test)]
 use ui_tests::{
     menu_check, painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
@@ -144,6 +151,7 @@ pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use settings::auto_backup;
+pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
@@ -154,6 +162,8 @@ pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
+#[cfg(target_arch = "wasm32")]
+pub use web_bridge::{FromPage, ToPage, on_page, send};
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
@@ -359,6 +369,7 @@ struct WebApp {
 #[cfg(target_arch = "wasm32")]
 impl eframe::App for WebApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        web_bridge::before_pass(ctx, raw_input);
         self.back.before_pass(&mut self.inner, ctx, raw_input);
     }
 
@@ -373,6 +384,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
+        let (signed_in, unread) = self.inner.web_status();
+        web_bridge::follow(signed_in, unread);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -440,6 +453,7 @@ pub async fn launch_web(
                     prefs,
                     None,
                 );
+                web_bridge::setup(&cc.egui_ctx);
                 Ok(Box::new(WebApp {
                     inner,
                     model,

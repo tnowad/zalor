@@ -127,7 +127,8 @@ impl UiApp {
         add(self.video.takes_window(state.call()), Layer::CallStage);
         // The list is in the left column, which a wide window may have folded away.
         let folded = self.prefs.sidebar_collapsed && !self.mode.single_pane();
-        let list = self.section == Section::Messages && !self.noti_open && !folded;
+        let list =
+            self.section == Section::Messages && !self.noti_open && !self.catch_up_open && !folded;
         let searching = list && self.chat_list.search_open();
         let selecting = list && self.chat_list.selecting();
         let conversation = in_messages && state.active().is_some();
@@ -155,7 +156,9 @@ impl UiApp {
         add(!beside && searching, Layer::ListSearch);
         add(!beside && selecting, Layer::ListSelect);
         add(
-            self.noti_open && !folded && matches!(self.section, Section::Messages | Section::Todo),
+            (self.noti_open || self.catch_up_open)
+                && !folded
+                && matches!(self.section, Section::Messages | Section::Todo),
             Layer::Notifications,
         );
         add(self.section != Section::Messages, Layer::Section);
@@ -225,7 +228,10 @@ impl UiApp {
             Layer::ListSelect => self.chat_list.end_selection(),
             Layer::Recording => self.conversation.composer_mut().ask_discard_recording(),
             Layer::Conversation => self.model.lock().state_mut().close_conversation(),
-            Layer::Notifications => self.noti_open = false,
+            Layer::Notifications => {
+                self.noti_open = false;
+                self.catch_up_open = false;
+            }
             Layer::Section => self.section = Section::Messages,
         }
         ctx.request_repaint();
@@ -292,6 +298,8 @@ pub(super) mod tests {
             rig.pump();
             let ctx = egui::Context::default();
             crate::fonts::install(&ctx);
+            // As in the app: the keyboard's plugin also cuts the tree a screen reader gets.
+            crate::focus_keys::install(&ctx);
             let mut screen = Self {
                 rig,
                 ctx,
@@ -321,10 +329,20 @@ pub(super) mod tests {
         }
 
         pub(in crate::app) fn frame(&mut self, events: Vec<egui::Event>) {
+            self.frame_dropping(events, Vec::new());
+        }
+
+        /// A frame with files dropped on the window.
+        pub(in crate::app) fn frame_dropping(
+            &mut self,
+            events: Vec<egui::Event>,
+            dropped_files: Vec<egui::DroppedFileHandle>,
+        ) {
             self.rig.pump();
             self.time += 0.05;
             let input = egui::RawInput {
                 events,
+                dropped_files,
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
                 time: Some(self.time),
                 ..Default::default()

@@ -20,7 +20,11 @@ impl<T: Transport + 'static> Live<T> {
             ClientEvent::MessageDeleted { conv, msg } => self.retract_stored(conv, msg, false),
             _ => {}
         }
-        if self.outbox.observe(&event, &self.events, &self.fence) {
+        let (events, fence) = (&self.events, &self.fence);
+        if self
+            .outbox
+            .observe(&event, events, fence, &self.attachments)
+        {
             self.fence.send(|| emit_to(&self.events, event));
         }
     }

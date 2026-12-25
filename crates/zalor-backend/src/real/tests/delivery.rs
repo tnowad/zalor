@@ -334,7 +334,7 @@ fn plaintexts_are_removed_by_the_last_save_at_exit() {
     let marks = received(&mut h, "61");
     assert!(kept(&h, &envelope).is_some());
     h.send(Command::Shutdown);
-    h.client.take().unwrap().join(Duration::from_secs(5));
+    h.client.take().unwrap().join(WAIT);
     save(&marks);
     assert_eq!(kept(&h, &envelope), None);
     assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
@@ -469,7 +469,7 @@ fn signing_out_removes_the_kept_plaintexts() {
     });
     // The removal follows the event; the client ends when it is done.
     h.send(Command::Shutdown);
-    h.client.take().unwrap().join(Duration::from_secs(5));
+    h.client.take().unwrap().join(WAIT);
     assert_eq!(kept(&h, &envelope), None);
 }
 

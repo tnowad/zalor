@@ -36,6 +36,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("auto reply editor", "zalor-auto-reply"),
     ("avatar", "zalor-avatar"),
     ("old pictures", "zalor-avatar-history"),
+    ("zalor-away-summary", "zalor-away-summary"),
     ("zalor-backdrop", "zalor-backdrop"),
     ("bank account", "zalor-bank-card"),
     ("zalor-board", "zalor-board"),
@@ -43,6 +44,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("add to the call", "zalor-call-add"),
     ("zalor-call-history", "zalor-call-history"),
     ("zalor-call-problem", "zalor-call-problem"),
+    ("zalor-call-tools", "zalor-call-tools"),
     ("zalor-catalog-delete", "zalor-catalog-delete"),
     ("zalor-catalog-move", "zalor-catalog-move"),
     ("zalor-catalog-name", "zalor-catalog-name"),
@@ -158,7 +160,9 @@ pub(crate) fn sources(root: &Path, folder: &Path, out: &mut Vec<(String, String)
         } else if path.extension().is_some_and(|e| e == "rs") {
             let name = path.strip_prefix(root).expect("below the root");
             let name = name.to_string_lossy().replace('\\', "/");
-            out.push((name, std::fs::read_to_string(&path).expect("readable")));
+            let code = std::fs::read_to_string(&path).expect("readable");
+            // A checkout on Windows may end its lines with "\r\n".
+            out.push((name, code.replace("\r\n", "\n")));
         }
     }
 }

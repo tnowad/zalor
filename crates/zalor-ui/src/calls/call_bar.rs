@@ -60,6 +60,8 @@ pub enum CallAction {
     },
     /// Send a picture of the peer's video to the chat.
     Snapshot,
+    /// Open the "Sound and notes" panel.
+    OpenTools,
 }
 
 // Without whom a member action names.
@@ -85,6 +87,7 @@ zalo_redact::redacted_debug!(
         PopOut,
         Silence,
         Snapshot,
+        OpenTools,
     }
 );
 
@@ -191,7 +194,7 @@ pub fn show(
     let action = if call.phase == CallPhase::Incoming {
         incoming(ui.ctx(), state, call, now, preview)
     } else {
-        bar(ui, call, now)
+        bar(ui, call, now, crate::calls::call_tools::state_words(state))
     };
     // The duration (and the ringing state) change without client events.
     ui.ctx()
@@ -268,7 +271,18 @@ fn pop_out_button(ui: &mut Ui, action: &mut Option<CallAction>) {
 }
 
 /// The in-call bar: accent fill, white text, mute and hang up.
-fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+/// What beside the status says how the call is: the call tools' word, and that we share.
+fn state_marks(ui: &mut Ui, call: &Call, note: Option<&str>, on: egui::Color32) {
+    if let Some(note) = note {
+        ui.label(RichText::new(note).color(on));
+    }
+    if call.sharing {
+        sending_mark(ui, Sending::Screen);
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "the bar's buttons in order")]
+fn bar(ui: &mut Ui, call: &Call, now: Timestamp, note: Option<&str>) -> Option<CallAction> {
     let mut action = None;
     let p = theme::palette(ui);
     strip(ui, "zalor-call-bar", |ui, narrow| {
@@ -304,6 +318,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     });
                 }
                 ui.label(RichText::new(status).color(on));
+                state_marks(ui, call, note, on);
                 if call.peer_muted && call.phase == CallPhase::Connected {
                     ui.label(
                         RichText::new(format!("{} {}", icons::MICROPHONE_SLASH, t("call.muted")))
@@ -330,6 +345,12 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     speaker_button(ui);
                 }
                 pop_out_button(ui, &mut action);
+                if ui
+                    .add(call_button(ui, t("calltools.title"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::OpenTools);
+                }
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
                         (t("call.resume"), overlay::CONTROL_BG)
@@ -606,6 +627,10 @@ fn incoming(
                         let k =
                             (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                         egui::Image::from_texture(tex)
+                            .uv(egui::Rect::from_min_max(
+                                egui::pos2(1.0, 0.0),
+                                egui::pos2(0.0, 1.0),
+                            ))
                             .corner_radius(radius::CARD)
                             .paint_at(ui, egui::Rect::from_center_size(rect.center(), size * k));
                     }

@@ -536,6 +536,19 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
     commands
 }
 
+/// The system is short of memory: every texture and animation the last frame did not show goes,
+/// to be fetched from the disk cache and decoded again when it is wanted. Any thread.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    {
+        let shared = shared(ctx);
+        let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        evict_to(&mut cache, 0, 0);
+    }
+    crate::gif_anim::trim(ctx);
+    ctx.request_repaint();
+}
+
 /// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]
 /// and [`MAX_TEXTURES`]. `Broken` entries cost no texture and `Decoding` ones are transient.
 fn evict(cache: &mut Cache) {

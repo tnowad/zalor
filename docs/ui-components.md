@@ -53,7 +53,7 @@ screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static 
 Escape, the close button and the scrim cancel. A one-line field marked `.submits()` lets Enter
 press the main button of the `Footer` after it, unless that button is off, busy or `danger()`:
 Enter never removes anything. Mark the fields where the typing ends a form, not one that only
-adds to a list. `.autofocus()` puts the keyboard in the field a dialog is opened to fill in.
+adds to a list, and none whose footer sends something other than what was typed. `.autofocus()` puts the keyboard in the field a dialog is opened to fill in.
 
 The main button is at the right and Cancel beside it; where they stack, the main one is on top.
 In a menu the entries that take something away come last, after a separator.

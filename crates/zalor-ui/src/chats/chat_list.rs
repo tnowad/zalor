@@ -127,6 +127,8 @@ pub struct ChatList {
     mute_requests: Vec<crate::mute::MuteRequest>,
     /// The add-friend button was clicked; the window takes it and opens the Contacts search.
     add_friend: bool,
+    /// The header's "Catch up" button was pressed.
+    catch_up_open: bool,
     /// The search box had the focus this frame, and the "Message filtering" chips under it are
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
@@ -218,7 +220,7 @@ impl ChatList {
             let spacing = ui.spacing_mut();
             spacing.item_spacing.x = 0.0;
             ui.add_space(inset);
-            let width = (ui.available_width() - inset - space::S - 2.0 * side - 2.0).max(80.0);
+            let width = (ui.available_width() - inset - space::S - 3.0 * side - 4.0).max(80.0);
             ui.allocate_ui(vec2(width, side), |ui| {
                 let field = TextField::search("zalor-chat-search", &mut self.search)
                     .hint(t("chats.search"))
@@ -231,6 +233,13 @@ impl ChatList {
                 }
             });
             ui.add_space(space::S);
+            if IconButton::new(icons::LIGHTNING, t("catchup.title"))
+                .show(ui)
+                .clicked()
+            {
+                self.catch_up_open = true;
+            }
+            ui.add_space(space::XXS);
             // The add-friend flow lives on the Contacts page: the window opens it.
             let add_friend = |p: &egui::Painter, c, color| {
                 crate::widgets::thin_glyph(p, c, icons::USER_PLUS, 20.0, color);
@@ -639,6 +648,11 @@ impl ChatList {
         }
     }
 
+    /// Whether the "Catch up" button was clicked since the last call.
+    pub(crate) fn take_catch_up_open(&mut self) -> bool {
+        std::mem::take(&mut self.catch_up_open)
+    }
+
     /// Whether the add-friend button was clicked since the last call.
     pub(crate) fn take_add_friend(&mut self) -> bool {
         std::mem::take(&mut self.add_friend)
@@ -723,6 +737,7 @@ impl ChatList {
     /// The hidden chats, shown while the search field holds the hidden-chat PIN.
     fn show_hidden(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         use crate::hidden_chats::{HiddenAction, show};
+        crate::calls::call_tools::mark_private(ui.ctx());
         let mut open = None;
         for action in show(ui, state) {
             match action {

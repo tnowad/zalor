@@ -27,10 +27,12 @@
 
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="zalor"
+        android:localeConfig="@xml/locales"
         android:theme="@style/Theme.Zalor">
 
         <!-- configChanges: the activity is not recreated (the event loop could not be). -->
@@ -59,6 +61,12 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- "zalor" among the actions on text selected in another app: shared to a chat. -->
+            <intent-filter android:label="@string/process_text">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
             <!-- Zalo links (zalor_model::links): a group invite, a number's profile. Android
                  asks which app, and for https only if the user allows it for zalor. -->

@@ -207,13 +207,28 @@ impl<'a> Database<'a> {
         table: &Table,
         max: usize,
     ) -> Result<(Vec<Vec<Value>>, bool), SqliteError> {
+        self.rows_within(table, max, &mut self.data.len())
+    }
+
+    /// The bytes the payloads of all the tables of the file may add up to.
+    pub(crate) fn payload_budget(&self) -> usize {
+        self.data.len()
+    }
+
+    /// [`Self::rows_up_to`] taking the payloads out of `budget`.
+    pub(crate) fn rows_within(
+        &self,
+        table: &Table,
+        max: usize,
+        budget: &mut usize,
+    ) -> Result<(Vec<Vec<Value>>, bool), SqliteError> {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
-        // A table's payloads are separate bytes of the file, so together they cannot be longer
-        // than it; cells that share bytes would otherwise be copied again and again.
-        let mut budget = self.data.len();
+        // Payloads are separate bytes of the file, in one table and across tables, so together
+        // they cannot be longer than it; cells that share bytes would otherwise be copied again
+        // and again.
         self.walk(table.root, 0, &mut seen, &mut |rowid, payload| {
-            budget = budget
+            *budget = budget
                 .checked_sub(payload.len())
                 .ok_or(SqliteError::Corrupt("cells overlap"))?;
             let mut row = self.record(&payload)?;
@@ -517,6 +532,27 @@ mod tests {
         leaf[300..300 + cell.len()].copy_from_slice(cell);
         data[1024..1028].copy_from_slice(&3u32.to_be_bytes());
         data
+    }
+
+    /// Tables that share the bytes of their rows would each copy them again.
+    #[test]
+    fn all_tables_together_read_no_more_than_the_file_holds() {
+        // A row of 200 bytes of text.
+        let mut cell = vec![0x81, 0x4b, 0x01, 0x03, 0x83, 0x1d];
+        cell.resize(cell.len() + 200, b'x');
+        let data = one_cell_db(1, &cell);
+        let db = Database::open(&data).expect("a database");
+        let table = Table {
+            name: "t".into(),
+            columns: vec!["a".into()],
+            root: 2,
+            rowid_column: None,
+        };
+        let mut budget = db.payload_budget();
+        let read = (0..100)
+            .take_while(|_| db.rows_within(&table, 10, &mut budget).is_ok())
+            .count();
+        assert!((1..100).contains(&read), "{read}");
     }
 
     fn rows_of_page_2(data: &[u8]) -> Result<Vec<Vec<Value>>, SqliteError> {

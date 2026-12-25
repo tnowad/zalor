@@ -110,6 +110,10 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
+Also beyond the PC client, worked out on the device by plain rules (`zalor-model/src/state/catchup/`,
+`zalor-ui/src/chats/catch_up/`): the "Catch up" page, open questions in both directions, the
+"since you were away" bar, a daily summary notification and chats suggested by own use.
+
 Beyond the PC client, and kept on this device only (nothing is sent to Zalo): filters (unread,
 mentions, groups, people, "their message is last", waiting to be sent) combined with labels, own
 folders, an archive apart from the "Other" tab, snooze for chats and messages, and "Undo" for
@@ -310,6 +314,7 @@ is given while zalor runs, else at its next start; on Android not while it is in
 - [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; zalor's page also checks microphone, speaker and camera before a call, which the PC page does not sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
 - [ ] Hold / resume — 🟡 — Hold button in 1-1 calls (not on a narrow video window); the incoming control's name is assumed and it has never been exercised live — S — `/api/voicecall/holdreq`, `unholdreq`; docs/re/calls.md §10.9
 - [ ] Voice call to video upgrade — ❌ — needs a capture of a phone upgrading: the keys of `requestaudio2video` are not in the PC client, which never sends it — S — `/api/voicecall/requestaudio2video`; docs/re/calls.md §9.7
+- [x] zalor's own in-call tools — plus — volume per person, mute everyone for me, push to talk, "you are muted" warning, connection advice, notes kept here and shown in the call history, screen share paused over private content, device change without a gap, lighter video on a slow computer; unverified live; no blurred background (needs an on-device segmentation model) — — docs/guide/en/calls.md
 - Call history page — ⛔ (PC) — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat. zalor adds its own list (all / missed / one chat, call back) from the loaded chats' call lines — — docs/re/calls.md §11
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
 - [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH

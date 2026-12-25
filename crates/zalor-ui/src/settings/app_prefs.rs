@@ -182,6 +182,8 @@ pub struct AppPrefs {
     pub start_minimized: bool,
     /// Contacts and conversations show up in the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
+    /// The desktop's search also shows the last message of a chat.
+    pub desktop_search_previews: bool,
     /// Pause other players (and our own voice messages and videos) while a call is connected,
     /// and resume what was paused afterwards.
     pub pause_media_in_calls: bool,
@@ -309,6 +311,7 @@ impl Default for AppPrefs {
             translate_allowed: std::sync::Arc::default(),
             favorites: std::sync::Arc::default(),
             desktop_search: true,
+            desktop_search_previews: false,
             mutes: Arc::default(),
             mute_exceptions: Arc::default(),
             muted_callers: Arc::default(),

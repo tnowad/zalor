@@ -263,3 +263,73 @@ fn what_waits_does_not_count_as_sending() {
     )]));
     assert!(s.sending());
 }
+
+#[test]
+fn taking_out_an_unconfirmed_message_says_it_may_have_arrived() {
+    for edit in [false, true] {
+        let mut s = state();
+        s.apply(ClientEvent::Outbox(vec![entry(
+            "u:1",
+            5,
+            "không rõ",
+            OutboxState::Unconfirmed,
+        )]));
+        s.apply(if edit {
+            ClientEvent::OutboxTaken {
+                local_id: LocalId(5),
+                taken: true,
+            }
+        } else {
+            ClientEvent::OutboxRemoved {
+                local_id: LocalId(5),
+                removed: true,
+            }
+        });
+        assert!(rows(&s, "u:1").is_empty());
+        assert!(s.info().is_some_and(|i| i.contains("outbox.maybe_arrived")));
+    }
+}
+
+#[test]
+fn a_clock_that_went_back_gives_no_id_the_queue_holds() {
+    let mut s = state();
+    let hour = 3_600_000;
+    let kept = u64::try_from(2 * hour).unwrap();
+    s.apply(ClientEvent::Outbox(vec![entry(
+        "u:1",
+        kept,
+        "cũ",
+        OutboxState::Held,
+    )]));
+    let Some(Command::SendText { local_id, .. }) =
+        s.send_text(&conv("u:1"), "mới", Timestamp(hour))
+    else {
+        panic!("no send");
+    };
+    assert!(local_id.0 > kept, "{local_id:?}");
+    assert_eq!(rows(&s, "u:1").len(), 2);
+}
+
+#[test]
+fn a_message_given_another_id_keeps_its_row_and_the_other_keeps_its_own() {
+    let mut s = state();
+    // Written before the queue was told: the same id as a message in it.
+    s.send_text(&conv("u:1"), "mới", Timestamp(5));
+    s.apply(ClientEvent::LocalIdChanged {
+        conv: conv("u:1"),
+        from: LocalId(5),
+        to: LocalId(9),
+    });
+    s.apply(ClientEvent::Outbox(vec![
+        entry("u:1", 5, "cũ", OutboxState::Held),
+        entry("u:1", 9, "mới", OutboxState::Waiting),
+    ]));
+    let mut texts: Vec<String> = rows(&s, "u:1").into_iter().map(|r| r.0).collect();
+    texts.sort();
+    assert_eq!(texts, ["cũ", "mới"]);
+    let window = s.messages(&conv("u:1")).unwrap();
+    for (id, text) in [(5, "cũ"), (9, "mới")] {
+        let row = window.by_local_id(LocalId(id)).unwrap();
+        assert_eq!(row.body.preview_text(), text);
+    }
+}

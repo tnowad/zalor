@@ -900,7 +900,8 @@ impl<C: Connector> Driver<C> {
                 authenticated: conn.authed,
             })
         };
-        let frame = match Frame::decode(bytes) {
+        let decoded = event::guarded(|| Frame::decode(bytes)).unwrap_or(Err(WsError::Unreadable));
+        let frame = match decoded {
             Ok(f) => f,
             Err(e) => {
                 self.note_undecodable(None, bytes.len());
@@ -966,7 +967,7 @@ impl<C: Connector> Driver<C> {
                 // The pong echoes the ping's eventId. A pong for any ping of
                 // the current unanswered run counts; one without an id is
                 // taken as an answer too.
-                let id = pong_event_id(&frame, conn.key.as_ref());
+                let id = event::guarded(|| pong_event_id(&frame, conn.key.as_ref())).flatten();
                 let answers = match (id, conn.unanswered_since) {
                     (_, None) => false,
                     (None, Some(_)) => true,
@@ -1222,6 +1223,10 @@ impl<S> TakeOk<S> for Result<Result<S, SocketError>, tokio::time::error::Elapsed
 /// is best effort, except that a non-zero `error_code` (outer or inner) fails
 /// the handshake.
 fn handshake(frame: &Frame) -> Result<(CipherKey, Option<Value>), String> {
+    event::guarded(|| read_handshake(frame)).unwrap_or_else(|| Err(WsError::Unreadable.to_string()))
+}
+
+fn read_handshake(frame: &Frame) -> Result<(CipherKey, Option<Value>), String> {
     let key = ws::cipher_key_from_auth(frame).map_err(|e| e.to_string())?;
     let auth = match ws::decode_inbound(frame, Some(&key)) {
         Ok(Inbound::Data(v)) => Some(v),

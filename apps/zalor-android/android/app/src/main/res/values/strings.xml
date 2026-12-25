@@ -15,4 +15,5 @@
     <string name="call_camera_on">Turn camera on</string>
     <string name="call_camera_off">Turn camera off</string>
     <string name="call_hang_up">Hang up</string>
+    <string name="process_text">Send with zalor</string>
 </resources>

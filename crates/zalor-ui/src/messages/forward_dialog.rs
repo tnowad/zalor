@@ -60,7 +60,7 @@ pub fn candidates(state: &State, search: &str) -> Vec<PickRow> {
         .filter(|c| search.trim().is_empty() || matches_search(&c.name, search))
         .collect();
     chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity));
-    chats
+    let mut rows: Vec<PickRow> = chats
         .into_iter()
         .map(|c| PickRow {
             key: c.id.as_str().to_owned(),
@@ -73,7 +73,11 @@ pub fn candidates(state: &State, search: &str) -> Vec<PickRow> {
                 ConversationKind::Direct { .. } => String::new(),
             },
         })
-        .collect()
+        .collect();
+    if search.trim().is_empty() {
+        picker::suggest_first(state, &mut rows, |r| Some(ConvId::new(&r.key)));
+    }
+    rows
 }
 
 impl ForwardDialog {

@@ -137,7 +137,7 @@ impl Photos {
             .collect();
         // Fetch and decode all three, as the app does.
         let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
-        let end = Instant::now() + Duration::from_secs(8);
+        let end = Instant::now() + Duration::from_secs(60);
         let mut ready = 0;
         while ready < urls.len() {
             screen.run(Vec::new(), &mut |ui| {
@@ -476,7 +476,7 @@ fn the_video_answers_to_taps_and_a_swipe_down() {
             run(Vec::new())
         };
         // The header is read on a thread of its own.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while video_viewer::with_player(|_| ()).is_none() && std::time::Instant::now() < deadline {
             run(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(2));

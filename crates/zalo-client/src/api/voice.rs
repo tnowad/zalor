@@ -32,12 +32,13 @@ pub struct SendVoice {
 }
 
 impl SendVoice {
-    /// `{"toid"|"grid", "clientId"}`, in PC's key order.
+    /// `{"toid"|"grid", "clientId"}`, in PC's key order, both as text (PC builds the string
+    /// by hand with quotes around each).
     pub fn params(&self) -> Params {
         let key = if self.dest.group { "grid" } else { "toid" };
         Params::new()
             .with(key, self.dest.id.as_str())
-            .with("clientId", self.client_id)
+            .with("clientId", self.client_id.to_string())
     }
 
     pub fn request(&self) -> ApiRequest {
@@ -85,10 +86,11 @@ mod tests {
         }
     }
 
+    // Source: PC `sendVoice` (`compact-app-pc`): `'{"toid":"'+id+'", "clientId":"'+id+'"}'`.
     #[test]
     fn a_user_voice_goes_to_voicemp3_with_toid() {
         let v = voice(Dest::user("42"));
-        assert_eq!(v.params().to_json(), r#"{"toid":"42","clientId":1700}"#);
+        assert_eq!(v.params().to_json(), r#"{"toid":"42","clientId":"1700"}"#);
         let r = v.request_with(Multipart::with_boundary("B"));
         assert_eq!(path(&r), "/api/message/voicemp3");
         assert_eq!(r.query, [("type".to_owned(), "2".to_owned())]);
@@ -103,7 +105,7 @@ mod tests {
     #[test]
     fn a_group_voice_goes_to_sendmp3_with_grid() {
         let v = voice(Dest::group("77"));
-        assert_eq!(v.params().to_json(), r#"{"grid":"77","clientId":1700}"#);
+        assert_eq!(v.params().to_json(), r#"{"grid":"77","clientId":"1700"}"#);
         let r = v.request();
         assert_eq!(path(&r), "/api/group/sendmp3");
         assert_eq!(r.query, [("type".to_owned(), "11".to_owned())]);

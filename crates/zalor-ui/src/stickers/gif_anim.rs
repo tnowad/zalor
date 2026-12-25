@@ -375,6 +375,15 @@ pub fn after_frame(ctx: &Context) {
     evict(&mut store.anims);
 }
 
+/// Drops every animation but those of the last frame.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    let shared = shared(ctx);
+    let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let frame = store.frame;
+    store.anims.retain(|_, a| a.used + 1 >= frame);
+}
+
 /// Drops the animations shown least recently until their number and their frames are within
 /// bounds. The one shown last stays.
 fn evict(anims: &mut HashMap<String, Anim>) {

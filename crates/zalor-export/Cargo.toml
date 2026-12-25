@@ -18,6 +18,7 @@ chrono = { workspace = true, features = ["clock", "std", "wasmbind"] }
 zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
 
 [dev-dependencies]
+zalor-model = { workspace = true, features = ["mark-probe"] }
 tempfile = "3.27"
 
 [lints]
