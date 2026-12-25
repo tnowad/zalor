@@ -210,6 +210,7 @@ impl UiApp {
         let time = ctx.input(|i| i.time);
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
+        core.set_quiet_hours(self.app_prefs.notify.dnd);
         self.todo.dialogs(&ctx, core);
         self.pin_gate(&ctx, core);
         self.auto_reply.show(&ctx, core);

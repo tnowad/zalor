@@ -22,6 +22,11 @@ fn local(ts: Timestamp) -> Option<DateTime<Local>> {
     Local.timestamp_millis_opt(ts.millis()).single()
 }
 
+/// The local time zone's offset from UTC at the instant `ms`, in seconds.
+pub fn offset_at(ms: i64) -> i32 {
+    local(Timestamp(ms)).map_or(0, |t| t.offset().local_minus_utc())
+}
+
 pub fn local_date(ts: Timestamp) -> Option<NaiveDate> {
     local(ts).map(|t| t.date_naive())
 }

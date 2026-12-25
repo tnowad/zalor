@@ -356,6 +356,7 @@ pub(crate) fn start(
     // Before the settings: reading a damaged file replaces it.
     let app_lock = stored::load_lock(dir, &file);
     let mut stored: StoredPrefs = stored::load(&file);
+    model.lock().set_quiet_hours(stored.notify.dnd);
     if stored.app_lock != app_lock {
         // The settings' copy was lost or is behind: it is written again at once.
         stored.app_lock = app_lock;

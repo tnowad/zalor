@@ -287,6 +287,7 @@ fn main() -> ExitCode {
         .map(settings::load)
         .unwrap_or_default();
     zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
+    let quiet_hours = loaded.app_prefs().notify.dnd;
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.
     zalor_ui::i18n::set_language(loaded.app_prefs().effective_language());
@@ -361,6 +362,7 @@ fn main() -> ExitCode {
         }
     };
     let model = SharedModel::new(Box::new(commands), &model_options(fake, &video));
+    model.lock().set_quiet_hours(quiet_hours);
     // Notification "Mark as read" and reply need no frame.
     shell.attach_model(model.clone());
     // The media keys and the shell's now-playing view (MPRIS); the UI feeds the hub.
