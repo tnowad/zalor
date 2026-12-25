@@ -70,6 +70,7 @@ fn an_echo_before_the_answer_keeps_one_line_and_is_told_first() {
         let let_go = seen.iter().position(
             |e| matches!(e, ClientEvent::Outbox(entries) if !entries.iter().any(|e| e.has(id))),
         );
+        assert!(told.is_some(), "{conv}");
         assert!(told < let_go, "{conv}: told {told:?}, let go {let_go:?}");
         answer.send(()).unwrap();
         h.http.push_ok(&path, 200, &ok(&json!({"msgId": "952"})));
