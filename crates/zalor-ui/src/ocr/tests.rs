@@ -490,3 +490,116 @@ fn seen_photos_are_read_for_search_only_when_turned_on() {
         1
     );
 }
+
+/// `ZALOR_SNAPSHOT_DIR=... cargo test -p zalor-ui snapshot_search_setting`: the switch on the
+/// General page.
+#[test]
+fn snapshot_search_setting() {
+    use crate::ui_tests::snapshot_tests::{Canvas, Textures};
+    let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
+        return;
+    };
+    for (name, size, dark, lang) in [
+        (
+            "search-setting-1280",
+            [1280, 800],
+            false,
+            crate::i18n::Lang::En,
+        ),
+        (
+            "search-setting-360",
+            [360, 800],
+            true,
+            crate::i18n::Lang::Vi,
+        ),
+    ] {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        super::set_engine(&ctx, Some(Arc::new(Fake::default())));
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        crate::i18n::set_language(lang);
+        let mut prefs = crate::AppPrefs::default();
+        let mut page = crate::settings_ui::SettingsState::default();
+        let mut dialog = Some(crate::dialogs::Dialog::Settings(
+            crate::dialogs::Page::General,
+        ));
+        let state = State::new();
+        let backup = crate::backup_ui::BackupStatus::default();
+        let storage = crate::StorageStatus::default();
+        let desktop = crate::desktop_prefs::DesktopInfo::default();
+        let video = zalor_model::VideoFeed::default();
+        // The words to scroll to.
+        let wanted = crate::i18n::t("ocr.search_setting");
+        let screen = vec2(size[0] as f32, size[1] as f32);
+        let mut textures = Textures::default();
+        let mut canvas = Canvas::new(size, egui::Color32::BLACK);
+        let mut found: Option<f32> = None;
+        for frame in 0..60 {
+            let at = pos2(screen.x * 0.7, screen.y * 0.6);
+            let events = match found {
+                Some(y) if y > screen.y * 0.7 || y < 120.0 => vec![
+                    Event::PointerMoved(at),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, (screen.y * 0.4 - y).clamp(-300.0, 300.0)),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                None if frame > 3 => vec![
+                    Event::PointerMoved(at),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -200.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                _ => Vec::new(),
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, screen)),
+                time: Some(f64::from(frame) * 0.1),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let mut extra = crate::dialogs::DialogContext {
+                    prefs: &mut prefs,
+                    backup: &backup,
+                    storage: &storage,
+                    page: &mut page,
+                    video: &video,
+                    desktop: &desktop,
+                };
+                crate::dialogs::show(ui.ctx(), &mut dialog, &state, &mut extra);
+            });
+            found = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == wanted => Some(t.pos.y),
+                    _ => None,
+                })
+                .or(found);
+            textures.apply(
+                out.textures_delta
+                    .set
+                    .iter()
+                    .map(|(id, d)| (id, d.as_slice())),
+            );
+            out.textures_delta.clear();
+            canvas = Canvas::new(size, egui::Color32::BLACK);
+            canvas.draw(&ctx.tessellate(out.shapes, out.pixels_per_point), &textures);
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        canvas.save(&std::path::Path::new(&dir).join(format!("{name}.png")));
+    }
+    crate::i18n::set_language(crate::i18n::Lang::En);
+}
