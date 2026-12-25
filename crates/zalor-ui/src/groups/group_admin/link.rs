@@ -273,7 +273,7 @@ impl JoinDialog {
         });
         if !self.input.trim().is_empty() && link.is_none() {
             pad(ui, |ui| {
-                ui.label(RichText::new(t("gadmin.err_link")).color(p.error));
+                crate::components::note::error(ui, t("gadmin.err_link"));
             });
         }
         error_line(ui, error);

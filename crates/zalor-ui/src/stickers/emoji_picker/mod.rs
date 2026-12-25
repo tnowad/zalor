@@ -547,7 +547,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                         let found = search(&state.search);
                         if found.is_empty() {
                             ui.add_space(space::L);
-                            ui.weak(t("emoji.search_none"));
+                            crate::components::note::muted(ui, t("emoji.search_none"));
                         }
                         grid(
                             ui,

@@ -12,6 +12,13 @@
   on selected text in other apps, headset buttons for a playing voice message.
 - Settings, Notifications says what runs in the background and what the phone is sparing. The
   app no longer redraws four times a second while idle (Android 11 and later).
+### Consistency
+- Dialogs: Enter presses the main button from the fields that finish a form (never one that
+  deletes), and a dialog opened to fill a field starts in it. The nickname and hidden-chat PIN
+  dialogs have the usual button row.
+- The chat list's row menu has icons; unfriend and report are in the error colour like delete.
+- Error messages say what failed and what to do; errors and remarks look alike everywhere.
+- Button labels are centred. The to-do month view fits a phone with large text.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;

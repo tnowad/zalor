@@ -33,6 +33,9 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `style/tokens
 | One of many choices, or little room | `Dropdown::new(id, name).show(ui, &[(value, label)], &mut current)`; `.width(w)`, `.full_width()` |
 | The padded body of a modal with its own buttons | `dialog::body(ui, ..)` |
 | A setting bound to a `bool` | `switch::setting(ui, &mut value, label, hint, enabled)` |
+| An entry of a popup or context menu | `menu::entry(ui, icon, label)`, `menu::danger` for what takes something away, `menu::submenu` |
+| What went wrong, under the thing it is about | `note::error(ui, words)`: say what failed and what to do next |
+| A remark inside a form or panel | `note::muted(ui, words)` |
 | A settings line with a dropdown or a button | `section::setting(ui, label, hint, control_width, ..)`: the control drops under the words where narrow |
 | "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
 
@@ -44,6 +47,40 @@ value to the caller (flip it when clicked); `radio::show` and `Dropdown` set it 
 
 Item widgets (`ListRow`, `Switch`, `Checkbox`, `Radio`) take an `egui::Id`, so lists can build one from the item's key;
 screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static `&str`.
+
+## Keyboard in dialogs
+
+Escape, the close button and the scrim cancel. A one-line field marked `.submits()` lets Enter
+press the main button of the `Footer` after it, unless that button is off, busy or `danger()`:
+Enter never removes anything. Mark the fields where the typing ends a form, not one that only
+adds to a list. `.autofocus()` puts the keyboard in the field a dialog is opened to fill in.
+
+The main button is at the right and Cancel beside it; where they stack, the main one is on top.
+In a menu the entries that take something away come last, after a separator.
+
+## Pictures
+
+Drawn from the code by `ui_tests/component_gallery.rs` (which also checks each at every size).
+
+| | |
+|---|---|
+| Button <br> ![buttons](screenshots/components/button.png) | IconButton <br> ![icon buttons](screenshots/components/icon-button.png) |
+| ListRow <br> ![list rows](screenshots/components/list-row.png) | Menu entries <br> ![menu](screenshots/components/menu.png) |
+| ConfirmDialog <br> ![dialog](screenshots/components/confirm-dialog.png) | Footer <br> ![footer](screenshots/components/footer.png) |
+| TextField <br> ![text fields](screenshots/components/text-field.png) | TextArea <br> ![text area](screenshots/components/text-area.png) |
+| Switch, Checkbox <br> ![switch and checkbox](screenshots/components/switch-checkbox.png) | Radio <br> ![radio](screenshots/components/radio.png) |
+| Dropdown <br> ![dropdown](screenshots/components/dropdown.png) | Tabs <br> ![tabs](screenshots/components/tabs.png) |
+| `section::card` <br> ![section](screenshots/components/section.png) | EmptyState <br> ![empty state](screenshots/components/empty-state.png) |
+| Badge, loading <br> ![badge and loading](screenshots/components/badge-loading.png) | Note <br> ![notes](screenshots/components/note.png) |
+| Toast <br> ![toast](screenshots/components/toast.png) | |
+
+## Guards
+
+`cargo test -p zalor-ui guard` fails on egui's own controls, hand-drawn errors and remarks, and
+written font sizes, gaps, radii and colours outside `components/`, and on a language key nothing
+asks for. `fits_a_finger` (most screens and dialogs run it) draws a screen at 277 (360 with large
+text) to 2560 points, light and dark, and fails on words cut off or too faint, controls over one
+another, targets under 44 pt and buttons that cannot be reached.
 
 `Button::text` is only as wide as its words. A `Footer` whose labels do not fit on one line stacks
 them. `ListRow`'s title and subtitle are cut to one line each: for a two-button row, check it at

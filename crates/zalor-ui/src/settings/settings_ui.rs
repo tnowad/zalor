@@ -210,7 +210,7 @@ fn notification_switches(
 ) {
     if state.user_mode().is_busy() {
         // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
-        ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
+        crate::components::note::error(ui, t("myprofile.busy_note"));
     }
     lock_screen_row(ui);
     if Button::secondary(t("autoreply.manage")).show(ui).clicked() {
@@ -552,7 +552,7 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
             }
         }
         if *taken {
-            ui.colored_label(theme::palette(ui).error, t("settings.shortcut_taken"));
+            crate::components::note::error(ui, t("settings.shortcut_taken"));
         }
         if prefs.screenshot_keys != ShotKeys::default()
             && Button::secondary(t("settings.shortcut_reset"))
@@ -603,7 +603,7 @@ pub(crate) fn backup(
                     );
                 }
                 None => {
-                    ui.weak(t("backup.no_file"));
+                    crate::components::note::muted(ui, t("backup.no_file"));
                 }
             }
         });

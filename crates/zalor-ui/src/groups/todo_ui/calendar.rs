@@ -108,9 +108,9 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
     // Seven columns a finger wide are a few points more than the narrowest window leaves
     // between its margins: the grid then reaches into them.
     let available = ui.available_width();
-    let width = (available / 7.0)
-        .floor()
-        .max(input_mode::target(ui.ctx(), 0.0));
+    // Never wider than a seventh of the window: a phone with large text has not seven fingers.
+    let finger = input_mode::target(ui.ctx(), 0.0).min(ui.ctx().content_rect().width() / 7.0);
+    let width = (available / 7.0).max(finger).floor();
     let left = ((available - 7.0 * width) / 2.0).min(0.0);
     let height = input_mode::target(ui.ctx(), size::TABS).max(36.0);
     // One row of the parent's width; the cells are placed over it, so that reaching into

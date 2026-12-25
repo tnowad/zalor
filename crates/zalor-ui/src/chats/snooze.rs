@@ -170,14 +170,14 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
                         .hint("dd/mm/yyyy")
                         .kind(Kind::Date)
                         .show(ui);
-                    entered |= confirmed(ui, &field);
+                    entered |= crate::components::text_field::entered(ui, &field);
                 });
                 ui.allocate_ui(egui::vec2(80.0, height), |ui| {
                     let field = TextField::new("zalor-snooze-time", &mut open.time)
                         .hint("HH:MM")
                         .kind(Kind::Time)
                         .show(ui);
-                    entered |= confirmed(ui, &field);
+                    entered |= crate::components::text_field::entered(ui, &field);
                 });
                 if Button::primary(t("snooze.set"))
                     .enabled(typed.is_some())
@@ -201,11 +201,6 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
             d.insert_temp(open_id(), Some(open));
         }
     });
-}
-
-/// Whether Enter ended the typing in `field`.
-fn confirmed(ui: &egui::Ui, field: &egui::Response) -> bool {
-    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {

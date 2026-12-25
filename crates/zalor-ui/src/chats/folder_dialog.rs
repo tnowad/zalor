@@ -107,7 +107,6 @@ impl FolderDialog {
             t("folders.edit")
         };
         // Enter in the name saves, as the button does.
-        let entered = std::cell::Cell::new(false);
         let (choice, closed) = modal::show_form(
             ctx,
             "zalor-folder-edit",
@@ -116,7 +115,7 @@ impl FolderDialog {
             true,
             &mut draft,
             |ui, draft| {
-                dialog::body(ui, |ui| entered.set(editor_body(ui, state, draft)));
+                dialog::body(ui, |ui| editor_body(ui, state, draft));
             },
             |ui, draft| {
                 Footer::new(t("folders.save"))
@@ -124,8 +123,7 @@ impl FolderDialog {
                     .show(ui)
             },
         );
-        let named = !draft.folder.name.trim().is_empty();
-        match choice.or((entered.get() && named).then_some(Choice::Confirm)) {
+        match choice {
             Some(Choice::Confirm) => {
                 core.state_mut()
                     .arrange(|a| a.put_folder(draft.folder.clone()));
@@ -263,14 +261,15 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
     );
 }
 
-/// Draws the editor; whether Enter was pressed in the name.
-fn editor_body(ui: &mut Ui, state: &State, draft: &mut Draft) -> bool {
+/// Draws the editor.
+fn editor_body(ui: &mut Ui, state: &State, draft: &mut Draft) {
     ui.spacing_mut().item_spacing.y = space::S;
     section::title(ui, t("folders.name"));
-    let name = TextField::new("zalor-folder-name", &mut draft.folder.name)
+    TextField::new("zalor-folder-name", &mut draft.folder.name)
+        .autofocus()
+        .submits()
         .char_limit(MAX_FOLDER_NAME)
         .show(ui);
-    let entered = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     section::title(ui, t("folders.icon"));
     ui.horizontal_wrapped(|ui| {
         for (at, glyph) in (0_u8..).zip(FOLDER_ICONS) {
@@ -313,7 +312,6 @@ fn editor_body(ui: &mut Ui, state: &State, draft: &mut Draft) -> bool {
         .hint(t("chats.search"))
         .show(ui);
     chat_choices(ui, state, draft);
-    entered
 }
 
 /// The chats that can be put in by hand, the hidden ones never among them.

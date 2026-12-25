@@ -110,7 +110,7 @@ impl PasswordInput {
             ui.spinner();
         }
         if let Some(error) = &form.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            crate::components::note::error(ui, error);
         }
         if Button::text(t("password.back")).show(ui).clicked() {
             action = Some(PasswordAction::Back);
@@ -121,7 +121,10 @@ impl PasswordInput {
     /// The question and its choices. Returns whether enough of them are picked.
     fn choices(&mut self, ui: &mut Ui, q: &SecurityQuestion) -> bool {
         ui.label(&q.content);
-        ui.weak(tf("password.pick", &[("n", &q.answer_type.to_string())]));
+        crate::components::note::muted(
+            ui,
+            tf("password.pick", &[("n", &q.answer_type.to_string())]),
+        );
         for choice in &q.choices {
             let on = self.picked.contains(&choice.value);
             let label = if choice.title.is_empty() {
@@ -205,7 +208,7 @@ impl PasswordInput {
             .kind(crate::keyboard::Kind::Code)
             .width(width)
             .show(ui);
-        entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        crate::components::text_field::entered(ui, &entered)
     }
 
     fn sign_in_page(
@@ -276,7 +279,7 @@ impl PasswordInput {
             .kind(crate::keyboard::Kind::Number)
             .width(width)
             .show(ui);
-        let pressed = entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let pressed = crate::components::text_field::entered(ui, &entered);
         let ready = self.code.trim().len() >= 4 && !form.busy;
         submit(ui, t("password.confirm"), ready, pressed).then(|| {
             PasswordAction::Submit(Box::new(PasswordCommand::CheckCode {
@@ -300,7 +303,7 @@ impl PasswordInput {
             field(value, hint, hint).password().width(width).show(ui);
         }
         if !self.again.is_empty() && self.again != self.new_password {
-            ui.weak(t("password.mismatch"));
+            crate::components::note::muted(ui, t("password.mismatch"));
         }
         let ready = answered && self.new_password.len() >= 3 && self.again == self.new_password;
         submit(ui, t("password.set"), ready && !form.busy, false).then(|| {
