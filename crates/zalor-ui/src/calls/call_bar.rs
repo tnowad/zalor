@@ -422,7 +422,8 @@ fn sending_mark(ui: &mut Ui, what: Sending) {
         .corner_radius(radius::CARD)
         .inner_margin(egui::Margin::symmetric(pad::M, pad::XXS))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.set_max_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(icon).color(overlay::FG));
                 ui.label(
                     RichText::new(t(key))

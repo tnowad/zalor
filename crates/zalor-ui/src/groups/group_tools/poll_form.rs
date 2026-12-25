@@ -428,6 +428,9 @@ fn right(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32, height: f
     );
 }
 
+/// The width the footer's three buttons want side by side, at the usual text size.
+const FOOTER_ONE_LINE: f32 = 230.0;
+
 /// The footer: the gear, Cancel and Create. Returns `(gear, cancel, create)`.
 fn footer(ui: &mut Ui, form: &PollForm, enabled: bool) -> (bool, bool, bool) {
     let p = theme::palette(ui);
@@ -438,20 +441,30 @@ fn footer(ui: &mut Ui, form: &PollForm, enabled: bool) -> (bool, bool, bool) {
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(SIDE as i8, 0))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                clicked.0 = IconButton::new(icons::GEAR_SIX, t("tools.settings"))
+            let gear = |ui: &mut Ui| {
+                IconButton::new(icons::GEAR_SIX, t("tools.settings"))
                     .active(form.settings_open)
                     .show(ui)
-                    .clicked();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = space::M;
-                    clicked.2 = Button::primary(t("tools.create_poll_button"))
-                        .enabled(enabled)
-                        .show(ui)
-                        .clicked();
-                    clicked.1 = Button::secondary(t("common.cancel")).show(ui).clicked();
+                    .clicked()
+            };
+            let create = || Button::primary(t("tools.create_poll_button")).enabled(enabled);
+            let cancel = || Button::secondary(t("common.cancel"));
+            if ui.available_width() < FOOTER_ONE_LINE * theme::text_scale() {
+                ui.spacing_mut().item_spacing.y = space::M;
+                clicked.2 = create().full_width().show(ui).clicked();
+                clicked.1 = cancel().full_width().show(ui).clicked();
+                clicked.0 = gear(ui);
+            } else {
+                ui.horizontal(|ui| {
+                    clicked.0 = gear(ui);
+                    let right = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.with_layout(right, |ui| {
+                        ui.spacing_mut().item_spacing.x = space::M;
+                        clicked.2 = create().show(ui).clicked();
+                        clicked.1 = cancel().show(ui).clicked();
+                    });
                 });
-            });
+            }
         });
     clicked
 }

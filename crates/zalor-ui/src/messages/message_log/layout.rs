@@ -19,13 +19,13 @@ use super::metrics::NAME_LINE;
 use super::metrics::NAME_SIZE;
 use super::metrics::PILL_TEXT;
 use super::metrics::REACT_SIZE;
-use super::metrics::SEPARATOR;
 use super::metrics::STICKER;
 use super::metrics::TIME_GAP;
 use super::metrics::TIME_LINE;
 use super::metrics::TIME_SIZE;
 use super::metrics::TTL_MARK_PAD;
 use super::metrics::VANISH_PILL_EXTRA;
+use super::metrics::separator;
 use super::notice::MORE_BLOCK;
 use super::notice::NOTICE_AVATAR_HEIGHT;
 use super::notice::POLL_CARD_GAP;
@@ -252,7 +252,7 @@ impl RowLayout {
     pub(super) fn above(&self) -> f32 {
         let mut h = 0.0;
         if self.separator.is_some() {
-            h += SEPARATOR;
+            h += separator();
         }
         if self.divider {
             h += extras::DIVIDER_HEIGHT;

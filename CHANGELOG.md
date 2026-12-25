@@ -297,6 +297,14 @@
 
 - Two fingers never press a button, a chat row swipes left to its menu, folders are sorted by dragging, the chat list's edge and every slider are finger sized, long press is as quick on touchscreen laptops and in the browser as on a phone, and "Lock now" and "Select all" no longer need a keyboard.
 
+### Large text on small phones
+
+- With Android's large font settings (up to 200%) on a narrow phone, chat rows, tabs, headers,
+  badges and date markers grow with the words instead of running into each other; dialogs keep
+  their buttons in view, menus take a second line, and nested lists scroll with their page.
+  Names come first: the time in the chat list, the picture in a chat's header and the pinned
+  messages above an open keyboard make room where they must.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

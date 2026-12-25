@@ -2,7 +2,10 @@ use super::*;
 
 #[test]
 fn row_geometry_matches_the_reference() {
-    let rect = Rect::from_min_size(Pos2::new(0.0, 100.0), vec2(344.0, ROW_HEIGHT));
+    let rect = Rect::from_min_size(
+        Pos2::new(0.0, 100.0),
+        vec2(344.0, crate::tokens::size::ROW_CHAT),
+    );
     let g = row_geometry(rect);
     assert_eq!(
         g.fill,

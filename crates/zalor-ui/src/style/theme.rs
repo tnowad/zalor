@@ -373,6 +373,11 @@ pub(crate) fn set_text_scale(ctx: &egui::Context, scale: f32) {
     ctx.request_repaint();
 }
 
+/// `Inter-SemiBold` at exactly `size`: letters inside a picture of fixed size (initials).
+pub(crate) fn semibold_fixed(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(fonts::SEMIBOLD_FAMILY.into()))
+}
+
 /// Inter Regular at `size`.
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(scaled(size))

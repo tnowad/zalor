@@ -2,6 +2,7 @@ mod agenda;
 mod catch_up;
 mod diagnostics_flow;
 mod gallery_scenes;
+mod large_text;
 mod organise;
 mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
@@ -36,6 +37,9 @@ thread_local! {
 
 pub(super) const SIZE: [usize; 2] = [1916, 931];
 
+/// A screen drawn on its own.
+type Screen = Box<dyn FnMut(&mut egui::Ui)>;
+
 /// A `UiApp` with a texture store, run frame by frame like a window would.
 pub(super) struct Shell {
     ctx: egui::Context,
@@ -47,6 +51,8 @@ pub(super) struct Shell {
     last: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
     commands: mpsc::Receiver<Command>,
     pub(super) model: SharedModel,
+    /// Drawn instead of the app: a screen it shows only in a state a test cannot bring it to.
+    instead: Option<Screen>,
 }
 
 impl Shell {
@@ -99,6 +105,7 @@ impl Shell {
             last: None,
             commands,
             model,
+            instead: None,
         };
         shell.frames(6);
         shell
@@ -115,7 +122,11 @@ impl Shell {
             ..Default::default()
         };
         let app = &mut self.app;
-        let mut out = self.ctx.run_ui(raw, |ui| app.draw(ui));
+        let instead = &mut self.instead;
+        let mut out = self.ctx.run_ui(raw, |ui| match instead {
+            Some(draw) => draw(ui),
+            None => app.draw(ui),
+        });
         self.textures.apply(
             out.textures_delta
                 .set

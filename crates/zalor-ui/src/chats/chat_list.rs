@@ -5,7 +5,7 @@ use crate::components::badge::{self, Badge};
 use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
-use crate::components::list_row::{RowGeometry, geometry as row_geometry};
+use crate::components::list_row::{RowGeometry, chat_row_height, geometry as row_geometry};
 use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{focus_ring, menu_body, place};
@@ -34,7 +34,6 @@ use crate::theme::{self, Palette};
 use crate::{icons, input_mode, time_fmt};
 
 /// Row pitch: the 70 px selection fill plus a 4 px gap above and below.
-const ROW_HEIGHT: f32 = size::ROW_CHAT;
 /// The margin of the list's frame in `app/mod.rs` (`list_frame`). The list bleeds over it so its
 /// rows and dividers run edge to edge like the reference; set both to 0 if that margin goes.
 const FRAME_MARGIN: egui::Vec2 = vec2(8.0, 12.0);
@@ -493,6 +492,7 @@ impl ChatList {
         let now = time_fmt::now();
         let snoozed = self.folder == Some(Folder::Snoozed);
         let mut clicked = favorite;
+        let row_height = chat_row_height(ui);
         let scrolled = ScrollArea::vertical()
             .id_salt((
                 "chat-rows",
@@ -500,7 +500,7 @@ impl ChatList {
                 self.folder.map(Folder::title_key),
             ))
             .auto_shrink(false)
-            .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+            .show_rows(ui, row_height, rows.len(), |ui, range| {
                 for line in &rows[range] {
                     match line {
                         Line::Conv(conv) => {
@@ -508,7 +508,7 @@ impl ChatList {
                             let mut menu = MenuOutput::default();
                             let area = Rect::from_min_size(
                                 ui.cursor().min,
-                                vec2(ui.available_width(), ROW_HEIGHT),
+                                vec2(ui.available_width(), row_height),
                             );
                             let marked = self.favorites.contains(conv.id.as_str());
                             let note = snoozed

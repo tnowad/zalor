@@ -9,7 +9,8 @@ use zalor_model::{ChatTab, ConvId, Conversation, State, Timestamp};
 
 use super::rows::{elided, format, more_button, paint_time_and_pin};
 use super::{
-    Bulk, ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, preview_parts, t, tab_height, tf,
+    Bulk, ChatList, HEADER_INSET, ListIntent, badge, chat_row_height, preview_parts, t, tab_height,
+    tf,
 };
 use crate::components::badge::Badge;
 use crate::components::list_row::{RowGeometry, geometry as row_geometry};
@@ -293,8 +294,10 @@ fn folder_row(
     pinned: bool,
     now: Timestamp,
 ) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), chat_row_height(ui)),
+        Sense::click(),
+    );
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -332,7 +335,7 @@ fn folder_row(
     let mut view = newest.clone();
     view.pin_ts = pinned.then_some(1);
     let x = paint_time_and_pin(
-        painter, p, &view, has_unread, false, now, right, line1, false,
+        painter, p, &view, has_unread, false, now, right, line1, false, true,
     );
     let name_font = if has_unread {
         theme::semibold(text::TITLE)

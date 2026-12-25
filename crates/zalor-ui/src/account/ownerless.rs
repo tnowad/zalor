@@ -119,24 +119,25 @@ pub(crate) enum Answer {
 
 /// The one question to the signed-in account.
 pub(crate) fn ask(ctx: &Context, found: &Ownerless) -> Option<Answer> {
-    let (choice, closed) = modal::show(
+    let (choice, closed) = modal::show_form(
         ctx,
         "zalor-ownerless",
         t("ownerless.title"),
         420.0,
         true,
-        |ui| {
+        &mut (),
+        |ui, ()| {
             crate::components::dialog::body(ui, |ui| {
                 hint(ui, t("ownerless.hint"));
                 list(ui, &found.lines(false));
                 ui.add(egui::Label::new(t("ownerless.question")).wrap());
                 hint(ui, t("ownerless.later"));
             });
-            let choice = Footer::new(t("ownerless.mine"))
+        },
+        |ui, ()| {
+            Footer::new(t("ownerless.mine"))
                 .cancel_label(t("ownerless.not_mine"))
-                .show(ui);
-            ui.add_space(crate::tokens::space::L);
-            choice
+                .show(ui)
         },
     );
     match choice {

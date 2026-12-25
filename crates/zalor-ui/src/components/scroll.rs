@@ -84,3 +84,23 @@ pub(crate) fn gliding(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<u64>(id))
         .is_some_and(|pass| pass + 2 >= now)
 }
+
+/// A list that scrolls on its own inside a page or dialog that scrolls too. With large text
+/// there is no room for two: the list is then laid out whole, and what is around it scrolls.
+pub fn inner_list(
+    ui: &mut Ui,
+    salt: impl egui::AsIdSalt,
+    max_height: f32,
+    contents: impl FnOnce(&mut Ui),
+) {
+    if crate::theme::text_scale() > 1.3 {
+        contents(ui);
+        return;
+    }
+    let scrolled = egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(max_height)
+        .auto_shrink([false, true])
+        .show(ui, contents);
+    finger_scroll(ui, &scrolled);
+}

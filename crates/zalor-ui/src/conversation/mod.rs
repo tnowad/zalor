@@ -120,6 +120,14 @@ pub struct Chrome {
 /// The header's height, with its divider as the last pixel row (the official client's divider
 /// is on y=68 of the window, so the 1 px line sits in row 69 of the strip).
 pub const HEADER_HEIGHT: f32 = 69.0;
+/// [`HEADER_HEIGHT`], more where enlarged text needs it.
+fn header_height(ui: &Ui) -> f32 {
+    let row = |font: egui::FontId| ui.fonts_mut(|f| f.row_height(&font));
+    let name = row(crate::theme::semibold(text::TITLE));
+    let subtitle = row(crate::theme::regular(text::BODY));
+    HEADER_HEIGHT.max((name + NAME_GAP + subtitle + 2.0 * space::M).ceil())
+}
+
 /// The divider and tag icon after a group's member count.
 const TAG_ROOM: f32 = 24.0;
 /// The gap between the name and the subtitle under it.
@@ -151,14 +159,22 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         }
         rect.min.x += side + space::M;
     }
-    let avatar = if chrome.compact { 40.0 } else { HEADER_AVATAR };
-    let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
-    crate::special_chat::avatar(ui, state, c, center, avatar);
-    crate::presence::dot_for(ui, state, c, center, avatar);
-    actions.extend(avatar_click(ui, c, center, avatar));
+    // With enlarged text in a narrow window the name needs the avatar's place; what a press
+    // on the avatar does is in the header's other buttons too.
+    let avatar = match chrome.compact {
+        true if crate::theme::text_scale() > 1.3 => 0.0,
+        true => 40.0,
+        false => HEADER_AVATAR,
+    };
+    if avatar > 0.0 {
+        let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
+        crate::special_chat::avatar(ui, state, c, center, avatar);
+        crate::presence::dot_for(ui, state, c, center, avatar);
+        actions.extend(avatar_click(ui, c, center, avatar));
+    }
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     let calls = has_calls(c);
-    let text_left = rect.min.x + avatar + 12.0;
+    let text_left = rect.min.x + if avatar > 0.0 { avatar + 12.0 } else { 0.0 };
     // Room for the end-to-end encryption lock after the name.
     let lock_room = if state.e2ee(&c.id).is_some() {
         24.0
@@ -170,6 +186,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     } else {
         NAME_MIN_WIDTH
     };
+    // An enlarged name keeps more, and the buttons move into the menu sooner.
+    let name_min = name_min * crate::theme::text_scale().max(1.0);
     let room = rect.max.x - text_left - space::M - lock_room - name_min;
     let tools = HeaderTools::fit(ui.ctx(), direct, calls, chrome, room);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
@@ -615,7 +633,7 @@ impl ConversationView {
         ui.visuals_mut().widgets.noninteractive.bg_stroke.color =
             crate::theme::palette(ui).header_divider;
         egui::Panel::top("zalor-conv-header")
-            .exact_size(HEADER_HEIGHT)
+            .exact_size(header_height(ui))
             .frame(
                 egui::Frame::new()
                     .fill(crate::theme::palette(ui).surface)
@@ -680,7 +698,10 @@ impl ConversationView {
             self.log.jump_to(uid);
         }
 
-        if PinBanner::has_pins(state, conv) {
+        // Under a keyboard enlarged text leaves the messages no room: the pins, which the
+        // chat's details list too, give up theirs.
+        let cramped = ui.ctx().content_rect().height() < 420.0 && crate::theme::text_scale() > 1.3;
+        if PinBanner::has_pins(state, conv) && !cramped {
             // A white card on the page background: 6 px at the sides, 5 px above and below.
             let pin_actions = egui::Panel::top("zalor-pin-banner")
                 .show_separator_line(false)

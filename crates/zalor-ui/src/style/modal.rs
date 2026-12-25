@@ -153,10 +153,24 @@ fn card<T>(
             .shadow(style.visuals.window_shadow);
     }
     let width = fit_width(width, screen.width());
+    // With enlarged text a long title takes a second line rather than being cut.
+    let close_room = if closable { 2.0 * CLOSE_INSET } else { 16.0 };
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        title.to_owned(),
+        theme::semibold(text::TITLE),
+        p.text,
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: width - 16.0 - close_room,
+        max_rows: if theme::text_scale() > 1.3 { 3 } else { 1 },
+        break_anywhere: false,
+        overflow_character: Some('\u{2026}'),
+    };
+    let title_galley = ctx.fonts_mut(|f| f.layout_job(job));
     let header_height = if header_kind == Header::Hidden {
         0.0
     } else {
-        HEADER
+        HEADER.max((title_galley.size().y + 16.0).ceil())
     };
     let margin = if sheet { 0.0 } else { MARGIN };
     // A pinned footer's height is only known once drawn; until then, one button's.
@@ -185,20 +199,9 @@ fn card<T>(
             ui.spacing_mut().item_spacing.y = 0.0;
             let top = ui.cursor().min;
             if header_kind != Header::Hidden {
-                let (header, _) = ui.allocate_exact_size(vec2(width, HEADER), Sense::hover());
-                // A long title is cut short of the close button.
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    title.to_owned(),
-                    theme::semibold(text::TITLE),
-                    p.text,
-                );
-                job.wrap = egui::text::TextWrapping {
-                    max_width: width - 16.0 - if closable { 2.0 * CLOSE_INSET } else { 16.0 },
-                    max_rows: 1,
-                    break_anywhere: true,
-                    overflow_character: Some('\u{2026}'),
-                };
-                let galley = ui.painter().layout_job(job);
+                let size = vec2(width, header_height);
+                let (header, _) = ui.allocate_exact_size(size, Sense::hover());
+                let galley = title_galley;
                 let at = header.left_center() + vec2(16.0, -galley.size().y / 2.0);
                 ui.painter().galley(at, galley, p.text);
                 if closable {

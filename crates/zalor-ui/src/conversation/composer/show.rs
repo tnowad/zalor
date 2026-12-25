@@ -468,7 +468,25 @@ impl Composer {
                     &[("name", conv_name)],
                 )
             };
-            let tallest = max_lines * row_height + f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM);
+            // One line, cut: a wrapped placeholder would be taller than the empty field.
+            let mut hint = egui::text::LayoutJob::simple_singleline(
+                hint,
+                crate::theme::regular(FONT),
+                egui::Color32::PLACEHOLDER,
+            );
+            let inside = ui.available_width() - buttons - 2.0 * f32::from(pad::XS);
+            hint.wrap = egui::text::TextWrapping::truncate_at_width(inside.max(20.0));
+            let cut = ui.fonts_mut(|f| f.layout_job(hint));
+            let hint: String = cut
+                .rows
+                .first()
+                .map(|row| row.glyphs.iter().map(|g| g.chr).collect())
+                .unwrap_or_default();
+            // With the toolbar over it, never much more than half of the window (which the
+            // keyboard has already made short), whatever the text size.
+            let pads = f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM);
+            let half = ui.ctx().content_rect().height() / 2.0 - 2.0 * side;
+            let tallest = (max_lines * row_height + pads).min(half.max(row_height + pads));
             // The row this is in is one line tall, so the input would never grow past that: it
             // is given the height its text had, up to the tallest.
             let grown = id.with("grown");
@@ -476,7 +494,7 @@ impl Composer {
             let scrolled = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
                 .content_margin(egui::Margin::ZERO)
-                .min_scrolled_height(had.clamp(INPUT_HEIGHT, tallest))
+                .min_scrolled_height(had.min(tallest).max(INPUT_HEIGHT))
                 .max_height(tallest)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {

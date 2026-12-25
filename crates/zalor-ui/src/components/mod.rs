@@ -94,6 +94,12 @@ pub(crate) fn menu_body<T>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -
     let room = ui.ctx().content_rect().height() - 2.0 * crate::tokens::space::XL;
     // A popup starts with room for 400 points only, whatever the window has.
     ui.set_max_height(room);
+    // Enlarged words in a narrow window: an entry takes two lines before it is cut off.
+    let width = ui.ctx().content_rect().width() - 2.0 * crate::tokens::space::XL;
+    if crate::theme::text_scale() > 1.3 && width < 480.0 {
+        ui.set_max_width(width);
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+    }
     let scrolled = egui::ScrollArea::vertical()
         .max_height(room)
         .show(ui, |ui| {

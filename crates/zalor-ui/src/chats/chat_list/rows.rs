@@ -386,8 +386,10 @@ pub(super) fn row(
     note: Option<&str>,
     menu: &mut MenuOutput,
 ) -> bool {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), chat_row_height(ui)),
+        Sense::click(),
+    );
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
     response.widget_info(|| {
         let name = row_sentence(state, conv, now, muted);
@@ -436,7 +438,17 @@ pub(super) fn row(
     crate::presence::dot_for(ui, state, conv, center, AVATAR);
     let unread = conv.has_unread();
 
-    // Line 1, right: [pin] time.
+    // Line 1, right: [pin] time. With enlarged text the name comes first: the time, which
+    // the chat shows too, makes room for it (a screen reader is still told it).
+    let name_font = if unread {
+        theme::semibold(text::TITLE)
+    } else {
+        theme::regular(text::TITLE)
+    };
+    let room_for_time = theme::text_scale() <= 1.3 || {
+        let name = painter.layout_no_wrap(conv.name.clone(), name_font.clone(), p.text);
+        right - text_left - name.size().x >= 4.0 * name_font.size
+    };
     let draft = state.draft_preview(&conv.id);
     let x = paint_time_and_pin(
         painter,
@@ -448,6 +460,7 @@ pub(super) fn row(
         right,
         line1,
         draft.is_some(),
+        room_for_time,
     );
 
     // Line 1, left: [group icon] name.
@@ -461,11 +474,6 @@ pub(super) fn row(
         );
         job.append(" ", 0.0, format(theme::regular(text::SUBTITLE), p.text));
     }
-    let name_font = if unread {
-        theme::semibold(text::TITLE)
-    } else {
-        theme::regular(text::TITLE)
-    };
     let name = crate::emoji_art::line_of(&conv.name);
     crate::emoji_art::append_text(&mut job, name, 0.0, &format(name_font, p.text));
     let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
@@ -687,6 +695,7 @@ fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool)
     clippy::too_many_arguments,
     reason = "the row's time, pin and mute state"
 )]
+#[expect(clippy::fn_params_excessive_bools, reason = "what the row's chat is")]
 pub(super) fn paint_time_and_pin(
     painter: &egui::Painter,
     p: &Palette,
@@ -697,6 +706,7 @@ pub(super) fn paint_time_and_pin(
     right: f32,
     line1: f32,
     draft: bool,
+    with_time: bool,
 ) -> f32 {
     let ts = conv
         .last_message
@@ -705,7 +715,7 @@ pub(super) fn paint_time_and_pin(
     // An unsent draft takes the place of the time, in the warning colour (`STR_DRAFT`).
     let time = if draft {
         t("chats.draft").to_owned()
-    } else if ts.millis() > 0 {
+    } else if ts.millis() > 0 && with_time {
         time_fmt::list_time_relative(ts, now)
     } else {
         String::new()
