@@ -19,6 +19,17 @@ const FOLD_TABLE: &[(&str, char)] = &[
     ("řŕŗ", 'r'),
 ];
 
+/// `s` in the composed form (NFC), in which "ệ" is one character however it was written: what
+/// exact comparisons are made in, as macOS file names and old systems write it in pieces.
+pub fn nfc(s: &str) -> std::borrow::Cow<'_, str> {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(s)
+}
+
+/// What names are put in order by: without marks first, and the same in both Unicode forms.
+pub fn sort_key(name: &str) -> (String, String) {
+    (fold_vietnamese(name), nfc(name).to_lowercase())
+}
+
 /// The base letter of `c` with its marks removed, lower-cased, or `None` for a combining mark
 /// (which belongs to the letter before it). Covers Vietnamese and the Latin letters of Latin-1
 /// and Latin Extended-A; any other character only changes case.
@@ -65,6 +76,20 @@ mod tests {
         assert_eq!(fold_vietnamese("Vie\u{0302}\u{0301}t"), "viet");
         assert_eq!(fold_vietnamese("ĐÀ NẴNG"), "da nang");
         assert_eq!(fold_vietnamese("Crème brûlée"), "creme brulee");
+    }
+
+    #[test]
+    fn both_unicode_forms_are_one_text() {
+        let (composed, pieces) = ("Nguyễn Ánh", "Nguye\u{302}\u{303}n A\u{301}nh");
+        assert_ne!(composed, pieces);
+        assert_eq!(nfc(pieces), composed);
+        assert_eq!(sort_key(pieces), sort_key(composed));
+        assert!(matches_search(pieces, "nguyễn anh"));
+        assert!(matches_search(composed, "nguye\u{302}\u{303}n"));
+        // "Á" sorts by its letter, not behind "z".
+        assert!(sort_key("A\u{301}nh") < sort_key("Bình"));
+        let marked = crate::search::Query::new("a\u{301}nh").unwrap();
+        assert!(marked.score(composed) > marked.score("Nguyen Anh"));
     }
 
     #[test]

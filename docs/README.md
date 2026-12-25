@@ -20,6 +20,7 @@
 Start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 - [architecture.md](architecture.md): crates, threads, window, input, desktop integration.
+- [typing.md](typing.md): input methods (Telex, VNI) on each system, and the order of input.
 - [ui-components.md](ui-components.md): how screens are built.
 - [settings.md](settings.md), [accessibility.md](accessibility.md), [launch.md](launch.md),
   [linux.md](linux.md): settings and app features, screen readers and keyboard, start-up and

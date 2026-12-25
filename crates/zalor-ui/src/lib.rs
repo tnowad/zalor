@@ -345,6 +345,8 @@ fn build_app(
     #[cfg(not(target_arch = "wasm32"))]
     system_font::spawn_discovery(&cc.egui_ctx);
     theme::apply(&cc.egui_ctx);
+    cc.egui_ctx
+        .add_plugin(platform::typing::TypingOrder::default());
     // The zoom keys are handled by the app (layout::zoom_keys), once per press. The zoom
     // multiplies the display's own scale factor, which eframe applies.
     cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);

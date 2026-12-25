@@ -95,7 +95,7 @@ impl SuggestKeywords {
         if self.words.is_empty() || text.starts_with('#') || text.contains('\n') {
             return None;
         }
-        let typed = text.trim().to_lowercase();
+        let typed = crate::text::nfc(text.trim()).to_lowercase();
         if typed.is_empty() || typed.split(' ').count() > self.max_words.max(1) {
             return None;
         }

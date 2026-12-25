@@ -38,7 +38,7 @@ fn rows(state: &State, search: &str) -> Vec<PickRow> {
             detail: String::new(),
         })
         .collect();
-    rows.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)));
+    rows.sort_by_cached_key(|r| (zalor_model::text::sort_key(&r.name), r.key.clone()));
     rows
 }
 

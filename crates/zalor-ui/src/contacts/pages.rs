@@ -368,7 +368,7 @@ fn official_chats(state: &State) -> Vec<&zalor_model::Conversation> {
         .filter(|c| matches!(c.special, zalor_model::SpecialChat::Official { .. }))
         .filter(|c| !state.is_hidden(&c.id))
         .collect();
-    list.sort_by_cached_key(|c| c.name.to_lowercase());
+    list.sort_by_cached_key(|c| zalor_model::text::sort_key(&c.name));
     list
 }
 

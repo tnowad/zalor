@@ -22,7 +22,7 @@ pub(crate) fn listed<'a>(state: &'a State, marked: &BTreeSet<String>) -> Vec<&'a
         .filter(|id| !state.is_hidden(id))
         .filter_map(|id| state.conversation(&id))
         .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    out.sort_by_cached_key(|c| (zalor_model::text::sort_key(&c.name), c.id.clone()));
     out
 }
 

@@ -177,7 +177,12 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
             })
         })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    found.sort_by_cached_key(|(score, c)| {
+        (
+            std::cmp::Reverse(*score),
+            zalor_model::text::sort_key(&c.name),
+        )
+    });
     out.extend(found.into_iter().map(|(_, c)| c));
     out
 }

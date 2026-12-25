@@ -9,6 +9,8 @@ rust-version = "1.95"
 license = "BSD-3-Clause"
 
 [workspace.dependencies]
+# Vietnamese text comes in both Unicode forms (Apache-2.0 / Unicode-3.0; already in the lock).
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 zalo-backup = { path = "crates/zalo-backup" }
 zalo-proto = { path = "crates/zalo-proto" }
 zalo-redact = { path = "crates/zalo-redact" }

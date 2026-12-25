@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Typing Vietnamese
+- Letters typed just before Enter, an arrow or a shortcut are no longer left behind when they
+  arrive together, as with a fast typist or some input methods.
+- Enter while a word is still being composed finishes the word: it no longer sends or adds a line.
+- Names, keywords and the spelling check treat both Unicode forms alike, and files are sent with
+  their names composed (NFC).
+
 ### Agenda
 - Android: with zalor closed, the system's alarms still remind, without saying of what; they
   are set again after a restart of the phone, a change of its clock or time zone (a repeat

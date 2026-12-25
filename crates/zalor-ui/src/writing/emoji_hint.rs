@@ -34,7 +34,8 @@ pub(crate) fn typed_phrases(text: &str, caret: usize) -> Vec<String> {
 /// The emoji for the first of `phrases` that is a keyword. A phrase typed with marks matches
 /// only the keyword with the same marks.
 pub(crate) fn offers(phrases: &[String], recent: &[String]) -> Option<(String, Vec<&'static str>)> {
-    for phrase in phrases {
+    for typed in phrases {
+        let phrase = &zalor_model::text::nfc(typed).into_owned();
         let folded = fold_vietnamese(phrase);
         let plain = folded == *phrase;
         let mut found: Vec<&'static str> = KEYWORDS
@@ -49,7 +50,7 @@ pub(crate) fn offers(phrases: &[String], recent: &[String]) -> Option<(String, V
         if !found.is_empty() {
             found.sort_by_key(|e| recent.iter().position(|r| r == e).unwrap_or(usize::MAX));
             found.truncate(MAX_OFFERS);
-            return Some((phrase.clone(), found));
+            return Some((typed.clone(), found));
         }
     }
     None

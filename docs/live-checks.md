@@ -280,9 +280,32 @@ Only the accessibility tree and the key events are tested without a desktop; the
   on Android): a new message is announced by its chat's name, and read out in the open chat;
   scrolled up, only "New message below" is said; nothing is said behind the app lock or of a
   hidden chat; dialogs, menus and the lists of folders, archive, snoozed and places are walked.
-- Typing Vietnamese with Telex and VNI through IBus and through Fcitx: the message box, the
-  search and the @ and / lists take the composed text; Tab, Enter and Escape do not cut a word
-  that is still being composed, and Escape closes nothing while composing.
+
+## Typing Vietnamese
+
+Run the lines below on each system you have, once with Telex and once with VNI, in a chat with
+yourself. Report the system, the input method and its mode, and the line that failed.
+
+1. Type `Tiếng Việt được viết như thế này nhé` quickly. Every letter and mark is there, once.
+2. Click into the middle of a word and correct its mark. Select a word and type another.
+3. With a word still underlined (or just typed), press Enter. The word is finished; it is not
+   sent half, and no line is added. The next Enter sends it whole.
+4. Type a word and press Enter at once, many times in a row. Nothing is left behind in the box.
+5. Shift+Enter between words; then Ctrl+Z and Ctrl+Y. No letters jump or double.
+6. In a group type `@` and part of a name with marks, then pick with Enter. Type `:cuoi`.
+7. Switch to another chat in the middle of a word, and back. Nothing of the word went along.
+8. Type half a word, quit zalor, start it: the draft has what was on screen.
+9. The same letters in the chat search, the global search and a dialog's field.
+
+| System | Set up | Also try |
+|---|---|---|
+| Linux X11 | ibus-unikey or ibus-bamboo; then fcitx5-unikey | bamboo's modes with and without underline |
+| Linux Wayland | GNOME with ibus; KDE with fcitx5 | a compositor without `text-input-v3`: say what types |
+| Flatpak | the same, from the installed Flatpak | |
+| Windows | UniKey, then EVKey, then the built-in Vietnamese Telex keyboard | type as fast as you can |
+| macOS | the built-in Vietnamese input | |
+| Android | Gboard, then Laban Key | swipe typing, autocorrect, delete a whole word |
+| Browser | Chrome and Firefox with the system's method | Chrome on Android |
 
 ## Flatpak permissions
 
