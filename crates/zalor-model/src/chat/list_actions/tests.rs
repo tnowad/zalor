@@ -1,5 +1,6 @@
 //! The chat list's actions, labels, mention marker and search on the model.
 
+use crate::list_actions::SearchScope;
 use crate::search::{Query, search};
 use crate::*;
 
@@ -646,14 +647,17 @@ fn stored_hits_join_the_results_without_duplicates() {
         query: "bao cao".into(),
         hits: vec![
             StoredHit {
+                expires: 0,
                 conv: conv("a"),
                 message: text("m1", "alice", 10, "báo cáo tháng"),
             },
             StoredHit {
+                expires: 0,
                 conv: conv("b"),
                 message: text("old", "bob", 5, "Báo cáo cũ"),
             },
         ],
+        scope: SearchScope::default(),
     }));
     let r = search(&s, "bao cao");
     let ids: Vec<&str> = r.messages.iter().map(|m| m.msg.as_str()).collect();
@@ -661,9 +665,12 @@ fn stored_hits_join_the_results_without_duplicates() {
     assert!(ids.contains(&"m1") && ids.contains(&"old"));
     // Hits for another query are not mixed in.
     assert_eq!(search(&s, "bao").messages.len(), 1);
-    assert!(s.search_stored("  ").is_none());
+    assert!(
+        s.search_stored("  ", &crate::search_filter::Filter::default())
+            .is_none()
+    );
     assert!(matches!(
-        s.search_stored("bao cao"),
+        s.search_stored("bao cao", &crate::search_filter::Filter::default()),
         Some(Command::List(ListCommand::SearchStored { .. }))
     ));
 }

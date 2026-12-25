@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | chat data | `media/<uid>/` photos, videos, files, voice | `<data>/media/<uid>/ZaloDownloads/`: files opened, auto-downloaded or kept (`real::download_index`) |
 //! | saved files | `Zalo Received Files` (ZARF) | files saved to the user's own folder; counted, never deleted |
-//! | cache | Chromium cache, `Zalo Temp`, stickers, the search index | `<cache>/media` (pictures and avatars), `<cache>/resp_cache`, `<cache>/tmp/<process>` (videos), `sticker-store/`, `search-index/` |
+//! | cache | Chromium cache, `Zalo Temp`, stickers, the old search index | `<cache>/media` (pictures and avatars), `<cache>/resp_cache`, `<cache>/tmp/<process>` (videos), `sticker-store/`, `search-index/` |
 //! | system data | databases, settings | `chat-cache/`, `list-cache/`, `settings-cache/`, drafts, to-dos, sessions, keys, settings |
 //! | other accounts | `<other uid>` folders | every per-account file of an account that is not signed in (chats, synced history, imported history, drafts, saved bank accounts, preferences); its login and keys stay |
 //!
@@ -1005,6 +1005,10 @@ mod tests {
         };
         assert_eq!(said(), 1);
         assert!(scan(&d, "me", 1).history_synced >= 900);
+        // The search signatures beside both copies.
+        assert!(history.build_index(&mut || Ok(())).unwrap() > 0);
+        let signature = synced.with_extension("idx");
+        put(&signature, 30);
         let index = d.data.join("search-index").join("me.json");
         let imported = d.data.join("imported-history").join("me.json");
         let refused = d.data.join("chat-cache").join("me").join("set-aside");
@@ -1014,10 +1018,11 @@ mod tests {
 
         assert!(clear_history(&d, "me", 2_000).unwrap() > 900);
         assert_eq!(said(), 0);
-        for gone in [&synced, &index, &imported, &refused] {
+        for gone in [&synced, &signature, &index, &imported, &refused] {
             assert!(!gone.exists(), "{}", gone.display());
         }
         assert_eq!(scan(&d, "me", 1).history_synced, 0);
+        assert_eq!(history.build_index(&mut || Ok(())).unwrap(), 0);
         // A copy that comes by again is not taken back; another account keeps its own.
         history.apply(&[message("1")]).unwrap();
         assert_eq!(said(), 0);

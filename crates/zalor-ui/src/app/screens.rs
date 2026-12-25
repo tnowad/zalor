@@ -141,6 +141,11 @@ impl UiApp {
                         desktop.hooks.app_prefs_changed(&self.app_prefs);
                         self.reported_app_prefs = self.app_prefs.clone();
                     }
+                    if matches!(job, crate::StorageJob::ClearHistory) {
+                        // What the search found in it leaves the screen with it.
+                        let now = chrono::Local::now().timestamp_millis();
+                        core.state_mut().forget_found(zalor_model::Timestamp(now));
+                    }
                     // Recorded beside whatever else is running.
                     let limits = matches!(job, crate::StorageJob::HistoryLimits(_));
                     desktop

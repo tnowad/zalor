@@ -265,6 +265,7 @@ impl<P: Platform> Runner<P> {
         let live = Arc::new(Live {
             outbox: Arc::new(queue),
             history_searches: std::sync::atomic::AtomicU64::default(),
+            global_searches: std::sync::atomic::AtomicU64::default(),
             hidden_retry: std::sync::Mutex::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -307,6 +308,7 @@ impl<P: Platform> Runner<P> {
         });
         group_tools::spawn_timer(&live);
         vanish::start(&live);
+        crate::real::chat_list::index_later(&live);
         live.names()
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));

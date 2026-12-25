@@ -5,6 +5,7 @@ mod arrange;
 pub use arrange::DueSnooze;
 mod call_desk;
 pub use call_desk::CallDesk;
+pub(crate) use unlisted::Unlisted;
 mod calls;
 pub mod catchup;
 mod chat;
@@ -35,6 +36,7 @@ mod snapshot;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+mod unlisted;
 pub use guard::Rejected;
 pub use message::live_location::{LiveEnd, fold_live_updates};
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};

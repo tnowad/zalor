@@ -5,6 +5,7 @@ use zalor_model::search::Query;
 use zalor_model::{HistoryOp, IncomingMessage, MessageBody, MsgId, Reactions, Timestamp, UserId};
 
 use super::*;
+use crate::real::stores::synced_search;
 
 fn synced(id: u64, ts: u64, text: &str, ttl: i64) -> SyncedMessage {
     SyncedMessage {
@@ -40,20 +41,28 @@ fn sync(root: &Path, uid: &str, messages: Vec<SyncedMessage>) {
         .unwrap();
 }
 
-fn index(root: &Path, uid: &str, docs: &[(&str, u64, &str)]) {
-    search_index::with(root, uid, |index| {
-        let docs: Vec<_> = docs
-            .iter()
-            .map(|&(key, ts, text)| search_index::Doc {
-                key: key.into(),
-                ts,
-                text: text.into(),
-            })
-            .collect();
-        index.set_conv(false, "u9", (1, 1, docs.len()), docs);
-        index.reindex();
-        search_index::save(root, uid, index);
-    });
+/// The signatures beside the synced copy.
+fn index(root: &Path, uid: &str) {
+    let files = crate::cache::files(root);
+    let (made, _) = files.with_pauses(|pause| synced_search::build(root, uid, pause));
+    assert!(made.unwrap() > 0);
+}
+
+/// How many synced messages a search for `words` finds.
+fn found(root: &Path, uid: &str, words: &str) -> usize {
+    let query = Query::new(words).unwrap();
+    let filter = zalor_model::search_filter::Filter::default();
+    let wanted = crate::cache::history::Wanted {
+        query: &query,
+        filter: &filter,
+        limit: 10,
+        now: 1,
+        phrase: None,
+        all: false,
+    };
+    let files = crate::cache::files(root);
+    let (found, _) = files.with_pauses(|pause| synced_search::search(root, uid, &wanted, pause));
+    found.unwrap().hits.len()
 }
 
 /// Whether `needle` is in any file below `dir`.
@@ -97,15 +106,7 @@ fn recalled_and_deleted_text_leaves_the_synced_copy_and_the_search_index() {
         ]
     };
     sync(root, uid, rows());
-    index(
-        root,
-        uid,
-        &[
-            ("1", 10, "recalled-text"),
-            ("2", 20, "deleted-text"),
-            ("3", 30, "kept-text"),
-        ],
-    );
+    index(root, uid);
     let history = History::open(root, uid).unwrap();
     let conv = ConvId::new("u:u9");
     history
@@ -125,10 +126,8 @@ fn recalled_and_deleted_text_leaves_the_synced_copy_and_the_search_index() {
         assert!(!on_disk(root, gone), "{gone}");
     }
     assert!(on_disk(root, "kept-text"));
-    let found = search_index::with(root, uid, |i| {
-        i.search(&Query::new("text").unwrap(), 10).len()
-    });
-    assert_eq!(found, 1);
+    assert_eq!(found(root, uid, "text"), 1);
+    assert_eq!(found(root, uid, "recalled"), 0);
 
     // The phone still has them.
     sync(root, uid, rows());
@@ -160,11 +159,11 @@ fn a_start_removes_what_expired_and_what_an_earlier_run_left() {
             synced(3, 30, "kept-text", 0),
         ],
     );
-    index(
-        root,
-        uid,
-        &[("1", 10, "expired-synced"), ("3", 30, "kept-text")],
-    );
+    index(root, uid);
+    // The old index held every synced text.
+    let old = synced_search::legacy_path(root, uid).unwrap();
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "expired-synced kept-text").unwrap();
     let history = History::open(root, uid).unwrap();
     history
         .apply(&[
@@ -181,4 +180,5 @@ fn a_start_removes_what_expired_and_what_an_earlier_run_left() {
         assert!(!on_disk(root, gone), "{gone}");
     }
     assert!(on_disk(root, "kept-text"));
+    assert!(!old.exists());
 }

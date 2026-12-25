@@ -6,3 +6,4 @@ pub(crate) mod recent_panel;
 pub(crate) mod search_bar;
 pub(crate) mod search_filter_ui;
 pub(crate) mod search_panel;
+pub(crate) mod typed;

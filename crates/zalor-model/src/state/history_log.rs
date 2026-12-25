@@ -117,6 +117,8 @@ impl State {
     }
 
     pub(crate) fn log_history(&mut self, op: HistoryOp) {
+        // Kept or not: results on screen lose what goes.
+        self.unlist(&op);
         if self.history_log.keep && !self.history_log.paused {
             self.history_log.ops.push(op);
         }

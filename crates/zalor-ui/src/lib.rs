@@ -111,7 +111,7 @@ use platform::web_bridge;
 use platform::{android, android_a11y, android_ime, android_window};
 #[cfg(target_os = "android")]
 use platform::{ime_bridge, pointer};
-use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel, typed};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
     e2ee_setup_ui, maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search,

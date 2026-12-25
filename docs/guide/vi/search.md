@@ -7,9 +7,27 @@ zalor tìm trong những gì đang có trên thiết bị này. Muốn tìm tin 
 
 1. Bấm ô **Tìm kiếm** phía trên danh sách trò chuyện, hoặc nhấn Ctrl+F.
 2. Gõ tên hoặc vài chữ.
-3. Kết quả chia theo **Liên hệ**, **Nhóm** và **Tin nhắn**. Bấm vào để mở.
+3. Kết quả chia theo **Liên hệ**, **Nhóm** và **Tin nhắn**, tin nhắn xếp theo trò chuyện. Bấm
+   vào để mở; kết quả vẫn còn để bạn quay lại.
 
-Dùng **Lọc theo:** để thu hẹp tin nhắn theo **Người gửi** hoặc **Ngày gửi**.
+Khi con trỏ đang ở ô tìm kiếm, phím mũi tên chọn kết quả và Enter để mở. F3 và Shift+F3 tới tin
+nhắn tìm được tiếp theo hoặc trước đó.
+
+Gõ có dấu hay không dấu đều được. Kết quả đúng dấu bạn gõ được xếp trước.
+
+Dùng **Lọc theo:** để thu hẹp tin nhắn theo **Người gửi**, **Ngày gửi**, **Loại** hoặc **Chưa
+đọc**, hoặc gõ bộ lọc vào ô:
+
+| Gõ | Tìm |
+|---|---|
+| `từ:an` | tin của một người |
+| `trong:"gia đình"` | tin trong một trò chuyện (tên có dấu cách thì để trong ngoặc kép) |
+| `loại:ảnh`, `file`, `link`, `voice`, `poll`, `task`, `location` | theo loại |
+| `has:link` | tin có liên kết |
+| `trước:1/12/2026`, `sau:yesterday`, `ngày:today` | theo ngày |
+| `is:unread`, `nhắc:tôi` | tin chưa đọc, tin nhắc đến bạn |
+
+**Lưu tìm kiếm** giữ lại nội dung trong ô; các tìm kiếm đã lưu nằm dưới ô trống.
 Muốn tìm người chưa có trong danh bạ, gõ đủ số điện thoại của họ.
 
 ## Tìm trong một cuộc trò chuyện
