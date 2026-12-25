@@ -136,7 +136,6 @@
 - The caption of a forwarded picture or video is not sent once you stopped it, and no longer
   stays "sending" when the queue cannot be written.
 
-## 0.1.1-nightly.20261225.1
 ### Signing out leaves nothing behind
 
 - A chat export or backup under way stops at the sign-out itself, and one at its end writes no
@@ -149,6 +148,8 @@
 - A sign-in holds even when the note of an earlier sign-out cannot be removed, and says so.
 - A sign-out stops the copy of a large photo or video part way, and "Log in again" does not wait
   for it. What one account was attaching is kept when another signs in.
+
+## 0.1.1-nightly.20261225.1
 
 - Pictures that a message links to on other sites are no longer fetched just by showing the chat,
   which told that site your IP address: a tile names the site and loads the picture when you press
