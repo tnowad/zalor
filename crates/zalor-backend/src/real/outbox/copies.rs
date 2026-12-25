@@ -175,10 +175,9 @@ pub(super) fn keep(
         Err(e) => log::warn!("cannot keep a queued file: {}", e.kind()),
     }
     let dimensions = match words {
-        Some(bytes) => image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()
+        Some(bytes) => zalor_ui::picture::decoder(&bytes)
             .ok()
-            .and_then(|r| r.into_dimensions().ok()),
+            .map(|d| image::ImageDecoder::dimensions(&d)),
         None => image::image_dimensions(dir.join(&file.path)).ok(),
     };
     if let Some((w, h)) = dimensions {
