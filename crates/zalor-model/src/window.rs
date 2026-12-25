@@ -150,6 +150,12 @@ impl MessageWindow {
         self.by_local.get(&id).copied()
     }
 
+    /// Room for `n` messages more: growing the maps one by one hashes everything again.
+    pub(crate) fn reserve(&mut self, n: usize) {
+        self.by_uid.reserve(n);
+        self.by_server.reserve(n);
+    }
+
     pub(crate) fn insert(&mut self, message: Message) {
         let key = (message.ts, message.uid);
         self.by_uid.insert(message.uid, key);

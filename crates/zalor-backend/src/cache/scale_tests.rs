@@ -110,3 +110,61 @@ fn scale_cache() {
     });
     assert!(restored.is_some());
 }
+
+/// Start-up with 2,000 chats that all have cached messages, as on a phone in use for long.
+#[test]
+#[ignore = "writes a large cache; for a release build"]
+fn slow_cold_start() {
+    let dir = PathBuf::from(std::env::var_os("ZALOR_SCALE_DIR").expect("ZALOR_SCALE_DIR"));
+    if !dir.join("cache").exists() {
+        let first = model();
+        {
+            let mut core = first.lock();
+            let s = core.state_mut();
+            s.apply(ClientEvent::LoggedIn(Account {
+                user_id: UserId::new("scale"),
+                display_name: "Me".into(),
+                phone: None,
+                avatar_url: None,
+            }));
+            s.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+            s.apply(ClientEvent::ProfilesLoaded(
+                (0..5_000)
+                    .map(|i| Profile {
+                        user_id: UserId::new(format!("{i}")),
+                        display_name: format!("Người dùng số {i} Nguyễn"),
+                        avatar_url: None,
+                    })
+                    .collect(),
+            ));
+            s.apply(ClientEvent::ConversationsLoaded(
+                (0..2000)
+                    .map(|i| {
+                        let kind = ConversationKind::Direct {
+                            peer: UserId::new(format!("{i}")),
+                        };
+                        let id = ConvId::new(format!("u:{i}"));
+                        let mut c = Conversation::new(id, kind, format!("Chat số {i}"));
+                        c.last_activity = Timestamp(i64::from(i));
+                        c
+                    })
+                    .collect(),
+            ));
+        }
+        for n in 0..2000 * 68 {
+            receive(&first, n % 2000, n);
+        }
+        Writer::new(None).tick(&first, &dir);
+    }
+    let second = model();
+    let restored = timed("cold start: read and apply the cache", || {
+        measured(|| super::restore(&second, &dir))
+    });
+    assert!(restored.is_some());
+}
+
+/// What `callgrind --toggle-collect=*measured*` counts.
+#[inline(never)]
+fn measured<R>(f: impl FnOnce() -> R) -> R {
+    std::hint::black_box(f())
+}

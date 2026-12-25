@@ -421,7 +421,7 @@ impl State {
                 panic_seam(s.windows.get(conv), &id);
             });
             if added.is_none() {
-                self.drop_half_added(conv, &id, before);
+                self.drop_half_added(conv, &id, &before);
                 // Not set aside: the server still has it.
                 log::warn!("a message of a history page could not be applied");
                 self.note_unshown(conv, &id);
@@ -447,7 +447,7 @@ impl State {
         let kept = message.clone();
         let applied = self.caught(&conv, &before, |s| s.apply_received(conv.clone(), message));
         applied.unwrap_or_else(|| {
-            self.drop_half_added(&conv, &kept.server_id, before);
+            self.drop_half_added(&conv, &kept.server_id, &before);
             self.reject(Rejected::Live {
                 conv,
                 message: Box::new(kept),

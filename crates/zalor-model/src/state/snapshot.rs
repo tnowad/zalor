@@ -229,11 +229,24 @@ impl State {
             let floor = (cached.messages.len() >= CACHED_MESSAGES)
                 .then(|| cached.messages.first().map(|m| m.ts))
                 .flatten();
+            let conv = &cached.conv;
+            self.windows
+                .entry(conv.clone())
+                .or_default()
+                .reserve(cached.messages.len());
+            // What a panic would put back is the same for the whole conversation: cached
+            // messages are not news. Copying it for each was a fifth of the start.
+            let mut before = None;
             for message in cached.messages {
-                let conv = &cached.conv;
-                let before = self.before(conv, &message);
+                match &mut before {
+                    None => before = Some(self.before(conv, &message)),
+                    Some(before) => self.held_before(conv, &message, before),
+                }
+                let Some(before) = &before else {
+                    continue;
+                };
                 let kept = message.clone();
-                let added = self.caught(conv, &before, |s| {
+                let added = self.caught(conv, before, |s| {
                     s.ingest(conv, message, false);
                     super::messaging::panic_seam(s.windows.get(conv), &kept.server_id);
                 });
