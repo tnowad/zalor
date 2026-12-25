@@ -153,6 +153,16 @@ public final class DeviceCheck extends BroadcastReceiver {
         });
     }
 
+    public void reset() {
+        preferences(activity).edit().clear().apply();
+        finger = -1;
+        activity.getSystemService(AlarmManager.class)
+                .cancel(pending(activity, DUE, PendingIntent.FLAG_IMMUTABLE));
+        NotificationManager manager = activity.getSystemService(NotificationManager.class);
+        manager.cancel(ID_BUTTONS);
+        manager.cancel(ID_ALARM);
+    }
+
     public void share(String words) {
         Intent send = new Intent(Intent.ACTION_SEND)
                 .setType("text/plain")

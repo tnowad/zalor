@@ -235,6 +235,9 @@ fn summary(ui: &mut Ui, run: &mut Run, steps: &[Step]) -> Option<(bool, String)>
         });
     });
     if again {
+        if let Some(probe) = super::probe() {
+            probe.reset();
+        }
         run.results = Results::default();
         crate::diagnostics::save(KEPT, "");
         run.go(0);

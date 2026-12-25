@@ -40,6 +40,7 @@ impl DeviceProbe for Phone {
     }
     fn stop_camera(&self) {}
     fn share_text(&self, _: &str) {}
+    fn reset(&self) {}
 }
 
 fn on_a_phone() {

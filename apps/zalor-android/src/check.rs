@@ -171,6 +171,13 @@ impl DeviceProbe for Probe {
         drop(camera);
     }
 
+    fn reset(&self) {
+        let _ = self.java(|env, check| {
+            env.call_method(check, jni_str!("reset"), jni_sig!(() -> void), &[])?;
+            Ok(())
+        });
+    }
+
     fn share_text(&self, text: &str) {
         let _ = self.java(|env, check| {
             let text = env.new_string(text)?;

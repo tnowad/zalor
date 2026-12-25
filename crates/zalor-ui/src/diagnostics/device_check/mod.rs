@@ -60,6 +60,8 @@ pub trait DeviceProbe: Send + Sync {
     fn stop_camera(&self);
     /// Opens the system's share sheet with `text`.
     fn share_text(&self, text: &str);
+    /// Forgets what came back before, for a check from the start.
+    fn reset(&self);
 }
 
 static PROBE: OnceLock<Arc<dyn DeviceProbe>> = OnceLock::new();
