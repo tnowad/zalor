@@ -132,6 +132,9 @@ pub struct SystemToaster {
     bus: Option<crate::notify::dbus::Bus>,
     #[cfg(all(unix, not(target_os = "macos")))]
     hears_replies: bool,
+    /// The service that gave out the ids held here (XDG only).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    server: Option<String>,
     /// The notifications whose clicks are awaited, by id (XDG only).
     #[cfg(all(unix, not(target_os = "macos")))]
     waiting: Waiting,
@@ -163,6 +166,8 @@ impl SystemToaster {
             bus: None,
             #[cfg(all(unix, not(target_os = "macos")))]
             hears_replies: false,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            server: None,
             #[cfg(all(unix, not(target_os = "macos")))]
             tokens: Arc::default(),
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -202,6 +207,20 @@ fn remembered_caps(known: &mut Option<Caps>, ask: impl FnOnce() -> Option<Caps>)
 
 #[cfg(all(unix, not(target_os = "macos")))]
 impl SystemToaster {
+    /// Forgets every id when the service they came from is gone: its successor counts from the
+    /// start again, and an old id could name a ringing call's notification.
+    fn forget_if_restarted(&mut self) {
+        let Some(now) = self.bus.as_ref().map(crate::notify::dbus::Bus::server) else {
+            return;
+        };
+        if self.server.is_some() && self.server != now {
+            *lock(&self.shown) = Shown::default();
+            lock(&self.waiting).clear();
+            self.calls.clear();
+        }
+        self.server = now;
+    }
+
     /// What the server supports. Asked until a server answers; until then it gets the default
     /// action only.
     fn caps(&mut self) -> Caps {
@@ -261,6 +280,8 @@ impl Toaster for SystemToaster {
 
     fn close_all(&mut self) {
         #[cfg(all(unix, not(target_os = "macos")))]
+        self.forget_if_restarted();
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             let ids: Vec<u32> = {
                 let mut shown = lock(&self.shown);
@@ -303,6 +324,8 @@ impl Toaster for SystemToaster {
 
     fn close_read(&mut self, convs: &[ConvId]) {
         #[cfg(all(unix, not(target_os = "macos")))]
+        self.forget_if_restarted();
+        #[cfg(all(unix, not(target_os = "macos")))]
         for conv in convs {
             let id = lock(&self.shown).take_conv(conv);
             if let Some(id) = id
@@ -316,6 +339,8 @@ impl Toaster for SystemToaster {
     }
 
     fn show(&mut self, toast: &Toast, options: ShowOptions) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        self.forget_if_restarted();
         let (summary, body) = toast.content(options.preview);
         #[cfg(all(unix, not(target_os = "macos")))]
         let caps = self.caps();
@@ -410,6 +435,8 @@ impl Toaster for SystemToaster {
     }
 
     fn call(&mut self, notice: &CallNotice) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        self.forget_if_restarted();
         let (mut summary, body) = call_content(notice);
         // Behind the app lock the ringing names nobody.
         if zalor_ui::app_lock_ui::is_locked() {
@@ -529,7 +556,10 @@ impl SystemToaster {
         custom: &[(&str, String)],
     ) -> Result<u32, String> {
         if let Some(bus) = self.bus() {
-            return bus.notify(n, replaces, custom);
+            let id = bus.notify(n, replaces, custom)?;
+            // Asked after: the call may have started the service.
+            self.server = bus.clone().server();
+            return Ok(id);
         }
         // Without it (not Linux, no session bus) there are no clicks to hear.
         if replaces != 0 {
