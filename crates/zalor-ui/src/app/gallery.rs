@@ -33,9 +33,7 @@ impl UiApp {
         let mut prefs = GalleryPrefs::clone(&self.app_prefs.gallery);
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(ui, |ui| {
-                self.gallery.show(ui, core.state(), &mut prefs, cx)
-            })
+            .show(ui, |ui| self.gallery.show(ui, core.state(), &mut prefs, cx))
             .inner;
         if prefs != *self.app_prefs.gallery {
             self.app_prefs.gallery = Arc::new(prefs);
@@ -148,5 +146,10 @@ impl UiApp {
     /// Shows the Gallery section, for the screenshots.
     pub(crate) fn show_gallery(&mut self) {
         self.section = Section::Gallery;
+    }
+
+    /// Opens the review of look-alike pictures.
+    pub(crate) fn show_gallery_review(&mut self) {
+        self.gallery.review_similar();
     }
 }

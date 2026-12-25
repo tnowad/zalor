@@ -941,3 +941,31 @@ fn a_live_location_that_ended_stays_ended() {
     };
     assert!(kept.live.as_ref().unwrap().ended_at.is_some());
 }
+
+#[test]
+fn every_message_is_read_with_its_disappearing_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = open(dir.path());
+    history
+        .apply(&[
+            put(1, "stays"),
+            HistoryOp::Put {
+                conv: conv(),
+                message: Box::new(msg(2, 1_000, "for a minute")),
+                ttl: 60_000,
+                plain: false,
+            },
+        ])
+        .unwrap();
+    let read = |now| {
+        let mut seen = Vec::new();
+        history
+            .scan_ttl_pausing(now, &mut || Ok(()), |_, m, ttl| {
+                seen.push((m.server_id.clone(), ttl));
+            })
+            .unwrap();
+        seen
+    };
+    assert_eq!(read(2_000), [(id(1), 0), (id(2), 60_000)]);
+    assert_eq!(read(70_000), [(id(1), 0)]);
+}

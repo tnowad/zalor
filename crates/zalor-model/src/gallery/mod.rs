@@ -340,7 +340,10 @@ impl Gallery {
             })
             .collect();
         // Unchanged (a reaction, a receipt): nothing to redraw.
-        let same = self.by_msg.get(&key).is_some_and(|(_, n)| usize::from(*n) == items.len())
+        let same = self
+            .by_msg
+            .get(&key)
+            .is_some_and(|(_, n)| usize::from(*n) == items.len())
             && items
                 .iter()
                 .all(|i| self.items.get(&i.key()).is_some_and(|a| **a == *i));

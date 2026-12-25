@@ -38,9 +38,8 @@ pub fn group_similar(all: &[Fingerprint]) -> Vec<(bool, Vec<usize>)> {
         for &other in &order[at + 1..] {
             let b = all[other];
             let same = a.content == b.content;
-            let near = telling(a.look)
-                && telling(b.look)
-                && (a.look ^ b.look).count_ones() <= NEAR_BITS;
+            let near =
+                telling(a.look) && telling(b.look) && (a.look ^ b.look).count_ones() <= NEAR_BITS;
             if !taken[other] && (same || near) {
                 taken[other] = true;
                 exact &= same;

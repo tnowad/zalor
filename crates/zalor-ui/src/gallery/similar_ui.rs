@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use egui::{ColorImage, Id, RichText, Role, ScrollArea, Sense, TextureHandle, Ui, Vec2, WidgetInfo};
+use egui::{
+    ColorImage, Id, RichText, Role, ScrollArea, Sense, TextureHandle, Ui, Vec2, WidgetInfo,
+};
 use zalor_model::State;
 use zalor_model::gallery::{SimilarGroup, SimilarPicture};
 use zalor_model::storage::format_bytes;
@@ -12,9 +14,9 @@ use super::view::View;
 use super::{Action, chat_name, date_text};
 use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
+use crate::components::focus_ring;
 use crate::components::icon_button::IconButton;
 use crate::components::scroll::finger_scroll;
-use crate::components::focus_ring;
 use crate::i18n::{t, tf};
 use crate::tokens::{pad, radius, space, text};
 use crate::{icons, theme};
@@ -48,6 +50,15 @@ impl Review {
         for url in urls {
             self.ticked.remove(url);
             self.gone.insert(url.clone());
+        }
+    }
+
+    /// The removal was taken back: they are shown again, ticked as they were.
+    pub fn restored(&mut self, urls: &[String]) {
+        for url in urls {
+            if self.gone.remove(url) {
+                self.ticked.insert(url.clone());
+            }
         }
     }
 
@@ -120,7 +131,10 @@ impl Review {
             if !urls.is_empty() {
                 let words = tf(
                     "gal.remove_n",
-                    &[("n", &urls.len().to_string()), ("size", &format_bytes(bytes))],
+                    &[
+                        ("n", &urls.len().to_string()),
+                        ("size", &format_bytes(bytes)),
+                    ],
                 );
                 remove = Button::danger(&words).show(ui).clicked();
             }
@@ -155,8 +169,7 @@ impl Review {
                         }
                     });
                 }
-                if groups.len() > self.shown
-                    && Button::secondary(t("gal.more")).show(ui).clicked()
+                if groups.len() > self.shown && Button::secondary(t("gal.more")).show(ui).clicked()
                 {
                     self.shown += PAGE;
                 }
@@ -175,13 +188,10 @@ impl Review {
         let p = theme::palette(ui);
         let on = self.ticked.contains(&picture.url);
         // The last one left of a group stays.
-        let last = !on
-            && all
-                .iter()
-                .filter(|o| !self.ticked.contains(&o.url))
-                .count()
-                <= 1;
-        let (chat, date) = from.map(|f| (f.0.as_str(), f.1.as_str())).unwrap_or_default();
+        let last = !on && all.iter().filter(|o| !self.ticked.contains(&o.url)).count() <= 1;
+        let (chat, date) = from
+            .map(|f| (f.0.as_str(), f.1.as_str()))
+            .unwrap_or_default();
         let details = format!(
             "{}×{} · {}",
             picture.width,
@@ -235,11 +245,19 @@ impl Review {
         });
     }
 
-    fn texture(&mut self, ui: &Ui, group: usize, picture: &SimilarPicture) -> Option<TextureHandle> {
+    fn texture(
+        &mut self,
+        ui: &Ui,
+        group: usize,
+        picture: &SimilarPicture,
+    ) -> Option<TextureHandle> {
         if let Some(texture) = self.textures.get(&picture.url) {
             return Some(texture.clone());
         }
-        let size = [picture.preview_width as usize, picture.preview_height as usize];
+        let size = [
+            picture.preview_width as usize,
+            picture.preview_height as usize,
+        ];
         if picture.preview.len() != size[0] * size[1] * 4 || picture.preview.is_empty() {
             return None;
         }

@@ -8,8 +8,8 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Pos2, Rect, Response, Role,
     ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
-use zalor_model::gallery::{GalleryItem, GalleryKind};
 use zalor_model::State;
+use zalor_model::gallery::{GalleryItem, GalleryKind};
 
 use super::view::{self, HEADING, ItemKey, Layout, RowKind, ZOOMS};
 use super::{Action, Cx, Gallery, GalleryPrefs, chat_name, date_text, kind_key, sender_name};
@@ -116,7 +116,11 @@ pub(super) fn show(
     let made = (width as u32, zoom_step, list, memories);
     if page.grid.made != Some(made) {
         // The item at the top stays there across a zoom or a turned phone.
-        let held = page.grid.layout.rows.get(page.grid.layout.row_at(page.grid.offset));
+        let held = page
+            .grid
+            .layout
+            .rows
+            .get(page.grid.layout.row_at(page.grid.offset));
         let held = held.and_then(|r| match &r.kind {
             RowKind::Items(i) if page.grid.offset > 0.5 => Some(i.start),
             _ => None,
@@ -167,8 +171,7 @@ pub(super) fn show(
             if row.top >= seen.max.y {
                 break;
             }
-            let rect =
-                Rect::from_min_size(origin + vec2(0.0, row.top), vec2(width, row.height));
+            let rect = Rect::from_min_size(origin + vec2(0.0, row.top), vec2(width, row.height));
             match &row.kind {
                 RowKind::Memories => memory_strip(page, ui, state, rect, out),
                 RowKind::Heading(m) => heading(ui, &page.view.months[*m], rect),
@@ -269,9 +272,8 @@ fn gestures(page: &mut Gallery, ui: &mut Ui, layout: &Layout, origin: Pos2) {
             }
             let held = time - press.time;
             if held < LONG_PRESS {
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(
-                    LONG_PRESS - held,
-                ));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(LONG_PRESS - held));
             }
             held >= LONG_PRESS
         } else {
@@ -342,9 +344,12 @@ fn heading(ui: &mut Ui, month: &view::Month, rect: Rect) {
         theme::semibold(text::BODY),
         p.text,
     );
-    crate::components::say(ui, Id::unique(("gallery-month", month.year, month.month)), rect, || {
-        words.clone()
-    });
+    crate::components::say(
+        ui,
+        Id::unique(("gallery-month", month.year, month.month)),
+        rect,
+        || words.clone(),
+    );
     debug_assert!(rect.height() <= HEADING);
 }
 
@@ -400,7 +405,14 @@ fn label(state: &State, item: &GalleryItem) -> String {
 }
 
 /// Words cut to `rows` lines of `width`.
-fn lines(ui: &Ui, words: &str, size: f32, color: Color32, width: f32, rows: usize) -> Arc<egui::Galley> {
+fn lines(
+    ui: &Ui,
+    words: &str,
+    size: f32,
+    color: Color32,
+    width: f32,
+    rows: usize,
+) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple(
         words.chars().take(200).collect(),
         FontId::proportional(size),
@@ -515,7 +527,11 @@ fn tile(
         } else {
             pos2(rect.max.x - 14.0, rect.min.y + 14.0)
         };
-        let fill = if on { p.primary_fill } else { overlay::CONTROL_BG };
+        let fill = if on {
+            p.primary_fill
+        } else {
+            overlay::CONTROL_BG
+        };
         painter.circle_filled(center, 10.0, fill);
         painter.circle_stroke(center, 10.0, (1.5, overlay::FG));
         if on {
@@ -682,13 +698,7 @@ fn menu(
     });
 }
 
-fn memory_strip(
-    page: &mut Gallery,
-    ui: &mut Ui,
-    state: &State,
-    rect: Rect,
-    out: &mut Vec<Action>,
-) {
+fn memory_strip(page: &mut Gallery, ui: &mut Ui, state: &State, rect: Rect, out: &mut Vec<Action>) {
     let p = theme::palette(ui);
     ui.painter().text(
         rect.min + vec2(space::L, 16.0),
@@ -726,17 +736,13 @@ fn memory_strip(
                         overlay::FG,
                     );
                     focus_ring(ui, &response, tile, radius::CARD, p.primary);
-                    if response
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
+                    if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         match origin(state, item) {
                             None if state.sharing_blocked(&item.conv) => {
                                 out.push(Action::Jump(item.conv.clone(), item.msg.clone()));
                             }
                             origin => {
-                                let url =
-                                    item.full.clone().unwrap_or_else(|| item.url.clone());
+                                let url = item.full.clone().unwrap_or_else(|| item.url.clone());
                                 if zalor_model::links::is_zalo_media(&url) {
                                     let shown = ViewerItem {
                                         name: super::file_name(item),

@@ -49,15 +49,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: GalleryCommand
                 know(&live, &conv).await;
                 // The note follows once, after everything.
                 let note = (at == last).then(|| note.take()).flatten();
-                actions::forward_many(
-                    live.clone(),
-                    conv,
-                    msgs,
-                    targets.clone(),
-                    note,
-                    false,
-                )
-                .await;
+                actions::forward_many(live.clone(), conv, msgs, targets.clone(), note, false).await;
             }
         }
         GalleryCommand::DeleteForMe { picks } => {
@@ -85,14 +77,7 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
         let mut items: Vec<GalleryItem> = Vec::new();
         let mut truncated = false;
         history.scan_ttl_pausing(now, pause, |conv, m, ttl| {
-            items.extend(items_of(
-                conv,
-                &m.server_id,
-                &m.sender,
-                m.ts,
-                &m.body,
-                ttl,
-            ));
+            items.extend(items_of(conv, &m.server_id, &m.sender, m.ts, &m.body, ttl));
             if items.len() >= MAX_ITEMS + MAX_ITEMS / 4 {
                 newest(&mut items);
                 truncated = true;
@@ -142,7 +127,10 @@ async fn find_similar<T: Transport + 'static>(live: &Live<T>) {
         None => (Vec::new(), 0),
     };
     let (groups, looked) = found;
-    live.emit(ClientEvent::Gallery(GalleryEvent::Similar { groups, looked }));
+    live.emit(ClientEvent::Gallery(GalleryEvent::Similar {
+        groups,
+        looked,
+    }));
 }
 
 /// Whether the file is still what was downloaded.
@@ -224,3 +212,59 @@ fn compare(files: &[(String, PathBuf, u64, u64)]) -> (Vec<SimilarGroup>, usize) 
     (groups, prints.len())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(shift: u32, side: u32) -> Vec<u8> {
+        let picture = image::RgbImage::from_fn(side, side, |x, y| {
+            let v = ((x * 7 / side + y * 3 / side + shift) % 5 * 50) as u8;
+            image::Rgb([v, v, v])
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn copies_are_found_and_what_is_no_picture_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            (name.to_owned(), path, bytes.len() as u64, 0)
+        };
+        let files = [
+            file("a", &png(0, 90)),
+            file("b", &png(0, 90)),
+            file("c", b"not a picture"),
+            ("gone".into(), dir.path().join("gone"), 1, 0),
+        ];
+        let (groups, looked) = compare(&files);
+        assert_eq!(looked, 2);
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].exact);
+        let urls: Vec<_> = groups[0].pictures.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(urls, ["a", "b"]);
+        let preview = &groups[0].pictures[0];
+        assert_eq!(
+            preview.preview.len(),
+            (preview.preview_width * preview.preview_height * 4) as usize
+        );
+    }
+
+    #[test]
+    fn a_changed_file_is_not_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        std::fs::write(&path, b"1234").unwrap();
+        let at = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let path = path.to_str().unwrap();
+        assert!(unchanged(path, 4, at));
+        assert!(!unchanged(path, 5, at));
+        assert!(!unchanged(path, 4, at - 3_600_000));
+    }
+}

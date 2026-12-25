@@ -3,9 +3,9 @@
 use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
-    fetch_media, files, gallery, gif, group_admin, group_cache, group_create, group_invite, group_tools,
-    link, load_conversations, load_group_history, load_synced_history, local_history, map,
-    mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
+    fetch_media, files, gallery, gif, group_admin, group_cache, group_create, group_invite,
+    group_tools, link, load_conversations, load_group_history, load_synced_history, local_history,
+    map, mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
     translate, vanish, voice_text,
 };
 

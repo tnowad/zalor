@@ -1,5 +1,6 @@
 //! The gallery at phone and desktop sizes. With `ZALOR_SNAPSHOT_DIR` set the pictures are saved.
 
+use zalor_model::gallery::{GalleryEvent, SimilarGroup, SimilarPicture};
 use zalor_model::{
     Account, Attachment, AttachmentKind, ClientEvent, ConvId, Conversation, ConversationKind,
     IncomingMessage, MessageBody, MsgId, Profile, Reactions, Timestamp, UserId,
@@ -106,5 +107,36 @@ fn the_gallery_draws_at_every_size() {
         shell.click_text("Select");
         shell.frames(3);
         save(&shell, &format!("gallery-select-{w}x{h}.png"));
+        shell.app.show_gallery_review();
+        let picture = |n: u32| SimilarPicture {
+            url: format!("https://photo.zdn.vn/{n}.png"),
+            size: 1_200_000,
+            width: 1920,
+            height: 1080,
+            preview_width: 16,
+            preview_height: 9,
+            preview: colour(3)
+                .iter()
+                .chain(&[255])
+                .copied()
+                .cycle()
+                .take(16 * 9 * 4)
+                .collect::<Vec<_>>()
+                .into(),
+        };
+        // The answer is taken only when it was asked for.
+        shell.model.lock().state_mut().find_similar_pictures();
+        shell
+            .model
+            .lock()
+            .apply(ClientEvent::Gallery(GalleryEvent::Similar {
+                groups: vec![SimilarGroup {
+                    exact: true,
+                    pictures: vec![picture(10), picture(11), picture(12)],
+                }],
+                looked: 3,
+            }));
+        shell.frames(5);
+        save(&shell, &format!("gallery-review-{w}x{h}.png"));
     }
 }

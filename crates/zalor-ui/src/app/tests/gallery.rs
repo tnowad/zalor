@@ -1,7 +1,9 @@
 //! The gallery in the whole app: what it must never show or send.
 
 use zalor_model::app_lock::{LockEntry, LockStore};
-use zalor_model::gallery::{GalleryCommand, GalleryEvent, GalleryItem, GalleryKind};
+use zalor_model::gallery::{
+    GalleryCommand, GalleryEvent, GalleryItem, GalleryKind, SimilarGroup, SimilarPicture,
+};
 use zalor_model::list_actions::ListEvent;
 use zalor_model::sharing::SharingEvent;
 use zalor_model::vanish::VanishEvent;
@@ -36,19 +38,17 @@ fn photo(n: u32) -> MessageBody {
 }
 
 fn received(s: &Screen, conv: &str, id: &str, ts: i64, body: MessageBody) {
-    s.rig
-        .events
-        .send(ClientEvent::MessageReceived {
-            conv: ConvId::new(conv),
-            message: IncomingMessage {
-                server_id: MsgId::new(id),
-                local_id: None,
-                sender: UserId::new("lan"),
-                ts: Timestamp(ts),
-                body,
-                reactions: Reactions::default(),
-            },
-        });
+    s.rig.events.send(ClientEvent::MessageReceived {
+        conv: ConvId::new(conv),
+        message: IncomingMessage {
+            server_id: MsgId::new(id),
+            local_id: None,
+            sender: UserId::new("lan"),
+            ts: Timestamp(ts),
+            body,
+            reactions: Reactions::default(),
+        },
+    });
 }
 
 /// The app in the gallery, with a picture in an open chat and one in a chat called "Bí mật".
@@ -125,23 +125,25 @@ fn opening_reads_the_history_once_and_lists_every_chat() {
     assert_eq!(shown(&s), ["p2", "p1"]);
     s.settle();
     assert_eq!(sent(&s), [GalleryCommand::Load]);
-    s.rig.events.send(ClientEvent::Gallery(GalleryEvent::Loaded {
-        items: vec![GalleryItem {
-            conv: ConvId::new(CONV),
-            msg: MsgId::new("old"),
-            part: 0,
-            sender: UserId::new("me"),
-            ts: Timestamp(1_000),
-            kind: GalleryKind::File,
-            name: "bao-cao.pdf".into(),
-            url: "https://file.zdn.vn/a".into(),
-            thumb: None,
-            full: None,
-            size: 3,
-            ttl: 0,
-        }],
-        truncated: false,
-    }));
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Loaded {
+            items: vec![GalleryItem {
+                conv: ConvId::new(CONV),
+                msg: MsgId::new("old"),
+                part: 0,
+                sender: UserId::new("me"),
+                ts: Timestamp(1_000),
+                kind: GalleryKind::File,
+                name: "bao-cao.pdf".into(),
+                url: "https://file.zdn.vn/a".into(),
+                thumb: None,
+                full: None,
+                size: 3,
+                ttl: 0,
+            }],
+            truncated: false,
+        }));
     s.settle();
     assert_eq!(shown(&s), ["p2", "p1", "old"]);
     assert!(said(&s).contains("bao-cao.pdf"));
@@ -188,9 +190,9 @@ fn a_chat_that_blocks_sharing_is_not_forwarded_or_saved() {
     let mut s = gallery(1000.0);
     s.rig
         .events
-        .send(ClientEvent::Sharing(SharingEvent::Loaded(vec![ConvId::new(
-            CONV,
-        )])));
+        .send(ClientEvent::Sharing(SharingEvent::Loaded(vec![
+            ConvId::new(CONV),
+        ])));
     s.settle();
     let mut core = s.rig.app.model().lock();
     let picks = [(ConvId::new(CONV), MsgId::new("p1"))];
@@ -237,18 +239,18 @@ fn signing_out_forgets_the_gallery_and_sends_nothing_later() {
     let mut s = gallery(1000.0);
     sent(&s);
     delete_first(&mut s);
-    s.rig
-        .events
-        .send(ClientEvent::LoggedOut { reason: None });
+    s.rig.events.send(ClientEvent::LoggedOut { reason: None });
     wait(&mut s);
     assert!(sent(&s).is_empty());
     assert!(shown(&s).is_empty());
     assert!(s.rig.app.model().lock().state().gallery().is_empty());
     // A late answer of the signed-out account is not taken.
-    s.rig.events.send(ClientEvent::Gallery(GalleryEvent::Loaded {
-        items: Vec::new(),
-        truncated: true,
-    }));
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Loaded {
+            items: Vec::new(),
+            truncated: true,
+        }));
     s.settle();
     assert!(!s.rig.app.model().lock().state().gallery().truncated());
 }
@@ -261,6 +263,33 @@ fn escape_and_back_leave_selecting_first() {
     assert_eq!(s.rig.app.section, Section::Gallery);
     assert_eq!(s.back(), Back::Done);
     assert_eq!(s.rig.app.section, Section::Messages);
+}
+
+#[test]
+fn the_review_keeps_one_copy_and_removes_only_what_is_confirmed() {
+    let mut s = gallery(1000.0);
+    s.rig.app.show_gallery_review();
+    let copy = |n: u32| SimilarPicture {
+        url: format!("https://photo.zdn.vn/{n}.jpg"),
+        size: 10,
+        width: 8,
+        height: 8,
+        preview_width: 1,
+        preview_height: 1,
+        preview: vec![0, 0, 0, 255].into(),
+    };
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Similar {
+            groups: vec![SimilarGroup {
+                exact: true,
+                pictures: vec![copy(1), copy(2)],
+            }],
+            looked: 2,
+        }));
+    s.settle();
+    // The extra copy is ticked, one stays.
+    assert!(said(&s).contains("Remove 1"), "{}", said(&s));
 }
 
 #[test]
@@ -314,10 +343,12 @@ fn gallery_perf() {
         s.frame(Vec::new());
         println!("{what}: {:?}", started.elapsed());
     };
-    s.rig.events.send(ClientEvent::Gallery(GalleryEvent::Loaded {
-        items,
-        truncated: false,
-    }));
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Loaded {
+            items,
+            truncated: false,
+        }));
     time("answer taken in and listed", &mut s);
     s.settle();
     let started = std::time::Instant::now();

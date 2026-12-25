@@ -150,7 +150,10 @@ impl Gallery {
                             memories_body(ui, state, &self.view, prefs, notifications);
                         });
                     },
-                    |ui, _| Footer::new(t("gal.done")).without_cancel().show(ui) == Some(Choice::Confirm),
+                    |ui, _| {
+                        Footer::new(t("gal.done")).without_cancel().show(ui)
+                            == Some(Choice::Confirm)
+                    },
                 );
                 !done && !closed
             }
@@ -217,7 +220,11 @@ fn memories_body(
     }
     let mut back_chat = None;
     // A hidden chat keeps its place in the choice, but is not named.
-    for c in prefs.left_out_chats.iter().filter(|c| state.gallery_chat_shown(c)) {
+    for c in prefs
+        .left_out_chats
+        .iter()
+        .filter(|c| state.gallery_chat_shown(c))
+    {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(chat_name(state, c)).color(p.text));
             if Button::text(t("gal.include")).show(ui).clicked() {
@@ -226,7 +233,11 @@ fn memories_body(
         });
     }
     let mut back_person = None;
-    for u in prefs.left_out_people.iter().filter(|u| view.senders.contains(*u)) {
+    for u in prefs
+        .left_out_people
+        .iter()
+        .filter(|u| view.senders.contains(*u))
+    {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(sender_name(state, u)).color(p.text));
             if Button::text(t("gal.include")).show(ui).clicked() {

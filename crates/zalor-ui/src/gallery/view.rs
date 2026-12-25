@@ -339,7 +339,8 @@ pub(crate) fn by_name<K: Clone + Ord>(
     keys: &BTreeSet<K>,
     name: impl Fn(&K) -> String,
 ) -> Vec<(K, String)> {
-    let named: BTreeMap<(String, K), ()> = keys.iter().map(|k| ((name(k), k.clone()), ())).collect();
+    let named: BTreeMap<(String, K), ()> =
+        keys.iter().map(|k| ((name(k), k.clone()), ())).collect();
     named.into_keys().map(|(n, k)| (k, n)).collect()
 }
 

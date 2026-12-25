@@ -117,17 +117,16 @@ impl State {
             }
         }
         for (_, msgs) in &mut by_chat {
-            msgs.sort_by(|a, b| (a.as_str().len(), a.as_str()).cmp(&(b.as_str().len(), b.as_str())));
+            msgs.sort_by(|a, b| {
+                (a.as_str().len(), a.as_str()).cmp(&(b.as_str().len(), b.as_str()))
+            });
         }
         by_chat
     }
 
     /// The items that may be shown at `now_ms`, newest first: none of a hidden chat or of one
     /// that is not in the list (it may be hidden), and nothing that has disappeared.
-    pub fn gallery_shown(
-        &self,
-        now_ms: i64,
-    ) -> impl Iterator<Item = &std::sync::Arc<GalleryItem>> {
+    pub fn gallery_shown(&self, now_ms: i64) -> impl Iterator<Item = &std::sync::Arc<GalleryItem>> {
         let mut last: Option<(&ConvId, bool)> = None;
         self.gallery.iter().filter(move |i| {
             let open = match last {

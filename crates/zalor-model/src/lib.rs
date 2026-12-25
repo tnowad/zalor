@@ -101,7 +101,6 @@ pub use message::compose;
 use message::content;
 pub use message::link_preview;
 pub use message::links;
-pub use state::GALLERY_MAX_ACT;
 pub use message::partial_quote;
 use message::pins;
 pub use message::quick;
@@ -111,6 +110,7 @@ pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
+pub use state::GALLERY_MAX_ACT;
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};

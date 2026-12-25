@@ -137,11 +137,22 @@ impl Gallery {
 
     /// The deletion whose time is up. Taken back, or dropped when the app is locked or another
     /// account is signed in: what was not sent then is never sent later.
+    #[cfg(test)]
+    pub(crate) fn review_similar(&mut self) {
+        self.similar.open();
+    }
+
     pub(crate) fn drive(&mut self, ctx: &Context, state: &State, locked: bool) -> Option<Action> {
         let account = state.account().map(|a| &a.user_id);
         let pending = self.pending.as_ref()?;
         if std::mem::take(&mut self.undo) || locked || account != Some(&pending.account) {
-            self.pending = None;
+            if let Some(Pending {
+                what: Action::RemoveCopies(urls),
+                ..
+            }) = self.pending.take()
+            {
+                self.similar.restored(&urls);
+            }
             ctx.request_repaint();
             return None;
         }
@@ -211,11 +222,15 @@ impl Gallery {
         let none = BTreeSet::new();
         let hidden = self.pending.as_ref().map_or(&none, |p| &p.hidden);
         let keep = |i: &GalleryItem| prefs.brings_up(i);
-        let memories: Option<&dyn Fn(&GalleryItem) -> bool> =
-            prefs.on_this_day.then_some(&keep);
+        let memories: Option<&dyn Fn(&GalleryItem) -> bool> = prefs.on_this_day.then_some(&keep);
         self.view = view::build(state, &built.filter, now, hidden, memories);
         // What a filter no longer offers is not filtered by.
-        if self.filter.chat.as_ref().is_some_and(|c| !self.view.chats.contains(c)) {
+        if self
+            .filter
+            .chat
+            .as_ref()
+            .is_some_and(|c| !self.view.chats.contains(c))
+        {
             self.filter.chat = None;
             self.built = None;
             return self.refresh(state, prefs, now);
@@ -386,10 +401,11 @@ impl Gallery {
         ui.horizontal_wrapped(|ui| {
             let mut kinds = vec![(None, t("gal.all_kinds"))];
             kinds.extend(GalleryKind::ALL.map(|k| (Some(k), t(kind_key(k)))));
-            if Dropdown::new("gal-kind", t("gal.kind"))
-                .width(width)
-                .show(ui, &kinds, &mut self.filter.kind)
-            {
+            if Dropdown::new("gal-kind", t("gal.kind")).width(width).show(
+                ui,
+                &kinds,
+                &mut self.filter.kind,
+            ) {
                 self.grid.to_top();
             }
             let mut chats = vec![(None, t("gal.all_chats").to_owned())];
@@ -398,10 +414,11 @@ impl Gallery {
                     .into_iter()
                     .map(|(c, n)| (Some(c), n)),
             );
-            if Dropdown::new("gal-chat", t("gal.chat"))
-                .width(width)
-                .show(ui, &chats, &mut self.filter.chat)
-            {
+            if Dropdown::new("gal-chat", t("gal.chat")).width(width).show(
+                ui,
+                &chats,
+                &mut self.filter.chat,
+            ) {
                 self.grid.to_top();
             }
             let mut senders = vec![(None, t("gal.all_senders").to_owned())];
@@ -429,10 +446,11 @@ impl Gallery {
                     .rev()
                     .map(|y| (When::Year(*y), y.to_string())),
             );
-            if Dropdown::new("gal-date", t("gal.date"))
-                .width(width)
-                .show(ui, &dates, &mut self.filter.when)
-            {
+            if Dropdown::new("gal-date", t("gal.date")).width(width).show(
+                ui,
+                &dates,
+                &mut self.filter.when,
+            ) {
                 self.grid.to_top();
             }
         });
@@ -645,4 +663,3 @@ pub(crate) fn day_number(now: i64) -> i64 {
         i64::from(chrono::Datelike::num_days_from_ce(&d)) - 719_163
     })
 }
-
