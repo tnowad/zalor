@@ -96,3 +96,58 @@ pub(crate) fn due(state: &mut State, mutes: &MuteList, now: Timestamp) -> Option
         private: false,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use zalor_model::{
+        Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, MessageBody, MsgId,
+        Reactions, UserId,
+    };
+
+    use super::*;
+
+    #[test]
+    fn the_summary_counts_only_and_comes_once() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("lan"),
+            ConversationKind::Direct {
+                peer: UserId::new("lan"),
+            },
+            "Lan Phương",
+        )]));
+        let now = crate::time_fmt::now();
+        s.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("lan"),
+            message: IncomingMessage {
+                server_id: MsgId::new("1"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: now,
+                body: MessageBody::Text("bí mật?".into()),
+                reactions: Reactions::default(),
+            },
+        });
+        let mutes = MuteList::default();
+        assert!(due(&mut s, &mutes, now).is_none(), "off by default");
+        assert!(next(&s).is_none());
+        let (day, _) = local_now();
+        s.set_daily_summary(Some(0), day - 1);
+        assert!(next(&s).is_some_and(|at| at <= now));
+        let notice = due(&mut s, &mutes, now).expect("due since midnight");
+        let all = format!("{} {} {}", notice.conv_name, notice.sender_name, notice.preview);
+        assert!(!all.contains("bí mật") && !all.contains("Lan"), "{all}");
+        assert!(due(&mut s, &mutes, now).is_none());
+        assert!(next(&s).is_some_and(|at| at > now));
+        // Signed out: nothing is announced.
+        s.apply(ClientEvent::LoggedOut { reason: None });
+        assert!(next(&s).is_none());
+        assert!(due(&mut s, &mutes, now).is_none());
+    }
+}

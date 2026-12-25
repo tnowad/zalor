@@ -339,6 +339,11 @@ impl UiApp {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn list_header_rect(&self) -> egui::Rect {
+        self.chat_list.header_rect()
+    }
+
     pub(super) fn open_catch_up(&mut self) {
         self.section = Section::Messages;
         self.noti_open = false;

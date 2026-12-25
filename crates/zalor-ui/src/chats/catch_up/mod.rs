@@ -4,11 +4,9 @@
 
 mod options;
 mod rows;
-#[cfg(test)]
-mod tests;
 
 use egui::{Context, RichText, ScrollArea, Ui};
-use zalor_model::{CatchUpItem, ConvId, MsgId, State, Timestamp, UserId, WaitingList};
+use zalor_model::{CatchUpItem, ConvId, MsgId, State, Timestamp, UserId, WaitingList, waiting_key};
 
 use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
@@ -25,6 +23,8 @@ use crate::{icons, theme, time_fmt};
 pub(crate) const UNDO_SECONDS: f64 = 5.0;
 /// Lines drawn at first, and added by "Show more".
 const PAGE: usize = 60;
+/// A page of more lines than this is made again at most once a second while messages come in.
+const LONG: usize = 500;
 
 /// What the user wants to go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +61,8 @@ pub(crate) struct CatchUpPage {
     shown: usize,
     held: Vec<Held>,
     lines: Option<(Made, Vec<CatchUpItem>, WaitingList)>,
+    /// When the lines were last made, on the window's clock.
+    made_at: f64,
     /// The summary time as it is being typed.
     time: Option<String>,
 }
@@ -75,7 +77,7 @@ pub(crate) fn utc_offset_s() -> i32 {
 }
 
 impl CatchUpPage {
-    fn refresh(&mut self, state: &State, mutes: &MuteList, now: Timestamp) {
+    fn refresh(&mut self, ctx: &Context, state: &State, mutes: &MuteList, now: Timestamp) {
         let made = (
             state.changes(),
             state.data_epoch(),
@@ -83,7 +85,14 @@ impl CatchUpPage {
             now.millis() / 60_000,
             mutes.clone(),
         );
-        if self.lines.as_ref().is_none_or(|l| l.0 != made) {
+        let time = ctx.input(|i| i.time);
+        let stale = self.lines.as_ref().is_none_or(|l| l.0 != made);
+        let wait = self.made_at + 1.0 - time;
+        if stale && wait > 0.0 && self.lines.as_ref().is_some_and(|l| l.1.len() > LONG) {
+            // What was marked or hidden meanwhile is left out when the lines are drawn.
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.min(1.0)));
+        } else if stale {
+            self.made_at = time;
             let muted = muted_at(mutes, now);
             let items = state.catch_up(now, utc_offset_s(), &muted);
             let waiting = state.waiting(now, &muted);
@@ -98,7 +107,7 @@ impl CatchUpPage {
         mutes: &MuteList,
     ) -> Option<CatchUpAction> {
         let now = time_fmt::now();
-        self.refresh(core.state(), mutes, now);
+        self.refresh(ui.ctx(), core.state(), mutes, now);
         self.shown = self.shown.max(PAGE);
         let mut action = None;
         let mut marks = Vec::new();
@@ -165,7 +174,10 @@ impl CatchUpPage {
             return;
         };
         // What became hidden since the lines were made is left out at once.
-        let visible = |i: &CatchUpItem| i.conv.as_ref().is_none_or(|c| !state.is_hidden(c));
+        let visible = |i: &CatchUpItem| {
+            !state.catch_up_data().handled(&i.key, i.stamp)
+                && i.conv.as_ref().is_none_or(|c| !state.is_hidden(c))
+        };
         if !items.iter().any(visible) {
             EmptyState::new(t("catchup.empty"))
                 .detail(t("catchup.empty_detail"))
@@ -216,7 +228,12 @@ impl CatchUpPage {
             ("catchup.waiting_mine", &waiting.mine),
             ("catchup.waiting_theirs", &waiting.theirs),
         ] {
-            let list = list.iter().filter(|w| !state.is_hidden(&w.conv));
+            let data = state.catch_up_data();
+            let list = list.iter().filter(|w| {
+                !state.is_hidden(&w.conv)
+                    && !data.handled(&waiting_key(&w.conv), w.ts.millis())
+                    && !state.is_set_aside(&w.conv)
+            });
             if list.clone().next().is_none() {
                 continue;
             }

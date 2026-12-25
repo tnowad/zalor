@@ -1,6 +1,6 @@
 //! One line of the page: who, why, and what.
 
-use egui::{Id, Pos2, Ui};
+use egui::{Id, Pos2, RichText, Ui};
 use zalor_model::{CatchUpItem, CatchUpWhy, ConvId, State, Tally, Timestamp, Waiting, waiting_key};
 
 use super::CatchUpAction;
@@ -8,7 +8,8 @@ use crate::avatar::Avatar;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
 use crate::i18n::{t, tf};
-use crate::{icons, time_fmt};
+use crate::tokens::{space, text};
+use crate::{icons, theme, time_fmt};
 
 fn why_key(item: &CatchUpItem) -> &'static str {
     match item.why {
@@ -47,12 +48,18 @@ pub(crate) fn counts(count: u32, tally: Tally) -> String {
     parts.join(" · ")
 }
 
-/// The second line: why the line is there, then what it is about.
-pub(crate) fn subtitle(state: &State, item: &CatchUpItem) -> String {
-    let mut why = t(why_key(item)).to_owned();
+/// The line above a row: why it is there.
+pub(crate) fn why(item: &CatchUpItem) -> String {
+    let why = t(why_key(item));
     if item.muted {
-        why = format!("{why} ({})", t("catchup.muted"));
+        format!("{why} ({})", t("catchup.muted"))
+    } else {
+        why.to_owned()
     }
+}
+
+/// The row's second line: what it is about.
+pub(crate) fn about(state: &State, item: &CatchUpItem) -> String {
     let group = item
         .conv
         .as_ref()
@@ -64,21 +71,12 @@ pub(crate) fn subtitle(state: &State, item: &CatchUpItem) -> String {
         }
         _ => item.text.clone(),
     };
-    let tail = match item.why {
-        CatchUpWhy::Pinned | CatchUpWhy::Frequent | CatchUpWhy::Busy | CatchUpWhy::Unread => {
-            let counts = counts(item.count, item.tally);
-            if item.why == CatchUpWhy::Busy || said.is_empty() {
-                counts
-            } else {
-                said
-            }
+    match item.why {
+        CatchUpWhy::Busy => counts(item.count, item.tally),
+        CatchUpWhy::Pinned | CatchUpWhy::Frequent | CatchUpWhy::Unread if said.is_empty() => {
+            counts(item.count, item.tally)
         }
         _ => said,
-    };
-    if tail.is_empty() {
-        why
-    } else {
-        format!("{why} · {tail}")
     }
 }
 
@@ -95,7 +93,7 @@ pub(super) fn item(
     action: &mut Option<CatchUpAction>,
     marks: &mut Vec<CatchUpItem>,
 ) {
-    let subtitle = subtitle(state, item);
+    let subtitle = about(state, item);
     let note = time_fmt::list_time_relative(Timestamp(item.stamp), now);
     let paint = |ui: &Ui, center: Pos2| {
         if let Some(c) = item.conv.as_ref().and_then(|c| state.conversation(c)) {
@@ -104,6 +102,15 @@ pub(super) fn item(
     };
     let id = Id::unique(("catchup", &item.key, item.why as u8));
     let mut read = false;
+    let p = theme::palette(ui);
+    ui.horizontal(|ui| {
+        ui.add_space(space::M);
+        ui.label(
+            RichText::new(why(item))
+                .size(text::CAPTION)
+                .color(p.text_secondary),
+        );
+    });
     let mut row = ListRow::new(id, name(state, item.conv.as_ref()))
         .subtitle(&subtitle)
         .note(Some(&note));
