@@ -24,12 +24,14 @@ pub(super) enum Tool {
     Planned,
     Library,
     Editor,
+    Spelling,
 }
 
 #[derive(Default)]
 pub(super) struct Tools {
     schedule: Option<(ConvId, Schedule)>,
     planned: bool,
+    spelling: bool,
     library: Option<Library>,
     editor: Option<(ConvId, Editor)>,
     ask_all: Option<(ConvId, u32)>,
@@ -188,6 +190,7 @@ impl Tools {
                     self.library = Some(Library::default());
                 }
             }
+            Tool::Spelling => self.spelling = state.writing_loaded(),
             Tool::Editor => self.editor = Some((conv.clone(), Editor::default())),
         }
     }
@@ -281,6 +284,9 @@ impl Tools {
             if let Some(id) = reschedule {
                 self.schedule = Some((conv.clone(), Schedule::new(Some(id))));
             }
+        }
+        if self.spelling {
+            self.spelling = panel::spelling(ctx, state, conv, &mut done);
         }
         if let Some(library) = &mut self.library
             && !library.show(ctx, state, &draft.text, &mut done)

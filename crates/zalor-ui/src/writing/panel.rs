@@ -11,6 +11,7 @@ use crate::components::button::Button;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
 use crate::components::list_row::ListRow;
 use crate::components::note;
+use crate::components::switch::Switch;
 use crate::components::tabs;
 use crate::components::text_area::TextArea;
 use crate::components::text_field::{FieldStyle, TextField};
@@ -457,6 +458,51 @@ impl Library {
             }
         }
     }
+}
+
+/// Checking in this chat, and the person's own words.
+pub(crate) fn spelling(ctx: &Context, state: &State, conv: &ConvId, out: &mut Vec<Done>) -> bool {
+    let writing = state.writing();
+    let (footer, closed) = modal::show_form(
+        ctx,
+        "zalor-spelling",
+        t("writing.spelling_title"),
+        WIDTH,
+        true,
+        out,
+        |ui, out| {
+            crate::components::dialog::body(ui, |ui| {
+                let on = !writing.spell_off.contains(conv);
+                let check = Switch::new(Id::unique("writing-check-here"), on);
+                if check
+                    .show_row(
+                        ui,
+                        t("writing.check_here"),
+                        Some(t("writing.set_spellcheck_hint")),
+                    )
+                    .clicked()
+                {
+                    out.push(Done::Op(WritingOp::SpellOff(conv.clone(), on)));
+                }
+                ui.add_space(space::M);
+                ui.label(egui::RichText::new(t("writing.own_words")).strong());
+                if writing.words.is_empty() {
+                    note::muted(ui, t("writing.no_words"));
+                }
+                for word in &writing.words {
+                    ListRow::new(Id::unique(("writing-word", word)), word)
+                        .passive()
+                        .show_with(ui, |ui| {
+                            if Button::text(t("common.remove")).show(ui).clicked() {
+                                out.push(Done::Op(WritingOp::RemoveWord(word.clone())));
+                            }
+                        });
+                }
+            });
+        },
+        |ui, _| Footer::new(t("common.close")).without_cancel().show(ui),
+    );
+    !closed && footer.is_none()
 }
 
 fn say(ui: &mut Ui, key: &'static str) {

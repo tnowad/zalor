@@ -3360,3 +3360,7 @@ catchup.away_links = Liên kết: {n}
 catchup.away_details = Tóm tắt
 catchup.away_close = Đóng
 catchup.away_writers = Ai đã nhắn
+writing.check_here = Kiểm tra chính tả trong trò chuyện này
+writing.no_words = Chưa có từ nào.
+writing.own_words = Từ bạn đã thêm
+writing.spelling_title = Chính tả

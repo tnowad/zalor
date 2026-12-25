@@ -18,6 +18,7 @@ fn rig() -> Rig {
                 text: "Họp ngày {date} nhé {name}".into(),
             }],
             next_id: 1,
+            words: vec!["zalor".into()],
             ..WritingData::default()
         })));
     rig
@@ -199,6 +200,7 @@ fn the_writing_windows_fit_a_finger() {
         ("planned messages", Tool::Planned),
         ("own quick messages", Tool::Library),
         ("send later", Tool::Later),
+        ("spelling", Tool::Spelling),
     ] {
         let mut rig = rig();
         let conv = ConvId::new("u:2");

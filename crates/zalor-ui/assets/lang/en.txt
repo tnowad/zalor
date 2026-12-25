@@ -3360,3 +3360,7 @@ catchup.away_links = Links: {n}
 catchup.away_details = Summary
 catchup.away_close = Close
 catchup.away_writers = Who wrote
+writing.check_here = Check spelling in this chat
+writing.no_words = None yet.
+writing.own_words = Words you added
+writing.spelling_title = Spelling

@@ -439,6 +439,11 @@ impl Toolbar<'_> {
                 "writing.library_title",
                 super::writing::Tool::Library,
             ),
+            (
+                crate::icons::TEXT_AA,
+                "writing.spelling_title",
+                super::writing::Tool::Spelling,
+            ),
         ] {
             if ui.button(format!("{icon}  {}", t(label))).clicked() {
                 *self.writing = Some(tool);
