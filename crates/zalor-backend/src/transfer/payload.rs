@@ -217,6 +217,21 @@ fn json_file(path: &Path, hidden: &Hidden) -> Result<Option<Vec<u8>>, Failure> {
         .map_err(|_| Failure::Damaged)
 }
 
+/// What is kept for writing. Planned messages of hidden chats are left out like the rest of
+/// those chats; earlier versions of drafts stay here.
+fn writing_part(path: &Path, hidden: &Hidden) -> Result<Option<Vec<u8>>, Failure> {
+    let Some(bytes) = json_file(path, hidden)? else {
+        return Ok(None);
+    };
+    let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Damaged)?;
+    if let Some(file) = value.as_object_mut() {
+        file.remove("versions");
+    }
+    serde_json::to_vec(&value)
+        .map(Some)
+        .map_err(|_| Failure::Damaged)
+}
+
 /// The history's records, a JSON line each, without the hidden chats'.
 fn history_lines(lines: &[u8], hidden: &Hidden, seen: &mut HashSet<String>) -> Vec<u8> {
     let mut out = Vec::with_capacity(lines.len());
@@ -379,17 +394,8 @@ pub(super) fn collect(
                 add(kind, bytes);
             }
         }
-        // Planned messages of hidden chats are left out like the rest of those chats. Earlier
-        // versions of drafts stay here.
-        if let Some(bytes) = json_file(&of(WRITING_DIR), &hidden)? {
-            let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Damaged)?;
-            if let Some(file) = value.as_object_mut() {
-                file.remove("versions");
-            }
-            add(
-                Kind::Writing,
-                serde_json::to_vec(&value).map_err(|_| Failure::Damaged)?,
-            );
+        if let Some(bytes) = writing_part(&of(WRITING_DIR), &hidden)? {
+            add(Kind::Writing, bytes);
         }
         // Stickers are not about a chat.
         let none = Hidden::new([]);
