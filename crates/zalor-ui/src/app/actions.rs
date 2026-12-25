@@ -53,7 +53,7 @@ impl UiApp {
             .call()
             .is_some_and(|c| c.outgoing || c.connected_at.is_some());
         // Speaking a voice message hands-free.
-        let recording = self.conversation.composer().mic_live();
+        let recording = self.conversation.composer().mic_live() || self.popouts.mic_live();
         self.lock.follow_idle(
             ctx,
             state.account().map(|a| a.user_id.as_str()),
