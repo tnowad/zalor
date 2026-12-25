@@ -104,7 +104,7 @@ use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 use platform::web_bridge;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};

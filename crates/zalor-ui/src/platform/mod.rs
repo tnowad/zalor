@@ -25,6 +25,8 @@ pub(crate) mod web_a11y;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
 #[cfg(any(target_arch = "wasm32", test))]
+// Its callers are the web app; natively only the tests are.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub mod web_bridge;
 
 use std::path::{Path, PathBuf};

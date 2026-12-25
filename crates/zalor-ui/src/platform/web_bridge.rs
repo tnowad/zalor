@@ -164,14 +164,12 @@ pub(crate) fn before_pass(ctx: &Context, raw: &mut RawInput) {
             }
             FromPage::Picture(bytes) => {
                 let room = BRIDGE.with(|b| b.borrow().held.len() < MAX_HELD);
-                match decode_pasted(&bytes).filter(|_| room) {
-                    Some(image) => BRIDGE.with(|b| b.borrow_mut().held.push(Arc::new(image))),
-                    None => {
-                        pictures = Some(true);
-                        continue;
-                    }
+                if let Some(image) = decode_pasted(&bytes).filter(|_| room) {
+                    BRIDGE.with(|b| b.borrow_mut().held.push(Arc::new(image)));
+                    pictures.get_or_insert(false);
+                } else {
+                    pictures = Some(true);
                 }
-                pictures.get_or_insert(false);
             }
             FromPage::Share(text) => {
                 if let Some(text) = shared_text(&text) {
