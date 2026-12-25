@@ -15,5 +15,5 @@ mod apple;
 #[cfg(windows)]
 mod windows_ocr;
 
-pub use engine::{Cancel, Engine, Error, Info, Limits, Picture, detect, recognise};
+pub use engine::{Cancel, Engine, Error, Info, Limits, Picture, detect, recognise, system_engine};
 pub use page::{Line, Page, Rect, Word};

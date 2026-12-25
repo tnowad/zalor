@@ -162,16 +162,25 @@ pub fn detect() -> Option<Arc<dyn Engine>> {
         {
             return tesseract.map(|t| Arc::new(t) as Arc<dyn Engine>);
         }
-        #[cfg(target_os = "macos")]
-        if let Some(apple) = crate::apple::Vision::find() {
-            return Some(Arc::new(apple));
-        }
-        #[cfg(windows)]
-        if let Some(windows) = crate::windows_ocr::Windows::find() {
-            return Some(Arc::new(windows));
+        if let Some(system) = system_engine() {
+            return Some(system);
         }
         tesseract.map(|t| Arc::new(t) as Arc<dyn Engine>)
     }
+}
+
+/// The operating system's own engine (Apple Vision, Windows), whatever else is installed.
+/// `None` elsewhere, and where the system has no language for it.
+pub fn system_engine() -> Option<Arc<dyn Engine>> {
+    #[cfg(target_os = "macos")]
+    if let Some(apple) = crate::apple::Vision::find() {
+        return Some(Arc::new(apple));
+    }
+    #[cfg(windows)]
+    if let Some(windows) = crate::windows_ocr::Windows::find() {
+        return Some(Arc::new(windows));
+    }
+    None
 }
 
 #[cfg(test)]
