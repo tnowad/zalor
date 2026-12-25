@@ -24,7 +24,7 @@ fn sources(dir: &Path, into: &mut Vec<String>) {
             if name != "tests" && name != "target" {
                 sources(&path, into);
             }
-        } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+        } else if path.extension().is_some_and(|e| e == "rs") && !name.ends_with("tests.rs") {
             let text = fs::read_to_string(path).unwrap();
             // Without the test module at the end.
             let text = text.split("#[cfg(test)]\nmod ").next().unwrap();
