@@ -126,6 +126,7 @@ impl State {
     /// The answer to [`Self::delete_queued`], or word that what was taken back had left.
     pub(crate) fn outbox_removed(&mut self, local_id: LocalId, removed: bool) {
         if removed {
+            self.say_if_unconfirmed(local_id);
             self.drop_queued(local_id);
             return;
         }
@@ -173,7 +174,23 @@ impl State {
             let taken = (conv, text.clone(), quote.clone());
             self.outbox.taken.push(taken);
         }
+        self.say_if_unconfirmed(local_id);
         self.drop_queued(local_id);
+    }
+
+    /// What is taken out of the queue while nobody knows whether it was sent is not claimed
+    /// to be gone for the others.
+    fn say_if_unconfirmed(&mut self, local_id: LocalId) {
+        let unconfirmed = self
+            .outbox_entry(local_id)
+            .is_some_and(|e| e.state == OutboxState::Unconfirmed);
+        if unconfirmed {
+            self.set_info(encode(
+                "It may have arrived all the same. If it has, recall it.",
+                "outbox.maybe_arrived",
+                &[],
+            ));
+        }
     }
 
     /// The text taken out of `conv`'s queue that waits for its input.

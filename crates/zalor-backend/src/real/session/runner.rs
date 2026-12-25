@@ -58,7 +58,9 @@ impl<P: Platform> Runner<P> {
             _ => {}
         }
         if let Some(live) = &self.live
-            && !live.outbox.observe(&event, &self.events, &live.fence)
+            && !live
+                .outbox
+                .observe(&event, &self.events, &live.fence, &live.attachments)
         {
             return;
         }
@@ -177,6 +179,9 @@ impl<P: Platform> Runner<P> {
     /// agrees ([`Self::log_in_again`]); the chats stay on screen.
     pub(in crate::real) fn session_expired(&mut self) {
         log::warn!("the session expired; asking the user to log in again");
+        if let Some(live) = &self.live {
+            live.fence.expire();
+        }
         self.end_session();
         self.connection = ConnectionState::Offline;
         self.emit(ClientEvent::SessionExpired);

@@ -62,6 +62,8 @@ pub(super) struct FenceState {
     closed: watch::Sender<bool>,
     /// Read while writing; taken for writing to wait for the writes under way.
     writing: RwLock<()>,
+    /// The fence closed because the server ended the session.
+    expired: std::sync::atomic::AtomicBool,
     /// Set at sign-out: read while sending an event.
     signed_out: RwLock<bool>,
 }
@@ -135,6 +137,17 @@ impl Fence {
             _ = closed.wait_for(|closed| *closed) => false,
             () = task => true,
         }
+    }
+
+    /// The server ended the session: said before [`Self::close`].
+    pub(in crate::real) fn expire(&self) {
+        self.0
+            .expired
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(in crate::real) fn is_expired(&self) -> bool {
+        self.0.expired.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// No write starts after this. Does not block: see [`Self::wait`].

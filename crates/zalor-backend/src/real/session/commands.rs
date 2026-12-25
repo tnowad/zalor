@@ -209,6 +209,11 @@ impl<P: Platform> Runner<P> {
             | Command::SetCallMuted { .. }
             | Command::SetCallCamera { .. }
             | Command::Call(_)) => self.call_command(c),
+            Command::Attach(zalor_model::AttachCommand::Cancel { .. }) if live.is_none() => {
+                self.emit(ClientEvent::Error {
+                    message: t("outbox.signed_out").into(),
+                });
+            }
             Command::Attach(c) => match live {
                 Some(live) => attach::command(&live, c),
                 None => attach::refuse(&self.events, c, "not signed in"),
@@ -368,8 +373,12 @@ impl<P: Platform> Runner<P> {
                     }
                 }
             }
-            // Signed out: there is no queue.
-            Command::Shutdown | Command::Outbox(_) => {}
+            Command::Shutdown | Command::Outbox(zalor_model::outbox::OutboxCommand::Hold) => {}
+            // Signed out: the queue waits on disk. What was asked of it is not done, and the
+            // message stays in view to ask again.
+            Command::Outbox(_) => self.emit(ClientEvent::Error {
+                message: t("outbox.signed_out").into(),
+            }),
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
             | Command::Recall { .. }

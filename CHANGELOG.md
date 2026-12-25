@@ -99,6 +99,14 @@
   grouped.
 - "Mark as read" that still shows Undo is sent when the app quits, and Enter confirms the snooze
   date and time and a folder's name.
+- Blocking somebody or leaving a group stops the files being uploaded there, and says when a
+  message on its way may still arrive. A cancelled upload no longer stays shown as being sent,
+  and a cancel is remembered after a restart.
+- When the session expires, what certainly never left goes by itself after you log in again.
+  Signed out, "Delete" on a waiting message says that nothing was changed.
+- Taking out a message whose sending is unconfirmed says that it may have arrived.
+- The caption of a forwarded picture or video is not sent once you stopped it, and no longer
+  stays "sending" when the queue cannot be written.
 
 ## 0.1.1-nightly.20261225.1
 
