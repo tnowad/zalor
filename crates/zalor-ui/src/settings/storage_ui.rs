@@ -943,13 +943,21 @@ impl OpenGate {
         &mut self,
         ctx: &egui::Context,
         files: &mut FilePrefs,
+        state: &zalor_model::State,
     ) -> Option<(String, String)> {
         let pending = self.pending.as_mut()?;
+        let sender = sender_of(state, &pending.url);
         let title = t("storage.open_title");
         let (choice, ()) = ConfirmDialog::new("zalor-open-file", title, t("storage.open_btn"))
             .width(413.0)
             .show(ctx, |ui| {
-                ui.label(tf("storage.open_msg", &[("name", &pending.name)]));
+                for line in question(&pending.name, &pending.ext, sender.as_deref()) {
+                    ui.label(line);
+                }
+                // Files without an extension have nothing in common to trust.
+                if pending.ext.is_empty() {
+                    return;
+                }
                 let label = tf("storage.open_always", &[("ext", &pending.ext)]);
                 if Checkbox::new(Id::NULL.with("open-always"), pending.always, &label)
                     .show_row(ui, None)
@@ -979,6 +987,35 @@ impl OpenGate {
             None => None,
         }
     }
+}
+
+/// What the question says: the file's name, what kind its ending makes it, and who sent it
+/// when a loaded message tells.
+fn question(name: &str, ext: &str, sender: Option<&str>) -> Vec<String> {
+    let name = zalor_model::storage::shown_name(name);
+    let mut lines = vec![tf("storage.open_msg", &[("name", &name)])];
+    lines.push(if ext.is_empty() {
+        t("sec_file.no_ext").to_owned()
+    } else {
+        tf("sec_file.ext", &[("ext", ext)])
+    });
+    if let Some(sender) = sender {
+        let sender = zalor_model::storage::shown_name(sender);
+        lines.push(tf("sec_file.from", &[("name", &sender)]));
+    }
+    lines
+}
+
+/// The name of whoever sent the file at `url` into the open chat.
+fn sender_of(state: &zalor_model::State, url: &str) -> Option<String> {
+    let message = state
+        .messages(state.active()?)?
+        .iter()
+        .find(|m| match &m.body {
+            zalor_model::MessageBody::Attachment(a) => a.url.as_deref() == Some(url),
+            _ => false,
+        })?;
+    Some(state.display_name(&message.sender).to_owned())
 }
 
 #[cfg(test)]
@@ -1050,5 +1087,14 @@ mod tests {
             lines[0].contains("1.0 KB") && lines[0].contains('2'),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn the_question_names_the_file_its_ending_and_its_sender() {
+        let lines = question("a.jpg     .exe", "exe", Some("Lan\u{202e}"));
+        assert!(lines[0].contains("a.jpg .exe"), "{lines:?}");
+        assert!(lines[1].contains(".exe"), "{lines:?}");
+        assert!(lines[2].contains("Lan_"), "{lines:?}");
+        assert_eq!(question("README", "", None).len(), 2);
     }
 }
