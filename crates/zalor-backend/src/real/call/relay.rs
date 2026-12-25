@@ -51,11 +51,7 @@ impl<A: AudioIo> CallDriver<A> {
         match event {
             RelayEvent::Prepared(relay) => {
                 match &relay {
-                    Some(r) => log::info!(
-                        "call: relay {} chosen (public address {:?})",
-                        r.server.rtp_addr,
-                        r.public_addr
-                    ),
+                    Some(r) => log::info!("call: relay {} chosen", r.server.rtp_addr),
                     None => log::warn!("call: no relay answered InitZRTP"),
                 }
                 self.engine.on_relay_prepared(relay, now);
@@ -142,10 +138,9 @@ impl<A: AudioIo> CallDriver<A> {
             }
         };
         log::info!(
-            "call {}: media session, {} relay(s), local UDP {:?}, media uids {} -> {}",
+            "call {}: media session, {} relay(s), media uids {} -> {}",
             params.call_id,
             params.servers.len(),
-            socket.local_addr().ok(),
             params.local_uid,
             params.peer_uid
         );

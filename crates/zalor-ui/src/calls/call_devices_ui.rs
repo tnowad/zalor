@@ -63,7 +63,10 @@ fn save(d: &CallDevices) {
     match serde_json::to_vec_pretty(d) {
         Ok(b) => {
             if let Err(e) = std::fs::write(&p, b) {
-                log::warn!("call devices: cannot save {}: {e}", p.display());
+                log::warn!(
+                    "call devices: cannot save {}: {e}",
+                    zalo_redact::file_label(&p)
+                );
             }
         }
         Err(e) => log::warn!("call devices: cannot encode: {e}"),

@@ -71,6 +71,25 @@ fn queued(h: &Harness) -> Vec<(LocalId, ConvId, String, OutboxState)> {
         .collect()
 }
 
+/// Lets the app run until nothing of `chat` waits to be sent by itself: the delete has then
+/// reached the backend.
+fn stopped(h: &mut Harness, chat: &ConvId) {
+    let deadline = Instant::now() + WAIT;
+    while queued(h).iter().any(|e| {
+        e.1 == *chat
+            && matches!(
+                e.3,
+                OutboxState::Waiting | OutboxState::Held | OutboxState::AskTime(_)
+            )
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "a deleted chat's message still waits"
+        );
+        pump(h, 5);
+    }
+}
+
 fn start(readable: &Arc<AtomicBool>, files: Vec<(String, Vec<u8>)>) -> Harness {
     let readable = readable.clone();
     offline(
@@ -173,10 +192,15 @@ fn one_run(seed: u64) {
                         .filter(|e| e.1 == chat && e.3 != OutboxState::Sending);
                     let waiting: Vec<String> = waiting.map(|e| e.2).collect();
                     h.send(command);
-                    pump(&mut h, 30);
+                    stopped(&mut h, &chat);
                     run.look(&h);
-                    for text in waiting {
-                        if !run.sent.contains(&text) {
+                    // The view was behind: what the backend had already picked to send when
+                    // the delete reached it still goes. Only what it stopped is taken back.
+                    for (_, _, text, state) in queued(&h) {
+                        if matches!(state, OutboxState::Failed(_))
+                            && waiting.contains(&text)
+                            && !run.sent.contains(&text)
+                        {
                             run.taken_back.insert(text);
                         }
                     }

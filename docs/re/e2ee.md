@@ -496,13 +496,36 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
   Without a keyring (or when it refuses the key) the file stays plain 0600 and the log says so; a
   plain store is sealed on the next save once a keyring works. A sealed store whose key is not
   available is **left untouched** and the chats show `e2ee.store_locked`.
+- **Several processes** (`real/e2ee/shared.rs`): a second window, another program or an old
+  instance still closing may have the same store. Each read-change-write holds the lock of
+  `<uid>.lock` beside it, never longer (nothing is held while waiting for the server), and the
+  system drops the lock of a process that dies. The lock file holds a random stamp, renewed
+  before every write: a copy whose stamp differs is read again before use, so the newer store
+  wins and an older copy is never written over it. A process that keeps the lock for more than a
+  second is taken as stuck: the others go on with their copy, write nothing and acknowledge
+  nothing until it lets go; what they changed meanwhile is then dropped for the file's content.
+  So that a dropped change costs nothing, nothing made from a change (a message, a sender key,
+  an init or its answer, new prekeys or a bundle) is sent before the store is written, a full
+  disk included; and a process that dropped one acknowledges nothing until it is restarted.
+  Before anything goes out unencrypted (a message, an upload, a link preview) from a copy that
+  may be behind, the file itself is read without the lock: when it says the chat is encrypted
+  or turned off, or cannot be read, nothing goes (`e2ee.state_unknown`).
+  A store whose lock cannot be taken at the start (held for 10 s, or the lock file cannot be
+  opened) is not read into memory and not written (`real/e2ee/reopen.rs`). Its key is read
+  from the keyring, never made, so that the file says which chats may be written to, and the
+  others send as usual. An encrypted 1-1 or group message that arrives then is not
+  acknowledged, nor is anything after it until the next start. The store is tried again with
+  pauses growing from 1 s to 30 s, and at once when the user sends again; what was queued and
+  held for it then goes, each message once and each chat in order. Where the system has no
+  file locks, only the stamp protects. A version of zalor from before the lock does not take
+  it.
 
 ## 11. What zalor does
 
 | Step | Behaviour |
 |---|---|
 | connect | 563 (read-only, as Zalo Web does on start); when registered, `getlg/e2ee` (read-only); peers and E2EE groups get a lock; status `NotReady` with the "not set up" notice unless registered. If registered: 564; a different `keyId`, or none, → notice that Zalo no longer has this device's keys, most likely because another Zalo PC registered. |
-| register | When the user confirms it (Settings > Privacy, or the button in a chat's notice; `ZALOR_E2EE=register` does it unasked, for development): the new identity is stored as *pending*, 540 (`delSS` 1), adopted on success, then 541/543 with own devices (a new session and init even where one exists), then 563. A refusal drops the pending keys. No answer keeps them: 564 then, and at the next connection, adopts them when `keyId` matches (at a connection, a non-match drops them). The wait for the phone's 544/543 is stored and survives a restart; "ask again" repeats 541/543, never 540. An answer without `err` (or a 564 one with neither `keyId` nor -1) is no answer. Limits (zalor's own): one 540 in 10 minutes, three in a day; a clock set back does not lift them (one set forward does). No 540 without a file for the keys, or while another process has the account. On Android only with the key store sealed. 549 type 2 renewals are not counted. |
+| register | When the user confirms it (Settings > Privacy, or the button in a chat's notice; `ZALOR_E2EE=register` does it unasked, for development): the new identity is stored as *pending*, 540 (`delSS` 1), adopted on success, then 541/543 with own devices (a new session and init even where one exists), then 563. A refusal drops the pending keys. No answer keeps them: 564 then, and at the next connection, adopts them when `keyId` matches (at a connection, a non-match drops them). The wait for the phone's 544/543 is stored and survives a restart; "ask again" repeats 541/543, never 540. An answer without `err` (or a 564 one with neither `keyId` nor -1) is no answer. Limits (zalor's own): one 540 in 10 minutes, three in a day; a clock set back does not lift them (one set forward does). No 540 without a file for the keys, or while another process has the account (nor is a pending one settled by such a process). On Android only with the key store sealed. 549 type 2 renewals are not counted. If the app or the connection ends between adopting the keys and 541/543 reaching the phone, the next connection sends them once by itself; after that only "ask again" does. |
 | 549 | type 1: 20 new one-time prekeys (ids continue), 542; type 2 (not from the offline queue): a new bundle for the same identity (new registration id, signed prekey, prekeys), 540 `delSS` 0, then re-init with own devices; the old bundle's keys stay (2 bundles) for messages on their way. Acked 545 (cmd 549). Also: 542 on its own when fewer than 5 unused prekeys are left locally. Stored prekeys are capped at 400. |
 | signed prekey | Not rotated on a timer, as PC (§2.4). |
 | 548 | type 0/1: the device's session is archived (still decrypts what was sent with it; the next send rebuilds it with 541/543); type 3: rebuilt now. The device's sender keys are dropped. Acked 545 with cmd 547, as PC. |
@@ -566,6 +589,17 @@ Nothing here was run live. Each step changes account state as noted. Keep
    "cannot open its encryption keys" notice, the file unchanged. Unlock and restart: back to
    normal. Removing the keyring entry for good loses the keys: register again (step 2).
 8. **Remove**: delete `<data dir>/e2ee/<uid>.json` and the `e2ee:<uid>` keyring entry.
+
+### Open points
+
+- Nothing of 540/541/543/544/564 has been tried against Zalo, nor has going back to Zalo PC.
+- The limits on 540 use this computer's clock: setting it forward lifts them.
+- `ZALOR_E2EE=register` registers without asking. It is a development switch.
+- The refusal to register on Android without a sealed store has no test on the host.
+- A new bundle (549 type 2) that Zalo took and the store then could not keep is lost; the 564 of
+  the next connection shows it.
+- A renewal (549 type 2) sent by one process while another sets up new keys leaves the newer
+  stored keys; the 564 of the next connection says whether Zalo has them.
 
 ## 13. Trust: what zalor tells the user
 
@@ -645,7 +679,7 @@ has arrived.
   their text in the clear from encrypted chats, as PC does (its task creation posts the
   message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
   says so where it copies an encrypted message, and in the poll and note forms of an encrypted
-  chat. A message added to a collection stays on this computer and keeps the mark of an
+  chat, also while it is not known which kind the chat is. A message added to a collection stays on this computer and keeps the mark of an
   encrypted chat. Nothing typed leaves an encrypted chat before it is sent, nor while it is not
   known whether the chat is encrypted: unlike PC, no link preview is looked up, sticker
   suggestions come only from what is already on the computer, and the sticker and GIF
