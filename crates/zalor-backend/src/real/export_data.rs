@@ -94,7 +94,7 @@ fn synced_messages(
     let store = HistoryStore::open(HistoryStore::dir_in(data_dir, uid));
     let stored = match store.load(thread == zalo_realtime::ThreadKind::Group, id) {
         Ok(Some(stored)) => stored,
-        Ok(None) => return Vec::new(),
+        Ok(None) => return Ok(Vec::new()),
         Err(e) => {
             // Sealed and out of reach: an export without it would pass for all of the chat.
             if let zalo_client::Error::Io(e) = &e
