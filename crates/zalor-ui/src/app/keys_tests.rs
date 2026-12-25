@@ -190,3 +190,54 @@ fn a_viewer_has_its_keys_unless_a_dialog_is_over_it() {
     next(&mut s);
     assert_eq!(shown(&s), Some(0));
 }
+
+/// Space on the Close button of a dialog closes it: held on, it is not push to talk until it
+/// is released and pressed again.
+#[test]
+fn space_held_after_closing_a_cover_does_not_talk() {
+    let mut found = Vec::new();
+    let mut closed = 0;
+    let on_close = |s: &Screen| format!("{:?}", s.ctx.memory(|m| m.focused())).contains("close");
+    for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
+        for (name, open) in covers() {
+            let mut s = in_a_call();
+            s.ctx.set_os(os);
+            s.settle();
+            open(&mut s);
+            s.settle();
+            s.settle();
+            if !crate::front::window_covered(&s.ctx) {
+                continue;
+            }
+            for _ in 0..80 {
+                if on_close(&s) {
+                    break;
+                }
+                s.frame(vec![key(egui::Key::Tab, egui::Modifiers::NONE, true)]);
+                s.frame(vec![key(egui::Key::Tab, egui::Modifiers::NONE, false)]);
+            }
+            if !on_close(&s) {
+                continue;
+            }
+            s.frame(vec![key(egui::Key::Space, egui::Modifiers::NONE, true)]);
+            for _ in 0..8 {
+                s.frame(Vec::new());
+                if state(&s).1 {
+                    found.push(format!("{os:?} {name}: the held Space talks"));
+                    break;
+                }
+            }
+            if crate::front::window_covered(&s.ctx) {
+                continue;
+            }
+            closed += 1;
+            s.frame(vec![key(egui::Key::Space, egui::Modifiers::NONE, false)]);
+            s.settle();
+            if !hold_space(&mut s) {
+                found.push(format!("{os:?} {name}: pressed again, Space does not talk"));
+            }
+        }
+    }
+    assert!(closed > 0, "Space closed nothing: the test cannot tell");
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
