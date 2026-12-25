@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use chrono::{Datelike, NaiveDate};
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_export::{
     Formats, Include, Options, Progress, Summary, Target, Watch, parse_date, safe_name,
@@ -55,6 +56,20 @@ pub(super) struct Form {
     pub unencrypted_ok: bool,
 }
 
+/// A day typed as DD/MM/YYYY or YYYY-MM-DD. A year of two digits is not taken for one.
+fn day(text: &str) -> Option<NaiveDate> {
+    let text = text.trim();
+    crate::search_filter_ui::parse_date(text)
+        .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+        .filter(|d| d.year() >= 1000)
+}
+
+/// The start of that day here, or of the day after it.
+fn instant(text: &str, after: bool) -> Option<i64> {
+    let day = day(text)?.format("%Y-%m-%d").to_string();
+    parse_date(&day, after, None)
+}
+
 impl Form {
     pub(super) fn new(single: Option<ConvId>) -> Self {
         Self {
@@ -91,7 +106,23 @@ impl Form {
     fn dates_ok(&self) -> bool {
         [&self.from, &self.to]
             .iter()
-            .all(|d| d.trim().is_empty() || parse_date(d, false, None).is_some())
+            .all(|d| d.trim().is_empty() || day(d).is_some())
+    }
+
+    /// What the two date fields were read as, so that day and month cannot be mistaken.
+    pub(super) fn understood(&self) -> Option<String> {
+        if !self.dates_ok() {
+            return None;
+        }
+        let said = |d: &str| day(d).map(|d| d.format("%d/%m/%Y").to_string());
+        match (said(&self.from), said(&self.to)) {
+            (Some(from), Some(to)) => {
+                Some(tf("words.export_between", &[("from", &from), ("to", &to)]))
+            }
+            (Some(from), None) => Some(tf("words.export_since", &[("from", &from)])),
+            (None, Some(to)) => Some(tf("words.export_until", &[("to", &to)])),
+            (None, None) => None,
+        }
     }
 
     /// Why the export may not start: the key of the line said next to the button.
@@ -130,8 +161,8 @@ impl Form {
             options.include.videos = false;
         }
         options.initials = self.initials;
-        options.from = parse_date(&self.from, false, None);
-        options.to = parse_date(&self.to, true, None);
+        options.from = instant(&self.from, false);
+        options.to = instant(&self.to, true);
         options
     }
 
@@ -808,12 +839,16 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     caption(ui, t("export.range"));
     TextField::new("zalor-export-from", &mut form.from)
         .hint(t("export.from"))
+        .kind(crate::keyboard::Kind::Date)
         .show(ui);
     TextField::new("zalor-export-to", &mut form.to)
         .hint(t("export.to"))
+        .kind(crate::keyboard::Kind::Date)
         .show(ui);
     if !form.dates_ok() {
         caption(ui, t("export.bad_date"));
+    } else if let Some(said) = form.understood() {
+        caption(ui, &said);
     }
     ui.add_space(space::M);
     caption(ui, t("export.formats"));

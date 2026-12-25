@@ -63,7 +63,7 @@ Bấm chuột phải vào tin. Trên màn hình cảm ứng, nhấn giữ tin, h
 | giữ tin ở đầu cuộc trò chuyện | **Ghim tin nhắn** |
 | sao chép một phần | **Chọn chữ** |
 
-Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm ở mục **Đánh Dấu** trên thanh bên.
+Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm ở mục **Đánh dấu** trên thanh bên.
 
 ## Làm việc với cả cuộc trò chuyện
 

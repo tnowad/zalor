@@ -1,4 +1,5 @@
 mod desktop;
+mod first_steps;
 mod mutes;
 mod places;
 use desktop::{conv, with_desktop};

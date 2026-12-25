@@ -259,3 +259,25 @@ fn a_sign_out_during_or_at_the_end_of_an_export_leaves_nothing() {
     }
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn dates_are_taken_both_ways_and_said_back() {
+    use crate::i18n::{Lang, with_lang};
+    let mut form = dialog::Form::new(None);
+    with_lang(Lang::En, || {
+        assert_eq!(form.understood(), None);
+        form.from = "5/12/2026".into();
+        assert_eq!(form.understood().as_deref(), Some("From 05/12/2026"));
+        form.to = "2026-12-07".into();
+        assert_eq!(
+            form.understood().as_deref(),
+            Some("From 05/12/2026 to 07/12/2026")
+        );
+        form.from.clear();
+        assert_eq!(form.understood().as_deref(), Some("Up to 07/12/2026"));
+        for wrong in ["05/12/26", "2026-13-01", "soon"] {
+            form.from = wrong.into();
+            assert_eq!(form.understood(), None, "{wrong}");
+        }
+    });
+}
