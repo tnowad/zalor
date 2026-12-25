@@ -148,7 +148,21 @@ fn reader(bytes: &[u8]) -> ImageResult<ImageReader<Cursor<&[u8]>>> {
 
 /// A decoder of a received picture, whose declared size has been checked.
 pub fn decoder(bytes: &[u8]) -> Result<impl ImageDecoder + '_, Error> {
+    // Only the formats Zalo sends: a sender does not choose among all the parsers that other
+    // features have built in.
+    if let Some(format) = reader(bytes)?.format()
+        && !is_received_format(format)
+    {
+        return Err(Error::Bad(image::ImageError::Unsupported(
+            image::error::ImageFormatHint::Exact(format).into(),
+        )));
+    }
     decoder_within(bytes, RECEIVED)
+}
+
+fn is_received_format(format: image::ImageFormat) -> bool {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    matches!(format, Gif | Jpeg | Png | WebP)
 }
 
 /// A decoder of `bytes`, whose declared sizes are within `bounds`.
@@ -193,6 +207,17 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage, Error> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_sender_chooses_among_the_formats_zalo_sends_only() {
+        use image::ImageFormat as F;
+        for format in [F::Gif, F::Jpeg, F::Png, F::WebP] {
+            assert!(is_received_format(format), "{format:?}");
+        }
+        for format in [F::Bmp, F::Tiff, F::Ico, F::Tga, F::Qoi] {
+            assert!(!is_received_format(format), "{format:?}");
+        }
+    }
 
     fn crc(bytes: &[u8]) -> u32 {
         !bytes.iter().fold(!0u32, |mut c, b| {
