@@ -7868,6 +7868,7 @@ dependencies = [
 name = "zalo-client"
 version = "0.1.1-nightly.20261225.1"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "directories",
  "getrandom 0.2.17",
@@ -7879,6 +7880,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
