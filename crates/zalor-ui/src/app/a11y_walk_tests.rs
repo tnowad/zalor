@@ -13,7 +13,7 @@ use super::back::tests::{CONV, Screen, record};
 use crate::dialogs::{Dialog, Page};
 use crate::rail::Section;
 
-const SIZES: [(f32, f32); 3] = [(1280.0, 800.0), (360.0, 800.0), (320.0, 568.0)];
+pub(super) const SIZES: [(f32, f32); 3] = [(1280.0, 800.0), (360.0, 800.0), (320.0, 568.0)];
 
 /// What can take the keyboard or the reader's focus and has nothing to say for itself.
 fn nameless(update: &TreeUpdate) -> Vec<String> {
@@ -66,7 +66,7 @@ fn file(kind: AttachmentKind, name: &str) -> MessageBody {
 }
 
 /// A chat with one message of each usual kind.
-fn mixed(size: (f32, f32)) -> Screen {
+pub(super) fn mixed(size: (f32, f32)) -> Screen {
     let mut s = Screen::new(size.0);
     s.size.y = size.1;
     s.ctx.enable_accesskit();
@@ -127,7 +127,7 @@ fn labels(update: &TreeUpdate) -> Vec<String> {
 }
 
 #[track_caller]
-fn check(s: &mut Screen, what: &str, found: &mut BTreeSet<String>) {
+pub(super) fn check(s: &mut Screen, what: &str, found: &mut BTreeSet<String>) {
     s.settle();
     for problem in nameless(&s.tree()) {
         found.insert(format!("{what}: {problem}"));
@@ -344,7 +344,7 @@ fn the_largest_text_fits_the_smallest_window() {
 }
 
 /// What a screen reader is given: every node but those under a hidden one.
-fn exposed(update: &TreeUpdate) -> Vec<String> {
+pub(super) fn exposed(update: &TreeUpdate) -> Vec<String> {
     let nodes: std::collections::HashMap<_, _> =
         update.nodes.iter().map(|(i, n)| (*i, n)).collect();
     let mut todo = vec![update.tree.as_ref().expect("a tree").root];

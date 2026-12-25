@@ -2954,6 +2954,10 @@ a11y.second = {n} giây
 a11y.seconds = {n} giây
 a11y.minute = {n} phút
 a11y.minutes = {n} phút
+a11y.group_link = Liên kết nhóm
+a11y.reply_from = Tự động trả lời từ
+a11y.reply_until = Tự động trả lời đến
+a11y.label_name = Tên thẻ
 
 settings.accessibility = Trợ năng
 

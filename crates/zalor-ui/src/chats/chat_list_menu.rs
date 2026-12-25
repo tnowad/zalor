@@ -562,7 +562,9 @@ impl LabelManager {
                         .unwrap_or(0);
                     let mut next = at;
                     color_dot(ui, &l.color, &mut next);
-                    TextField::new("chat-label-edit", draft).show(ui);
+                    TextField::new("chat-label-edit", draft)
+                        .name(t("a11y.label_name"))
+                        .show(ui);
                     if next != at {
                         intents.push(ListIntent::EditLabel {
                             id,

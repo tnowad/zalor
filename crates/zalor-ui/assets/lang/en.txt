@@ -2954,6 +2954,10 @@ a11y.second = {n} second
 a11y.seconds = {n} seconds
 a11y.minute = {n} minute
 a11y.minutes = {n} minutes
+a11y.group_link = Group link
+a11y.reply_from = Auto reply from
+a11y.reply_until = Auto reply until
+a11y.label_name = Label name
 
 settings.accessibility = Accessibility
 

@@ -181,11 +181,13 @@ impl BankDialog {
                         this.bank_picker(ui, state);
                         ui.label(t("attach.account_number"));
                         TextField::new("bank-account-number", &mut this.form.account_number)
+                            .name(t("attach.account_number"))
                             // Letters are allowed (`check_account`).
                             .kind(crate::keyboard::Kind::Code)
                             .show(ui);
                         ui.label(t("attach.account_holder"));
                         if TextField::new("bank-account-holder", &mut this.form.holder)
+                            .name(t("attach.account_holder"))
                             .show(ui)
                             .changed()
                         {
@@ -308,11 +310,14 @@ impl BankDialog {
         if banks.is_empty() {
             ui.label(t("attach.bank_bin"));
             TextField::new("bank-bin", &mut self.form.bin)
+                .name(t("attach.bank_bin"))
                 .kind(crate::keyboard::Kind::Number)
                 .show(ui)
                 .on_hover_text(t("attach.bank_loading"));
             ui.label(t("attach.bank_name"));
-            TextField::new("bank-name", &mut self.form.bank_name).show(ui);
+            TextField::new("bank-name", &mut self.form.bank_name)
+                .name(t("attach.bank_name"))
+                .show(ui);
             return;
         }
         let current = if self.form.bank_name.is_empty() {

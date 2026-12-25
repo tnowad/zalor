@@ -131,6 +131,7 @@ impl PinGate {
             }
             ui.add_space(space::M);
             let field = TextField::new("hidden-pin-open", &mut self.pin)
+                .name(t("hidden.pin_title"))
                 .password()
                 .char_limit(4)
                 .kind(Kind::Number)
