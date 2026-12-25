@@ -77,6 +77,7 @@ impl UiApp {
                 }
                 Section::Contacts => self.contacts_section(ui, core, mode),
                 Section::Cloud => self.cloud_section(ui, core),
+                Section::Gallery => self.gallery_section(ui, core),
             }
             if let Some(call) = core
                 .state()

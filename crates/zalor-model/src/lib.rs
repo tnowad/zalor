@@ -101,6 +101,7 @@ pub use message::compose;
 use message::content;
 pub use message::link_preview;
 pub use message::links;
+pub use state::GALLERY_MAX_ACT;
 pub use message::partial_quote;
 use message::pins;
 pub use message::quick;

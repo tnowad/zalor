@@ -3,7 +3,10 @@
 use super::State;
 use super::history_log::HistoryOp;
 use crate::gallery::{Gallery, GalleryCommand, GalleryEvent, GalleryItem, items_of};
-use crate::{Command, DeliveryStatus};
+use crate::{Command, ConvId, DeliveryStatus, MsgId};
+
+/// The most messages forwarded or deleted in one go.
+pub const GALLERY_MAX_ACT: usize = 100;
 
 impl State {
     pub fn gallery(&self) -> &Gallery {
@@ -64,10 +67,68 @@ impl State {
         self.gallery.forget_similar();
     }
 
+    /// The command to forward `picks` to `targets`: nothing of a chat that blocks sharing or is
+    /// not shown, at most [`GALLERY_MAX_ACT`] messages.
+    pub fn gallery_forward(
+        &mut self,
+        picks: &[(ConvId, MsgId)],
+        targets: &[ConvId],
+        note: &str,
+    ) -> Option<Command> {
+        self.account()?;
+        let picks = self.gallery_picks(picks, |s, conv| !s.sharing_blocked(conv));
+        let targets: Vec<ConvId> = targets
+            .iter()
+            .filter(|t| self.gallery_chat_shown(t))
+            .cloned()
+            .collect();
+        let note = note.trim();
+        (!picks.is_empty() && !targets.is_empty()).then(|| {
+            Command::Gallery(GalleryCommand::Forward {
+                picks,
+                targets,
+                note: (!note.is_empty()).then(|| note.to_owned()),
+            })
+        })
+    }
+
+    /// The command to delete `picks` for this account only.
+    pub fn gallery_delete_for_me(&mut self, picks: &[(ConvId, MsgId)]) -> Option<Command> {
+        self.account()?;
+        let picks = self.gallery_picks(picks, |_, _| true);
+        (!picks.is_empty()).then(|| Command::Gallery(GalleryCommand::DeleteForMe { picks }))
+    }
+
+    /// `picks` by chat, oldest first, each message once.
+    fn gallery_picks(
+        &self,
+        picks: &[(ConvId, MsgId)],
+        allowed: impl Fn(&Self, &ConvId) -> bool,
+    ) -> Vec<(ConvId, Vec<MsgId>)> {
+        let mut by_chat: Vec<(ConvId, Vec<MsgId>)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (conv, msg) in picks.iter().take(GALLERY_MAX_ACT) {
+            if !self.gallery_chat_shown(conv) || !allowed(self, conv) || !seen.insert((conv, msg)) {
+                continue;
+            }
+            match by_chat.iter_mut().find(|(c, _)| c == conv) {
+                Some((_, msgs)) => msgs.push(msg.clone()),
+                None => by_chat.push((conv.clone(), vec![msg.clone()])),
+            }
+        }
+        for (_, msgs) in &mut by_chat {
+            msgs.sort_by(|a, b| (a.as_str().len(), a.as_str()).cmp(&(b.as_str().len(), b.as_str())));
+        }
+        by_chat
+    }
+
     /// The items that may be shown at `now_ms`, newest first: none of a hidden chat or of one
     /// that is not in the list (it may be hidden), and nothing that has disappeared.
-    pub fn gallery_shown(&self, now_ms: i64) -> impl Iterator<Item = &GalleryItem> {
-        let mut last: Option<(&crate::ConvId, bool)> = None;
+    pub fn gallery_shown(
+        &self,
+        now_ms: i64,
+    ) -> impl Iterator<Item = &std::sync::Arc<GalleryItem>> {
+        let mut last: Option<(&ConvId, bool)> = None;
         self.gallery.iter().filter(move |i| {
             let open = match last {
                 Some((conv, open)) if *conv == i.conv => open,
@@ -79,7 +140,7 @@ impl State {
     }
 
     /// Whether the gallery may show anything of `conv`.
-    pub fn gallery_chat_shown(&self, conv: &crate::ConvId) -> bool {
+    pub fn gallery_chat_shown(&self, conv: &ConvId) -> bool {
         self.conversations.contains_key(conv) && !self.is_hidden(conv)
     }
 

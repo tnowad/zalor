@@ -10,6 +10,7 @@ mod conversations;
 mod group;
 mod guard;
 mod gallery;
+pub use gallery::GALLERY_MAX_ACT;
 mod history_log;
 mod history_query;
 mod media;

@@ -74,6 +74,7 @@ const SECTIONS: &[(Section, &str)] = &[
     (Section::Contacts, "rail.contacts"),
     (Section::Todo, "rail.todo"),
     (Section::Cloud, "rail.storage"),
+    (Section::Gallery, "gal.title"),
     (Section::Starred, "rail.starred"),
 ];
 

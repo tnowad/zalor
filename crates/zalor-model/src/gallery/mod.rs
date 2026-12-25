@@ -242,7 +242,7 @@ type Key = (Reverse<i64>, ConvId, MsgId, u8);
 /// The index; lives in [`crate::State`].
 #[derive(Clone, Default)]
 pub struct Gallery {
-    items: BTreeMap<Key, GalleryItem>,
+    items: BTreeMap<Key, Arc<GalleryItem>>,
     /// A message's time and how many items it has.
     by_msg: HashMap<(ConvId, MsgId), (i64, u8)>,
     /// Recalled or deleted while the app runs: a read of the history must not bring it back.
@@ -283,7 +283,7 @@ impl Gallery {
 
     /// Everything, newest first, hidden chats included: read through
     /// [`crate::State::gallery_shown`].
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &GalleryItem> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<GalleryItem>> {
         self.items.values()
     }
 
@@ -332,7 +332,9 @@ impl Gallery {
             .collect();
         // Unchanged (a reaction, a receipt): nothing to redraw.
         let same = self.by_msg.get(&key).is_some_and(|(_, n)| usize::from(*n) == items.len())
-            && items.iter().all(|i| self.items.get(&i.key()) == Some(i));
+            && items
+                .iter()
+                .all(|i| self.items.get(&i.key()).is_some_and(|a| **a == *i));
         if same || (items.is_empty() && !self.by_msg.contains_key(&key)) {
             return;
         }
@@ -342,11 +344,11 @@ impl Gallery {
             self.by_msg.insert(key, (first.ts.millis(), parts));
         }
         for item in items {
-            self.items.insert(item.key(), item);
+            self.items.insert(item.key(), Arc::new(item));
         }
         while self.items.len() > MAX_ITEMS {
             if let Some((_, old)) = self.items.pop_last() {
-                self.by_msg.remove(&(old.conv, old.msg));
+                self.by_msg.remove(&(old.conv.clone(), old.msg.clone()));
                 self.truncated = true;
             }
         }

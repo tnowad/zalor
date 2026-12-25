@@ -90,6 +90,28 @@ fn tell_reply_refused() {
     }
 }
 
+/// The gallery's once-a-day note, switched on by the user. It names no chat and shows no
+/// picture. Shown from its own thread: the notification server may be slow.
+pub fn on_this_day() {
+    let shown = std::thread::Builder::new()
+        .name("zalor-on-this-day".into())
+        .spawn(|| {
+            let mut note = notify_rust::Notification::new();
+            note.appname("zalor")
+                .summary(t("gal.memories"))
+                .body(t("gal.notice_body"));
+            #[cfg(all(unix, not(target_os = "macos")))]
+            note.icon(DESKTOP_ENTRY)
+                .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()));
+            if let Err(e) = note.show() {
+                log::warn!("cannot show the notification: {e}");
+            }
+        });
+    if let Err(e) = shown {
+        log::warn!("cannot start the notification thread: {e}");
+    }
+}
+
 /// [`Toaster`] over notify-rust.
 pub struct SystemToaster {
     /// Where notification clicks, buttons and replies go (XDG only).

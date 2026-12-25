@@ -5,6 +5,7 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+mod gallery;
 mod desktop;
 #[cfg(test)]
 pub(crate) use desktop::counted_unread;
@@ -152,6 +153,8 @@ pub struct UiApp {
     starred: StarredList,
     /// The Cloud storage page (My Documents).
     my_docs: MyDocs,
+    /// The Gallery section ([`Section::Gallery`]).
+    gallery: crate::gallery::Gallery,
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
     noti: NotiCenter,
     noti_open: bool,
@@ -340,6 +343,7 @@ impl UiApp {
             jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
+            gallery: crate::gallery::Gallery::default(),
             noti: NotiCenter::default(),
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
@@ -843,6 +847,7 @@ impl UiApp {
             self.export.lock();
             // The desktop keeps showing what was last published: say it again, without names.
             self.media_frame(ui.ctx(), &mut core, true);
+            self.drive_gallery(ui.ctx(), &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -890,6 +895,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.drive_gallery(ui.ctx(), &mut core);
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
@@ -1121,6 +1127,7 @@ impl UiApp {
         self.info = InfoPanel::default();
         self.starred = StarredList::default();
         self.my_docs = MyDocs::default();
+        self.gallery = crate::gallery::Gallery::default();
         self.noti = NotiCenter::default();
         self.todo = crate::todo_ui::TodoUi::default();
         self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();

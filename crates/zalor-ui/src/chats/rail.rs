@@ -42,6 +42,8 @@ pub enum Section {
     Starred,
     /// The zCloud tab's My Documents page (`SidebarTab.ZCLOUD_TAB`, `SHOW_ZCLOUD_PAGE`).
     Cloud,
+    /// Everything shared in every chat ([`crate::gallery`]).
+    Gallery,
     /// The To-do board (`TODO_TAB`): tasks assigned to and by the account, in the chat list's
     /// place (docs/re/todo.md).
     Todo,
@@ -75,7 +77,7 @@ pub fn show(
     let room = ui.available_height();
     // Messages, Contacts, Starred and To-do; the sidebar toggle, My Cloud, storage, tools and
     // settings.
-    let top_tiles = if state.todo().is_enabled() { 4.0 } else { 3.0 };
+    let top_tiles = if state.todo().is_enabled() { 5.0 } else { 4.0 };
     let needed = TOP + AVATAR + AVATAR_GAP + (top_tiles + 5.0) * STEP + BOTTOM;
     let short = room < needed;
     let pinned = if short {
@@ -205,6 +207,12 @@ fn tiles(
             0,
         ),
         (
+            Icon::Glyph(icons::IMAGE),
+            t("gal.title"),
+            Section::Gallery,
+            0,
+        ),
+        (
             Icon::Glyph(icons::LIST_CHECKS),
             t("rail.todo"),
             Section::Todo,
@@ -328,7 +336,7 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
-    let cell = rect.width() / if state.todo().is_enabled() { 7.0 } else { 6.0 };
+    let cell = rect.width() / if state.todo().is_enabled() { 8.0 } else { 7.0 };
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
     if state.account().is_some() {
@@ -356,6 +364,12 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
             Icon::Glyph(icons::STAR),
             t("rail.starred"),
             Some(Section::Starred),
+            0,
+        ),
+        (
+            Icon::Glyph(icons::IMAGE),
+            t("gal.title"),
+            Some(Section::Gallery),
             0,
         ),
         (
