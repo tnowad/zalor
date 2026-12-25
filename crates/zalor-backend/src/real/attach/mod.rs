@@ -53,38 +53,6 @@ struct Switches {
     closed: bool,
 }
 
-/// For a test: holds up whoever cancels one of these ids, after it is marked and its task is
-/// woken, as a busy machine can.
-#[cfg(test)]
-pub(in crate::real) mod slow_cancel {
-    use super::{LocalId, Mutex, PoisonError};
-
-    pub(in crate::real) static IDS: Mutex<Vec<LocalId>> = Mutex::new(Vec::new());
-
-    /// Uploads whose send the queue drops late after a sign-out.
-    pub(in crate::real) static LATE_DROP: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-
-    pub(in crate::real) async fn before_drop(ids: &[u64]) {
-        let late = LATE_DROP
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if ids.iter().any(|id| late.contains(id)) {
-            std::future::pending::<()>().await;
-        }
-    }
-
-    pub(super) fn wait(cancelled: &[LocalId]) {
-        let slow = IDS.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        if cancelled.iter().any(|id| slow.contains(id)) {
-            // In place of this worker, so that the task it just woke does not wait for it too.
-            tokio::task::block_in_place(|| {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            });
-        }
-    }
-}
-
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
 pub(super) struct Attachments {
@@ -1083,5 +1051,37 @@ async fn load_banks<T: Transport + 'static>(live: Arc<Live<T>>) {
             live.emit(ClientEvent::Attach(AttachEvent::BanksLoaded(banks)));
         }
         Err(e) => log::warn!("could not load the bank list: {e}"),
+    }
+}
+
+/// For a test: holds up whoever cancels one of these ids, after it is marked and its task is
+/// woken, as a busy machine can.
+#[cfg(test)]
+pub(in crate::real) mod slow_cancel {
+    use super::{LocalId, Mutex, PoisonError};
+
+    pub(in crate::real) static IDS: Mutex<Vec<LocalId>> = Mutex::new(Vec::new());
+
+    /// Uploads whose send the queue drops late after a sign-out.
+    pub(in crate::real) static LATE_DROP: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    pub(in crate::real) async fn before_drop(ids: &[u64]) {
+        let late = LATE_DROP
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if ids.iter().any(|id| late.contains(id)) {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    pub(super) fn wait(cancelled: &[LocalId]) {
+        let slow = IDS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if cancelled.iter().any(|id| slow.contains(id)) {
+            // In place of this worker, so that the task it just woke does not wait for it too.
+            tokio::task::block_in_place(|| {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            });
+        }
     }
 }
