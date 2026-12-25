@@ -889,9 +889,10 @@ impl History {
             sealed.meta.synced_at = sealed.meta.synced_at.max(plain.meta.synced_at);
         }
         sealed.changed = true;
-        let lines = match plain.segments.is_empty() {
-            true => Vec::new(),
-            false => std::mem::take(plain.lines(0)?),
+        let lines = if plain.segments.is_empty() {
+            Vec::new()
+        } else {
+            std::mem::take(plain.lines(0)?)
         };
         for line in &lines {
             match line {
