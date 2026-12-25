@@ -173,7 +173,7 @@ impl State {
     }
 
     /// Opens `conv` and asks for its history. Its unread count and notices are cleared, and a
-    /// read receipt asked for, only if it is being read ([`State::reading`]); otherwise that is
+    /// read receipt asked for, only if it is being read (`State::reading`); otherwise that is
     /// left to [`State::set_attended`], when somebody looks.
     pub fn open_conversation(&mut self, conv: &ConvId) -> Vec<Command> {
         let mut commands = Vec::new();
