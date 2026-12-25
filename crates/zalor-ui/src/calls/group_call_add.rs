@@ -10,7 +10,7 @@ use zalor_model::{Call, MAX_GROUP_CALL_USERS, State, UserId, text::matches_searc
 
 use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
-use crate::{modal, theme};
+use crate::modal;
 
 /// The picker's state; open while `call_id` is the running call's.
 #[derive(Debug, Default)]
