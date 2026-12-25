@@ -265,11 +265,16 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
 fn editor_body(ui: &mut Ui, state: &State, draft: &mut Draft) {
     ui.spacing_mut().item_spacing.y = space::S;
     section::title(ui, t("folders.name"));
-    TextField::new("zalor-folder-name", &mut draft.folder.name)
-        .autofocus()
+    let unnamed = draft.folder.name.is_empty();
+    let mut field = TextField::new("zalor-folder-name", &mut draft.folder.name)
         .submits()
-        .char_limit(MAX_FOLDER_NAME)
-        .show(ui);
+        .char_limit(MAX_FOLDER_NAME);
+    // A new folder is opened to be named; an old one mostly to change its chats, which a
+    // phone's keyboard would cover.
+    if unnamed {
+        field = field.autofocus();
+    }
+    field.show(ui);
     section::title(ui, t("folders.icon"));
     ui.horizontal_wrapped(|ui| {
         for (at, glyph) in (0_u8..).zip(FOLDER_ICONS) {

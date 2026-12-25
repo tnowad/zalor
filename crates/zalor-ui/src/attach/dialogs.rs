@@ -179,19 +179,21 @@ impl BankDialog {
                         ui.label(egui::RichText::new(title).strong());
                         this.bank_picker(ui, state);
                         ui.label(t("attach.account_number"));
-                        TextField::new("bank-account-number", &mut this.form.account_number)
-                            .submits()
-                            .name(t("attach.account_number"))
-                            // Letters are allowed (`check_account`).
-                            .kind(crate::keyboard::Kind::Code)
-                            .show(ui);
+                        // Enter here saves the account being typed. It must not reach the footer,
+                        // which sends the chosen card.
+                        let number =
+                            TextField::new("bank-account-number", &mut this.form.account_number)
+                                .name(t("attach.account_number"))
+                                // Letters are allowed (`check_account`).
+                                .kind(crate::keyboard::Kind::Code)
+                                .show(ui);
                         ui.label(t("attach.account_holder"));
-                        if TextField::new("bank-account-holder", &mut this.form.holder)
-                            .submits()
+                        let holder = TextField::new("bank-account-holder", &mut this.form.holder)
                             .name(t("attach.account_holder"))
-                            .show(ui)
-                            .changed()
-                        {
+                            .show(ui);
+                        let entered = crate::components::text_field::entered(ui, &number)
+                            || crate::components::text_field::entered(ui, &holder);
+                        if holder.changed() {
                             // The official form upper-cases as you type.
                             this.form.holder = this.form.holder.to_uppercase();
                         }
@@ -204,7 +206,7 @@ impl BankDialog {
                             } else {
                                 t("attach.save_account")
                             };
-                            if Button::secondary(save).show(ui).clicked() {
+                            if Button::secondary(save).show(ui).clicked() || entered {
                                 outcome = this.submit();
                             }
                             if this.editing.is_some()
@@ -734,6 +736,65 @@ mod tests {
         );
         let at = find(&texts, "Vietcombank").expect("shown");
         assert!((at.y - combo.y).abs() < 4.0, "the list closed: {at:?}");
+    }
+
+    /// The fields add an account; the footer sends the chosen one. Enter must not cross over.
+    #[test]
+    fn enter_while_typing_an_account_never_sends_the_chosen_card() {
+        let state = crate::responsive_tests::signed_in_state();
+        let saved = [SavedAccount {
+            bin: "970436".into(),
+            bank_name: "VCB".into(),
+            account_number: "0011001234567".into(),
+            holder: "NGUYEN VAN A".into(),
+            is_default: true,
+        }];
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut dialog = BankDialog::default();
+        let mut sent = false;
+        let mut frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                sent |= matches!(dialog.show(ui.ctx(), &state, &saved), BankOutcome::Send(_));
+            });
+            out.textures_delta.clear();
+            painted(&out).1
+        };
+        frame(Vec::new());
+        let texts = frame(Vec::new());
+        let label = crate::i18n::t("attach.account_number");
+        let label = texts.iter().find(|(t, _)| t == label).expect("the label").1;
+        let at = egui::pos2(label.left() + 30.0, label.bottom() + 20.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(vec![button(false)]);
+        frame(vec![egui::Event::Text("123".into())]);
+        let texts = frame(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let after = frame(Vec::new());
+        assert!(!sent, "Enter sent the saved card");
+        // The field had the keyboard: Enter tried to save what was typed.
+        assert!(
+            [texts, after].iter().flatten().any(|(t, _)| t == "123"),
+            "nothing was typed"
+        );
+        assert!(dialog.error.is_some(), "Enter did not reach the form");
     }
 
     // ---- the screenshot dialog's layout ----
