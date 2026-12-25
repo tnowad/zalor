@@ -97,18 +97,33 @@ thumbnails are was not checked against live Zalo.
 
 - Removed with the message (recall, delete for me, a deleted chat), with "delete history", by
   the history's age limit, and by sign-out. Turning the setting off erases the file.
+- While the file is sealed and its key is not there yet, what is removed is noted beside it
+  (`<uid>.gone.json`: chat and message ids or a time, no words, not sealed) and applied when the
+  file is read, also in a later run. "Delete history" removes the file at once; that needs no key.
+- After "delete history" the background work does not read the photos of the messages loaded
+  then. A picture shown again is read again; so may be, after a restart, one still in the media
+  cache of a message loaded again.
 - Photos of disappearing messages and of chats with block sharing are never taken; a chat that
   turns block sharing on loses its entries. Hidden chats do not show in results.
 - The history's size limit does not shorten this list (its own limit does): words of a message the size limit dropped from the history can still be found.
 
 ## The Flatpak
 
-The package builds its own Tesseract 5.5.1 with `vie` and `eng` (`packaging/flatpak`), so "Copy
+The package builds its own Tesseract 5.5.6 with `vie` and `eng` (`packaging/flatpak`), so "Copy
 text" works there with nothing installed on the host: the sandbox cannot run the host's. About
 11 MB installed (libraries 5.9 MB, models 4.6 MB). Licences: Leptonica BSD-2-Clause, Tesseract
-and tessdata_fast Apache-2.0. No new permission; one variable names the models' folder. The same
-build options were tried outside the Flatpak and read the test pictures (15 px Vietnamese: 4%
-wrong, more than the 1% of Ubuntu's 5.3.4). The Flatpak itself has not been built.
+and tessdata_fast Apache-2.0; their texts are in the package. No new permission; one variable
+names the models' folder.
+
+With the same build options outside the Flatpak and the same models, 15 px Vietnamese of the
+test pictures was 0.8% wrong with Tesseract 5.3.4, 5.4.1, 5.5.0 and 5.5.6, and 3.9% with 5.5.1
+(the other pictures read alike): the version made the difference, not the models or the options.
+Read the test pictures again (`ZALOR_TESSERACT=... cargo test -p zalor-ocr --test recognise --
+--nocapture`) before taking a new version.
+
+The Flatpak was built and installed on GitHub with Tesseract 5.5.1, and read the drawn pictures
+inside the sandbox (not real photos): the same figures, 3.9% for 15 px Vietnamese included. With
+5.5.6, which the manifest names now, the Flatpak has not been built yet.
 
 ## Size
 

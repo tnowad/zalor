@@ -200,7 +200,7 @@ pub use state::{
     Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION,
     SearchHit, SendState, Session, Snapshot, State, VideoLoad, fold_live_updates, forwardable,
 };
-pub use state::{MAX_PHOTOS, PhotoText};
+pub use state::{MAX_GONE, MAX_PHOTOS, PhotoGone, PhotoText};
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{

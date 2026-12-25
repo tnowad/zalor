@@ -91,6 +91,14 @@ impl<A: AudioIo> CallDriver<A> {
         self.ensure_video(SenderConfig::default());
     }
 
+    /// The preview of a call that rings here: somebody else's doing, so a camera that would ask
+    /// the user for access waits for the answer ([`Self::start_video`]).
+    pub(super) fn start_ring_preview(&mut self) {
+        if !self.camera_io.asks_first() {
+            self.start_preview();
+        }
+    }
+
     /// The camera's picture for the check in the settings, outside any call. A call that began
     /// meanwhile keeps the camera only if it is a video call.
     pub(super) fn test_camera(&mut self, on: bool) {

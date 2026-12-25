@@ -185,6 +185,7 @@ Sandbox permissions (`finish-args`), each with what needs it:
 | `--talk-name=org.gnome.ScreenSaver` | the same under GNOME |
 | `--talk-name=org.mpris.MediaPlayer2.*` | pausing other players during calls |
 | `--talk-name=org.freedesktop.secrets` | the keyring with the sign-in and keys |
+| `--env=TESSDATA_PREFIX=/app/share/tessdata` | where the bundled Tesseract finds its languages |
 
 zalor's settings, session, history and cache are in `~/.var/app/io.github.tnowad.Zalor`, which
 needs no permission, so changing permissions does not move or lose them. The home folder is not
@@ -209,7 +210,7 @@ What the features that need something from outside do in the Flatpak. None of th
 | Updates | Flatpak updates the app; the update notice only names the new version and opens its page |
 | Desktop search | GNOME (untried); KRunner does not see the app's file, and Settings says GNOME only |
 | Lock with the screen | the screen saver on the session bus (untried); Settings says where there is none |
-| Camera | not available, and calls, the camera picker and the scanner say so: capture reads `/dev/video*`, which only `--device=all` opens |
+| Camera | the Camera portal with PipeWire, asked when the camera is switched on; never tried with a real camera. A refusal or a missing portal is said in the call. No `--device=all` |
 | Reconnect after sleep, save before shutdown | not available (logind); zalor notices the wake by its clock |
 | Network changes | the NetworkMonitor portal |
 | Files dropped on the window | only from folders the app can see |

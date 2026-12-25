@@ -381,6 +381,7 @@ pub fn label(action: Action) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::responsive_tests::{SYSTEMS, command};
 
     #[test]
     fn no_two_shortcuts_clash() {
@@ -494,22 +495,6 @@ mod tests {
                     assert_ne!(t(key), key, "{key} is missing in {lang:?}");
                 });
             }
-        }
-    }
-
-    /// Both desktops' keys, so that a Mac's are tried without a Mac.
-    const SYSTEMS: [egui::os::OperatingSystem; 2] = [
-        egui::os::OperatingSystem::Nix,
-        egui::os::OperatingSystem::Mac,
-    ];
-
-    /// What the window system reports with the command key held: Control, or Command.
-    fn command(os: egui::os::OperatingSystem) -> Modifiers {
-        Modifiers {
-            ctrl: !os.is_mac(),
-            mac_cmd: os.is_mac(),
-            command: true,
-            ..Modifiers::NONE
         }
     }
 

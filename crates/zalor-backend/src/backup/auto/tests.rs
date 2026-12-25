@@ -109,6 +109,7 @@ impl Rig {
         let restored = Arc::new(Mutex::new(Drafts::new()));
         let given = Arc::clone(&restored);
         let app = App {
+            changes: Mutex::new(None),
             account: Box::new(move || signed_in.lock().unwrap().clone()),
             restore: Box::new(move |_, _, drafts| given.lock().unwrap().extend(drafts)),
             wake: Box::new(|| {}),

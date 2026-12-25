@@ -1040,3 +1040,27 @@ fn picture_in_picture_names_nobody_who_is_hidden_or_behind_the_lock() {
         );
     }
 }
+
+/// Closed to the tray with nothing happening, no frame asks for another.
+#[test]
+fn in_the_tray_nothing_is_drawn() {
+    let mut h = Headless::new();
+    let (mut rig, shell, _seen) = with_desktop(Rig::new());
+    rig.app.lifecycle = Lifecycle::new(Surface::Root { can_hide: true });
+    rig.signed_in();
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("a", 3)]));
+    rig.pump();
+    h.frame(&mut rig, vec![]);
+    assert!(shell.send(ShellRequest::Hide));
+    rig.app.shell_logic(&h.ctx);
+    assert!(!rig.app.lifecycle.is_open());
+    let mut next = std::time::Duration::ZERO;
+    for _ in 0..5 {
+        rig.app.shell_logic(&h.ctx);
+        let mut output = h.ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        next = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(next > std::time::Duration::from_secs(60), "{next:?}");
+}

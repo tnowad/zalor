@@ -474,13 +474,17 @@ impl SearchJob {
     pub fn new(state: &State, raw: &str, filter: Filter) -> Self {
         let mut left: Vec<ConvId> = state.conversations().map(|c| c.id.clone()).collect();
         left.reverse();
+        let found = Found {
+            more: filter.pages() - 1,
+            ..Found::default()
+        };
         Self {
             // Filters alone list what passes them.
             q: Query::new(raw).or_else(|| filter.is_active().then(Query::everything)),
             filter,
             epoch: state.data_epoch(),
             out: None,
-            found: Found::default(),
+            found,
             left,
             photos: None,
         }
@@ -647,12 +651,15 @@ struct Found {
     counts: Vec<ConvCount>,
     /// The score and time a hit must beat to be among the best, once there are enough.
     floor: Option<(u32, Timestamp)>,
+    /// Pages beyond the first that are listed.
+    more: usize,
 }
 
-/// Hits held before the worse ones are let go: far fewer than a common word finds.
-const HELD_HITS: usize = 4 * MAX_MESSAGE_HITS;
-
 impl Found {
+    fn listed(&self) -> usize {
+        MAX_MESSAGE_HITS * (self.more + 1)
+    }
+
     /// Counts a match, and says whether it is good enough to be listed.
     fn count(&mut self, conv: &ConvId, name: &str, score: u32, ts: Timestamp) -> bool {
         // A conversation's messages come together, so the newest entry is nearly always it.
@@ -670,7 +677,8 @@ impl Found {
 
     fn push(&mut self, hit: MessageHit) {
         self.hits.push(hit);
-        if self.hits.len() >= HELD_HITS {
+        // Held before the worse ones are let go: far fewer than a common word finds.
+        if self.hits.len() >= 4 * self.listed() {
             self.keep_best();
             self.floor = self.hits.last().map(|h| (h.score, h.ts));
         }
@@ -680,7 +688,7 @@ impl Found {
     fn keep_best(&mut self) {
         self.hits
             .sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)));
-        self.hits.truncate(MAX_MESSAGE_HITS);
+        self.hits.truncate(self.listed());
     }
 
     /// The hits to show, and the count per conversation, most first.

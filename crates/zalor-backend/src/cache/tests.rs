@@ -931,6 +931,8 @@ fn a_disappeared_message_leaves_every_copy() {
 fn what_the_user_does_is_saved_at_once() {
     let d = dir("intents");
     let model = populated();
+    // Somebody looks: opening a chat reads it.
+    model.lock().set_presence(true, true);
     receive(&model, "g:2", "778");
     let mut writer = save_model(&model, d.path());
     let conv = ConvId::new("g:2");
@@ -2089,4 +2091,27 @@ fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
     locked.lock().state_mut().forget_photo_texts();
     writer.tick(&locked, d.path());
     assert!(!file.exists());
+
+    // A message deleted while the list is locked is noted, without words, and the note holds
+    // for a later run.
+    set_key(d.path(), "me", Some(DataKey::new([7; 32])));
+    fs::write(&file, &sealed).unwrap();
+    set_key(d.path(), "me", None);
+    let locked = with_list();
+    let mut writer = save_model(&locked, d.path());
+    locked.lock().apply(ClientEvent::MessageDeleted {
+        conv: ConvId::new("g:1"),
+        msg: MsgId::new("77"),
+    });
+    writer.tick(&locked, d.path());
+    let note = d.path().join("ocr-index").join("me.gone.json");
+    assert!(!fs::read_to_string(&note).unwrap().contains("made-up"));
+    assert_eq!(fs::read(&file).unwrap(), sealed);
+
+    set_key(d.path(), "me", Some(DataKey::new([7; 32])));
+    let later = with_list();
+    let mut writer = save_model(&later, d.path());
+    writer.tick(&later, d.path());
+    assert_eq!(later.lock().state().photo_texts().count(), 0);
+    assert!(!note.exists() && !file.exists());
 }

@@ -9,6 +9,7 @@ use zalor_model::{
 use super::{Chrome, ConversationAction, ConversationView};
 use crate::i18n::t;
 use crate::input_mode::{self, InputMode};
+use crate::responsive_tests::{SYSTEMS, command};
 use crate::snapshot_tests::{Canvas, Textures};
 use crate::{icons, layout};
 
@@ -512,35 +513,38 @@ fn a_quick_message_from_more_goes_where_the_cursor_is() {
 
 #[test]
 fn the_format_bar_formats_the_selection() {
-    for size in SIZES {
-        for touch in [false, true] {
-            let mut screen = Screen::new(size, touch, false);
-            screen.focus_input();
-            screen.type_text("đậm");
-            screen.key(egui::Key::A, egui::Modifiers::COMMAND);
-            if screen.find(icons::TEXT_AA).is_none() {
-                screen.open_menu_holding(false);
-                let entry = screen.on_screen(t("composer.format_text"));
-                screen.press(entry);
-            } else {
-                let button = screen.on_screen(icons::TEXT_AA);
-                screen.press(button);
-            }
-            let bold = screen.on_screen(crate::composer::icons::TEXT_B);
-            screen.press(bold);
-            assert_eq!(
-                screen.ctx.memory(egui::Memory::focused),
-                Some(crate::composer::input_id()),
-                "the input keeps typing: {size:?} touch {touch}"
-            );
-            screen.key(egui::Key::Enter, egui::Modifiers::NONE);
-            let bolded = screen.actions.iter().any(|a| {
+    for os in SYSTEMS {
+        for size in SIZES {
+            for touch in [false, true] {
+                let mut screen = Screen::new(size, touch, false);
+                screen.ctx.set_os(os);
+                screen.focus_input();
+                screen.type_text("đậm");
+                screen.key(egui::Key::A, command(os));
+                if screen.find(icons::TEXT_AA).is_none() {
+                    screen.open_menu_holding(false);
+                    let entry = screen.on_screen(t("composer.format_text"));
+                    screen.press(entry);
+                } else {
+                    let button = screen.on_screen(icons::TEXT_AA);
+                    screen.press(button);
+                }
+                let bold = screen.on_screen(crate::composer::icons::TEXT_B);
+                screen.press(bold);
+                assert_eq!(
+                    screen.ctx.memory(egui::Memory::focused),
+                    Some(crate::composer::input_id()),
+                    "the input keeps typing: {size:?} touch {touch}"
+                );
+                screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+                let bolded = screen.actions.iter().any(|a| {
                 matches!(a, ConversationAction::Composer(out) if matches!(
                     &**out,
                     crate::composer::ComposerOutput::Send { text, .. } if !text.styles.is_empty()
                 ))
             });
-            assert!(bolded, "{size:?} touch {touch}: {:?}", screen.actions);
+                assert!(bolded, "{size:?} touch {touch}: {:?}", screen.actions);
+            }
         }
     }
 }
@@ -593,57 +597,63 @@ fn the_stranger_warning_leaves_room_for_the_input() {
 /// Opening the bar, and its colour menu, take the focus: the selection they act on must stay.
 #[test]
 fn a_selection_outlives_the_buttons_that_format_it() {
-    for (size, touch) in [((320.0, 568.0), true), ((1280.0, 800.0), false)] {
-        let mut screen = Screen::new(size, touch, false);
-        screen.focus_input();
-        screen.type_text("abc");
-        screen.key(egui::Key::A, egui::Modifiers::COMMAND);
-        if screen.find(icons::TEXT_AA).is_none() {
-            screen.open_menu_holding(false);
-            let entry = screen.on_screen(t("composer.format_text"));
-            screen.press(entry);
-        } else {
-            let button = screen.on_screen(icons::TEXT_AA);
-            screen.press(button);
+    for os in SYSTEMS {
+        for (size, touch) in [((320.0, 568.0), true), ((1280.0, 800.0), false)] {
+            let mut screen = Screen::new(size, touch, false);
+            screen.ctx.set_os(os);
+            screen.focus_input();
+            screen.type_text("abc");
+            screen.key(egui::Key::A, command(os));
+            if screen.find(icons::TEXT_AA).is_none() {
+                screen.open_menu_holding(false);
+                let entry = screen.on_screen(t("composer.format_text"));
+                screen.press(entry);
+            } else {
+                let button = screen.on_screen(icons::TEXT_AA);
+                screen.press(button);
+            }
+            let menu = screen.on_screen(crate::composer::icons::TEXT_T);
+            screen.press(menu);
+            let choice = screen.on_screen(t("composer.fmt_xl"));
+            screen.press(choice);
+            screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+            let styled = screen.actions.iter().any(|a| {
+                matches!(a, ConversationAction::Composer(out) if matches!(
+                    &**out,
+                    crate::composer::ComposerOutput::Send { text, .. } if !text.styles.is_empty()
+                ))
+            });
+            assert!(styled, "{size:?}: {:?}", screen.actions);
         }
-        let menu = screen.on_screen(crate::composer::icons::TEXT_T);
-        screen.press(menu);
-        let choice = screen.on_screen(t("composer.fmt_xl"));
-        screen.press(choice);
-        screen.key(egui::Key::Enter, egui::Modifiers::NONE);
-        let styled = screen.actions.iter().any(|a| {
-            matches!(a, ConversationAction::Composer(out) if matches!(
-                &**out,
-                crate::composer::ComposerOutput::Send { text, .. } if !text.styles.is_empty()
-            ))
-        });
-        assert!(styled, "{size:?}: {:?}", screen.actions);
     }
 }
 
 /// A quick message picked from "More" replaces what was selected.
 #[test]
 fn a_quick_message_from_more_replaces_the_selection() {
-    let mut screen = Screen::new((320.0, 568.0), true, false);
-    screen.state.apply(ClientEvent::QuickMessagesLoaded(vec![
-        zalor_model::QuickMessage {
-            id: 1,
-            keyword: "hi".into(),
-            text: "chào bạn".into(),
-            media: false,
-        },
-    ]));
-    screen.focus_input();
-    screen.type_text("abc");
-    screen.key(egui::Key::A, egui::Modifiers::COMMAND);
-    screen.open_menu_holding(false);
-    let at = screen.on_screen(t("composer.quick_messages"));
-    screen.press(at);
-    screen.frames(3);
-    let item = screen.on_screen("/hi  chào bạn");
-    screen.press(item);
-    screen.key(egui::Key::Enter, egui::Modifiers::NONE);
-    assert_eq!(screen.sent(), ["chào bạn"]);
+    for os in SYSTEMS {
+        let mut screen = Screen::new((320.0, 568.0), true, false);
+        screen.ctx.set_os(os);
+        screen.state.apply(ClientEvent::QuickMessagesLoaded(vec![
+            zalor_model::QuickMessage {
+                id: 1,
+                keyword: "hi".into(),
+                text: "chào bạn".into(),
+                media: false,
+            },
+        ]));
+        screen.focus_input();
+        screen.type_text("abc");
+        screen.key(egui::Key::A, command(os));
+        screen.open_menu_holding(false);
+        let at = screen.on_screen(t("composer.quick_messages"));
+        screen.press(at);
+        screen.frames(3);
+        let item = screen.on_screen("/hi  chào bạn");
+        screen.press(item);
+        screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(screen.sent(), ["chào bạn"]);
+    }
 }
 
 /// A message of the chat, `n` seconds after the first of the screen's.

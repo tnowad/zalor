@@ -16,7 +16,7 @@ const MAX_HELD_BYTES: usize = 96 * 1024 * 1024;
 
 static HELD_LIMIT: AtomicUsize = AtomicUsize::new(MAX_HELD_BYTES);
 
-/// Lowers [`MAX_HELD_BYTES`] on a device with little memory.
+/// Lowers `MAX_HELD_BYTES` on a device with little memory.
 pub fn limit_held_media(bytes: usize) {
     HELD_LIMIT.store(bytes.min(MAX_HELD_BYTES), Ordering::Relaxed);
 }

@@ -438,7 +438,7 @@ pub(crate) fn paint(
     }
     if let Some((_, target)) = hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        if response.clicked() {
+        if crate::front::one_press(response) {
             match target {
                 Target::Url(url) if url == GREET_URL => {
                     ui.ctx().data_mut(|d| d.insert_temp(greet_id(), true));

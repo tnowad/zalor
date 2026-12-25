@@ -15,6 +15,8 @@ pub(crate) mod hidden_filter_tests;
 #[cfg(test)]
 pub(crate) mod hostile_tests;
 #[cfg(test)]
+mod idle_tests;
+#[cfg(test)]
 pub(crate) mod leftover_size_tests;
 #[cfg(test)]
 pub(crate) mod media_touch_tests;

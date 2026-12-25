@@ -54,7 +54,7 @@ impl UiApp {
             .call()
             .is_some_and(|c| c.outgoing || c.connected_at.is_some());
         // Speaking a voice message hands-free.
-        let recording = self.conversation.composer().mic_live();
+        let recording = self.conversation.composer().mic_live() || self.popouts.mic_live();
         self.lock.follow_idle(
             ctx,
             state.account().map(|a| a.user_id.as_str()),
@@ -79,7 +79,7 @@ impl UiApp {
             return false;
         }
         if set {
-            crate::restored_lock::answered();
+            crate::restored_lock::answered(&user);
             return false;
         }
         self.dialog = None;
@@ -91,7 +91,9 @@ impl UiApp {
             Some(crate::restored_lock::Answer::Set) => {
                 self.lock.open_dialog(&user, &self.app_prefs.app_lock);
             }
-            Some(crate::restored_lock::Answer::NotNow) => crate::restored_lock::answered(),
+            Some(crate::restored_lock::Answer::NotNow) => {
+                crate::restored_lock::answered(&user);
+            }
             None => {}
         }
         let time = ui.input(|i| i.time);
@@ -411,7 +413,7 @@ impl UiApp {
             return;
         }
         if action == CallAction::Snapshot {
-            send_snapshot(core);
+            keep_snapshot(self, core);
             return;
         }
         if action == CallAction::AnswerVoiceOnly {

@@ -35,14 +35,25 @@ struct Photo {
     msg: MsgId,
     /// The full picture first, the thumbnail last.
     urls: Vec<String>,
+    /// The one of them that is a reduced picture.
+    thumb: Option<String>,
+}
+
+impl Photo {
+    /// Whether the words read from `url` are the best there will be: a thumbnail's are not,
+    /// unless the message has nothing else.
+    fn full(&self, url: &str) -> bool {
+        self.urls.len() == 1 || self.thumb.as_deref() != Some(url)
+    }
 }
 
 struct Reading {
     conv: ConvId,
     msg: MsgId,
     full: bool,
-    /// Started by the background work: given up when the user comes back.
-    background: bool,
+    /// Started by the background work: given up when the user comes back, and taken up again
+    /// later.
+    background: Option<Photo>,
     job: Job,
 }
 
@@ -91,7 +102,7 @@ pub(crate) fn left(ctx: &Context) -> (usize, bool) {
     let shared = queue(ctx);
     let q = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let asked = usize::from(q.asked.is_some())
-        + usize::from(q.reading.as_ref().is_some_and(|r| r.background));
+        + usize::from(q.reading.as_ref().is_some_and(|r| r.background.is_some()));
     (q.backlog.len() + asked, !q.unscanned.is_empty())
 }
 
@@ -114,6 +125,32 @@ pub(crate) fn seen(ctx: &Context, url: &str, bytes: &Arc<[u8]>) {
 /// Stops the work and forgets what waits.
 pub(crate) fn clear(ctx: &Context) {
     ctx.data_mut(|d| d.remove::<Shared>(id()));
+}
+
+/// The words were deleted: stops the work, and the background work does not read the photos
+/// loaded now again.
+pub(crate) fn forget(ctx: &Context, state: &State) {
+    let loaded = state.conversations().flat_map(|c| {
+        state
+            .messages(&c.id)
+            .into_iter()
+            .flat_map(zalor_model::MessageWindow::iter)
+            .filter_map(|m| {
+                let MessageBody::Attachment(a) = &m.body else {
+                    return None;
+                };
+                matches!(a.kind, AttachmentKind::Image { .. })
+                    .then(|| m.server_id.clone().map(|msg| (c.id.clone(), msg)))?
+            })
+    });
+    let shared = queue(ctx);
+    let mut q = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut tried = std::mem::take(&mut q.tried);
+    tried.extend(loaded);
+    *q = Queue {
+        tried,
+        ..Queue::default()
+    };
 }
 
 /// The message that shows the picture at `url` and whose words are wanted, and whether `url`
@@ -144,15 +181,18 @@ fn scan(state: &State, conv: &ConvId, q: &mut Queue) {
         let (Some(msg), MessageBody::Attachment(a)) = (&m.server_id, &m.body) else {
             continue;
         };
+        // Not read yet, or only from a thumbnail: then only a better picture will do.
         if !matches!(a.kind, AttachmentKind::Image { .. })
-            || !state.wants_photo_text(conv, msg, false)
+            || !state.wants_photo_text(conv, msg, true)
             || q.tried.contains(&(conv.clone(), msg.clone()))
         {
             continue;
         }
+        let unread = state.wants_photo_text(conv, msg, false);
+        let thumb = a.thumb_url.as_ref();
         let mut urls: Vec<String> = Vec::new();
         for url in [&a.full_url, &a.url, &a.thumb_url].into_iter().flatten() {
-            if !urls.contains(url) {
+            if !urls.contains(url) && (unread || Some(url) != thumb) {
                 urls.push(url.clone());
             }
         }
@@ -161,6 +201,7 @@ fn scan(state: &State, conv: &ConvId, q: &mut Queue) {
                 conv: conv.clone(),
                 msg: msg.clone(),
                 urls,
+                thumb: a.thumb_url.clone(),
             });
         }
     }
@@ -173,7 +214,7 @@ fn start(
     engine: Arc<dyn zalor_ocr::Engine>,
     bytes: Arc<[u8]>,
     (conv, msg, full): (ConvId, MsgId, bool),
-    background: bool,
+    background: Option<Photo>,
 ) -> Reading {
     let load = move || {
         let picture = crate::picture::decode(&bytes).ok()?.to_rgba8();
@@ -187,6 +228,35 @@ fn start(
         background,
         job: Job::start(ctx, engine, load),
     }
+}
+
+/// Takes what was read once it is there, or gives a background reading up when the user is
+/// back. Says whether something else may be read now.
+fn take_read(ctx: &Context, state: &mut State, q: &mut Queue, away: bool, now: f64) -> bool {
+    if !away
+        && q.reading.as_ref().is_some_and(|r| r.background.is_some())
+        && let Some(photo) = q.reading.take().and_then(|r| r.background)
+    {
+        q.backlog.push_front(photo);
+    }
+    if let Some(reading) = &q.reading {
+        let Some(done) = reading.job.poll(ctx) else {
+            return false;
+        };
+        match done {
+            Ok(pages) => {
+                state.add_photo_text(&reading.conv, &reading.msg, &text_of(&pages), reading.full);
+            }
+            Err(_) => {
+                q.tried.insert((reading.conv.clone(), reading.msg.clone()));
+            }
+        }
+        if reading.background.is_some() {
+            q.rest_until = now + REST;
+        }
+        q.reading = None;
+    }
+    true
 }
 
 /// Once a frame: hands what was read to the model and starts what is next. Returns the command
@@ -212,23 +282,8 @@ pub(crate) fn tick(ctx: &Context, state: &mut State) -> Option<Command> {
     let held = paused(ctx) || crate::media::autoplay::restricted();
     let away = now - q.last_input >= IDLE && !held;
     // The user is back: the background work gives way, and takes the photo up again later.
-    if !away && q.reading.as_ref().is_some_and(|r| r.background) {
-        q.reading = None;
-    }
-    if let Some(reading) = &q.reading {
-        let done = reading.job.poll(ctx)?;
-        match done {
-            Ok(pages) => {
-                state.add_photo_text(&reading.conv, &reading.msg, &text_of(&pages), reading.full);
-            }
-            Err(_) => {
-                q.tried.insert((reading.conv.clone(), reading.msg.clone()));
-            }
-        }
-        if reading.background {
-            q.rest_until = now + REST;
-        }
-        q.reading = None;
+    if !take_read(ctx, state, q, away, now) {
+        return None;
     }
     if let Some((asked, found)) = state.take_local_photo()
         && q.asked.as_ref().is_some_and(|p| p.urls[0] == asked)
@@ -236,10 +291,10 @@ pub(crate) fn tick(ctx: &Context, state: &mut State) -> Option<Command> {
     {
         match found {
             Some((url, bytes)) => {
-                let full = photo.urls.len() == 1 || photo.urls.last() != Some(&url);
+                let full = photo.full(&url);
                 if away && state.wants_photo_text(&photo.conv, &photo.msg, full) {
-                    let of = (photo.conv, photo.msg, full);
-                    q.reading = Some(start(ctx, engine, bytes.into(), of, true));
+                    let of = (photo.conv.clone(), photo.msg.clone(), full);
+                    q.reading = Some(start(ctx, engine, bytes.into(), of, Some(photo)));
                     ctx.request_repaint_after(Duration::from_millis(100));
                 }
                 return None;
@@ -254,7 +309,7 @@ pub(crate) fn tick(ctx: &Context, state: &mut State) -> Option<Command> {
         let Some(of) = wanted(state, &url) else {
             continue;
         };
-        q.reading = Some(start(ctx, engine, bytes, of, false));
+        q.reading = Some(start(ctx, engine, bytes, of, None));
         ctx.request_repaint_after(Duration::from_millis(100));
         return None;
     }
@@ -294,4 +349,114 @@ pub(crate) fn tick(ctx: &Context, state: &mut State) -> Option<Command> {
     };
     q.asked = Some(photo);
     Some(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use zalor_model::{
+        Account, Attachment, ClientEvent, Conversation, ConversationKind, IncomingMessage,
+        Reactions, Timestamp, UserId,
+    };
+
+    use super::*;
+
+    const FULL: &str = "https://p.zdn.vn/full.jpg";
+    const SMALL: &str = "https://p.zdn.vn/small.jpg";
+
+    /// One chat with one photo, with photo search on.
+    fn state(thumb: Option<&str>) -> (State, ConvId, MsgId) {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let conv = ConvId::new("a");
+        s.apply(ClientEvent::ConversationsLoaded(vec![Conversation {
+            id: conv.clone(),
+            kind: ConversationKind::Direct {
+                peer: UserId::new("a"),
+            },
+            name: "An".into(),
+            avatar_url: None,
+            last_message: None,
+            last_activity: Timestamp(1_000),
+            unread: 0,
+            marked_unread: false,
+            pin_ts: None,
+            tab: zalor_model::ChatTab::default(),
+            top_members: Vec::new(),
+            stranger: false,
+            special: zalor_model::SpecialChat::None,
+            rev: 0,
+        }]));
+        let msg = MsgId::new("10");
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: IncomingMessage {
+                server_id: msg.clone(),
+                local_id: None,
+                sender: UserId::new("a"),
+                ts: Timestamp(1_000),
+                body: MessageBody::Attachment(Attachment {
+                    kind: AttachmentKind::Image {
+                        width: 10,
+                        height: 10,
+                    },
+                    name: String::new(),
+                    size: 0,
+                    url: Some(FULL.into()),
+                    thumb_url: thumb.map(Into::into),
+                    full_url: None,
+                    duration_ms: 0,
+                    album: None,
+                    folder: false,
+                    urgency: None,
+                }),
+                reactions: Reactions::default(),
+            },
+        });
+        s.set_photo_search(true);
+        s.load_photo_texts(Vec::new());
+        (s, conv, msg)
+    }
+
+    fn found(s: &State, conv: &ConvId) -> Vec<Vec<String>> {
+        let mut q = Queue::default();
+        scan(s, conv, &mut q);
+        q.backlog.into_iter().map(|p| p.urls).collect()
+    }
+
+    #[test]
+    fn words_from_a_thumbnail_are_read_again_from_the_full_picture_only() {
+        let (mut s, conv, msg) = state(Some(SMALL));
+        assert_eq!(found(&s, &conv), [vec![FULL.to_owned(), SMALL.to_owned()]]);
+        s.add_photo_text(&conv, &msg, "x", false);
+        assert_eq!(found(&s, &conv), [vec![FULL.to_owned()]]);
+        s.add_photo_text(&conv, &msg, "x", true);
+        assert!(found(&s, &conv).is_empty());
+    }
+
+    #[test]
+    fn the_only_picture_of_a_message_is_not_a_reduced_one() {
+        let (s, conv, msg) = state(None);
+        let mut q = Queue::default();
+        scan(&s, &conv, &mut q);
+        let photo = q.backlog.pop_front().unwrap();
+        assert!(photo.msg == msg && photo.full(FULL));
+    }
+
+    #[test]
+    fn deleted_words_are_not_read_again_in_the_background() {
+        let (mut s, conv, msg) = state(Some(SMALL));
+        s.add_photo_text(&conv, &msg, "x", true);
+        s.forget_photo_texts();
+        let ctx = Context::default();
+        forget(&ctx, &s);
+        let shared = queue(&ctx);
+        let mut q = shared.lock().unwrap();
+        scan(&s, &conv, &mut q);
+        assert!(q.backlog.is_empty());
+    }
 }

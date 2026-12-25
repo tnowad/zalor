@@ -1,5 +1,6 @@
 //! No key reaches behind a dialog or a viewer, and Space opens no microphone there.
 
+use egui::os::OperatingSystem;
 use zalor_model::{
     CallPhase, ClientEvent, ConvId, Conversation, ConversationKind, Timestamp, UserId,
 };
@@ -88,43 +89,62 @@ fn no_key_reaches_behind_a_dialog_or_viewer() {
     s.settle();
     assert!(hold_space(&mut s));
     let mut found = Vec::new();
-    for (name, open) in covers() {
-        let mut s = in_a_call();
-        open(&mut s);
-        s.settle();
-        s.settle();
-        let covered = crate::front::window_covered(&s.ctx);
-        if !covered && !matches!(name.as_str(), "emoji panel" | "sticker panel" | "more menu") {
-            continue;
-        }
-        sends(&s);
-        let before = state(&s);
-        if hold_space(&mut s) {
-            found.push(format!("{name}: Space opened the microphone"));
-        }
-        if !covered {
-            continue;
-        }
-        let keys: Vec<_> = crate::keymap::live(&s.ctx)
-            .into_iter()
-            .filter(|b| b.scope == crate::shortcuts::Scope::Global)
-            .map(|b| b.shortcut)
-            .collect();
-        for shortcut in keys {
-            s.frame(vec![key(shortcut.logical_key, shortcut.modifiers, true)]);
-            s.settle();
-            if state(&s).0 != before.0 {
-                found.push(format!("{name}: {shortcut:?} changed the chat"));
-                break;
+    // macOS has its own keys for some actions: both lists are pressed wherever the test runs.
+    for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
+        for (name, open) in covers() {
+            let fresh = || {
+                let mut s = in_a_call();
+                s.ctx.set_os(os);
+                s.settle();
+                open(&mut s);
+                s.settle();
+                s.settle();
+                sends(&s);
+                s
+            };
+            let mut s = fresh();
+            let covered = crate::front::window_covered(&s.ctx);
+            if !covered && !matches!(name.as_str(), "emoji panel" | "sticker panel" | "more menu") {
+                continue;
             }
-        }
-        for k in [egui::Key::Enter, egui::Key::Space] {
-            s.frame(vec![key(k, egui::Modifiers::NONE, true)]);
-            s.settle();
-        }
-        let sent = sends(&s);
-        if !sent.is_empty() || state(&s).1 {
-            found.push(format!("{name}: {sent:?} {:?}", state(&s)));
+            let before = state(&s);
+            if hold_space(&mut s) {
+                found.push(format!("{os:?} {name}: Space opened the microphone"));
+            }
+            if !covered {
+                continue;
+            }
+            // A key may close what covers the window: the next one is pressed on it again,
+            // or it would be a key on the open chat.
+            let again = |s: &mut Screen| {
+                if !crate::front::window_covered(&s.ctx) {
+                    *s = fresh();
+                }
+                assert!(crate::front::window_covered(&s.ctx), "{os:?} {name}");
+            };
+            let keys: Vec<_> = crate::keymap::live(&s.ctx)
+                .into_iter()
+                .filter(|b| b.scope == crate::shortcuts::Scope::Global)
+                .map(|b| b.shortcut)
+                .collect();
+            for shortcut in keys {
+                again(&mut s);
+                s.frame(vec![key(shortcut.logical_key, shortcut.modifiers, true)]);
+                s.settle();
+                if state(&s).0 != before.0 {
+                    found.push(format!("{os:?} {name}: {shortcut:?} changed the chat"));
+                    break;
+                }
+            }
+            for k in [egui::Key::Enter, egui::Key::Space] {
+                again(&mut s);
+                s.frame(vec![key(k, egui::Modifiers::NONE, true)]);
+                s.settle();
+                let sent = sends(&s);
+                if !sent.is_empty() || state(&s).1 {
+                    found.push(format!("{os:?} {name}: {k:?}: {sent:?} {:?}", state(&s)));
+                }
+            }
         }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
@@ -169,4 +189,56 @@ fn a_viewer_has_its_keys_unless_a_dialog_is_over_it() {
     s.settle();
     next(&mut s);
     assert_eq!(shown(&s), Some(0));
+}
+
+/// Space on the Close button of a dialog closes it: held on, it is not push to talk until it
+/// is released and pressed again.
+#[test]
+fn space_held_after_closing_a_cover_does_not_talk() {
+    let mut found = Vec::new();
+    let mut closed = 0;
+    let on_close =
+        |s: &Screen| format!("{:?}", s.ctx.memory(egui::Memory::focused)).contains("close");
+    for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
+        for (name, open) in covers() {
+            let mut s = in_a_call();
+            s.ctx.set_os(os);
+            s.settle();
+            open(&mut s);
+            s.settle();
+            s.settle();
+            if !crate::front::window_covered(&s.ctx) {
+                continue;
+            }
+            for _ in 0..80 {
+                if on_close(&s) {
+                    break;
+                }
+                s.frame(vec![key(egui::Key::Tab, egui::Modifiers::NONE, true)]);
+                s.frame(vec![key(egui::Key::Tab, egui::Modifiers::NONE, false)]);
+            }
+            if !on_close(&s) {
+                continue;
+            }
+            s.frame(vec![key(egui::Key::Space, egui::Modifiers::NONE, true)]);
+            for _ in 0..8 {
+                s.frame(Vec::new());
+                if state(&s).1 {
+                    found.push(format!("{os:?} {name}: the held Space talks"));
+                    break;
+                }
+            }
+            if crate::front::window_covered(&s.ctx) {
+                continue;
+            }
+            closed += 1;
+            s.frame(vec![key(egui::Key::Space, egui::Modifiers::NONE, false)]);
+            s.settle();
+            if !hold_space(&mut s) {
+                found.push(format!("{os:?} {name}: pressed again, Space does not talk"));
+            }
+        }
+    }
+    assert!(closed > 0, "Space closed nothing: the test cannot tell");
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }

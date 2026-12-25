@@ -283,7 +283,8 @@ impl ChatList {
             rect.with_min_x(rect.min.x + rect.width() * 0.5)
         };
         let open = std::mem::take(&mut self.open_filters);
-        let (pick, left) = label_filter(ui, state, self.filters, room, open);
+        let tabs_end = if beside { 0.0 } else { self.tabs_end };
+        let (pick, left) = label_filter(ui, state, self.filters, room, open, tabs_end);
         if let Some(pick) = pick {
             self.picked(state, pick);
         }
@@ -328,7 +329,14 @@ impl ChatList {
                 .all(|t| matches!(t.slot, Slot::Focused | Slot::Other))
             {
                 draw(&mut child);
+                // The filter's title gives way to them in the next pass.
+                let end = child.min_rect().max.x;
+                if (end - self.tabs_end).abs() > 0.5 {
+                    self.tabs_end = end;
+                    child.ctx().request_repaint();
+                }
             } else {
+                self.tabs_end = 0.0;
                 let scrolled = ScrollArea::horizontal()
                     .id_salt("chat-tabs")
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)

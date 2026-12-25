@@ -411,8 +411,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
-        let (signed_in, unread, chat, shown) = self.inner.web_status(ctx);
-        web_bridge::follow(signed_in, unread, chat, shown);
+        let (signed_in, unread, chat, shown, takes) = self.inner.web_status(ctx);
+        web_bridge::follow(signed_in, unread, chat, shown, takes);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

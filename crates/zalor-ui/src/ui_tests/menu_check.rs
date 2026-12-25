@@ -43,7 +43,7 @@ const MENUS: &[(&str, usize, &str)] = &[
     ),
     (
         "conversation/composer/show.rs",
-        1,
+        2,
         "the_menus_of_the_main_window_fit",
     ),
     (
@@ -58,6 +58,11 @@ const MENUS: &[(&str, usize, &str)] = &[
     ),
     ("conversation/mod.rs", 1, "the_menus_of_the_main_window_fit"),
     ("conversation/pin_banner.rs", 1, "the_menus_of_the_pins_fit"),
+    (
+        "gallery/grid.rs",
+        1,
+        "every_section_of_the_main_window_fits",
+    ),
     (
         "groups/group_admin/members.rs",
         1,
@@ -74,6 +79,11 @@ const MENUS: &[(&str, usize, &str)] = &[
         "the_menus_of_the_poll_form_fit",
     ),
     ("groups/todo_ui.rs", 1, "the_menus_of_the_to_do_board_fit"),
+    (
+        "groups/todo_ui/agenda.rs",
+        1,
+        "the_menus_of_the_to_do_board_fit",
+    ),
     (
         "messages/message_log/hover.rs",
         2,
@@ -487,7 +497,8 @@ fn every_section_of_the_main_window_fits() {
             }
         };
         crate::responsive_tests::fits_a_finger(what, make());
-        menus_fit(what, 1, make);
+        // The gallery's tiles have no menu under a finger and none before a picture is there.
+        menus_fit(what, usize::from(section != Section::Gallery), make);
     }
 }
 

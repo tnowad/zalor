@@ -9,7 +9,7 @@
 Muốn mở, nhập mã rồi bấm **Mở**. Trên Linux, **Khóa zalor cùng màn hình** khóa zalor khi máy tính
 khóa màn hình. Ở máy mà zalor không biết được màn hình đã khóa, mục cài đặt sẽ nói rõ.
 
-**Khoá sau một lúc không dùng** (tắt, 1, 5, 15 hoặc 30 phút, 1 giờ) khóa zalor khi bạn không gõ,
+**Khóa sau một lúc không dùng** (tắt, 1, 5, 15 hoặc 30 phút, 1 giờ) khóa zalor khi bạn không gõ,
 bấm hay chạm vào cửa sổ nào của zalor trong khoảng đó. Đang gọi hoặc đang xem video được tính là
 đang dùng. Thời gian máy ngủ cũng được tính.
 

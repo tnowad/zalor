@@ -71,6 +71,8 @@ struct Disk {
     /// What `rows` and `people` hold, once this run has written or compared them.
     rows_made: Option<HashMap<ConvId, Row>>,
     people_made: Option<HashMap<UserId, Profile>>,
+    /// [`State::profiles_rev`] when `people_made` was last found or made the same.
+    people_rev: Option<u64>,
     /// The hidden set of the stub; `None` while there is no stub.
     stub: Option<Stubbed>,
     /// Something may have been renamed or removed since the folders were last synced.
@@ -93,6 +95,8 @@ struct Look {
     other: Vec<ConvId>,
     rows: Option<Vec<Row>>,
     people: Option<Vec<Profile>>,
+    /// [`State::profiles_rev`] of the profiles looked at.
+    people_rev: u64,
     /// The conversations in which messages disappeared.
     expired: Vec<ConvId>,
 }
@@ -163,6 +167,7 @@ impl Disk {
             forgotten: HashSet::new(),
             rows_made: None,
             people_made: None,
+            people_rev: None,
             stub,
             unsynced: true,
             parents_unsynced: true,
@@ -233,12 +238,18 @@ impl Disk {
             rows
         });
         let profiles = state.cached_profiles();
-        let people_differ = self.people_made.as_ref().is_none_or(|made| {
-            made.len() != profiles.len()
-                || state
-                    .cached_profiles()
-                    .any(|p| made.get(&p.user_id) != Some(p))
-        });
+        // Comparing 100,000 of them takes longer than all the rest of the look.
+        let people_rev = state.profiles_rev();
+        let people_differ = self.people_rev != Some(people_rev)
+            && self.people_made.as_ref().is_none_or(|made| {
+                made.len() != profiles.len()
+                    || state
+                        .cached_profiles()
+                        .any(|p| made.get(&p.user_id) != Some(p))
+            });
+        if !people_differ {
+            self.people_rev = Some(people_rev);
+        }
         let people = people_differ.then(|| {
             let mut people: Vec<Profile> = profiles.cloned().collect();
             people.sort_by(|a, b| a.user_id.cmp(&b.user_id));
@@ -251,6 +262,7 @@ impl Disk {
             other,
             rows,
             people,
+            people_rev,
             expired: state.expired_in().cloned().collect(),
         }
     }
@@ -501,6 +513,7 @@ impl Disk {
             other,
             rows,
             people,
+            people_rev,
             expired,
         } = look;
         let hidden = Stubbed(head.hidden.clone());
@@ -530,6 +543,7 @@ impl Disk {
                 &bytes,
             )?;
             self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
+            self.people_rev = Some(people_rev);
         }
         pause()?;
         let mut batch = Vec::new();
@@ -624,6 +638,10 @@ struct Unstored {
     /// Whose they are.
     owner: Option<(String, u64)>,
     added: u64,
+    /// [`State::history_mark`] of the newest of `ops`, and of the newest written: what the
+    /// model may let go of.
+    mark: u64,
+    done: u64,
     /// `ops` start with what was loaded before the history existed.
     seeding: bool,
     /// What was last enforced, and on whose history.
@@ -656,6 +674,7 @@ impl Unstored {
             self.seeding = true;
         }
         self.ops.append(&mut state.take_history_ops());
+        self.mark = state.history_mark();
     }
 
     /// What a write leaves to do without the files' lock.
@@ -687,6 +706,7 @@ impl Unstored {
         }
         // Not `clear`: the first write's list holds every cached message.
         self.ops = Vec::new();
+        self.done = self.mark;
         let seeded = self.seeding;
         if self.seeding {
             history.set_seeded()?;
@@ -884,7 +904,7 @@ impl Writer {
         };
         let history = History::open(data_dir, &account.0);
         let max_days = crate::real::file_prefs::current().history_keep().max_days;
-        let (changes, look, photos) = {
+        let (changes, look, photos, noted, photos_read) = {
             let mut core = model.lock();
             let state = core.state_mut();
             let head = state.cache_head().filter(|head| {
@@ -903,9 +923,12 @@ impl Writer {
             }
             let kept = super::photo_text::not_before(max_days, super::now_ms());
             let photos = state.take_photo_texts(kept);
-            (state.changes(), disk.look(state, head), photos)
+            let noted = state.take_photo_gone();
+            let read = state.photo_texts_loaded();
+            (state.changes(), disk.look(state, head), photos, noted, read)
         };
         let mut photos_done = photos.is_none();
+        let mut note_done = noted.is_none();
         let mut dropped = 0;
         let unstored = &mut self.history;
         let (written, removed) = disk
@@ -918,6 +941,12 @@ impl Writer {
                         if let Some(list) = &photos {
                             photos_done = super::photo_text::write(data_dir, &account.0, list);
                         }
+                        if let Some(gone) = &noted {
+                            note_done = super::photo_text::note(data_dir, &account.0, gone);
+                        }
+                        if photos_read && photos_done {
+                            super::photo_text::forget_note(data_dir, &account.0);
+                        }
                         history
                             .as_ref()
                             .map_or(Ok(()), |history| unstored.write(history, pause))
@@ -926,6 +955,10 @@ impl Writer {
             );
         if !photos_done {
             model.lock().state_mut().photo_texts_not_stored();
+        }
+        model.lock().state_mut().history_written(self.history.done);
+        if !note_done {
+            model.lock().state_mut().photo_gone_not_stored();
         }
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         tell_losses(model, dropped, damaged);
@@ -958,6 +991,7 @@ impl Writer {
             let mut core = model.lock();
             drop(core.state_mut().take_save_marks());
             drop(core.state_mut().take_history_ops());
+            core.state_mut().history_lost();
         }
         self.history.ops.clear();
         self.marks.clear();

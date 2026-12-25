@@ -61,6 +61,18 @@ fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed() {
         open(&mut s);
         s.settle();
         s.settle();
+        // The maker reads its picture on a thread; what it draws then would look like a change.
+        if name == "sticker maker" {
+            let choose = crate::i18n::t("maker.choose");
+            for _ in 0..1000 {
+                if find(&s, choose).is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                s.settle();
+            }
+            assert!(find(&s, choose).is_some(), "{name}: still reading");
+        }
         let covered =
             crate::image_viewer::is_open(&s.ctx) || s.ctx.memory(|m| m.top_modal_layer().is_some());
         if !covered {
@@ -338,4 +350,74 @@ fn tab() -> egui::Event {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     }
+}
+
+/// Escape closes what is in front: the viewer, not the dialog it was opened over.
+#[test]
+fn escape_closes_a_viewer_over_a_dialog_and_leaves_the_dialog() {
+    let mut s = mixed((1280.0, 800.0));
+    s.open_chat();
+    s.rig.app.dialog = Some(crate::dialogs::Dialog::Account);
+    s.settle();
+    let item = crate::image_viewer::ViewerItem {
+        url: "https://p.test/a.png".into(),
+        name: "a.png".into(),
+        thumb_url: String::new(),
+        origin: None,
+    };
+    crate::image_viewer::open(&s.ctx, vec![item], 0);
+    s.settle();
+    s.settle();
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    s.frame(vec![escape.clone()]);
+    s.settle();
+    assert!(!crate::image_viewer::is_open(&s.ctx));
+    assert!(s.rig.app.dialog.is_some(), "the dialog stays");
+    s.frame(vec![escape]);
+    s.settle();
+    assert!(s.rig.app.dialog.is_none());
+}
+
+/// Only the main window has the viewers: a popout takes drops and keys while one is open.
+#[test]
+fn a_viewer_covers_its_own_window_only() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    let other = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = other.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        let input = egui::RawInput {
+            viewport_id: viewport.ids.this,
+            viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default()))
+                .collect(),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+        out.textures_delta.clear();
+    });
+    let item = crate::image_viewer::ViewerItem {
+        url: "https://p.test/a.png".into(),
+        name: "a.png".into(),
+        thumb_url: String::new(),
+        origin: None,
+    };
+    crate::image_viewer::open(&ctx, vec![item], 0);
+    let mut main = true;
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        main = crate::front::pane_has_input(ui.ctx());
+        ui.ctx().show_viewport_immediate(
+            egui::ViewportId::from_hash_of("other"),
+            egui::ViewportBuilder::default(),
+            |ui, _| seen.set(Some(crate::front::pane_has_input(ui.ctx()))),
+        );
+    });
+    out.textures_delta.clear();
+    assert!(!main);
+    assert_eq!(other.get(), Some(true));
 }

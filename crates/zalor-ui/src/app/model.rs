@@ -114,6 +114,9 @@ pub struct ModelCore {
     pub(crate) mutes: crate::mute::MuteList,
     pub(super) mute_exceptions: crate::mute::ExceptionList,
     /// The day whose birthdays were announced.
+    /// When chats nobody opened were last let go of their old messages, in ms.
+    trimmed_at: Option<i64>,
+    accounts: crate::app::account_watch::AccountWatch,
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
     /// Tells the reminder thread when to look next; `None` where there is none.
@@ -303,8 +306,19 @@ impl ModelCore {
     /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
-        self.apply_event(event)
-            .map(|notice| (notice, self.status()))
+        let notice = self.apply_event(event);
+        self.look_at_account();
+        notice.map(|notice| (notice, self.status()))
+    }
+
+    /// A signal for every sign-in and sign-out from now on.
+    pub fn account_changes(&mut self) -> Receiver<()> {
+        self.accounts.add()
+    }
+
+    fn look_at_account(&mut self) {
+        let account = self.state.account().map(|a| a.user_id.as_str());
+        self.accounts.look(account);
     }
 
     /// [`Self::apply`] without the status: a batch builds one for all its notices.
@@ -804,6 +818,7 @@ impl ModelCore {
             }
         }
         pump.more_pending = !drained;
+        self.look_at_account();
         if !arrived.is_empty() {
             let status = self.status();
             notices.extend(arrived.into_iter().map(|notice| (notice, status.clone())));
@@ -823,6 +838,8 @@ impl SharedModel {
             state: State::new(),
             commands,
             max_events_per_batch: options.max_events_per_batch,
+            trimmed_at: None,
+            accounts: crate::app::account_watch::AccountWatch::default(),
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             mutes: crate::mute::MuteList::default(),
@@ -930,6 +947,27 @@ fn remind(
     }
 }
 
+/// How often [`State::trim_idle_chats`] runs, in ms: a chat stays whole for at least this
+/// long after it was open.
+const TRIM_EVERY_MS: i64 = 30 * 60 * 1000;
+
+impl ModelCore {
+    /// Trims the chats nobody looks at, when it is time. Asked with each batch of events, so
+    /// it wakes nothing up: without events nothing grows.
+    fn trim_if_due(&mut self, now: i64) {
+        // A clock set back does not stop it.
+        let at = *self.trimmed_at.get_or_insert(now);
+        if (now - at).abs() < TRIM_EVERY_MS {
+            return;
+        }
+        self.trimmed_at = Some(now);
+        let gone = self.state.trim_idle_chats();
+        if gone > 0 {
+            log::debug!("let go of {gone} old message(s) of idle chats");
+        }
+    }
+}
+
 /// The thread that applies client events to a [`SharedModel`].
 pub struct ModelThread {
     handle: JoinHandle<()>,
@@ -989,6 +1027,7 @@ impl ModelThread {
                     let (pump, calls, status, now_tone, gone, unsent) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(first, &events, &mut batch);
+                        core.trim_if_due(crate::time_fmt::now().millis());
                         if notices.is_some() {
                             let now = crate::time_fmt::now().millis();
                             let purge = core.state_mut().sweep_vanished(now);

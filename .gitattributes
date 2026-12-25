@@ -1,4 +1,3 @@
 # Branches add to these side by side: keep both. A language key added twice fails the i18n
-# tests; read the Unreleased section through before a release.
-CHANGELOG.md merge=union
+# tests.
 crates/zalor-ui/assets/lang/*.txt merge=union

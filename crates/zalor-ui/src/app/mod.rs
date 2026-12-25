@@ -13,7 +13,8 @@ mod resume;
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
-use desktop::{discard_copies, send_snapshot};
+use desktop::{discard_copies, keep_snapshot};
+pub(crate) mod account_watch;
 mod actions;
 mod announce;
 pub(crate) mod frame_stats;
@@ -648,7 +649,10 @@ impl UiApp {
 
     /// Whether an account is signed in, and the unread count its badge shows.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn web_status(&self, ctx: &egui::Context) -> (bool, u32, Option<ConvId>, bool) {
+    pub(crate) fn web_status(
+        &self,
+        ctx: &egui::Context,
+    ) -> (bool, u32, Option<ConvId>, bool, bool) {
         let core = self.model.lock();
         let state = core.state();
         let now = time_fmt::now().millis();
@@ -657,6 +661,9 @@ impl UiApp {
             counted_unread(state, &self.app_prefs.mutes, now).0,
             state.active().cloned(),
             self.chat_on_screen(ctx, &core).is_some(),
+            state
+                .active()
+                .is_some_and(|conv| self.conversation.composer().takes_pictures(state, conv)),
         )
     }
 
@@ -1403,5 +1410,7 @@ mod keys_tests;
 mod paste_tests;
 #[cfg(test)]
 mod search_app_tests;
+#[cfg(test)]
+mod sends_tests;
 #[cfg(test)]
 mod tests;

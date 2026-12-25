@@ -30,6 +30,7 @@ pub(crate) fn mark_list<R>(ui: &Ui, output: &ScrollAreaOutput<R>) {
 /// takes the drag.
 pub(crate) fn finger_scroll<R>(ui: &Ui, output: &ScrollAreaOutput<R>) {
     mark_list(ui, output);
+    note_glide(ui.ctx(), output);
     let key = output.id.with("finger-ready");
     let touch_seen = ui.input(egui::InputState::has_touch_screen);
     let ready =
@@ -63,4 +64,23 @@ pub(crate) fn finger_scroll<R>(ui: &Ui, output: &ScrollAreaOutput<R>) {
         // The id `ScrollArea` gives its drag-to-scroll background.
         ui.ctx().set_dragged_id(output.id.with("area"));
     }
+}
+
+fn glide_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("zalor-glide", ctx.viewport_id()))
+}
+
+/// Remembers that this list still glides.
+pub(crate) fn note_glide<R>(ctx: &egui::Context, output: &ScrollAreaOutput<R>) {
+    if output.state.velocity() != egui::Vec2::ZERO {
+        let (id, pass) = (glide_id(ctx), ctx.cumulative_pass_nr());
+        ctx.data_mut(|d| d.insert_temp(id, pass));
+    }
+}
+
+/// Whether a list glided in the last pass.
+pub(crate) fn gliding(ctx: &egui::Context) -> bool {
+    let (id, now) = (glide_id(ctx), ctx.cumulative_pass_nr());
+    ctx.data(|d| d.get_temp::<u64>(id))
+        .is_some_and(|pass| pass + 2 >= now)
 }

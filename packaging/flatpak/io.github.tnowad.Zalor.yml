@@ -71,9 +71,12 @@ modules:
   # "Copy text" from photos (docs/ocr.md): Tesseract with Vietnamese and English, which zalor
   # runs as a program. About 11 MB installed. Leptonica is BSD-2-Clause, Tesseract and its
   # tessdata_fast models Apache-2.0. Only the reader of raw grey pixels is needed, so no
-  # picture libraries are linked.
+  # picture libraries are linked. Each source names a second place with the same file, so that
+  # one server being down does not fail the build. Test a new Tesseract's reading first: 5.5.1
+  # read small Vietnamese letters much worse than 5.3.4, 5.4.1, 5.5.0 and 5.5.6.
   - name: leptonica
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_INSTALL_LIBDIR=lib
@@ -96,8 +99,12 @@ modules:
       - type: archive
         url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
         sha256: 3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205
+        mirror-urls:
+          - https://distfiles.alpinelinux.org/distfiles/v3.22/leptonica-1.85.0.tar.gz
+          - http://www.leptonica.org/source/leptonica-1.85.0.tar.gz
   - name: tesseract
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_INSTALL_LIBDIR=lib
@@ -110,25 +117,41 @@ modules:
       - -DGRAPHICS_DISABLED=ON
       - -DENABLE_NATIVE=OFF
       - -DDISABLED_LEGACY_ENGINE=ON
+    license-files:
+      - LICENSE
     cleanup:
       - /include
       - /lib/cmake
       - /lib/pkgconfig
     sources:
       - type: archive
-        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.1.tar.gz
-        sha256: a7a3f2a7420cb6a6a94d80c24163e183cf1d2f1bed2df3bbc397c81808a57237
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.6.tar.gz
+        sha256: 0344a7f4dee60cb59aa3898537db71e704657e7ed5d1ab3d4abf21f15c8a6cdd
+        mirror-urls:
+          - https://src.fedoraproject.org/repo/pkgs/rpms/tesseract/tesseract-5.5.6.tar.gz/sha512/127762c872744c567654937b6128330ba5615441a46ed538674bb5fa4a2769f2acd3e8f2515b037bbae30a3c9072fa325b948768250e18d631b67bd1b0238d82/tesseract-5.5.6.tar.gz
   - name: tessdata
     buildsystem: simple
     build-commands:
       - install -Dm644 -t /app/share/tessdata vie.traineddata eng.traineddata
+    license-files:
+      - LICENSE
     sources:
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/LICENSE
+        sha256: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+        mirror-urls:
+          - https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@4.1.0/LICENSE
       - type: file
         url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/vie.traineddata
         sha256: 79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1
+        mirror-urls:
+          - https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@4.1.0/vie.traineddata
+          - https://sources.debian.org/data/main/t/tesseract-lang/1%3A4.1.0-2/vie.traineddata
       - type: file
         url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
         sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+        mirror-urls:
+          - https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@4.1.0/eng.traineddata
   - name: zalor
     buildsystem: simple
     build-commands:

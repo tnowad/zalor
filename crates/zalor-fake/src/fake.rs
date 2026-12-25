@@ -274,6 +274,15 @@ impl Backend for FakeBackend {
                     });
                 }
                 // The fake account keeps no history on disk.
+                Command::LoadTrimmedHistory {
+                    conv,
+                    before,
+                    limit,
+                    ..
+                } => {
+                    let page = history_page(&conv, Some(&before), limit, shared.epoch);
+                    shared.emit(page);
+                }
                 Command::LoadHistoryUntil { conv, target, .. } => {
                     shared.emit(ClientEvent::HistoryLocated {
                         conv,

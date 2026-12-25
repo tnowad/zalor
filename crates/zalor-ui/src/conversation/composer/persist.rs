@@ -80,7 +80,7 @@ impl Persist {
             return;
         };
         let existing = drafts.get(conv);
-        if existing.is_some_and(|d| !d.text.is_empty() || !d.attachments.is_empty()) {
+        if existing.is_some_and(|d| !d.text.is_empty()) {
             return;
         }
         let mut d = Draft::from_rich(&stored.text, stored.quote.clone());
@@ -89,6 +89,7 @@ impl Persist {
         {
             d.quote.clone_from(&old.quote);
         }
+        let added = existing.map(|d| d.attachments.clone()).unwrap_or_default();
         for image in &stored.images {
             if image.rgba.len() as u64 == 4 * u64::from(image.width) * u64::from(image.height) {
                 *next_image += 1;
@@ -99,6 +100,7 @@ impl Persist {
             }
         }
         self.saved.insert(conv.clone(), fingerprint(&d));
+        d.attachments.extend(added);
         drafts.insert(conv.clone(), d);
     }
 
@@ -162,6 +164,11 @@ impl Persist {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             }
         }
+    }
+
+    /// Whether `d`, what `conv`'s input holds, is empty and the model knows it: it can go.
+    pub(super) fn settled_blank(&self, conv: &ConvId, d: &Draft) -> bool {
+        is_blank(d) && self.saved.get(conv).is_none_or(|s| *s == fingerprint(d))
     }
 
     /// [`Self::flush`] without waiting for a pause, as when the composer's window closes. An

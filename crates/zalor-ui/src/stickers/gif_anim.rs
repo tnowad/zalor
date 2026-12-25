@@ -214,6 +214,8 @@ struct Anim {
     /// Egui time the loop started at.
     started: f64,
     used: u64,
+    /// How far from the middle of the view it was painted.
+    off: f32,
 }
 
 #[derive(Default)]
@@ -225,6 +227,31 @@ struct Store {
     /// URLs that decoded to a single frame or failed: not asked again.
     still: std::collections::HashSet<String>,
     frame: u64,
+    /// Those that stand still for want of room, or were thrown out.
+    dropped: HashMap<String, Dropped>,
+    /// Those of `dropped` that fit again, and whether their decoding has been started.
+    again: HashMap<String, bool>,
+}
+
+impl Store {
+    /// Takes in what the decoders finished.
+    fn take_arrived(&mut self, now: f64) {
+        for (url, frames) in std::mem::take(&mut self.arrived) {
+            let off = self.dropped.remove(&url).map_or(f32::MAX, |d| d.off);
+            self.again.remove(&url);
+            self.anims.insert(
+                url,
+                Anim {
+                    frames: Arc::new(frames),
+                    texture: None,
+                    shown: usize::MAX,
+                    started: now,
+                    used: self.frame,
+                    off,
+                },
+            );
+        }
+    }
 }
 
 type Shared = Arc<Mutex<Store>>;
@@ -243,11 +270,12 @@ pub fn decode_into(ctx: &Context, url: &str, bytes: &[u8]) {
     let frames = decode(bytes, MAX_SIDE);
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    match frames {
-        Some(f) => store.arrived.push((url.to_owned(), f)),
-        None => {
-            store.still.insert(url.to_owned());
-        }
+    if let Some(f) = frames {
+        store.arrived.push((url.to_owned(), f));
+    } else {
+        store.still.insert(url.to_owned());
+        store.dropped.remove(url);
+        store.again.remove(url);
     }
     drop(store);
     ctx.request_repaint();
@@ -310,23 +338,18 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let store = &mut *store;
-    for (u, frames) in std::mem::take(&mut store.arrived) {
-        store.anims.insert(
-            u,
-            Anim {
-                frames: Arc::new(frames),
-                texture: None,
-                shown: usize::MAX,
-                started: ctx.input(|i| i.time),
-                used: store.frame,
-            },
-        );
-    }
+    let now = ctx.input(|i| i.time);
+    store.take_arrived(now);
+    let off = rect.center().distance(ui.clip_rect().center());
     let Some(anim) = store.anims.get_mut(url) else {
+        if let Some(dropped) = store.dropped.get_mut(url) {
+            dropped.used = store.frame;
+            dropped.off = off;
+        }
         return false;
     };
     anim.used = store.frame;
-    let now = ctx.input(|i| i.time);
+    anim.off = off;
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -367,44 +390,92 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
     true
 }
 
-/// Call after a frame: counts the frame and drops the animations shown least recently.
+/// Call after a frame: counts the frame and decides which animations have frames.
 pub fn after_frame(ctx: &Context) {
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    store.take_arrived(ctx.input(|i| i.time));
     store.frame += 1;
-    evict(&mut store.anims);
+    let (bytes, most) = crate::platform::budget::animations();
+    share_room(&mut store, bytes, most);
 }
 
-/// Drops every animation but those of the last frame.
+/// Drops every animation that has no place on screen.
 #[cfg(target_os = "android")]
 pub(crate) fn trim(ctx: &Context) {
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let frame = store.frame;
-    store.anims.retain(|_, a| a.used + 1 >= frame);
+    share_room(&mut store, 0, 0);
 }
 
-/// Drops the animations shown least recently until their number and their frames are within
-/// bounds. The one shown last stays.
-fn evict(anims: &mut HashMap<String, Anim>) {
-    let (bytes, most) = crate::platform::budget::animations();
-    let size = |a: &Anim| a.frames.bytes();
-    let mut total: usize = anims.values().map(size).sum();
-    if anims.len() <= most && total <= bytes {
-        return;
+/// [`after_frame`] with explicit limits.
+fn share_room(store: &mut Store, max_bytes: usize, max_count: usize) {
+    let candidate = |url: &String, bytes, used, off, held| Candidate {
+        url: url.clone(),
+        bytes,
+        used,
+        off,
+        held,
+    };
+    let all: Vec<Candidate> = store
+        .anims
+        .iter()
+        .map(|(u, a)| candidate(u, a.frames.bytes(), a.used, a.off, true))
+        .chain(
+            store
+                .dropped
+                .iter()
+                .map(|(u, d)| candidate(u, d.bytes, d.used, d.off, false)),
+        )
+        .collect();
+    let kept = gif_budget::choose(all, store.frame, max_bytes, max_count);
+    let dropped = &mut store.dropped;
+    store.anims.retain(|url, a| {
+        let keep = kept.contains(url);
+        if !keep {
+            let gone = Dropped {
+                bytes: a.frames.bytes(),
+                used: a.used,
+                off: a.off,
+            };
+            dropped.insert(url.clone(), gone);
+        }
+        keep
+    });
+    store.again.retain(|url, _| kept.contains(url));
+    for url in kept {
+        if !store.anims.contains_key(&url) {
+            store.again.entry(url).or_insert(false);
+        }
     }
-    let mut by_use: Vec<(u64, String)> = anims.iter().map(|(u, a)| (a.used, u.clone())).collect();
-    by_use.sort_unstable();
-    by_use.pop();
-    for (_, url) in by_use {
-        if anims.len() <= most && total <= bytes {
-            break;
-        }
-        if let Some(gone) = anims.remove(&url) {
-            total -= size(&gone);
-        }
+    gif_budget::bound(&mut store.dropped, store.frame);
+}
+
+/// The animations to decode again, not yet started.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn wanted_again(ctx: &Context) -> Vec<String> {
+    let shared = shared(ctx);
+    let store = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let waiting = store.again.iter().filter(|(_, started)| !**started);
+    waiting.map(|(url, _)| url.clone()).collect()
+}
+
+/// The decoding of `url` has been started, or `gave_up`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn decoding(ctx: &Context, url: &str, gave_up: bool) {
+    let shared = shared(ctx);
+    let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    if gave_up {
+        store.again.remove(url);
+        store.dropped.remove(url);
+    } else if let Some(started) = store.again.get_mut(url) {
+        *started = true;
     }
 }
+
+#[path = "gif_budget.rs"]
+mod gif_budget;
+use gif_budget::{Candidate, Dropped};
 
 #[cfg(test)]
 mod tests {
@@ -505,6 +576,43 @@ mod tests {
         assert_eq!(delay_ms(0, 1), SLOW_DELAY_MS);
         assert_eq!(delay_ms(10, 1), SLOW_DELAY_MS);
         assert_eq!(delay_ms(20, 1), 20);
+    }
+
+    /// Thrown out for room, an animation is asked to be decoded again once it fits.
+    #[test]
+    fn one_that_stood_still_moves_again() {
+        let mut store = Store::default();
+        let frames = || decode(&gif(&[(1, 50), (2, 50)]), MAX_SIDE).unwrap();
+        let size = frames().bytes();
+        for url in ["near", "far"] {
+            store.arrived.push((url.to_owned(), frames()));
+        }
+        store.take_arrived(0.0);
+        let paint = |store: &mut Store, url: &str, off| {
+            if let Some(a) = store.anims.get_mut(url) {
+                (a.used, a.off) = (store.frame, off);
+            } else if let Some(d) = store.dropped.get_mut(url) {
+                (d.used, d.off) = (store.frame, off);
+            }
+        };
+        let step = |store: &mut Store, on_screen: &[(&str, f32)]| {
+            for (url, off) in on_screen {
+                paint(store, url, *off);
+            }
+            store.frame += 1;
+            share_room(store, size, 24);
+        };
+        step(&mut store, &[("near", 0.0), ("far", 500.0)]);
+        assert!(store.anims.contains_key("near") && !store.anims.contains_key("far"));
+        assert!(store.again.is_empty());
+        // Scrolled: the other is in the middle now.
+        step(&mut store, &[("near", 500.0), ("far", 0.0)]);
+        assert!(!store.anims.contains_key("near"));
+        assert_eq!(store.again.get("far"), Some(&false));
+        store.arrived.push(("far".to_owned(), frames()));
+        store.take_arrived(1.0);
+        step(&mut store, &[("near", 500.0), ("far", 0.0)]);
+        assert!(store.anims.contains_key("far") && store.again.is_empty());
     }
 
     #[test]

@@ -54,8 +54,8 @@ Dữ liệu đi thẳng giữa hai thiết bị, được thêm vào những gì
 khóa mã hóa, mã khóa ứng dụng, cũng như trò chuyện ẩn (trừ khi bạn nhập mã PIN). Chức năng này
 chưa được thử giữa hai thiết bị thật.
 
-Không chung mạng? Trên cùng thẻ đó bấm **Lưu tệp sao lưu**, mang tệp sang thiết bị kia rồi bấm
-**Mở tệp sao lưu**. Tệp đã tải không nằm trong đó.
+Không chung mạng? Trên cùng thẻ đó bấm **Lưu file sao lưu**, mang tệp sang thiết bị kia rồi bấm
+**Mở file sao lưu**. Tệp đã tải không nằm trong đó.
 
 Khoá ứng dụng không bao giờ nằm trong bản sao lưu. Nếu bản sao lưu đến từ thiết bị có khoá, zalor
 sẽ mời bạn đặt khoá mới.
