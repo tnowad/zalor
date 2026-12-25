@@ -52,9 +52,16 @@ const LOOSE: u32 = 10;
 /// The shortest word looked for across spaces.
 const SQUASHED_MIN: usize = 4;
 
-/// `folded` with only its letters and digits.
-fn squash(folded: &str) -> String {
-    folded.chars().filter(|c| c.is_alphanumeric()).collect()
+/// Whether `token` is in the letters and digits of `folded`, whatever stands between them.
+/// Allocates nothing: a search asks this of every name and message without the word.
+fn contains_across(folded: &str, token: &str) -> bool {
+    let Some(first) = token.chars().next() else {
+        return false;
+    };
+    folded.match_indices(first).any(|(at, _)| {
+        let mut letters = folded[at..].chars().filter(|c| c.is_alphanumeric());
+        token.chars().all(|t| letters.next() == Some(t))
+    })
 }
 
 impl Query {
@@ -152,7 +159,6 @@ impl Query {
         {
             return Some(100);
         }
-        let mut squashed = None;
         let mut loose = false;
         for (token, alts) in self.tokens.iter().zip(&self.alts) {
             if folded.contains(token.as_str()) {
@@ -161,10 +167,7 @@ impl Query {
             let other = alts
                 .iter()
                 .any(|a| words().any(|w| w.starts_with(a.as_str())))
-                || (token.len() >= SQUASHED_MIN
-                    && squashed
-                        .get_or_insert_with(|| squash(folded))
-                        .contains(token.as_str()));
+                || (token.len() >= SQUASHED_MIN && contains_across(folded, token));
             if !other {
                 return None;
             }
