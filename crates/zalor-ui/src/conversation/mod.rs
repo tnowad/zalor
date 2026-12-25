@@ -120,6 +120,14 @@ pub struct Chrome {
 /// The header's height, with its divider as the last pixel row (the official client's divider
 /// is on y=68 of the window, so the 1 px line sits in row 69 of the strip).
 pub const HEADER_HEIGHT: f32 = 69.0;
+/// [`HEADER_HEIGHT`], more where enlarged text needs it.
+fn header_height(ui: &Ui) -> f32 {
+    let row = |font: egui::FontId| ui.fonts_mut(|f| f.row_height(&font));
+    let name = row(crate::theme::semibold(text::TITLE));
+    let subtitle = row(crate::theme::regular(text::BODY));
+    HEADER_HEIGHT.max((name + NAME_GAP + subtitle + 2.0 * space::M).ceil())
+}
+
 /// The divider and tag icon after a group's member count.
 const TAG_ROOM: f32 = 24.0;
 /// The gap between the name and the subtitle under it.
@@ -615,7 +623,7 @@ impl ConversationView {
         ui.visuals_mut().widgets.noninteractive.bg_stroke.color =
             crate::theme::palette(ui).header_divider;
         egui::Panel::top("zalor-conv-header")
-            .exact_size(HEADER_HEIGHT)
+            .exact_size(header_height(ui))
             .frame(
                 egui::Frame::new()
                     .fill(crate::theme::palette(ui).surface)

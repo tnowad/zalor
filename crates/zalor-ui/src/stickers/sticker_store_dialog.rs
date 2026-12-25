@@ -208,12 +208,21 @@ impl StickerStoreDialog {
         }
         // The account's own packs have four buttons: on a phone they get a line of their own.
         let target = input_mode::target(ui.ctx(), size::BUTTON);
-        let stacked = self.page == Page::Mine && ui.available_width() < NARROW;
+        let large = theme::text_scale() > 1.3;
+        let stacked = ui.available_width() < NARROW && (self.page == Page::Mine || large);
         let height = if stacked {
-            size::TOUCH_TARGET + target
+            size::TOUCH_TARGET + target.max(36.0 * theme::text_scale())
         } else {
             size::TOUCH_TARGET
         };
+        if large && self.page == Page::Mine {
+            // The account's own packs are few: whole, each as tall as its buttons need.
+            for (i, pack) in shown.iter().enumerate() {
+                let owned = mine.is_some_and(|m| m.iter().any(|p| p.id == pack.id));
+                self.row(ui, state, pack, (i, shown.len()), owned, stacked, out);
+            }
+            return;
+        }
         let scrolled = ScrollArea::vertical()
             .id_salt(("zalor-sticker-store-list", self.page == Page::Mine))
             .max_height(380.0)
@@ -269,46 +278,43 @@ impl StickerStoreDialog {
             EmptyState::new(t("sticker.made_none")).show(ui);
             return;
         }
-        let scrolled = ScrollArea::vertical()
-            .id_salt("zalor-own-sticker-list")
-            .max_height(320.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                // As many to a row as fit, in the middle.
-                let width = ui.available_width();
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a handful of columns"
-                )]
-                let columns = ((width / OWN_CELL) as usize).max(1);
-                #[expect(clippy::cast_precision_loss, reason = "a handful of columns")]
-                let cell_width = width / columns as f32;
-                let height = OWN_CELL + input_mode::target(ui.ctx(), size::BUTTON);
-                for row in kept.own.chunks(columns) {
-                    let (line, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                    let mut at = line.min;
-                    for s in row {
-                        let cell = egui::Rect::from_min_size(at, vec2(cell_width, height));
-                        at.x += cell_width;
-                        let picture = egui::Rect::from_center_size(
-                            cell.center_top() + vec2(0.0, OWN_CELL / 2.0),
-                            vec2(OWN_CELL, OWN_CELL),
-                        );
-                        crate::own_stickers::paint(ui, picture.shrink(space::XS), s);
-                        let below = cell.with_min_y(picture.bottom());
-                        let layout = egui::Layout::top_down(egui::Align::Center);
-                        let mut child = ui.new_child(
-                            egui::UiBuilder::new()
-                                .id_salt(("own", s.id))
-                                .max_rect(below)
-                                .layout(layout),
-                        );
-                        self.remove_own(&mut child, s.id, out);
-                    }
+        crate::components::scroll::inner_list(ui, "zalor-own-sticker-list", 320.0, |ui| {
+            // As many to a row as fit, in the middle.
+            let width = ui.available_width();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a handful of columns"
+            )]
+            // With enlarged text a cell is wide enough for the words of its button.
+            let columns = ((width / (OWN_CELL * theme::text_scale().max(1.0))) as usize).max(1);
+            #[expect(clippy::cast_precision_loss, reason = "a handful of columns")]
+            let cell_width = width / columns as f32;
+            let button = input_mode::target(ui.ctx(), size::BUTTON);
+            let height = OWN_CELL + button.max(40.0 * theme::text_scale());
+            for row in kept.own.chunks(columns) {
+                let (line, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                let mut at = line.min;
+                for s in row {
+                    let cell = egui::Rect::from_min_size(at, vec2(cell_width, height));
+                    at.x += cell_width;
+                    let picture = egui::Rect::from_center_size(
+                        cell.center_top() + vec2(0.0, OWN_CELL / 2.0),
+                        vec2(OWN_CELL, OWN_CELL),
+                    );
+                    crate::own_stickers::paint(ui, picture.shrink(space::XS), s);
+                    let below = cell.with_min_y(picture.bottom());
+                    let layout = egui::Layout::top_down(egui::Align::Center);
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("own", s.id))
+                            .max_rect(below)
+                            .layout(layout),
+                    );
+                    self.remove_own(&mut child, s.id, out);
                 }
-            });
-        finger_scroll(ui, &scrolled);
+            }
+        });
         ui.add_space(space::M);
     }
 
@@ -349,10 +355,17 @@ impl StickerStoreDialog {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| name(ui, state, pack, out),
             );
-            ui.allocate_ui_with_layout(line, right, |ui| {
-                ui.add_space(space::XL);
-                self.actions(ui, state, pack, place, owned, out);
-            });
+            if theme::text_scale() > 1.3 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(space::XL);
+                    self.actions(ui, state, pack, place, owned, out);
+                });
+            } else {
+                ui.allocate_ui_with_layout(line, right, |ui| {
+                    ui.add_space(space::XL);
+                    self.actions(ui, state, pack, place, owned, out);
+                });
+            }
         } else {
             ui.allocate_ui_with_layout(line, right, |ui| {
                 ui.add_space(space::XL);

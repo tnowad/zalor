@@ -11,6 +11,11 @@ pub const CAP_CHAT_LIST: u32 = 5;
 pub const CAP_DEFAULT: u32 = 99;
 const HEIGHT: f32 = 16.0;
 
+/// Taller where enlarged text needs it.
+fn height(digits: &egui::Galley) -> f32 {
+    HEIGHT.max(digits.size().y)
+}
+
 /// `count`, or "`cap`+" above the cap.
 pub fn label(count: u32, cap: u32) -> String {
     if count > cap {
@@ -56,7 +61,8 @@ impl Badge {
             theme::semibold(text::BADGE),
             Color32::WHITE,
         );
-        let size = vec2((galley.size().x + 10.0).max(HEIGHT), HEIGHT);
+        let height = height(&galley);
+        let size = vec2((galley.size().x + 10.0).max(height), height);
         let rect = Rect::from_min_size(
             Pos2::new(right_center.x - size.x, right_center.y - size.y / 2.0),
             size,
@@ -82,8 +88,9 @@ impl Widget for Badge {
             theme::semibold(text::BADGE),
             Color32::WHITE,
         );
-        let width = (galley.size().x + 10.0).max(HEIGHT);
-        let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+        let height = height(&galley);
+        let width = (galley.size().x + 10.0).max(height);
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let p = theme::palette(ui);
         self.paint(ui.painter(), p, rect.right_center());
         response

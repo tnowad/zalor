@@ -1041,13 +1041,16 @@ impl VideoView {
                         egui::Stroke::new(3.0, status::DECLINE),
                         egui::StrokeKind::Inside,
                     );
-                    ui.painter().text(
-                        rect.center_top() + vec2(0.0, 12.0),
-                        egui::Align2::CENTER_CENTER,
-                        t("call.lock_sharing_on"),
+                    let mut words = egui::text::LayoutJob::simple(
+                        t("call.lock_sharing_on").to_owned(),
                         theme::semibold(text::SMALL),
                         overlay::FG,
+                        rect.width() - 2.0 * space::S,
                     );
+                    words.halign = egui::Align::Center;
+                    let words = ui.painter().layout_job(words);
+                    let at = rect.center_top() + vec2(0.0, space::XS);
+                    ui.painter().galley(at, words, overlay::FG);
                 }
                 if response.on_hover_text(t("call.open_call")).clicked() {
                     self.minimized = false;

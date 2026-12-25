@@ -3,10 +3,10 @@
 use super::guard::row_height;
 use super::header::paint_pill;
 use super::metrics::MEASURE_BUDGET;
-use super::metrics::PILL_HEIGHT;
 use super::metrics::PILL_MIN_WIDTH;
 use super::metrics::PILL_TEXT;
 use super::metrics::SEPARATOR_MARGIN;
+use super::metrics::pill_height;
 use super::rows::HeightKey;
 use super::rows::Rows;
 use super::rows::row_group;
@@ -159,7 +159,7 @@ pub(super) fn paint_sticky_day(
             date: *date,
         })
         .collect();
-    let (date, y) = extras::sticky_day(&pills, scroll_top, PILL_HEIGHT)?;
+    let (date, y) = extras::sticky_day(&pills, scroll_top, pill_height())?;
     let p = theme::palette(ui);
     let label = match time_fmt::local_date(time_fmt::now()) {
         Some(today) => time_fmt::day_label(date, today),
@@ -171,8 +171,8 @@ pub(super) fn paint_sticky_day(
     paint_pill(
         ui,
         &galley,
-        Pos2::new(origin.x + width / 2.0, origin.y + y + PILL_HEIGHT / 2.0),
-        PILL_HEIGHT,
+        Pos2::new(origin.x + width / 2.0, origin.y + y + pill_height() / 2.0),
+        pill_height(),
         PILL_MIN_WIDTH,
         p.day_pill,
     );

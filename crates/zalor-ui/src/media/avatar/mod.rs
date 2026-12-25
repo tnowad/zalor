@@ -484,7 +484,7 @@ fn paint_initials(
         center,
         Align2::CENTER_CENTER,
         initials(name),
-        theme::semibold(layout::initials_font(diameter)),
+        theme::semibold_fixed(layout::initials_font(diameter)),
         Color32::WHITE,
     );
     ring(painter, look, center, diameter);
@@ -527,7 +527,7 @@ fn paint_group(
                     c,
                     Align2::CENTER_CENTER,
                     counter_text(n),
-                    theme::semibold((d * 0.46).round().max(4.0)),
+                    theme::semibold_fixed((d * 0.46).round().max(4.0)),
                     look.text,
                 );
                 ring(painter, look, c, d);

@@ -18,13 +18,13 @@ use super::metrics::EDGE;
 use super::metrics::MEDIA_TIME;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
-use super::metrics::PILL_HEIGHT;
 use super::metrics::PILL_MIN_WIDTH;
 use super::metrics::RADIUS;
-use super::metrics::SEPARATOR;
 use super::metrics::SEPARATOR_MARGIN;
 use super::metrics::STATUS_HEIGHT;
 use super::metrics::TIME_LINE;
+use super::metrics::pill_height;
+use super::metrics::separator;
 use super::notice::MORE_BLOCK;
 use super::notice::MORE_HEIGHT;
 use super::notice::NOTICE_AVATAR_HEIGHT;
@@ -115,16 +115,16 @@ pub(super) fn paint_row(
         paint_pill(
             ui,
             sep,
-            Pos2::new(rect.center().x, y + SEPARATOR_MARGIN + PILL_HEIGHT / 2.0),
-            PILL_HEIGHT,
+            Pos2::new(rect.center().x, y + SEPARATOR_MARGIN + pill_height() / 2.0),
+            pill_height(),
             PILL_MIN_WIDTH,
             p.day_pill,
         );
-        let at = Rect::from_min_size(Pos2::new(rect.min.x, y), vec2(rect.width(), SEPARATOR));
+        let at = Rect::from_min_size(Pos2::new(rect.min.x, y), vec2(rect.width(), separator()));
         crate::components::say(ui, ui.scope_id().with(("day", m.uid)), at, || {
             sep.text().to_owned()
         });
-        y += SEPARATOR;
+        y += separator();
     }
     if layout.divider {
         extras::paint_divider(

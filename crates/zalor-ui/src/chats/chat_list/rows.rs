@@ -368,8 +368,10 @@ pub(super) fn row(
     note: Option<&str>,
     menu: &mut MenuOutput,
 ) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), chat_row_height(ui)),
+        Sense::click(),
+    );
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
     response.widget_info(|| {
         let name = row_sentence(state, conv, now, muted);

@@ -1,12 +1,9 @@
 //! A checklist of people or chats for the message dialogs (forward, add members): rows with a
 //! check circle, an avatar and a name, in a scrolling list with a search field above.
 
-use crate::components::scroll::finger_scroll;
 use crate::tokens::pad;
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{
-    Color32, FontId, Frame, Margin, Pos2, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2,
-};
+use egui::{Color32, FontId, Frame, Margin, Pos2, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
 use zalor_model::{ConvId, State, UserId};
 
 use crate::avatar::Avatar;
@@ -90,67 +87,63 @@ pub fn list(
     // How far from the middle the two lines sit: 8 and 9 points at the usual size.
     let (up, down) = ((below / 2.0).max(8.0), (above / 2.0).max(9.0));
     let room = ui.ctx().content_rect().height() - 260.0;
-    let scrolled = ScrollArea::vertical()
-        .id_salt(salt)
-        .max_height(max_height.min(room.max(2.0 * row_height)))
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            if rows.is_empty() {
-                EmptyState::new(t("newgroup.nobody_found")).show(ui);
+    let max_height = max_height.min(room.max(2.0 * row_height));
+    crate::components::scroll::inner_list(ui, salt, max_height, |ui| {
+        if rows.is_empty() {
+            EmptyState::new(t("newgroup.nobody_found")).show(ui);
+        }
+        for row in rows {
+            let on = picked.contains(&row.key);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+            response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, &row.name));
+            if response.hovered() {
+                ui.painter().rect_filled(rect, radius::CONTROL, p.row_hover);
             }
-            for row in rows {
-                let on = picked.contains(&row.key);
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
-                response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, &row.name));
-                if response.hovered() {
-                    ui.painter().rect_filled(rect, radius::CONTROL, p.row_hover);
+            focus_ring(ui, &response, rect, radius::CONTROL, p.primary);
+            let circle = Pos2::new(rect.min.x + 28.0, rect.center().y);
+            ui.painter().circle_stroke(
+                circle,
+                8.0,
+                Stroke::new(1.5, if on { p.primary } else { p.divider }),
+            );
+            if on {
+                ui.painter().circle_filled(circle, 5.0, p.primary);
+            }
+            let center = Pos2::new(rect.min.x + 64.0, rect.center().y);
+            match &row.avatar {
+                PickAvatar::User(user) => {
+                    Avatar::user(state, user).paint(ui, state, center, 36.0);
                 }
-                focus_ring(ui, &response, rect, radius::CONTROL, p.primary);
-                let circle = Pos2::new(rect.min.x + 28.0, rect.center().y);
-                ui.painter().circle_stroke(
-                    circle,
-                    8.0,
-                    Stroke::new(1.5, if on { p.primary } else { p.divider }),
-                );
-                if on {
-                    ui.painter().circle_filled(circle, 5.0, p.primary);
-                }
-                let center = Pos2::new(rect.min.x + 64.0, rect.center().y);
-                match &row.avatar {
-                    PickAvatar::User(user) => {
-                        Avatar::user(state, user).paint(ui, state, center, 36.0);
-                    }
-                    PickAvatar::Chat(id) => {
-                        if let Some(c) = state.conversation(id) {
-                            Avatar::conversation(c).paint(ui, state, center, 36.0);
-                        }
+                PickAvatar::Chat(id) => {
+                    if let Some(c) = state.conversation(id) {
+                        Avatar::conversation(c).paint(ui, state, center, 36.0);
                     }
                 }
-                let text_x = rect.min.x + 92.0;
-                let width = rect.max.x - text_x - 8.0;
-                let line = |y: f32, value: &str, font: FontId, color: Color32| {
-                    let mut job = LayoutJob::simple_singleline(value.to_owned(), font, color);
-                    job.wrap = TextWrapping::truncate_at_width(width.max(20.0));
-                    let galley = ui.painter().layout_job(job);
-                    let at = Pos2::new(text_x, y - galley.size().y / 2.0);
-                    ui.painter().galley(at, galley, color);
-                };
-                let mid = rect.center().y;
-                let name = theme::regular(text::BODY);
-                if row.detail.is_empty() {
-                    line(mid, &row.name, name, p.text);
-                } else {
-                    line(mid - up, &row.name, name, p.text);
-                    let small = theme::regular(text::CAPTION);
-                    line(mid + down, &row.detail, small, p.text_secondary);
-                }
-                if response.clicked() {
-                    clicked = Some(row.key.clone());
-                }
             }
-        });
-    finger_scroll(ui, &scrolled);
+            let text_x = rect.min.x + 92.0;
+            let width = rect.max.x - text_x - 8.0;
+            let line = |y: f32, value: &str, font: FontId, color: Color32| {
+                let mut job = LayoutJob::simple_singleline(value.to_owned(), font, color);
+                job.wrap = TextWrapping::truncate_at_width(width.max(20.0));
+                let galley = ui.painter().layout_job(job);
+                let at = Pos2::new(text_x, y - galley.size().y / 2.0);
+                ui.painter().galley(at, galley, color);
+            };
+            let mid = rect.center().y;
+            let name = theme::regular(text::BODY);
+            if row.detail.is_empty() {
+                line(mid, &row.name, name, p.text);
+            } else {
+                line(mid - up, &row.name, name, p.text);
+                let small = theme::regular(text::CAPTION);
+                line(mid + down, &row.detail, small, p.text_secondary);
+            }
+            if response.clicked() {
+                clicked = Some(row.key.clone());
+            }
+        }
+    });
     if let Some(key) = clicked {
         toggle(picked, &key);
         true

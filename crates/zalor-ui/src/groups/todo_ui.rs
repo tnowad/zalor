@@ -424,7 +424,7 @@ impl TodoUi {
         }
         // A short window (a phone held sideways) has no room for rows under fixed controls:
         // there everything below the title scrolls together.
-        if ui.available_height() < SHORT_PANE {
+        if ui.available_height() < SHORT_PANE * theme::text_scale() {
             let scrolled = ScrollArea::vertical()
                 .auto_shrink(false)
                 .show(ui, |ui| self.board(ui, core, now, false));

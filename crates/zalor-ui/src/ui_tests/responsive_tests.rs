@@ -617,6 +617,12 @@ pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[
     ),
 ];
 
+/// What large text alone may push below the fold.
+const LARGE_TEXT_BELOW_THE_FOLD: (&str, &str) = (
+    "settings/dialogs.rs",
+    "the Sync page's own button, on a page that is read by scrolling",
+);
+
 /// Draws `screen` in touch mode at every size and checks it: no words cut off or too faint
 /// ([`crate::painted_checks`]), and of its pressable things that none lies over another, each is at least 44 pt
 /// each way, none of them past a side of the window, and those above or below it reached by
@@ -628,6 +634,9 @@ pub(crate) fn fits_a_finger(what: &str, screen: impl FnMut(&mut egui::Ui)) {
     fits_a_finger_at(&SIZES, 1.0, what, &mut screen);
     // 360x800 with the largest system text: the zoom stops at 320 pt, the text grows on.
     fits_a_finger_at(&[(320.0, 711.0)], 2.0 / 1.125, what, &mut screen);
+    // The smallest phone with large system text: nothing is left to zoom, all of it is text.
+    fits_a_finger_at(&[(320.0, 568.0)], 1.5, what, &mut screen);
+    fits_a_finger_at(&[(320.0, 568.0)], 2.0, what, &mut screen);
     crate::theme::set_text_scale(&egui::Context::default(), 1.0);
 }
 
@@ -670,7 +679,11 @@ fn fits_a_finger_at(
         }
         let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height));
         crate::screen_list::assert_drawn(what, &ctx);
-        let hidden = crate::components::main_actions::out_of_view(window, BELOW_THE_FOLD);
+        let mut exempt = BELOW_THE_FOLD.to_vec();
+        if scale > 1.3 {
+            exempt.push(LARGE_TEXT_BELOW_THE_FOLD);
+        }
+        let hidden = crate::components::main_actions::out_of_view(window, &exempt);
         assert!(
             hidden.is_empty(),
             "{what} {width}x{height} {os:?}: below the fold {hidden:?}"

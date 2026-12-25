@@ -80,7 +80,10 @@ pub(super) const TIME_LINE: f32 = 18.0;
 pub(super) const TIME_GAP: f32 = space::XS;
 
 /// Date and time separators: a pill at least this wide, with this much room above and below.
-pub(super) const PILL_HEIGHT: f32 = 24.0;
+/// Taller where enlarged text needs it, like the separator that holds it.
+pub(super) fn pill_height() -> f32 {
+    crate::theme::scaled(24.0)
+}
 
 pub(super) const PILL_MIN_WIDTH: f32 = 116.0;
 
@@ -88,7 +91,9 @@ pub(super) const PILL_TEXT: f32 = text::SMALL;
 
 pub(super) const SEPARATOR_MARGIN: f32 = space::XL;
 
-pub(super) const SEPARATOR: f32 = SEPARATOR_MARGIN + PILL_HEIGHT + SEPARATOR_MARGIN;
+pub(super) fn separator() -> f32 {
+    SEPARATOR_MARGIN + pill_height() + SEPARATOR_MARGIN
+}
 
 /// The react button and the reaction chip straddle the bubble's bottom edge, this far in from
 /// its right side; this much room under the bubble keeps them off the next row.

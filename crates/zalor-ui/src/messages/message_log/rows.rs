@@ -18,12 +18,12 @@ use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
 use super::metrics::REACT_SIZE;
 use super::metrics::REACT_SPACE;
-use super::metrics::SEPARATOR;
 use super::metrics::STATUS_GAP;
 use super::metrics::STATUS_HEIGHT;
 use super::metrics::TIME_GAP;
 use super::metrics::TIME_LINE;
 use super::metrics::WRAPPER_SLACK;
+use super::metrics::separator;
 use super::metrics::touch_react_space;
 use super::notice::MORE_BLOCK;
 use super::notice::POLL_CARD_GAP;
@@ -495,7 +495,7 @@ pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
         h += below_height(m, spec, media);
     }
     if spec.separator.is_some() {
-        h += SEPARATOR;
+        h += separator();
     }
     if spec.divider {
         h += extras::DIVIDER_HEIGHT;

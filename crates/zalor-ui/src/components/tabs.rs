@@ -10,6 +10,9 @@ use crate::components::scroll::finger_scroll;
 use crate::tokens::{radius, size, space, text};
 use crate::{input_mode, theme};
 
+/// Past this text factor, tabs wrap rather than cut their labels.
+const LARGE_TEXT: f32 = 1.3;
+
 /// Shows `tabs` across the width that is left, with a divider under them. Sets `current` and
 /// returns true when another tab is chosen. `id` must be unique among the strips on screen.
 pub fn show<T: Copy + PartialEq>(
@@ -40,9 +43,12 @@ fn strip<T: Copy + PartialEq>(
     wrap: bool,
 ) -> bool {
     let p = theme::palette(ui);
-    let height = input_mode::target(ui.ctx(), size::TABS);
+    let font = theme::semibold(text::BODY);
+    let words = ui.fonts_mut(|f| f.row_height(&font));
+    let height = input_mode::target(ui.ctx(), size::TABS).max(words + 2.0 * space::S);
     let room = ui.available_width();
-    let rows = arrange(ui, tabs, room, wrap);
+    // With enlarged text every label is to be read: a second line rather than a cut word.
+    let rows = arrange(ui, tabs, room, wrap || theme::text_scale() > LARGE_TEXT);
     let lines = rows.last().map_or(1, |r| r.0 + 1);
     #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
     let size = vec2(room, height * lines as f32);

@@ -275,10 +275,23 @@ impl ChatList {
     pub(super) fn tab_row(&mut self, ui: &mut Ui, state: &State, tabs: &[Tab], beside: bool) {
         let p = theme::palette(ui);
         let height = tab_height(ui);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        // Where enlarged tabs leave the filter no room, it goes on a line of its own.
+        let stacked = !beside
+            && !tabs.is_empty()
+            && HEADER_INSET + tabs_width(ui, tabs) + FILTER_ROOM * theme::text_scale()
+                > ui.available_width();
+        let lines = if stacked { 2.0 } else { 1.0 };
+        let size = vec2(ui.available_width(), height * lines);
+        let (mut rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let below = rect.with_min_y(rect.max.y - height);
+        if stacked {
+            rect.max.y = below.min.y;
+        }
         // The filter button first: the tabs take what it leaves.
         let room = if tabs.is_empty() {
             rect
+        } else if stacked {
+            below
         } else {
             rect.with_min_x(rect.min.x + rect.width() * 0.5)
         };
@@ -289,7 +302,14 @@ impl ChatList {
         }
         let strip = Rect::from_min_max(
             Pos2::new(rect.min.x + HEADER_INSET - 6.0, rect.min.y),
-            Pos2::new(left - space::M, rect.max.y),
+            Pos2::new(
+                if stacked {
+                    rect.max.x - space::M
+                } else {
+                    left - space::M
+                },
+                rect.max.y,
+            ),
         );
         if beside {
             let (name, _) = slot_name(state, self.view);
@@ -341,7 +361,7 @@ impl ChatList {
         }
         ui.painter().hline(
             rect.x_range(),
-            rect.max.y - 0.5,
+            if stacked { below.max.y } else { rect.max.y } - 0.5,
             egui::Stroke::new(1.0, p.divider),
         );
     }
@@ -375,6 +395,24 @@ impl ChatList {
         }
         area.with_min_x(side.max.x)
     }
+}
+
+/// The room the filter and "more" buttons want beside the tabs, at the usual text size.
+const FILTER_ROOM: f32 = 96.0;
+
+/// What the strip's tabs take side by side, about (see [`strip_tab`]).
+fn tabs_width(ui: &Ui, tabs: &[Tab]) -> f32 {
+    let font = theme::semibold(crate::tokens::text::BODY);
+    tabs.iter()
+        .map(|tab| {
+            let words = ui.painter().layout_no_wrap(
+                tab.name.to_string(),
+                font.clone(),
+                Color32::PLACEHOLDER,
+            );
+            input_mode::target(ui.ctx(), words.size().x + 22.0)
+        })
+        .sum()
 }
 
 /// One tab of the strip: its name, and a dot (the priority tabs) or the number of unread chats.

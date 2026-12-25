@@ -318,7 +318,7 @@ fn rows_draw_headless() {
             assert!(
                 (last.below - (REACT_SIZE / 2.0 + STATUS_GAP / 2.0 + STATUS_HEIGHT)).abs() < 0.01
             );
-            assert!((last.above() - SEPARATOR).abs() < 0.01);
+            assert!((last.above() - separator()).abs() < 0.01);
         });
         out.textures_delta.clear();
     }

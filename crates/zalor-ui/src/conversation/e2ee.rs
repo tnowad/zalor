@@ -96,13 +96,14 @@ pub(crate) fn dialogs(
 
 /// Zalo's "End to end encryption" introduction. Returns whether it was closed.
 fn intro(ctx: &egui::Context) -> bool {
-    let (done, closed) = crate::modal::show(
+    let (done, closed) = crate::modal::show_form(
         ctx,
         "zalor-e2ee-intro",
         t("e2ee.intro_title"),
         400.0,
         true,
-        |ui| {
+        &mut (),
+        |ui, ()| {
             dialog::body(ui, |ui| {
                 for (title, text) in [
                     ("e2ee.intro_encrypt", "e2ee.intro_encrypt_desc"),
@@ -113,8 +114,11 @@ fn intro(ctx: &egui::Context) -> bool {
                     ui.label(t(text));
                     ui.add_space(space::L);
                 }
-                Button::primary(t("e2ee.got_it")).show(ui).clicked()
-            })
+            });
+        },
+        |ui, ()| {
+            let footer = dialog::Footer::new(t("e2ee.got_it")).without_cancel();
+            footer.show(ui) == Some(Choice::Confirm)
         },
     );
     done || closed

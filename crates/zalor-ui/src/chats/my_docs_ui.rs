@@ -227,17 +227,33 @@ impl MyDocs {
         ui.add_space(space::S);
         let gap = 12.0;
         // Four in a row, two rows of two when narrow.
-        let per_row = if ui.available_width() < 520.0 {
+        let widest = DocKind::MEDIA
+            .iter()
+            .map(|kind| {
+                let words = t(kind_key(*kind)).to_owned();
+                let font = theme::semibold(text::SMALL);
+                let color = egui::Color32::PLACEHOLDER;
+                ui.painter().layout_no_wrap(words, font, color).size().x
+            })
+            .fold(0.0, f32::max);
+        let fit = |per_row: f32| {
+            (ui.available_width() - (per_row - 1.0) * gap) / per_row >= widest + 28.0
+        };
+        let per_row = if ui.available_width() >= 520.0 && fit(4.0) {
+            4.0
+        } else if fit(2.0) {
             2.0
         } else {
-            4.0
+            1.0
         };
         let width = ((ui.available_width() - (per_row - 1.0) * gap) / per_row).floor();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(gap, gap);
             for kind in DocKind::MEDIA {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2(width, TILE_HEIGHT * theme::text_scale().max(1.0)),
+                    Sense::click(),
+                );
                 let active = self.kind == Some(kind);
                 response.widget_info(|| {
                     let name = format!("{}, {}", t(kind_key(kind)), size_text(usage.of(kind)));

@@ -15,6 +15,22 @@ use crate::tokens::{radius, size, space, text};
 const INSET: f32 = 8.0;
 const INSET_Y: f32 = 4.0;
 
+/// Where the two lines of a chat row sit, as parts of its fill's height.
+const LINE1: f32 = 25.0 / (size::ROW_CHAT - 2.0 * INSET_Y);
+const LINE2: f32 = 50.0 / (size::ROW_CHAT - 2.0 * INSET_Y);
+
+/// The height of a chat list row: [`size::ROW_CHAT`], more where enlarged text needs it.
+pub fn chat_row_height(ui: &Ui) -> f32 {
+    let row = |font: FontId| ui.fonts_mut(|f| f.row_height(&font));
+    let title = row(theme::semibold(text::TITLE));
+    let body = row(theme::regular(text::BODY));
+    // The lines clear each other, the first the top and the second the bottom.
+    let fill = ((title + body) / 2.0 / (LINE2 - LINE1))
+        .max(title / 2.0 / LINE1)
+        .max(body / 2.0 / (1.0 - LINE2));
+    size::ROW_CHAT.max((fill + 2.0 * INSET_Y).ceil())
+}
+
 /// Where the parts of an avatar row sit, from the row's full rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowGeometry {
@@ -36,8 +52,8 @@ pub fn geometry(rect: Rect) -> RowGeometry {
         avatar_center,
         text_left: avatar_center.x + size::AVATAR / 2.0 + 13.0,
         right: fill.max.x - 8.0,
-        line1: fill.min.y + 25.0,
-        line2: fill.min.y + 50.0,
+        line1: fill.min.y + fill.height() * LINE1,
+        line2: fill.min.y + fill.height() * LINE2,
     }
 }
 

@@ -43,7 +43,7 @@ const MENUS: &[(&str, usize, &str)] = &[
     ),
     (
         "conversation/composer/show.rs",
-        1,
+        2,
         "the_menus_of_the_main_window_fit",
     ),
     (
@@ -58,6 +58,7 @@ const MENUS: &[(&str, usize, &str)] = &[
     ),
     ("conversation/mod.rs", 1, "the_menus_of_the_main_window_fit"),
     ("conversation/pin_banner.rs", 1, "the_menus_of_the_pins_fit"),
+    ("gallery/grid.rs", 1, "the_menus_of_the_gallery_fit"),
     (
         "groups/group_admin/members.rs",
         1,
@@ -74,6 +75,11 @@ const MENUS: &[(&str, usize, &str)] = &[
         "the_menus_of_the_poll_form_fit",
     ),
     ("groups/todo_ui.rs", 1, "the_menus_of_the_to_do_board_fit"),
+    (
+        "groups/todo_ui/agenda.rs",
+        1,
+        "the_menus_of_the_to_do_board_fit",
+    ),
     (
         "messages/message_log/hover.rs",
         2,
@@ -447,6 +453,45 @@ fn the_menus_of_the_chat_list_fit() {
     });
     assert_opens(&menus, "Pin conversation");
 }
+#[test]
+fn the_menus_of_the_gallery_fit() {
+    use zalor_model::gallery::{GalleryEvent, GalleryIndex, GalleryItem, GalleryKind};
+    // None under a finger, where a long press selects.
+    let menus = menus_fit("gallery", 0, || {
+        let (model, commands) = crate::test_support::chats();
+        {
+            let mut core = model.lock();
+            let _asked = core.state_mut().open_gallery();
+            let item = GalleryItem {
+                conv: zalor_model::ConvId::new("g:1"),
+                msg: zalor_model::MsgId::new("p"),
+                part: 0,
+                sender: zalor_model::UserId::new("me"),
+                ts: zalor_model::Timestamp(1_700_000_000_000),
+                kind: GalleryKind::Link,
+                name: String::new(),
+                url: "https://example.com/bai-viet".into(),
+                thumb: None,
+                full: None,
+                size: 0,
+                ttl: 0,
+            };
+            let index = Box::new(GalleryIndex::from_items(vec![item]));
+            core.apply(zalor_model::ClientEvent::Gallery(GalleryEvent::Loaded {
+                index,
+                truncated: false,
+            }));
+        }
+        let mut app = crate::app::UiApp::new(model);
+        app.section = crate::rail::Section::Gallery;
+        move |ui: &mut egui::Ui| {
+            let _kept = &commands;
+            app.draw(ui);
+        }
+    });
+    assert_opens(&menus, "Show in chat");
+}
+
 /// The main window on each of the rail's sections: the screen itself and its menus. The match
 /// stops compiling when a section is added.
 #[test]
@@ -458,6 +503,7 @@ fn every_section_of_the_main_window_fits() {
         Section::Starred,
         Section::Cloud,
         Section::Todo,
+        Section::Gallery,
     ] {
         let what = match section {
             Section::Messages => "messages section",
@@ -465,6 +511,7 @@ fn every_section_of_the_main_window_fits() {
             Section::Starred => "starred section",
             Section::Cloud => "cloud section",
             Section::Todo => "to-do section",
+            Section::Gallery => "gallery section",
         };
         let make = || {
             let (model, commands) = crate::test_support::chats();
@@ -485,7 +532,9 @@ fn every_section_of_the_main_window_fits() {
             }
         };
         crate::responsive_tests::fits_a_finger(what, make());
-        menus_fit(what, 1, make);
+        // The gallery's only menu is its items', which a finger selects with instead.
+        let least = usize::from(section != Section::Gallery);
+        menus_fit(what, least, make);
     }
 }
 
