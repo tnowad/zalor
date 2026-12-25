@@ -24,7 +24,7 @@ use super::{DIR_NAME, path_for};
 pub(super) const WAITING: &str = ".sealed";
 
 /// How long a sealed folder is left where it is for a key that has been asked for.
-const KEY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+pub(super) const KEY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 
 /// The fetches under way, and until when each is waited for.
 static ASKED: LazyLock<Mutex<HashMap<(PathBuf, String), Instant>>> = LazyLock::new(Mutex::default);
@@ -134,6 +134,10 @@ pub(super) fn step_aside(folder: &Path) -> bool {
     // Left in place, and nothing written, while the answer may still come.
     if awaited(folder) {
         return false;
+    }
+    // Looked at again: the key may have arrived between the two.
+    if !locked(folder) {
+        return true;
     }
     let Some(free) = waiting_names(folder).find(|w| fs::symlink_metadata(w).is_err()) else {
         return false;

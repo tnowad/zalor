@@ -811,9 +811,11 @@ impl CacheSaver {
                 writer.at_start = at_start;
                 writer.late = late;
                 let mut retry = false;
+                let started = std::time::Instant::now();
                 loop {
-                    // The chats follow the key closely.
-                    let pause = if writer.late {
+                    // The chats follow the key closely; a key that takes longer than the wait
+                    // for it, or never comes, is looked for at the usual pace.
+                    let pause = if writer.late && started.elapsed() < sealed::KEY_WAIT {
                         interval.min(Duration::from_millis(100))
                     } else {
                         interval
