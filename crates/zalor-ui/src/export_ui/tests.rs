@@ -205,6 +205,10 @@ fn what_is_only_in_the_history_is_exported() {
     assert_eq!(all.len(), 1);
 }
 
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the shape of `LocalData::history`"
+)]
 fn history_of_one(_: &str, _: &zalor_model::ConvId) -> std::io::Result<Vec<IncomingMessage>> {
     Ok(vec![IncomingMessage {
         server_id: zalor_model::MsgId::new("9"),

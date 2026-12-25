@@ -212,8 +212,7 @@ mod tests {
     fn two_processes_make_one_key() {
         let run = |root: &Path| {
             assert_eq!(open(root, "7", Some(&InFiles(root.to_owned()))), Ok(()));
-            let sealed = crate::at_rest::seal_blob(root, "7", "t", b"words").unwrap();
-            sealed
+            crate::at_rest::seal_blob(root, "7", "t", b"words").unwrap()
         };
         if let Some(root) = std::env::var_os(CHILD) {
             let root = std::path::PathBuf::from(root);
