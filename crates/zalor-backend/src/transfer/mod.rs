@@ -13,15 +13,13 @@ mod merge;
 mod payload;
 mod receive;
 mod send;
-#[cfg(test)]
-mod tests;
 mod wire;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zalor_model::Command;
 use zalor_ui::move_api::{Failure, Mover, SendOptions, Session, Stage};
@@ -29,6 +27,7 @@ use zalor_ui::{SharedModel, Waker};
 
 /// The directory of what has arrived and is not merged yet, in the data directory.
 pub const DIR: &str = "move-in";
+const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// How long one side waits for the other. Tests make them short.
 #[derive(Clone, Copy, Debug)]
@@ -160,6 +159,8 @@ struct Watch {
     shared: Arc<Shared>,
     uid: String,
     session: u64,
+    /// When the account was last looked at: a read asks far more often than it can change.
+    looked: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Watch {
@@ -170,9 +171,14 @@ impl Watch {
         if zalor_ui::app_lock_ui::is_locked() {
             return Err(Failure::Locked);
         }
+        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        if looked.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
+            return Ok(());
+        }
         let signed_in = self.transfer.account().as_deref() == Some(self.uid.as_str())
             && crate::cache::sign_outs(&self.transfer.data, &self.uid) == self.session;
         if signed_in {
+            *looked = Some(Instant::now());
             Ok(())
         } else {
             Err(Failure::NotSignedIn)
@@ -224,6 +230,7 @@ impl Transfer {
             transfer: self.clone(),
             shared: shared.clone(),
             uid,
+            looked: Arc::default(),
         };
         let spawned = std::thread::Builder::new()
             .name("zalor-move".into())
@@ -290,3 +297,6 @@ fn local_address(loopback: bool) -> Option<IpAddr> {
         })
         .find(|ip| reachable(*ip, false))
 }
+
+#[cfg(test)]
+mod tests;
