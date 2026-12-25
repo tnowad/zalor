@@ -48,6 +48,21 @@ zalor sẽ hỏi trước khi mở loại file có thể không an toàn. Nếu 
 Máy chủ Zalo xóa file sau một thời gian. Khi hiện **File không còn tồn tại** là không tải được
 nữa: nhờ người gửi gửi lại. Hãy lưu những gì bạn muốn giữ.
 
+## Sao chép chữ trong ảnh
+
+Mở ảnh rồi bấm **Sao chép chữ trong ảnh** (nút Aa). Kéo qua các chữ để chọn, rồi bấm
+**Sao chép**, hoặc bấm **Sao chép tất cả**. Ảnh chụp nghiêng được đọc sau khi bạn xoay cho thẳng.
+Liên kết, số điện thoại và số tài khoản trong ảnh có nút riêng. **Xong** để thoát. Công cụ chụp
+màn hình và quét tài liệu cũng có **Sao chép chữ trong ảnh**.
+
+Ảnh được đọc ngay trên máy của bạn, không gửi đi đâu. Nút chỉ hiện khi hệ thống đọc được chữ:
+macOS và Windows đọc được, Linux cần Tesseract kèm dữ liệu tiếng Việt (gói `tesseract-ocr` và
+`tesseract-ocr-vie`). Riêng bộ đọc của Windows làm mất phần lớn dấu tiếng Việt; cài Tesseract
+thì không bị. Android và bản web không có tính năng này.
+
+Muốn tìm ảnh theo chữ trong ảnh, bật **Tìm ảnh theo chữ trong ảnh** trong **Cài đặt** >
+**Cài đặt chung**. zalor đọc những ảnh bạn xem từ lúc đó.
+
 ## Giải phóng dung lượng
 
 Mở **Cài đặt** > **Dữ liệu và lưu trữ**.

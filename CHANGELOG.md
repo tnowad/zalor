@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Text in photos
+- "Copy text" in the photo viewer: choose the recognised words over the picture with the mouse or
+  a finger, at any zoom and rotation, or copy all; links, phone numbers and account numbers in
+  the text get buttons. Also in the screenshot tool and the document scanner.
+- Read on the device by the system's own engine; nothing is sent or downloaded. Linux needs
+  Tesseract with Vietnamese, macOS uses Apple's, Windows Tesseract or its own (which loses most
+  Vietnamese marks). Not on Android or the web (`docs/ocr.md`).
+- "Find photos by their text" (Settings > General, off by default): search finds photos by their
+  words. The words are kept on this device, go with the message and with sign-out, and are never
+  taken from disappearing messages or chats with block sharing.
+
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or

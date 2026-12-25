@@ -57,3 +57,24 @@ paper with shadows, folds or a slant, decorative fonts, text over busy pictures 
 are read much worse, and were not measured. A sideways picture must be rotated upright in the
 viewer first; the scanner flattens a page before reading it. Apple's and Windows' engines were
 not measured.
+
+## What the screens keep, and privacy
+
+- The words read for "Copy text" live in memory while the viewer or the dialog shows them; the
+  lock and sign-out drop them.
+- Where copying a photo is stopped (block sharing), so is reading it.
+- Nothing read is written to a log.
+
+## Search by the words in photos
+
+"Find photos by their text" (Settings > General) is **off by default**. While on, a photo the
+app loads to show is read (one at a time, never fetched for this) and its words are kept with
+the message's ids, sender and time in `<data>/ocr-index/<uid>.json` (0600, at most 5000 photos of
+2000 characters each). Search marks such results with a picture sign.
+
+- Removed with the message (recall, delete for me, a deleted chat), with "delete history", by
+  the history's age limit, and by sign-out. Turning the setting off erases the file.
+- Photos of disappearing messages and of chats with block sharing are never taken; a chat that
+  turns block sharing on loses its entries. Hidden chats do not show in results.
+- The history's size limit does not shorten this list (its own limit does).
+- Photos shown before the setting was turned on are read the next time they are loaded.

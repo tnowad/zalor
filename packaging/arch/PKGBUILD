@@ -39,6 +39,8 @@ depends=(
 makedepends=(cargo clang git pkgconf)
 # Optional at build time: nasm (faster OpenH264).
 optdepends=(
+  'tesseract: copy text from photos'
+  'tesseract-data-vie: copy Vietnamese text from photos'
   'vulkan-driver: Vulkan rendering'
   'libglvnd: OpenGL rendering when Vulkan is unavailable'
   'org.freedesktop.secrets: keep the login session in the keyring'

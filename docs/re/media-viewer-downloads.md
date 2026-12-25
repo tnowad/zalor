@@ -51,11 +51,7 @@ that message; Jump closes it and scrolls the chat to the message once it is load
 downloads folder first, then clipboard or file manager). Extra keys of ours: `L` / `R` rotate,
 `1` original size, `Ctrl+C` copy, `Ctrl+S` download (besides the existing arrows, `+`, `-`, `0`, `Esc`).
 
-Left out: **OCR**. Recognition needs a text model (several MB, per-language) and a runtime for
-it; no pure-Rust crate does Vietnamese well without bundled models, so the button is absent and
-the parity line stays 🟡. Reactions in the footer and Delete in the menu are not in the viewer
-(the chat has them). Rotation is not saved: it resets when the viewer closes (only the displayed picture turns; the PC's
-bundle shows no code that writes a rotated copy, but this was not traced to the end).
+**OCR** is done with the system's own engine, not Zalo's: see [`docs/ocr.md`](../ocr.md).
 
 ## 2. Download progress and cancel for chat media
 
