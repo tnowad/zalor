@@ -19,8 +19,6 @@
 
 ### Fixed
 
-- With push to talk, a Space that closed a dialog or pressed a button no longer opens the
-  microphone while it is held on: release it and press again to talk.
 - A picture pasted while a voice message is being recorded, or where only admins write, says why
   it was not added. On the web a waiting picture no longer goes into a chat opened later.
 - Messages held while another zalor process has the key store go as soon as it lets go of it,

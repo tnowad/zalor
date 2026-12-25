@@ -61,6 +61,18 @@ fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed() {
         open(&mut s);
         s.settle();
         s.settle();
+        // The maker reads its picture on a thread; what it draws then would look like a change.
+        if name == "sticker maker" {
+            let choose = crate::i18n::t("maker.choose");
+            for _ in 0..1000 {
+                if find(&s, choose).is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                s.settle();
+            }
+            assert!(find(&s, choose).is_some(), "{name}: still reading");
+        }
         let covered =
             crate::image_viewer::is_open(&s.ctx) || s.ctx.memory(|m| m.top_modal_layer().is_some());
         if !covered {
