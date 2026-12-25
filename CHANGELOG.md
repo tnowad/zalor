@@ -266,6 +266,12 @@
   does not end a snooze early. zalor has to be running (on Android, in front).
 - Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
   A bulk "mark as read" is sent only once "Undo" is gone.
+- Every menu and section of the main window is checked too. On the narrowest phones the account
+  button no longer lies over Messages, and screen readers name the poll's due date.
+- A reaction without an emoji of its own is drawn as a picture also before Zalo's pictures are
+  loaded, not as its letters; one zalor does not know yet shows as a plain face.
+
+## 0.1.1-nightly.20261225.2
 
 ### Privacy
 
