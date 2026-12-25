@@ -420,3 +420,37 @@ fn the_models_groups_are_listed_and_a_check_asked_for_reads_the_list_again() {
     h.run_until("the fresh list", |_, seen| listed(seen).len() == 2);
     assert_eq!(listed(&h.seen)[1], (Vec::new(), true));
 }
+
+#[test]
+fn loads_from_the_kept_list_check_the_groups_once_in_a_run() {
+    let cache = first_cache();
+    let mut h = warm(&cache, |http| {
+        http.route(&url::<GetLastMsgs>(), |_| {
+            Ok(reply(ok(&json!({"groupMsgs": [], "msgs": []}))))
+        });
+        http.route(&url::<GetGroupList>(), |_| {
+            Ok(reply(ok(&json!({"version": "1", "gridVerMap": {"g1": "3"}}))))
+        });
+    });
+    // A reminder of a group, as the device's cache holds it.
+    h.state.apply(ClientEvent::GroupTools(
+        zalor_model::ToolEvent::ReminderUpdated(zalor_model::group_tools::Reminder {
+            id: "r".into(),
+            conv: g1(),
+            start: zalor_model::Timestamp(i64::MAX / 4),
+            ..Default::default()
+        }),
+    ));
+    let lists = |seen: &[ClientEvent], wanted: bool| {
+        seen.iter()
+            .filter(|e| matches!(e, ClientEvent::GroupsListed { fresh, .. } if *fresh == wanted))
+            .count()
+    };
+    h.run_until("the check's list", |_, seen| lists(seen, true) == 1);
+    for loads in 2..=4 {
+        h.send(Command::LoadConversations);
+        h.run_until("another load", |_, seen| lists(seen, false) == loads);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(h.http.requests_to(&url::<GetGroupList>()).len(), 1);
+}
