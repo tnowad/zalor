@@ -281,6 +281,8 @@ pub enum CallUpdate {
     VideoHeld { call_id: u32, on: bool },
     /// The numbers behind the connection, about once a second.
     Figures { call_id: u32, figures: CallFigures },
+    /// Our camera stopped and is off now.
+    CameraLost { call_id: u32 },
     /// The speaker or headset in use went away: nothing plays until the user says so.
     OutputLost { call_id: u32 },
     /// The client started the group call the user asked for (or joined one).
@@ -340,6 +342,7 @@ zalo_redact::redacted_debug!(
         VideoHeld,
         Figures,
         OutputLost,
+        CameraLost,
         OngoingGone,
         PeerHold,
         Noisy,

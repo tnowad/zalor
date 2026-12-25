@@ -358,7 +358,9 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
     let paused = call.sharing && desk.share_paused;
     let muted = call.muted && desk.talking_muted;
     let held = desk.video_held && call.video && call.camera_on;
-    if !paused && !muted && !held && !desk.output_lost {
+    // Said until the camera is on again.
+    let camera_lost = desk.camera_lost && !call.camera_on;
+    if !paused && !muted && !held && !camera_lost && !desk.output_lost {
         return;
     }
     let width = (ctx.content_rect().width() - 2.0 * f32::from(pad::L)).min(420.0);
@@ -375,6 +377,9 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
                 )
             {
                 core.call_intent(State::resume_sound);
+            }
+            if camera_lost {
+                line(ui, t("calltools.camera_lost"), None);
             }
             if held {
                 line(ui, t("calltools.video_held"), None);

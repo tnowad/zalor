@@ -44,6 +44,19 @@ impl<A: AudioIo> CallDriver<A> {
         }
     }
 
+    /// The running camera stopped: it is turned off, for the peer too, and the user is told.
+    pub(super) fn lose_camera(&mut self) {
+        if !self.camera_on {
+            return;
+        }
+        self.set_camera(false);
+        let group = self.group_state.as_ref().map(|g| g.call_id);
+        let one = self.current.as_ref().and_then(|c| c.call_id);
+        if let Some(call_id) = one.or(group) {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::CameraLost { call_id }));
+        }
+    }
+
     /// A video call rings (either way): open the camera for the preview. Its frames are dropped
     /// until the media starts. Closed again on decline or when the call ends.
     pub(super) fn start_preview(&mut self) {

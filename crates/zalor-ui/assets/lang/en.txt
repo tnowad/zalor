@@ -3359,3 +3359,4 @@ calltools.details_hide = Hide details
 calltools.figure_lost = Sound lost on the way: {percent} %
 calltools.figure_delay = Sound delay added: {ms} ms
 calltools.figure_video = Your video: {size}, {fps} pictures a second, {kbps} kb/s
+calltools.camera_lost = Your camera stopped and is off. Turn it on again to retry.

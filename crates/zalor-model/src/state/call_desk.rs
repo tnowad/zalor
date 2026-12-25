@@ -27,6 +27,8 @@ pub struct CallDesk {
     pub share_paused: bool,
     /// Our video is not sent: the network only carries the sound.
     pub video_held: bool,
+    /// Our camera stopped during the call.
+    pub camera_lost: bool,
     /// The speaker or headset went away: nothing is played.
     pub output_lost: bool,
     pub figures: Option<crate::call::CallFigures>,

@@ -3359,3 +3359,4 @@ calltools.details_hide = Ẩn chi tiết
 calltools.figure_lost = Âm thanh mất trên đường truyền: {percent} %
 calltools.figure_delay = Độ trễ âm thanh thêm vào: {ms} ms
 calltools.figure_video = Video của bạn: {size}, {fps} hình mỗi giây, {kbps} kb/s
+calltools.camera_lost = Máy ảnh đã ngừng và đang tắt. Bật lại để thử lại.

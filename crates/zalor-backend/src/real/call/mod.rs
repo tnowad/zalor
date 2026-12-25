@@ -497,6 +497,8 @@ impl<A: AudioIo> CallDriver<A> {
                             CallProblem::DeviceFailed
                         };
                         self.problem(problem, false);
+                    } else if e.starts_with(crate::video::CAMERA_STOPPED) {
+                        self.lose_camera();
                     } else {
                         self.emit(ClientEvent::Error {
                             message: zalor_ui::i18n::tf("err.call_video", &[("e", &e.clone())]),

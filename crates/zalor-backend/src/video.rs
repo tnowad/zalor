@@ -67,7 +67,7 @@ impl CameraIo for SystemCamera {
             ..CameraChoice::default()
         };
         match CameraCapture::start(&choice, frames, move |e| {
-            let _ = errs.send(e.to_string());
+            let _ = errs.send(format!("{CAMERA_STOPPED}: {e}"));
         }) {
             Ok(capture) => {
                 log::info!("call video: camera opened");
@@ -80,6 +80,9 @@ impl CameraIo for SystemCamera {
         }
     }
 }
+
+/// A camera that was running stopped giving pictures (unplugged, taken by another program).
+pub const CAMERA_STOPPED: &str = "the camera stopped";
 
 /// Camera names for the Settings > Calls picker (registered at start-up).
 #[cfg(feature = "call-camera")]

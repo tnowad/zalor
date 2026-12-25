@@ -242,6 +242,23 @@ fn looks_at_the_call_tools() {
 
         let (bench, _commands) = call_of(size, true);
         picture(bench.app.model().clone(), size, "call-video", |_, _| {});
+
+        let (bench, _commands) = call_of(size, true);
+        {
+            let mut core = bench.app.model().lock();
+            core.apply(ClientEvent::CallUpdate(CallUpdate::OutputLost {
+                call_id: 5,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
+                call_id: 5,
+                on: true,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::Figures {
+                call_id: 5,
+                figures: zalor_model::CallFigures::default(),
+            }));
+        }
+        picture(bench.app.model().clone(), size, "call-weak", |_, _| {});
     }
 }
 
@@ -294,6 +311,11 @@ fn a_paused_video_and_a_lost_speaker_are_said_and_details_are_on_request() {
             call_id: 5,
             on: true,
         }));
+        core.call_intent(|state| state.set_call_camera(false));
+        core.apply(ClientEvent::CallUpdate(CallUpdate::CameraLost {
+            call_id: 5,
+        }));
+        core.call_intent(|state| state.set_call_camera(true));
         core.apply(ClientEvent::CallUpdate(CallUpdate::OutputLost {
             call_id: 5,
         }));

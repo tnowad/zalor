@@ -484,6 +484,14 @@ impl State {
                     desk.figures = Some(figures);
                 }
             }
+            CallUpdate::CameraLost { call_id } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
+                    c.camera_on = false;
+                }
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.camera_lost = true;
+                }
+            }
             CallUpdate::OutputLost { call_id } => {
                 if let Some(desk) = self.desk_of(call_id) {
                     desk.output_lost = true;
