@@ -1081,7 +1081,11 @@ impl UiApp {
         // Signed out, not just expired: the same account signing in again starts fresh too.
         if self.account.is_some()
             && self.account != account
-            && core.state().signed_out_by_user().map(|u| u.as_str()) == self.account.as_deref()
+            && core
+                .state()
+                .signed_out_by_user()
+                .map(zalor_model::UserId::as_str)
+                == self.account.as_deref()
         {
             self.forget_previous_account();
         }
