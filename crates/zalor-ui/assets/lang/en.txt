@@ -3422,3 +3422,5 @@ battery.metered = This network is metered: videos do not play by themselves.
 battery.unmetered = This network is not metered.
 battery.unrestricted = Android does not restrict zalor to save battery.
 battery.optimised = Android may restrict zalor to save battery. You can change this in Android's settings for zalor.
+writing.notice_title = Planned message
+writing.held_heading = Planned messages not sent

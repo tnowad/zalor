@@ -470,3 +470,52 @@ fn quick_messages_and_versions_are_bounded() {
     }
     assert_eq!(s.writing().versions.len(), MAX_VERSIONS_PER_CHAT);
 }
+
+#[test]
+fn a_held_one_is_told_of_once_and_after_it_is_saved() {
+    let mut s = state();
+    let mut w = World::new();
+    plan(&mut s, &mut w);
+    let commands = s.run_planned(Timestamp(1_001 + LATE_MS));
+    assert!(s.take_held_planned().is_empty(), "not on disk yet");
+    w.run(&mut s, commands);
+    let held = s.take_held_planned();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].state, PlanState::Missed);
+    let commands = s.writing_flush().into_iter().collect();
+    w.run(&mut s, commands);
+    assert!(s.take_held_planned().is_empty());
+    let mut again = state();
+    again.apply(ClientEvent::WritingLoaded(Box::new(w.disk.clone())));
+    assert!(again.take_held_planned().is_empty(), "not after a restart");
+}
+
+#[test]
+fn one_that_is_never_answered_is_given_up() {
+    let mut s = state();
+    let mut w = World::new();
+    plan(&mut s, &mut w);
+    s.run_planned(Timestamp(1_000));
+    assert_eq!(s.next_planned(), Some(1_001 + LATE_MS));
+    w.tick(&mut s, 1_001 + LATE_MS);
+    assert_eq!(states(&s), [PlanState::Unchecked]);
+    assert!(w.sent.is_empty());
+}
+
+#[test]
+fn what_a_newer_version_wrote_is_kept() {
+    let file = br#"{"next_id":3,"later":{"a":1},
+        "quick":[{"id":1,"keyword":"a","text":"b"},{"id":"new kind"}],
+        "planned":[{"id":2,"conv":"u:a","at":1,"text":{"text":"x","styles":[],"mentions":[]},
+                    "quote":null,"encrypted":false,"ttl":0,"state":"SomethingNew"}]}"#;
+    let data = WritingData::from_file(file).unwrap();
+    assert_eq!(data.quick.len(), 1);
+    assert_eq!(data.planned[0].state, PlanState::Unsure);
+    let written: serde_json::Value = serde_json::from_slice(&data.to_file().unwrap()).unwrap();
+    assert_eq!(written["later"]["a"], 1);
+    assert_eq!(written["quick"][1]["id"], "new kind");
+    assert_eq!(
+        WritingData::from_file(&data.to_file().unwrap()).unwrap(),
+        data
+    );
+}

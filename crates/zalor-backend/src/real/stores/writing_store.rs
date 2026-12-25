@@ -22,7 +22,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> WritingData {
         return WritingData::default();
     };
     let mut data: WritingData = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+        Ok(bytes) => WritingData::from_file(&bytes).unwrap_or_else(|e| {
             log::warn!(
                 "the file {} is not valid: {}",
                 path.display(),
@@ -68,11 +68,9 @@ pub(in crate::real) fn save(root: &Path, uid: &str, data: &WritingData) -> bool 
         }
         sync_dir(&path);
     }
-    let result = serde_json::to_vec(data)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| {
-            zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
-        });
+    let result = data.to_file().map_err(|e| e.to_string()).and_then(|bytes| {
+        zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
+    });
     if let Err(e) = result {
         log::warn!("cannot write {}: {e}", path.display());
         return false;
@@ -140,6 +138,7 @@ mod tests {
                 encrypted: false,
                 ttl: 0,
                 state: PlanState::Waiting,
+                told: false,
             }],
             ..WritingData::default()
         };

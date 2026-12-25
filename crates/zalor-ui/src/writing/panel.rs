@@ -40,6 +40,10 @@ pub(crate) struct Schedule {
     time: TimeInput,
 }
 
+zalo_redact::redacted_debug!(
+    struct Schedule { replan }
+);
+
 impl Schedule {
     pub(crate) fn new(replan: Option<u64>) -> Self {
         Self {
@@ -117,7 +121,7 @@ fn when(at: i64) -> String {
         .map_or_else(String::new, |d| d.format("%H:%M %d/%m/%Y").to_string())
 }
 
-fn status(p: &Planned) -> String {
+pub(crate) fn status(p: &Planned) -> String {
     let key = match p.state {
         PlanState::Waiting => return tf("writing.goes_at", &[("time", &when(p.at))]),
         PlanState::Missed => "writing.missed",

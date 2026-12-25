@@ -306,7 +306,8 @@ impl ModelCore {
             let notice = self
                 .reminder_notice(conv, title, emoji, *at)
                 .redacted_if_hidden(&self.state);
-            self.state.apply(event);
+            let follow_ups = self.state.apply(event);
+            self.dispatch_all(follow_ups);
             return Some(notice);
         }
         if let ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(request)) = &event
@@ -607,6 +608,7 @@ impl ModelCore {
             .collect();
         let planned = self.state.run_planned(now);
         self.dispatch_all(planned);
+        notices.extend(self.planned_notices(now));
         for due in self.state.take_due_snoozes(now) {
             notices.push(self.snooze_notice(&due));
         }
@@ -650,6 +652,28 @@ impl ModelCore {
         }
         notice.kind = NoticeKind::Snooze;
         notice.redacted_if_hidden(&self.state)
+    }
+
+    /// A notification for each planned message that became held. It names why, never its
+    /// words; nothing at all for a hidden chat.
+    fn planned_notices(&mut self, now: zalor_model::Timestamp) -> Vec<MessageNotice> {
+        let held = self.state.take_held_planned();
+        if let Some(save) = self.state.writing_flush() {
+            self.dispatch(save);
+        }
+        held.iter()
+            .map(|p| {
+                let mut notice = self.reminder_notice(&p.conv, "", "", now);
+                notice.conv_name = self
+                    .state
+                    .conversation(&p.conv)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                t("writing.notice_title").clone_into(&mut notice.sender_name);
+                notice.preview = crate::writing::panel::status(p);
+                notice.redacted_if_hidden(&self.state)
+            })
+            .collect()
     }
 
     fn task_notice(&self, task: &zalor_model::Task) -> MessageNotice {
@@ -729,6 +753,7 @@ impl ModelCore {
             }
         }
         pump.more_pending = !drained;
+        arrived.extend(self.planned_notices(crate::time_fmt::now()));
         if !arrived.is_empty() {
             let status = self.status();
             notices.extend(arrived.into_iter().map(|notice| (notice, status.clone())));

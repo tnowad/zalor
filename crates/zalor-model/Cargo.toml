@@ -16,15 +16,14 @@ hmac = "0.12.1"
 sha2 = "0.10.9"
 serde.workspace = true
 log.workspace = true
+# What is kept for writing holds on to what a newer version wrote.
+serde_json.workspace = true
 # Long file names are cut between letters as a reader sees them.
 unicode-segmentation = "1.12"
 
 [features]
 # Lets tests make a message panic while it is applied.
 panic-seam = []
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

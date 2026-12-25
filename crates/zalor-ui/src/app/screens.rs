@@ -389,6 +389,11 @@ impl UiApp {
         for action in self.noti.show(ui, core.state(), time_fmt::now()) {
             match action {
                 NotiAction::Back => self.noti_open = false,
+                NotiAction::Writing(op) => {
+                    let commands = core.state_mut().writing_op(op, time_fmt::now());
+                    core.dispatch_all(commands);
+                    core.reschedule();
+                }
                 NotiAction::Jump(conv, msg) => {
                     self.leave(core, Leave::chat(conv, Some(msg), None));
                 }
