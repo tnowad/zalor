@@ -927,7 +927,8 @@ impl VideoView {
         };
         let rect = mini_rect(screen, width, picture.map(egui::TextureHandle::size_vec2));
         let (pos, size) = (rect.min, rect.size());
-        ctx.data_mut(|d| d.insert_temp(mini_id(), (ctx.cumulative_pass_nr(), rect)));
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(mini_id(), (pass, rect)));
         egui::Area::new(egui::Id::unique("zalor-video-mini"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
