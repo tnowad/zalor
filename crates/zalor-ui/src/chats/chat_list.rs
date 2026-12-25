@@ -403,7 +403,9 @@ impl ChatList {
 
         let rows = self.lines(state);
         if rows.is_empty() && favorite.is_none() {
-            // Before the first list arrives, "no conversations" would not be true.
+            // Only with nothing loaded at all is the list still coming; an empty tab, or a
+            // list that is all archived or snoozed, is not.
+            let nothing_loaded = state.conversations().next().is_none();
             let offline = state.connection_reported()
                 && !matches!(state.connection(), ConnectionState::Online);
             let loading = matches!(state.connection(), ConnectionState::Connecting);
@@ -411,6 +413,13 @@ impl ChatList {
                 (self.filters.nothing_found(), None)
             } else if matches!(self.view, Slot::Folder(_) | Slot::MediaBox) {
                 (t("folders.empty"), None)
+            } else if !nothing_loaded && tab == ChatTab::Other {
+                (t("words.chats_other_empty"), None)
+            } else if !nothing_loaded {
+                (
+                    t("words.chats_none_here"),
+                    Some(t("words.chats_none_here_next")),
+                )
             } else if loading {
                 crate::components::loading::show(ui, Some(t("words.chats_loading")));
                 return None;

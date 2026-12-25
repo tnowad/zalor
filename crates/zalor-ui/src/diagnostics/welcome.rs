@@ -243,6 +243,17 @@ fn offer(ui: &mut Ui, words: &str, yes: &str, no: &str) -> Option<bool> {
         .inner
 }
 
+/// What the welcome says. Its warning is three statements that must all stay: zalor is not
+/// Zalo's (`what`), Zalo can lock the account, also for good (`risk`), and only an account that
+/// can be lost should be used (`lose`).
+const LINES: [&str; 5] = [
+    "welcome_start.what",
+    "welcome_start.session",
+    "welcome_start.risk",
+    "welcome_start.lose",
+    "welcome_start.permissions",
+];
+
 /// The widest the welcome's text runs.
 const WIDTH: f32 = 440.0;
 
@@ -275,12 +286,7 @@ fn welcome_screen(ui: &mut Ui, set_language: &mut Option<Lang>) -> bool {
                             .font(theme::semibold(text::HEADLINE))
                             .color(p.text),
                     );
-                    for key in [
-                        "welcome_start.what",
-                        "welcome_start.session",
-                        "welcome_start.risk",
-                        "welcome_start.permissions",
-                    ] {
+                    for key in LINES {
                         ui.label(RichText::new(t(key)).color(p.text));
                     }
                     Button::primary(t("welcome_start.continue"))
@@ -321,6 +327,34 @@ mod signed_out_tests {
         let state = State::new();
         fits_a_finger("zalor-signed-out-diagnostics", |ui| {
             notices.signed_out(ui, &state, egui::Color32::BLACK);
+        });
+    }
+}
+
+#[cfg(test)]
+mod warning_tests {
+    use super::*;
+    use crate::i18n::with_lang;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_warning_keeps_its_three_statements() {
+        for key in [
+            "welcome_start.what",
+            "welcome_start.risk",
+            "welcome_start.lose",
+        ] {
+            assert!(LINES.contains(&key), "{key} is not shown");
+            for lang in Lang::ALL {
+                with_lang(lang, || assert_ne!(t(key), key, "{key} has no words"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_welcome_fits() {
+        fits_a_finger("zalor-welcome", |ui| {
+            welcome_screen(ui, &mut None);
         });
     }
 }

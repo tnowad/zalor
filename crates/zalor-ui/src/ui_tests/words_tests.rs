@@ -8,7 +8,7 @@ const FORBIDDEN: [(Lang, &[&str]); 2] = [
     (
         Lang::En,
         &[
-            "backend", "token", "fence", "cache", "payload", "log in", "log out",
+            "backend", "token", "fence", "cache", "payload", "log in", "log out", "logout",
         ],
     ),
     (
