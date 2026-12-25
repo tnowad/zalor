@@ -64,13 +64,29 @@ To find photos by what is written in them, turn on **Find photos by their text**
 not using it; it downloads nothing for this. Small thumbnails are skipped until you open the photo.
 You can pause the reading under the switch.
 
+## Gallery
+
+**Gallery** shows the photos, videos, files, links and voice messages of all your chats in one
+place, by month. It lists what is on this device. Narrow it by kind, chat, sender or date, drag
+the bar at the right to move through the months, and pinch or hold Ctrl while turning the wheel
+to change the picture size.
+
+To pick several, press **Select**, or drag across pictures with the mouse, or press and hold one
+and drag. Then **Save**, **Forward**, **Delete** (for you only) or **Remove from this device**
+(the downloaded files; the messages stay). A deletion can be taken back for a few seconds.
+
+**On this day** brings up photos from the same date in earlier years. Under **On this day…** you
+can switch it off, leave out a chat or a person, or ask to be told once a day with **Notify me**.
+
+**Find similar pictures** compares the downloaded pictures. Nothing is removed until you confirm.
+
 ## Free up space
 
 Open **Settings** > **Data & storage**.
 
 - **Review and clean up** deletes downloaded photos, videos and files of chats you pick.
   Messages are not deleted.
-- **Delete in Privacy** beside the cache opens the page where you delete **Pictures and temporary
+- **Delete in Privacy** beside the temporary files opens the page where you delete **Pictures and temporary
   copies**, and the message history, files from chats and logs.
 - **Download files and voice messages when they arrive** can be turned off.
 - **Save file in folder** chooses where saved files go.

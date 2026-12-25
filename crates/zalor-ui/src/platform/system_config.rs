@@ -86,6 +86,7 @@ pub(crate) fn scale_for(font_scale: f32, width_dp: f32, height_dp: f32, zoom: f3
 /// Zooms `ctx` for the system's font size; the user's zoom stays as it is. Takes effect with
 /// the next pass.
 pub(crate) fn follow_font_scale(ctx: &Context, config: SystemConfig) {
+    layout::set_large_screen(config.width_dp.min(config.height_dp) >= 600.0);
     let zoom = layout::user_zoom(ctx);
     let scale = scale_for(config.font_scale, config.width_dp, config.height_dp, zoom);
     let rest = if config.font_scale.is_finite() {

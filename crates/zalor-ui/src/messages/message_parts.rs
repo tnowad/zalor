@@ -214,7 +214,7 @@ pub(crate) fn placeholder(ui: &Ui, rect: Rect, icon: &str, radius: u8) {
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(text::HERO),
+        crate::theme::regular(text::HERO),
         p.text_secondary,
     );
 }
@@ -722,7 +722,7 @@ pub(crate) fn paint_card(
                     tile.center(),
                     Align2::CENTER_CENTER,
                     *icon,
-                    FontId::proportional(text::LARGE),
+                    crate::theme::regular(text::LARGE),
                     overlay::FG,
                 );
             }

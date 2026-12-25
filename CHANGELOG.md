@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- On Linux without a session bus, zalor goes without the keyring instead of starting a bus
+  that stays behind. A bus started earlier and still running is used as before. If your keyring
+  sits on a bus zalor does not find, start zalor with `DBUS_SESSION_BUS_ADDRESS` set to it.
+- Flatpak: two permissions nothing needed are gone. It may now write to your Downloads folder, so
+  that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
+- After a restart of the notification service, a new message no longer replaces the notification
+  of a ringing call.
+
 ## 0.1.1-nightly.20261225.2
 ## Unreleased
 
@@ -27,6 +39,98 @@
   and a pause; nothing is downloaded for it. The words are kept on this device (sealed when the
   account has a key), go with the message and with sign-out, and are never taken from
   disappearing messages or chats with block sharing.
+### Android, more like an Android app (not tried on a real phone)
+- TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
+  for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.
+- A mouse highlights, right-clicks and scrolls.
+- The window reaches the screen's edges (Android 11 and later); Back from the chat list
+  keeps messages arriving, however zalor was opened.
+- All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
+  on selected text in other apps, headset buttons for a playing voice message.
+- A voice message goes on when you leave zalor, under a media notification (play, pause, stop,
+  seek) that names no chat or person and goes away by itself. A call takes precedence.
+- An unfolded phone or small tablet shows the chat list beside the conversation, and the two
+  meet at the hinge where the phone says where it is.
+- A screen reader walking past the end of a list scrolls it on.
+- A mouse drags a picture, a downloaded file or selected text to another app; selected text
+  offers Android's Translate and Define.
+- Settings, Notifications says what runs in the background and what the phone is sparing. The
+  app no longer redraws four times a second while idle (Android 11 and later).
+- Starred messages, search results and dialog rows grow with large text instead of
+  overlapping.
+- Every menu is made of the same entries: an icon each, removals in the error colour.
+- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
+  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
+  call-problem button that were too small for a finger.
+
+### Pasting
+- Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
+  pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
+
+- Writing, all on this device: spelling marks for English (the system's Hunspell dictionary,
+  Linux and macOS) and impossible Vietnamese syllables, with suggestions on right click or long
+  press, a personal dictionary and a per-chat off switch. Emoji offered for the typed word.
+- Own quick messages with folders, search, `{date}`, `{time}`, `{clipboard}`, export and import
+  (Ctrl+; opens them).
+- Send later: the message waits on this device and goes only while zalor runs; a missed one is
+  not sent until you say so.
+- A large editor with formatting, preview, undo and earlier versions. Typed lists continue on a
+  new line; pasted text is tidied.
+- A question before mentioning everybody in a large group or sending many files at once
+  (optionally also files to a rarely written chat).
+### Agenda
+- To-do has an "Agenda": today, seven days or a month of tasks, your own reminders, the chats'
+  reminders and poll ends seen on this device, snoozed chats and messages and birthdays, with
+  filters, jump to the message, done, postpone and edit with Undo.
+- The Vietnamese lunar date beside every day, with the usual holidays, and reminders that repeat
+  every lunar month or year. Your own reminders stay on this device and go at sign-out.
+- A quick entry field that understands "mai 3h chiều" or "tomorrow 5pm"; a message that names a
+  time offers a reminder, never on its own.
+- Reminders wait out the quiet hours, are said once after a restart or sleep (several missed
+  ones together) and keep their clock time in another time zone.
+- The end of a poll is told too.
+- Android: with zalor closed, the system's alarms still remind, without saying of what; they
+  are set again after a restart of the phone and removed at sign-out. On a computer zalor has
+  to be running, and the agenda says so.
+- Import and export as .ics files; nothing is sent anywhere.
+
+### Words and first steps
+- Texts in both languages were gone through: one word for one thing
+  ([docs/glossary.md](docs/glossary.md)), shorter and plainer lines, no technical words; a test
+  keeps them out.
+- Settings > Help > "What can zalor do?" lists the features, searched in either language, and
+  opens them.
+- A tip over the chat list and one over the messages, each shown once. An empty chat list now says
+  when the chats are still loading or there is no connection.
+- The warning before the first sign-in is shorter and plainer.
+- File sizes and month names follow the language ("3,19 MB" in Vietnamese, "December 2026").
+- The guide has pages for contacts, to-dos and extras, and for finding your way; a test checks
+  every path to a setting that it gives.
+### Privacy
+- With notification previews off, a snoozed message's notification no longer shows its words.
+### Calls on a weak network (tested on a made-up network, never on a live call)
+- Sound first: when the network cannot carry both, your video pauses with a note and comes back
+  by itself.
+- A group call that stops receiving anything says it is reconnecting and, after 90 seconds, asks
+  whether to leave. A group call lost while others are in it can be rejoined.
+- Headphones that go away no longer hand the call to a loudspeaker unasked (Linux: with
+  PulseAudio or PipeWire; plain ALSA cannot tell, and the call says so). A camera that stops is
+  turned off and said.
+- Nothing is decoded while nobody can see the call (app locked, hidden or minimized).
+- **Show details** in **Sound and notes** shows loss, delay and the size of your video.
+
+### Calls (tested on a made-up network, never on a live call)
+- Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
+  encoder follows the loss, and a call now survives 90 seconds without audio.
+- **Sound and notes** during a call: volume per person, mute everyone for me, push to talk, what
+  the connection is doing and what to do, and notes kept on this device and shown in the call
+  history.
+- A warning when you talk while muted; who is speaking is shown.
+- Changing the microphone or speaker no longer leaves a gap; a pulled-out headset is picked up
+  faster.
+- Your own picture is mirrored; group video asks for sizes that fit the tiles; a slow computer
+  sends smaller, fewer pictures.
+- A shared screen turns black while a password field, hidden chats or the app lock are on screen.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of
@@ -48,6 +152,18 @@
 - The chat list's row menu has icons; unfriend and report are in the error colour like delete.
 - Error messages say what failed and what to do; errors and remarks look alike everywhere.
 - Button labels are centred. The to-do month view fits a phone with large text.
+### Requests to Zalo, compared with Zalo PC
+- Receipts after a long absence go 50 messages at a time with a short pause, and group and
+  profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
+- Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
+- `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
+### Web demo
+- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
+- Installable, starts offline and updates itself; shared text, opened pictures and an unread
+  badge where the browser supports them.
+- Paste or drop a picture into the message box; screen readers can read and use the app; the
+  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
+- A strict content security policy; browser zoom is no longer blocked.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
@@ -59,6 +175,25 @@
   time, and Tab leaving the message box (it no longer types a tab character there; in a list or
   with the format bar it still indents).
 - An off switch is easier to see; the member count stays readable in narrow windows.
+
+### Gallery
+- A Gallery section lists the photos, videos, files, links and voice messages of every chat that
+  are on this device, by month, with filters by kind, chat, sender and date, a date scrubber and
+  four picture sizes (buttons, pinch, Ctrl+wheel).
+- Select several (Shift-click, drag, or press and hold and drag) to save, forward, delete for
+  you, or remove the downloaded files; deletions can be undone for five seconds.
+- "On this day" shows photos from the same date in earlier years. It can be switched off, chats
+  and people can be left out, and a daily notification is off unless switched on (desktop only).
+- "Find similar pictures" compares downloaded pictures and removes only what you confirm.
+- On the narrowest screens Cloud storage moves from the bottom bar into the gallery.
+- Deleting and forwarding say beforehand which messages are only in this device's history and
+  cannot be done from the gallery until their chat has been opened.
+- Forwarding and saving wait until it is known which chats block sharing.
+- Removing look-alike pictures can be undone, and always leaves a readable copy.
+- The daily notification keeps to do-not-disturb, busy mode, muted chats and daytime hours.
+- The list is made in the background, so a very long gallery does not stall the window.
+- Downloads that could not be removed from the device are reported, and quitting finishes a
+  removal that is still waiting.
 
 ### Places
 - A received place is a card with its name, address and coordinates, and a dialog that copies
@@ -231,6 +366,8 @@
 - The export dialog shows how strong a zip password is and what a zip does not hide.
 - The share dialog names the chat it ticked and, when the system says, the sharing app.
 - A notification's buttons and clicks count only when they come from the notification server.
+- Desktop notification clicks, buttons and replies arrive (GNOME, dunst, KDE), and a silent
+  notification service no longer stops the app's notifications and ringing.
 - `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
   readable by you only.
 - A hostile backup database or an oversized archive is refused instead of filling the memory.

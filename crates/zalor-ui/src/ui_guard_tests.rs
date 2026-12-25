@@ -42,15 +42,18 @@ const DELIBERATE: &[(&str, usize)] = &[
     // The bank list is long and has a search of its own, which `Dropdown` does not.
     ("attach/dialogs.rs", 1),
     ("chats/chat_list/rows.rs", 1),
+    ("gallery/grid.rs", 6),
     ("chats/rail.rs", 1),
     ("calls/video_view.rs", 1),
     ("calls/video_view/stage.rs", 1),
     // The composer's menus and toolbar toggles, and its multiline fields, which no component
     // covers (the draft has its own layout and styling).
     ("conversation/composer/mod.rs", 1),
-    ("conversation/composer/show.rs", 1),
+    ("conversation/composer/show.rs", 2),
+    // The draft in the large editor, laid out as the composer lays it out.
+    ("conversation/composer/editor.rs", 2),
     ("conversation/composer/quick_manager.rs", 1),
-    ("conversation/composer/toolbar.rs", 1),
+    ("conversation/composer/toolbar.rs", 2),
     // Removable chips of the picked people, and a card's quick replies.
     ("groups/new_group.rs", 1),
     ("messages/card_actions.rs", 1),

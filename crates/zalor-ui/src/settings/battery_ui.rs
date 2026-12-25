@@ -72,6 +72,7 @@ fn lines(ui: &mut Ui, background: bool, state: Option<PowerState>) {
         }),
     );
     line(ui, t("battery.call"));
+    line(ui, t("battery.voice"));
     let Some(state) = state else { return };
     let on = |on: bool| t(if on { "battery.on" } else { "battery.off" });
     ui.add_space(crate::tokens::space::S);

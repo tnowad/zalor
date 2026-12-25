@@ -483,8 +483,12 @@ fn elide(ui: &Ui, mut job: LayoutJob, width: f32) -> std::sync::Arc<egui::Galley
 
 /// A result row, read aloud as `name`; `selected` when the keys are on it.
 fn row_frame(ui: &mut Ui, name: &str, selected: bool) -> (Rect, egui::Response) {
+    // Two lines of text, as tall as they are now.
+    let title = ui.fonts_mut(|f| f.row_height(&theme::regular(text::SUBTITLE)));
+    let second = ui.fonts_mut(|f| f.row_height(&theme::regular(text::BODY)));
+    let height = (13.0 + title + second + 7.0).max(ROW_HEIGHT);
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let p = theme::palette(ui);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let fill = rect.shrink2(vec2(4.0, 2.0));
@@ -607,7 +611,7 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit, selected: bool) -> 
     );
     crate::emoji_art::paint_galley(
         ui.painter(),
-        Pos2::new(left, rect.min.y + 31.0),
+        Pos2::new(left, rect.min.y + 13.0 + title.size().y),
         &snippet,
         p.text_secondary,
     );

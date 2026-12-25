@@ -242,6 +242,38 @@ fn looks_at_the_call_tools() {
 
         let (bench, _commands) = call_of(size, true);
         picture(bench.app.model().clone(), size, "call-video", |_, _| {});
+
+        let (bench, _commands) = call_of(size, true);
+        {
+            let mut core = bench.app.model().lock();
+            core.apply(ClientEvent::CallUpdate(CallUpdate::OutputLost {
+                call_id: 5,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
+                call_id: 5,
+                on: true,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::Figures {
+                call_id: 5,
+                figures: zalor_model::CallFigures::default(),
+            }));
+        }
+        picture(bench.app.model().clone(), size, "call-weak", |_, _| {});
+
+        let (bench, _commands) = call(size);
+        {
+            let mut core = bench.app.model().lock();
+            core.apply(ClientEvent::CallUpdate(CallUpdate::Silent {
+                call_id: 5,
+                on: true,
+            }));
+            core.apply(ClientEvent::CallUpdate(CallUpdate::OutputUnwatched {
+                call_id: 5,
+            }));
+        }
+        picture(bench.app.model().clone(), size, "call-silent", |ctx, _| {
+            crate::calls::call_tools::request(ctx);
+        });
     }
 }
 
@@ -286,6 +318,54 @@ fn the_call_tools_work_under_a_finger_at_every_size() {
 }
 
 #[test]
+fn a_paused_video_and_a_lost_speaker_are_said_and_details_are_on_request() {
+    let (mut bench, commands) = call_of(vec2(360.0, 800.0), true);
+    {
+        let mut core = bench.app.model().lock();
+        core.apply(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
+            call_id: 5,
+            on: true,
+        }));
+        core.call_intent(|state| state.set_call_camera(false));
+        core.apply(ClientEvent::CallUpdate(CallUpdate::CameraLost {
+            call_id: 5,
+        }));
+        core.call_intent(|state| state.set_call_camera(true));
+        core.apply(ClientEvent::CallUpdate(CallUpdate::OutputLost {
+            call_id: 5,
+        }));
+        core.apply(ClientEvent::CallUpdate(CallUpdate::Figures {
+            call_id: 5,
+            figures: zalor_model::CallFigures {
+                lost_percent: 3,
+                delay_ms: 80,
+                video: None,
+            },
+        }));
+    }
+    let t = texts(&frames(&mut bench, 3));
+    assert!(
+        t.iter().any(|x| x.contains("your video is paused")),
+        "{t:?}"
+    );
+    assert!(t.iter().any(|x| x.contains("is gone")), "{t:?}");
+    let t = open_panel(&mut bench);
+    assert!(t.iter().any(|x| x == "Show details"), "{t:?}");
+    assert!(!t.iter().any(|x| x.contains("80 ms")), "{t:?}");
+    commands.try_iter().for_each(drop);
+    bench
+        .app
+        .model()
+        .lock()
+        .call_intent(zalor_model::State::resume_sound);
+    assert!(
+        commands
+            .try_iter()
+            .any(|c| c == Command::Call(CallCommand::ResumeSound))
+    );
+}
+
+#[test]
 fn a_note_shows_in_the_call_history() {
     let (mut bench, commands) = call(vec2(360.0, 800.0));
     add_note(bench.app.model());
@@ -297,4 +377,58 @@ fn a_note_shows_in_the_call_history() {
     crate::calls::history::request(&bench.ctx);
     let t = texts(&frames(&mut bench, 4));
     assert!(t.iter().any(|x| x == "Send the photos on Friday"), "{t:?}");
+}
+
+#[test]
+fn a_lost_group_call_is_rejoined_while_it_runs() {
+    let (mut bench, commands) = call(vec2(360.0, 800.0));
+    let conv = ConvId::new("g:5");
+    {
+        let mut core = bench.app.model().lock();
+        core.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            conv.clone(),
+            ConversationKind::Group { member_count: 3 },
+            "Team",
+        )]));
+        core.apply(ClientEvent::CallEnded {
+            call_id: Some(5),
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            outgoing: true,
+            video: false,
+            outcome: zalor_model::CallOutcome::Completed,
+            duration_s: 1,
+            ts: time_fmt::now(),
+        });
+        core.apply(ClientEvent::CallUpdate(CallUpdate::WeakNetwork {
+            conv: conv.clone(),
+            video: false,
+        }));
+        let _ = core.state_mut().open_conversation(&conv);
+    }
+    let t = texts(&frames(&mut bench, 4));
+    assert!(t.iter().any(|x| x == "Call everyone again"), "{t:?}");
+    bench
+        .app
+        .model()
+        .lock()
+        .apply(ClientEvent::CallUpdate(CallUpdate::Ongoing(
+            zalor_model::OngoingGroupCall {
+                call_id: 9,
+                conv,
+                title: "Team".into(),
+                video: false,
+                in_call: 2,
+            },
+        )));
+    let t = texts(&frames(&mut bench, 4));
+    assert!(t.iter().any(|x| x == "Rejoin call"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Call everyone again"), "{t:?}");
+    picture(
+        bench.app.model().clone(),
+        vec2(360.0, 800.0),
+        "call-rejoin",
+        |_, _| {},
+    );
+    commands.try_iter().for_each(drop);
 }

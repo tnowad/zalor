@@ -13,7 +13,7 @@
 mod coalesce;
 pub mod dbus;
 pub mod dock;
-mod rules;
+pub(crate) mod rules;
 pub mod sound;
 mod toaster;
 
@@ -25,11 +25,15 @@ use std::time::Instant;
 
 use zalor_model::{ConvId, MsgId};
 use zalor_ui::desktop_prefs::{KindSounds, SoundChoice};
+use zalor_ui::notify_rules::notice_wanted;
 pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
 use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellStatus};
 
 pub use coalesce::{CoalesceLimits, Coalescer};
-pub use rules::{Clock, notice_allowed, should_notify, silenced_by_system, tone_allowed};
+#[cfg(test)]
+pub use rules::should_notify;
+pub use rules::{Clock, notice_allowed, silenced_by_system, tone_allowed};
+pub(crate) use toaster::on_this_day;
 pub use toaster::{DESKTOP_ENTRY, SystemToaster};
 
 use rules::call_allowed;
@@ -193,7 +197,7 @@ fn run(
         let now = Instant::now();
         let toasts = match msg {
             Some(Msg::Notice(notice, status))
-                if should_notify(&settings, &status, &notice.conv)
+                if notice_wanted(settings.notifications, &status, &notice)
                     && notice_allowed(&settings, &notice, Clock::now())
                     && !silenced_by_system(&settings) =>
             {

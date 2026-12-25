@@ -21,7 +21,8 @@ use egui::{
 };
 use zalor_model::search::SearchJob;
 use zalor_model::{
-    ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
+    ChatTab, Command, ConnectionState, ConvId, Conversation, ListEntry, MsgId, SendState, State,
+    Timestamp,
 };
 
 use zalor_model::organizer::arrange::{ChatKind, Slot};
@@ -440,10 +441,31 @@ impl ChatList {
 
         let rows = self.lines(state);
         if rows.is_empty() && favorite.is_none() {
+            // Only with nothing loaded at all is the list still coming; an empty tab, or a
+            // list that is all archived or snoozed, is not.
+            let nothing_loaded = state.conversations().next().is_none();
+            let offline = state.connection_reported()
+                && !matches!(state.connection(), ConnectionState::Online);
+            let loading = matches!(state.connection(), ConnectionState::Connecting);
             let (said, next) = if !self.filters.is_empty() {
                 (self.filters.nothing_found(), None)
             } else if matches!(self.view, Slot::Folder(_) | Slot::MediaBox) {
                 (t("folders.empty"), None)
+            } else if !nothing_loaded && tab == ChatTab::Other {
+                (t("words.chats_other_empty"), None)
+            } else if !nothing_loaded {
+                (
+                    t("words.chats_none_here"),
+                    Some(t("words.chats_none_here_next")),
+                )
+            } else if loading {
+                crate::components::loading::show(ui, Some(t("words.chats_loading")));
+                return None;
+            } else if offline {
+                (
+                    t("words.chats_offline"),
+                    Some(t("words.chats_offline_next")),
+                )
             } else {
                 (
                     t("chats.no_conversations"),
@@ -457,6 +479,7 @@ impl ChatList {
             empty.show(ui);
             return None;
         }
+        crate::diagnostics::hints::show(ui, crate::diagnostics::hints::Hint::ChatList);
 
         let now = time_fmt::now();
         let snoozed = self.folder == Some(Folder::Snoozed);
@@ -1081,6 +1104,16 @@ impl ChatList {
 /// Keeps the list up with the snoozes: a repaint when the next one is due, and where there is
 /// no reminder thread (no notifications) it brings the chats back itself.
 fn wake(ctx: &egui::Context, core: &mut ModelCore) {
+    // Planned messages, where no reminder thread does it (the web).
+    if let Some(at) = core.state().next_planned() {
+        if !core.reminds() {
+            let now = time_fmt::now();
+            let commands = core.state_mut().run_planned(now);
+            core.dispatch_all(commands);
+        }
+        let wait = u64::try_from(at - time_fmt::now().millis()).unwrap_or(0) + 500;
+        ctx.request_repaint_after(std::time::Duration::from_millis(wait.min(60_000)));
+    }
     let Some(at) = core.state().next_snooze() else {
         return;
     };

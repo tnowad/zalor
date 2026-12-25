@@ -9,7 +9,7 @@
 To open, type the code and press **Unlock**. On Linux, **Lock zalor with the screen** also locks
 zalor when your computer locks.
 
-If you forget the code, press **Log out** on the lock screen. That removes the account's chats and
+If you forget the code, press **Sign out** on the lock screen. That removes the account's chats and
 downloads from this device. Then sign in again.
 
 The lock hides zalor on screen. It does not encrypt the files on your disk.

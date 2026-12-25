@@ -1,7 +1,7 @@
 //! What `SystemUi.java` says about the window, and what it is told: the parts the system bars,
 //! the cut-outs and the keyboard cover, and Back.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use jni::objects::{JClass, JObject, JValue};
@@ -43,6 +43,26 @@ pub(crate) fn tell(app: &AndroidApp, dark: bool) {
     });
     if done.is_err() {
         log::warn!("cannot tell the window");
+    }
+}
+
+/// The pixel a vertical hinge starts at; -1 with none.
+static FOLD: AtomicI32 = AtomicI32::new(-1);
+
+/// Where a hinge or fold from top to bottom is, in pixels from the window's left (Fold.java).
+pub(crate) fn fold_px() -> Option<i32> {
+    Some(FOLD.load(Ordering::Relaxed)).filter(|at| *at > 0)
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Fold_nativeFold<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    left: i32,
+) {
+    if FOLD.swap(left, Ordering::Relaxed) != left {
+        crate::platform::wake();
     }
 }
 

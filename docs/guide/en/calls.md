@@ -38,6 +38,19 @@ Press **Sound and notes** during a call.
 - **Notes**: kept only on this device, and shown with the call in **Call history**.
 - The top of the window says how the connection is (1-1 calls) and what you can do.
 
+## On a weak network
+
+- Sound comes first. When the network cannot carry both, your video gets smaller, then slower,
+  then pauses with a note; it comes back by itself.
+- After a short break or a change of network zalor says it is reconnecting and carries on. If
+  nothing comes back, the call ends and you are offered to call again.
+- If your headphones go away, nothing plays until you press **Play sound** (a phone moves the
+  call to its earpiece instead). On Linux this works with PulseAudio or PipeWire; with plain ALSA
+  zalor cannot tell, and **Sound and notes** says so.
+- In a group call where nothing arrives for a long time, zalor asks whether to leave; it does not
+  end the call by itself. After a lost call, **Rejoin call** takes you back while it still runs.
+- **Sound and notes** > **Show details** shows the numbers behind the connection (1-1 calls).
+
 ## Sharing your screen
 
 The shared picture turns black while a password field, hidden chats or the app lock are on

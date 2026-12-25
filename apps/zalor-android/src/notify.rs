@@ -85,16 +85,28 @@ impl Hub {
 }
 
 static HUB: Mutex<Option<Hub>> = Mutex::new(None);
+/// Notifications are switched off: kept outside the hub as the model asks with itself locked.
+static NOTIFY_OFF: AtomicBool = AtomicBool::new(false);
 /// Whether the activity is resumed; kept outside the hub as Java can report it first.
 static FOREGROUND: AtomicBool = AtomicBool::new(false);
 
 /// Keeps the calls that tell Java about the call service in the order of what they read.
 static CALL: Mutex<()> = Mutex::new(());
 
+/// Whether notifications are switched off in zalor.
+pub(crate) fn off() -> bool {
+    NOTIFY_OFF.load(Ordering::SeqCst)
+}
+
 /// Never held while the model is locked or Java is called.
 fn hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
     let mut guard: MutexGuard<'_, Option<Hub>> = HUB.lock().unwrap_or_else(PoisonError::into_inner);
     f(guard.get_or_insert_with(Hub::default))
+}
+
+/// Whether a call rings or runs.
+pub(crate) fn in_call() -> bool {
+    hub(|h| h.in_call())
 }
 
 fn model() -> Option<(SharedModel, ShellSender, Waker)> {
@@ -355,6 +367,11 @@ pub(crate) fn start(
     // Before the settings: reading a damaged file replaces it.
     let app_lock = stored::load_lock(dir, &file);
     let mut stored: StoredPrefs = stored::load(&file);
+    model.lock().set_quiet_hours(stored.notify.dnd);
+    NOTIFY_OFF.store(!stored.notify.enabled, Ordering::SeqCst);
+    model
+        .lock()
+        .set_reminder_hold(|_| NOTIFY_OFF.load(Ordering::SeqCst) || crate::alarms::blocked());
     if stored.app_lock != app_lock {
         // The settings' copy was lost or is behind: it is written again at once.
         stored.app_lock = app_lock;
@@ -364,6 +381,9 @@ pub(crate) fn start(
     }
     (stored.accounts, stored.unowned) = account_prefs::load(dir);
     let mut prefs = stored.to_prefs();
+    model
+        .lock()
+        .set_mutes((*prefs.mutes).clone(), (*prefs.mute_exceptions).clone());
     // The account of the last run's chat list, so its mutes hold before the first frame.
     let cached = model
         .lock()
@@ -451,6 +471,7 @@ impl DesktopHooks for Hooks {
         zalor_backend::real::file_prefs::set(&prefs.files);
         let language_changed = hub(|h| {
             let changed = h.prefs.language != prefs.language;
+            NOTIFY_OFF.store(!prefs.notify.enabled, Ordering::SeqCst);
             h.prefs = prefs.clone();
             changed
         });
@@ -517,7 +538,7 @@ impl NoticeSink for Sink {
                 mobile_notify::mutes_with_pending(&h.prefs.mutes, &pending, h.prefs.mutes_synced);
             let mut rules = Rules::from_prefs(&h.prefs);
             rules.mutes = &mutes;
-            if !notify_rules::should_notify(rules.enabled, status, &notice.conv)
+            if !notify_rules::notice_wanted(rules.enabled, status, &notice)
                 || !rules.notice_allowed(&notice, now_ms, minute)
             {
                 return None;

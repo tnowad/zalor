@@ -69,6 +69,8 @@ pub enum FileAction {
     OpenWith,
     ShowInFolder,
     CopyImage,
+    /// Starts dragging the file to another app (Android, mouse).
+    DragOut,
     /// Read the QR codes in the picture.
     ScanQr,
     /// Make the picture the open group's avatar.
@@ -91,6 +93,8 @@ enum Job {
     OpenWith,
     ShowInFolder,
     CopyImage,
+    /// Starts dragging the file to another app (Android, mouse).
+    DragOut,
     ScanQr,
     GroupAvatar(ConvId),
     Share,
@@ -170,6 +174,7 @@ impl FileJobs {
             FileAction::OpenWith => Job::OpenWith,
             FileAction::ShowInFolder => Job::ShowInFolder,
             FileAction::CopyImage => Job::CopyImage,
+            FileAction::DragOut => Job::DragOut,
             FileAction::ScanQr => Job::ScanQr,
             FileAction::GroupAvatar => Job::GroupAvatar(state.active()?.clone()),
             FileAction::ScanDocument => Job::Scan(state.active()?.clone()),
@@ -328,6 +333,12 @@ fn run(
         // Sent by [`FileJobs::poll`], which has the state.
         // `Share` is only asked for with a platform.
         Job::GroupAvatar(_) | Job::Share => Ok(None),
+        Job::DragOut => {
+            if let Some(platform) = platform {
+                platform.drag_out(crate::platform::outward::Dragged::File(path.to_path_buf()));
+            }
+            Ok(None)
+        }
         Job::CopyImage => {
             ctx.copy_image(read_image(path)?);
             Ok(Some(t("files.image_copied").to_owned()))

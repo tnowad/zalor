@@ -17,8 +17,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
+import android.widget.Toast;
 
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -48,6 +51,10 @@ final class CallAudio {
     private Boolean speakerChoice;
     private boolean video;
     private boolean speaker;
+    /** Whether a headset was there when the call was last routed. */
+    private boolean hadHeadset;
+    /** Silence until then, while the app is told that the headset went. */
+    private volatile long holdUntil;
     private AudioFocusRequest focus;
     private Thread capture;
     private Thread playback;
@@ -167,6 +174,25 @@ final class CallAudio {
             earpiece |= d.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
             bluetooth |= d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
         }
+        // A headset that goes away mid-call must not hand the call to the loudspeaker: it goes
+        // to the earpiece, and the loudspeaker stays a button the user presses.
+        if (hadHeadset && !external && speakerChoice == null && earpiece) {
+            speakerChoice = false;
+        }
+        // A tablet has nowhere private to go: nothing plays until the app is told to.
+        if (hadHeadset && !external && !earpiece && !Boolean.TRUE.equals(speakerChoice)) {
+            holdUntil = SystemClock.elapsedRealtime() + 1000;
+            // zalor_backend::platform_media::OUTPUT_LOST
+            nativeError(session, "the headset went away");
+        } else if (hadHeadset && !external) {
+            // Said on screen: the sound is somewhere else now.
+            int words = earpiece && !Boolean.TRUE.equals(speakerChoice)
+                    ? R.string.call_headset_gone_earpiece
+                    : R.string.call_headset_gone_speaker;
+            activity.runOnUiThread(
+                    () -> Toast.makeText(activity, words, Toast.LENGTH_LONG).show());
+        }
+        hadHeadset = external;
         // A tablet has no earpiece.
         speaker = speakerChoice != null ? speakerChoice : !external && (video || !earpiece);
         if (Build.VERSION.SDK_INT >= 31) {
@@ -253,6 +279,9 @@ final class CallAudio {
         short[] frame = new short[FRAME];
         while (running) {
             nativePlayback(session, frame);
+            if (SystemClock.elapsedRealtime() < holdUntil) {
+                Arrays.fill(frame, (short) 0);
+            }
             int written = track.write(frame, 0, FRAME);
             if (written < 0) {
                 nativeError(session, "the loudspeaker stopped (" + written + ")");

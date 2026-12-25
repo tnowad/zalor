@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use egui::{RichText, Ui};
-use zalor_model::State;
+use zalor_model::{Session, State};
 
 use super::checks::Check;
 use super::live::{NOTE_LIMIT, Outcome, Results, STEPS};
@@ -24,6 +24,7 @@ pub(crate) enum View {
     Diagnostics,
     LiveChecks,
     WhatsNew,
+    Features,
 }
 
 /// Which view the next frame's Help page opens on.
@@ -39,6 +40,7 @@ fn asked(ctx: &egui::Context) -> Option<View> {
         View::Diagnostics,
         View::LiveChecks,
         View::WhatsNew,
+        View::Features,
     ]
     .into_iter()
     .find(|v| *v as u8 == n)
@@ -47,6 +49,8 @@ fn asked(ctx: &egui::Context) -> Option<View> {
 #[derive(Default)]
 pub(crate) struct HelpState {
     view: View,
+    /// The search of "What can zalor do?".
+    query: String,
     checks: Vec<Check>,
     storage: Option<u64>,
     /// The checks and the storage walk, off the UI thread.
@@ -115,7 +119,7 @@ fn note(ui: &mut Ui, words: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(words)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }
@@ -130,17 +134,27 @@ pub(crate) fn show(ui: &mut Ui, state: &State, page: &mut HelpState) {
         page.view = View::Home;
     }
     match page.view {
-        View::Home => home(ui, page),
+        View::Home => home(ui, matches!(state.session(), Session::SignedIn(_)), page),
         View::Diagnostics => diagnostics(ui, state, page),
         View::LiveChecks => live_checks(ui, page),
         View::WhatsNew => whats_new(ui),
+        View::Features => super::features::show(ui, &mut page.query),
     }
 }
 
-fn home(ui: &mut Ui, page: &mut HelpState) {
+fn home(ui: &mut Ui, signed_in: bool, page: &mut HelpState) {
+    // Signed out there is nothing to open.
+    if signed_in {
+        card(ui, t("words.features"), |ui| {
+            note(ui, t("words.features_hint"));
+            if Button::primary(t("words.features_open")).show(ui).clicked() {
+                page.view = View::Features;
+            }
+        });
+    }
     card(ui, t("help.diagnostics"), |ui| {
         note(ui, t("help.diagnostics_hint"));
-        if Button::primary(t("help.open_diagnostics"))
+        if Button::secondary(t("help.open_diagnostics"))
             .show(ui)
             .clicked()
         {
@@ -250,7 +264,9 @@ fn report_card(ui: &mut Ui, state: &State, page: &mut HelpState) {
             .min_scrolled_height(REPORT_HEIGHT)
             .show_rows(ui, height, lines.len(), |ui, rows| {
                 for line in &lines[rows] {
-                    let line = RichText::new(line).monospace().size(text::CAPTION);
+                    let line = RichText::new(line)
+                        .monospace()
+                        .size(crate::theme::scaled(text::CAPTION));
                     ui.add(egui::Label::new(line).extend().selectable(true));
                 }
             });

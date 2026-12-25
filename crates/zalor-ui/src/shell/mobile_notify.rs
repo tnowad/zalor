@@ -15,6 +15,7 @@ use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
 use crate::mute::MuteList;
+use crate::notify_rules::NO_CHAT;
 use crate::notify_rules::{Toast, newly_read};
 use crate::shell::{MessageNotice, NoticeKind, ShellStatus};
 
@@ -269,7 +270,7 @@ impl Board {
         let hidden = locked || notice.private;
         let request = notice.request;
         // The daily summary is of no chat: nothing to answer, mark or keep a shortcut to.
-        let no_chat = notice.kind == NoticeKind::CatchUp;
+        let no_chat = notice.kind == NoticeKind::CatchUp || conv.as_str() == NO_CHAT;
         let channel = if request || notice.reminder || notice.kind != NoticeKind::Message {
             Channel::Other
         } else if notice.mention {

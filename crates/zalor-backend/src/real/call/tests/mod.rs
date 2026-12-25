@@ -4,6 +4,8 @@
 //! cards. Video calls use the test-pattern camera, so the "peer" picture is our own camera after
 //! the real encoder, relay session, decoder and feed.
 
+mod bad_link;
+mod devices;
 mod group;
 mod video;
 use std::net::SocketAddr;
@@ -329,16 +331,36 @@ impl SignalTransport for FakeSignals {
 
 /// Hands the call's queues to the test, which plays the sound card with a [`FakeDevice`].
 #[derive(Clone, Default)]
-struct FakeAudio(Arc<Mutex<Option<(PcmQueue, PcmQueue)>>>);
+struct FakeAudio(
+    Arc<Mutex<Option<(PcmQueue, PcmQueue)>>>,
+    /// Where the system says the sound goes.
+    Arc<Mutex<Option<super::output_watch::Output>>>,
+    /// Where the streams' errors go.
+    Arc<Mutex<Option<UnboundedSender<String>>>>,
+);
 
 impl AudioIo for FakeAudio {
+    fn output_probe(&self) -> Option<super::output_watch::OutputProbe> {
+        let route = self.1.clone();
+        let asked = route
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        // Tests that say nothing about the output watch none.
+        asked.then(|| {
+            Box::new(move || route.lock().unwrap_or_else(PoisonError::into_inner).clone())
+                as super::output_watch::OutputProbe
+        })
+    }
+
     fn start(
         &mut self,
         mic: PcmQueue,
         speaker: PcmQueue,
-        _errors: UnboundedSender<String>,
+        errors: UnboundedSender<String>,
         _ask: bool,
     ) -> Box<dyn AudioGuard> {
+        *self.2.lock().unwrap_or_else(PoisonError::into_inner) = Some(errors);
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((mic, speaker));
         Box::new(())
     }
@@ -355,11 +377,36 @@ struct Rig {
     relay: SocketAddr,
     sfu: FakeSfu,
     feed: VideoFeed,
+    camera_broken: Arc<AtomicBool>,
+}
+
+/// The test pattern, or a camera that does not open.
+struct TestCameraIo {
+    broken: Arc<AtomicBool>,
+    pattern: crate::video::PatternCamera,
+}
+
+impl crate::video::CameraIo for TestCameraIo {
+    fn start(
+        &mut self,
+        frames: crate::video::FrameSink,
+        errors: UnboundedSender<String>,
+    ) -> Box<dyn crate::video::CaptureGuard> {
+        if self.broken.load(Ordering::SeqCst) {
+            let _ = errors.send(format!("{}: busy", crate::video::CAMERA_OPEN_FAILED));
+            return Box::new(());
+        }
+        self.pattern.start(frames, errors)
+    }
 }
 
 impl Rig {
     async fn new() -> Self {
-        let relay = fake_relay().await;
+        Self::over(fake_relay().await).await
+    }
+
+    /// The same, with `relay` as the address of the 1-1 relay.
+    async fn over(relay: SocketAddr) -> Self {
         let sfu = FakeSfu::start().await;
         let (sink, events) = zalor_ui::event_channel();
         let (inputs, rx) = mpsc::unbounded_channel();
@@ -379,6 +426,11 @@ impl Rig {
             height: 360,
             fps: 15,
             tint: 0,
+        };
+        let camera_broken = Arc::new(AtomicBool::new(false));
+        let camera = TestCameraIo {
+            broken: camera_broken.clone(),
+            pattern: camera,
         };
         // The fake relay echoes our own tone back: echo cancellation would rightly remove it.
         let driver = CallDriver::new("imei-1".into(), sink, conv_for, audio.clone())
@@ -409,6 +461,7 @@ impl Rig {
             relay,
             sfu,
             feed,
+            camera_broken,
         }
     }
 

@@ -65,7 +65,9 @@ fn words(ui: &mut Ui, line: &str) {
 
 fn muted(ui: &mut Ui, line: &str) {
     let color = theme::palette(ui).text_secondary;
-    let line = RichText::new(line).size(text::CAPTION).color(color);
+    let line = RichText::new(line)
+        .size(crate::theme::scaled(text::CAPTION))
+        .color(color);
     ui.add(egui::Label::new(line).wrap());
 }
 

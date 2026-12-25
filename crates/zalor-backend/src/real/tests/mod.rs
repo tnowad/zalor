@@ -687,6 +687,7 @@ mod e2ee_setup;
 mod e2ee_trust;
 mod expiry;
 mod files;
+mod gallery;
 mod group_create;
 mod group_invite;
 mod history;

@@ -20,6 +20,7 @@ mod contacts;
 mod conversation;
 pub mod diagnostics;
 pub mod export_ui;
+mod gallery;
 mod groups;
 pub mod i18n;
 mod leaving;
@@ -38,6 +39,7 @@ mod time_fmt;
 mod ui_guard_tests;
 #[cfg(test)]
 mod ui_tests;
+mod writing;
 
 // Public modules keep their paths.
 pub use account::account_prefs;
@@ -49,6 +51,7 @@ pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use emoji_picker::KeptEmoji;
+pub use gallery::GalleryPrefs;
 pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
@@ -92,7 +95,16 @@ use conversation::{
 use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
 #[cfg(not(target_arch = "wasm32"))]
 use media::video_viewer;
+#[cfg(any(target_os = "android", test))]
+use media::voice_remote;
+#[cfg(target_os = "android")]
+pub use media::voice_remote::{Offered, left_alone, offered};
 use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
+/// What a voice message is called outside the app: never whose it is.
+#[cfg(target_os = "android")]
+pub fn voice_title() -> String {
+    i18n::t("chat.voice_message").to_owned()
+}
 use messages::{
     card_actions, describe, forward_dialog, log_extras, log_geometry, message_log, message_parts,
     msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
@@ -150,6 +162,7 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform::outward;
 pub use settings::auto_backup;
 pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use shell::link_intent;
@@ -158,7 +171,9 @@ pub use shell::{
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use speech_ui::Speech;
-pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use storage_job::{
+    CopyGroup, LeftFiles, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
+};
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;

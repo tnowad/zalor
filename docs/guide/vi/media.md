@@ -1,6 +1,6 @@
 # Ảnh, file và giọng nói
 
-Những gì chưa được thử với Zalo thật: việc gửi ảnh, tệp, thư mục, tin nhắn thoại, danh thiếp và
+Những gì chưa được thử với Zalo thật: việc gửi ảnh, file, thư mục, tin nhắn thoại, danh thiếp và
 ảnh chụp màn hình, cùng việc tải, phát và lưu những gì bạn nhận, mới chỉ chạy với dữ liệu giả.
 Chúng có thể lỗi hoặc hoạt động khác.
 
@@ -26,7 +26,7 @@ zalor không gửi được vị trí của bạn.
 
 ## Gửi tin nhắn thoại
 
-1. Bấm micro (**Tin nhắn thoại**) và nói.
+1. Bấm mic (**Tin nhắn thoại**) và nói.
 2. Muốn nghe lại trước, bấm **Dừng và nghe lại trước khi gửi**.
 3. Bấm **Gửi tin nhắn thoại**, hoặc **Hủy bản ghi**.
 
@@ -65,13 +65,29 @@ Muốn tìm ảnh theo chữ trong ảnh, bật **Tìm ảnh theo chữ trong �
 gì thêm cho việc này. Ảnh thu nhỏ quá bé được bỏ qua cho đến khi bạn mở ảnh. Bạn có thể tạm dừng
 việc đọc ngay dưới công tắc.
 
+## Thư viện
+
+**Thư viện** hiện ảnh, video, file, link và tin nhắn thoại của mọi cuộc trò chuyện ở một chỗ,
+theo tháng. Đó là những gì có trên thiết bị này. Lọc theo loại, trò chuyện, người gửi hoặc thời
+gian, kéo thanh bên phải để đi qua các tháng, chụm hai ngón hoặc giữ Ctrl và lăn chuột để đổi cỡ
+ảnh.
+
+Để chọn nhiều mục, bấm **Chọn**, hoặc kéo chuột qua các ảnh, hoặc nhấn giữ một ảnh rồi kéo. Sau
+đó **Lưu**, **Chuyển tiếp**, **Xóa** (chỉ ở phía bạn) hoặc **Xóa khỏi thiết bị này** (các file đã
+tải; tin nhắn vẫn còn). Có vài giây để hoàn tác việc xóa.
+
+**Ngày này năm xưa** đưa lại ảnh cùng ngày của những năm trước. Trong **Ngày này năm xưa…** bạn
+có thể tắt, bỏ một trò chuyện hoặc một người, hoặc chọn **Thông báo cho tôi** mỗi ngày một lần.
+
+**Tìm ảnh giống nhau** so sánh các ảnh đã tải. Chưa xóa gì cho đến khi bạn xác nhận.
+
 ## Giải phóng dung lượng
 
 Mở **Cài đặt** > **Dữ liệu và lưu trữ**.
 
 - **Xem và dọn dẹp** xóa ảnh, video, file đã tải của những cuộc trò chuyện bạn chọn.
   Tin nhắn không bị xóa.
-- **Xóa ở Quyền riêng tư** cạnh bộ nhớ đệm mở trang để xóa **Ảnh và bản sao tạm**, cùng lịch sử
+- **Xóa ở Quyền riêng tư** cạnh mục file tạm mở trang để xóa **Ảnh và bản sao tạm**, cùng lịch sử
   tin nhắn, file từ trò chuyện và nhật ký.
 - Có thể tắt **Tự động tải trước file và tin nhắn thoại khi nhận**.
 - **File được lưu tại thư mục** để chọn nơi lưu file.

@@ -232,6 +232,21 @@ mod imp {
                 .map_err(|e| e.to_string())
         }
 
+        /// The connection that provides notifications now. It changes when the service is
+        /// restarted, and then every id it gave out means nothing.
+        pub fn server(&self) -> Option<String> {
+            self.0
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "GetNameOwner",
+                    &(NOTIFICATIONS,),
+                )
+                .and_then(|reply| reply.body().deserialize())
+                .ok()
+        }
+
         /// Closes notification `id`. A notification already gone is not an error.
         pub fn close(&self, id: u32) {
             if let Err(e) = self.0.call_method(
@@ -583,6 +598,9 @@ mod imp {
             _custom: &[(&str, String)],
         ) -> Result<u32, String> {
             Err("no D-Bus here".into())
+        }
+        pub fn server(&self) -> Option<String> {
+            None
         }
         pub fn close(&self, _id: u32) {}
         pub fn listen_replies(&self, _on_reply: impl Fn(u32, String) + Send + 'static) {}

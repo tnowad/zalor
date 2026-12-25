@@ -3,10 +3,10 @@
 use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, call_note_store, catalog, chat_list, composer, contacts,
-    e2ee, emit_to, fetch_media, files, gif, group_admin, group_cache, group_create, group_invite,
-    group_tools, link, load_conversations, load_group_history, load_synced_history, local_history,
-    map, mark_group_read, my_profile, outbox, presence, privacy, read_local_photo, recent_store,
-    social, t, todo, translate, vanish, voice_text,
+    e2ee, emit_to, fetch_media, files, gallery, gif, group_admin, group_cache, group_create,
+    group_invite, group_tools, link, load_conversations, load_group_history, load_synced_history,
+    local_history, map, mark_group_read, my_profile, outbox, presence, privacy, read_local_photo,
+    recent_store, social, t, todo, translate, vanish, voice_text, writing_store,
 };
 
 impl<P: Platform> Runner<P> {
@@ -354,6 +354,28 @@ impl<P: Platform> Runner<P> {
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
                 }
             }
+            Command::SaveWriting { data, seq } => {
+                if let Some(live) = live {
+                    let ok = if let Some(root) = live.sync_root.clone() {
+                        let writer = live.writing_writer.clone();
+                        let (ticket, uid) = (writer.ticket(), live.uid.clone());
+                        // Awaited: what follows may count on it being on disk.
+                        tokio::task::spawn_blocking(move || {
+                            let mut written = false;
+                            writer.run(ticket, || {
+                                written = writing_store::save(&root, &uid, &data);
+                            });
+                            written
+                        })
+                        .await
+                        .unwrap_or(false)
+                    } else {
+                        true
+                    };
+                    let at = map::now();
+                    live.emit(ClientEvent::WritingSaved { seq, ok, at });
+                }
+            }
             Command::SaveRecentSearches(list) => {
                 if let Some(live) = live
                     && let Some(root) = live.sync_root.clone()
@@ -389,6 +411,11 @@ impl<P: Platform> Runner<P> {
             Command::Outbox(_) => self.emit(ClientEvent::Error {
                 message: t("outbox.signed_out").into(),
             }),
+            Command::Gallery(command) => {
+                if let Some(live) = live {
+                    gallery::command(live, command);
+                }
+            }
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
             | Command::Recall { .. }
@@ -546,6 +573,9 @@ impl<P: Platform> Runner<P> {
             }
             CallCommand::Talk { on } => {
                 self.call_input(call::CallInput::Talk(on));
+            }
+            CallCommand::ResumeSound => {
+                self.call_input(call::CallInput::ResumeSound);
             }
             CallCommand::PauseShare { on } => {
                 self.call_input(call::CallInput::PauseShare(on));

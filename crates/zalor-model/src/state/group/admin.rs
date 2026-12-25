@@ -244,6 +244,8 @@ impl State {
             }
             AdminEvent::Left { conv } => self.forget_group(&conv),
             AdminEvent::Disbanded { conv } => {
+                self.planned_stop_sends(&conv);
+                self.planner_left(&conv);
                 self.group_admin.entry(&conv).disbanded = true;
             }
             AdminEvent::LinkPreviewed(preview) => {
@@ -355,6 +357,8 @@ impl State {
         }
         if removed_me {
             info.removed = true;
+            self.planned_stop_sends(conv);
+            self.planner_left(conv);
         }
         self.count_members(conv, -i64::try_from(gone).unwrap_or(0));
     }
@@ -362,6 +366,7 @@ impl State {
     /// `conv` leaves the list with its messages (the account left, or the owner disbanded it
     /// here). No command is sent: the server already knows.
     fn forget_group(&mut self, conv: &ConvId) {
+        self.planned_stop(conv);
         if let Some(c) = self.conversations.remove(conv) {
             self.log_history(crate::state::HistoryOp::DropChat {
                 conv: conv.clone(),
@@ -376,5 +381,7 @@ impl State {
             self.active = None;
         }
         self.group_admin.forget(conv);
+        self.planner_left(conv);
+        self.planner_scrub(conv, None);
     }
 }

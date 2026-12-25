@@ -7,7 +7,7 @@ use crate::real::{
     blocking, call, call_note_store, composer, config_from_session, connection, draft_store, e2ee,
     emoji, files, group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc,
     my_profile, outbox, password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store,
-    t, tf, todo, vanish, versions_live, voice_text, watch,
+    t, tf, todo, vanish, versions_live, voice_text, watch, writing_store,
 };
 
 impl<P: Platform> Runner<P> {
@@ -287,6 +287,7 @@ impl<P: Platform> Runner<P> {
             versions: Mutex::new(versions),
             versions_writer: list_store::Writer::default(),
             drafts: draft_store::Store::with(drafts),
+            writing_writer: list_store::Writer::default(),
             server_versions,
             list_writer: list_store::Writer::default(),
             group_timer: group_cache::Timer::default(),
@@ -333,6 +334,19 @@ impl<P: Platform> Runner<P> {
             e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
             live.outbox.show(&self.events, &live.fence);
+            // Only the process that has the account's queue plans and sends: never twice.
+            if live.sync_root.is_none() || live.outbox.owns_account() {
+                let data = match live.sync_root.clone() {
+                    Some(root) => {
+                        let uid = live.uid.clone();
+                        tokio::task::spawn_blocking(move || writing_store::load(&root, &uid))
+                            .await
+                            .unwrap_or_default()
+                    }
+                    None => zalor_model::writing::WritingData::default(),
+                };
+                self.emit(ClientEvent::WritingLoaded(Box::new(data)));
+            }
             if let Some(root) = live.sync_root.clone() {
                 let uid = live.uid.clone();
                 let stored = tokio::task::spawn_blocking(move || recent_store::load(&root, &uid))

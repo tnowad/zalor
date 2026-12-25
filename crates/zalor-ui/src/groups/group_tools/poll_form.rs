@@ -272,7 +272,7 @@ fn deadline_field(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
         Pos2::new(rect.max.x - 14.0, rect.center().y),
         Align2::RIGHT_CENTER,
         icons::CALENDAR_BLANK,
-        FontId::proportional(text::HEADLINE),
+        crate::theme::regular(text::HEADLINE),
         p.text_secondary,
     );
     frame(ui, rect, response.has_focus());

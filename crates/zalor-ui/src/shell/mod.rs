@@ -532,6 +532,18 @@ pub trait DesktopHooks {
         false
     }
 
+    /// Whether [`Self::on_this_day`] shows anything.
+    fn notifies_on_this_day(&self) -> bool {
+        false
+    }
+
+    /// Say that the gallery has photos from this day in earlier years. Only when the user
+    /// switched it on; a count alone. Must not block. `false` when this is not the moment
+    /// (do not disturb, busy mode, the night): it is asked again later.
+    fn on_this_day(&mut self, _count: usize, _busy: bool) -> bool {
+        false
+    }
+
     /// The app is about to exit.
     fn exiting(&mut self) {}
 }

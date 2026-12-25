@@ -138,6 +138,17 @@ impl ScreenSource {
     }
 }
 
+/// How the sound and picture of a 1-1 call are doing, for those who ask for the numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallFigures {
+    /// Sound that did not arrive in the last second, of 100.
+    pub lost_percent: u8,
+    /// How long their sound is held to smooth out the network.
+    pub delay_ms: u16,
+    /// Our picture as sent: width, height, pictures a second, kb/s.
+    pub video: Option<(u32, u32, u32, u32)>,
+}
+
 /// Call commands beyond the 1-1 ones of [`crate::Command`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallCommand {
@@ -149,27 +160,52 @@ pub enum CallCommand {
         invitees: Vec<UserId>,
     },
     /// Join an [`OngoingGroupCall`].
-    JoinGroupCall { call_id: u32, video: bool },
+    JoinGroupCall {
+        call_id: u32,
+        video: bool,
+    },
     /// Share `source` in place of the camera, or stop sharing (`None`).
-    ShareScreen { source: Option<ScreenSource> },
+    ShareScreen {
+        source: Option<ScreenSource>,
+    },
     /// Ring more members of the group into the running group call.
-    InviteToGroupCall { invitees: Vec<UserId> },
+    InviteToGroupCall {
+        invitees: Vec<UserId>,
+    },
     /// Stop (or resume) playing one member of the group call here.
-    SilenceMember { uid: u32, on: bool },
+    SilenceMember {
+        uid: u32,
+        on: bool,
+    },
     /// Hold or resume the running 1-1 call.
-    Hold { on: bool },
+    Hold {
+        on: bool,
+    },
     /// Play the running call louder.
     BoostVolume,
     /// Show our camera's picture for the check in Settings > Calls, or stop. No call.
-    TestCamera { on: bool },
+    TestCamera {
+        on: bool,
+    },
     /// Play nobody here.
-    Deafen { on: bool },
+    Deafen {
+        on: bool,
+    },
     /// Play one person (media UID; 0 in a 1-1 call) at this percent.
-    Volume { uid: u32, percent: u16 },
+    Volume {
+        uid: u32,
+        percent: u16,
+    },
     /// Push to talk: send our voice although muted, or stop.
-    Talk { on: bool },
+    Talk {
+        on: bool,
+    },
     /// Send no picture of the shared screen for now.
-    PauseShare { on: bool },
+    /// Play again after a speaker or headset went away.
+    ResumeSound,
+    PauseShare {
+        on: bool,
+    },
     /// How wide the group members' tiles are drawn, so that the pictures asked for fit them.
     TileWidths(Vec<(u32, u32)>),
     /// Store the call notes on this computer.
@@ -241,6 +277,18 @@ pub struct Redial {
 /// Call events beyond the 1-1 ones of [`crate::ClientEvent`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum CallUpdate {
+    /// The network is too weak for our video: only the sound goes out (or both again).
+    VideoHeld { call_id: u32, on: bool },
+    /// The numbers behind the connection, about once a second.
+    Figures { call_id: u32, figures: CallFigures },
+    /// Nothing has come from anyone in a group call for long: the user decides.
+    Silent { call_id: u32, on: bool },
+    /// This system cannot tell when a headset is unplugged.
+    OutputUnwatched { call_id: u32 },
+    /// Our camera stopped and is off now.
+    CameraLost { call_id: u32 },
+    /// The speaker or headset in use went away: nothing plays until the user says so.
+    OutputLost { call_id: u32 },
     /// The client started the group call the user asked for (or joined one).
     GroupStarted {
         call_id: u32,
@@ -295,6 +343,12 @@ zalo_redact::redacted_debug!(
         GroupIncoming,
         Members,
         Speaking,
+        VideoHeld,
+        Figures,
+        OutputLost,
+        OutputUnwatched,
+        Silent,
+        CameraLost,
         OngoingGone,
         PeerHold,
         Noisy,

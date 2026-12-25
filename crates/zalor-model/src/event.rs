@@ -476,6 +476,15 @@ pub enum ClientEvent {
     },
     /// The drafts stored for this account, when it signs in.
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// What is kept for writing ([`crate::writing`]), when the account signs in.
+    WritingLoaded(Box<crate::writing::WritingData>),
+    /// The answer to [`crate::Command::SaveWriting`].
+    WritingSaved {
+        seq: u64,
+        ok: bool,
+        /// When it was answered.
+        at: Timestamp,
+    },
     /// The stored recent searches ([`crate::recent_search`]).
     RecentSearchesLoaded(Vec<ConvId>),
     /// The stored search keywords (at sign-in).
@@ -515,6 +524,8 @@ pub enum ClientEvent {
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
     Vanish(crate::vanish::VanishEvent),
+    /// The gallery ([`crate::gallery`]).
+    Gallery(crate::gallery::GalleryEvent),
     /// Where block sharing is on ([`crate::sharing`]).
     Sharing(crate::sharing::SharingEvent),
     /// The text of a voice message, or that it did not come ([`crate::voice_text`]).
@@ -702,6 +713,8 @@ zalo_redact::redacted_debug!(
         QuickMessagesLoaded,
         QuickMessageChanged,
         DraftsLoaded,
+        WritingLoaded,
+        WritingSaved,
         RecentSearchesLoaded,
         ComposerLoadFailed,
         Contacts,
@@ -744,6 +757,7 @@ zalo_redact::redacted_debug!(
         Translate,
         Todo,
         Vanish,
+        Gallery,
         AutoReply,
         Password,
         List,

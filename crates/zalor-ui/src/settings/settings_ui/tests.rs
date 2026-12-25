@@ -222,7 +222,12 @@ fn the_storage_page_shows_the_parts_and_sends_deleting_to_privacy() {
         assert!(painted(&shapes, "Media messages"), "{:?}", texts(&shapes));
         h.scroll_to_end();
         let shapes = h.settle();
-        for text in ["Cache", "System data", "Other account(s)", "5.0 KB"] {
+        for text in [
+            "Temporary files",
+            "System data",
+            "Other account(s)",
+            "5.0 KB",
+        ] {
             assert!(painted(&shapes, text), "{text}: {:?}", texts(&shapes));
         }
         assert!(storage_jobs(&h).is_empty(), "a report is there: no scan");
@@ -299,15 +304,15 @@ fn the_general_switches_edit_the_preferences() {
     let mut h = Harness::new(Page::General);
     with_lang(Lang::En, || {
         assert!(!h.prefs.autostart);
-        h.click("Start zalor when I log in");
+        h.click("Start zalor when I sign in");
         assert!(h.prefs.autostart);
-        h.click("Start zalor when I log in");
+        h.click("Start zalor when I sign in");
         assert!(!h.prefs.autostart);
 
         // Start minimised needs start-at-login first.
         h.click("Start minimised to the tray");
         assert!(!h.prefs.start_minimized);
-        h.click("Start zalor when I log in");
+        h.click("Start zalor when I sign in");
         h.click("Start minimised to the tray");
         assert!(h.prefs.autostart && h.prefs.start_minimized);
 
@@ -571,8 +576,8 @@ fn outcomes_are_worded_in_the_current_language() {
                 conversations: 1,
                 cut: true,
             },
-            "Imported 1 messages in 1 conversations.\nThe backup holds more than zalor reads from one table (5,000,000 rows): the rest were left out.",
-            "Đã nhập 1 tin nhắn trong 1 cuộc trò chuyện.\nBản sao lưu nhiều hơn mức zalor đọc từ một bảng (5.000.000 dòng): phần còn lại bị bỏ qua.",
+            "Imported 1 messages in 1 conversations.\nThe backup is larger than zalor can read (over 5,000,000 entries in one list), so some were left out.",
+            "Đã nhập 1 tin nhắn trong 1 cuộc trò chuyện.\nBản sao lưu lớn hơn mức zalor đọc được (một danh sách có hơn 5.000.000 mục) nên một số mục bị bỏ qua.",
         ),
         (
             BackupOutcome::Exported,

@@ -6,6 +6,7 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 mod desktop;
+mod gallery;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
@@ -153,6 +154,13 @@ pub struct UiApp {
     starred: StarredList,
     /// The Cloud storage page (My Documents).
     my_docs: MyDocs,
+    /// The Gallery section ([`Section::Gallery`]).
+    gallery: crate::gallery::Gallery,
+    /// Downloads the gallery is to remove, waiting for the storage job to be free.
+    /// The removal the storage job was given last, until it says how it went.
+    gallery_removing: Option<crate::StorageRequest>,
+    gallery_removals: Vec<crate::StorageRequest>,
+    gallery_tried: i64,
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
     noti: NotiCenter,
     noti_open: bool,
@@ -349,6 +357,10 @@ impl UiApp {
             jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
+            gallery: crate::gallery::Gallery::default(),
+            gallery_removing: None,
+            gallery_removals: Vec::new(),
+            gallery_tried: 0,
             noti: NotiCenter::default(),
             noti_open: false,
             catch_up: CatchUpPage::default(),
@@ -752,9 +764,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
-                self.model
-                    .lock()
-                    .call_intent(|state| state.set_talking(false));
+                let mut core = self.model.lock();
+                core.call_intent(|state| state.set_talking(false));
+                core.video().set_unseen(!self.video.popped());
                 return;
             }
         }
@@ -890,6 +902,7 @@ impl UiApp {
             self.export.lock();
             // The desktop keeps showing what was last published: say it again, without names.
             self.media_frame(ui.ctx(), &mut core, true);
+            self.drive_gallery(ui.ctx(), &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -941,6 +954,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.drive_gallery(ui.ctx(), &mut core);
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
@@ -1143,6 +1157,9 @@ impl UiApp {
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
             discard_copies(&crate::platform::drop_shares());
+            if let Some(platform) = crate::platform::get() {
+                platform.forget_handed_out();
+            }
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
@@ -1191,6 +1208,7 @@ impl UiApp {
         self.catch_up = CatchUpPage::default();
         self.catch_up_open = false;
         self.my_docs = MyDocs::default();
+        self.gallery = crate::gallery::Gallery::default();
         self.noti = NotiCenter::default();
         self.todo = crate::todo_ui::TodoUi::default();
         self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
@@ -1328,7 +1346,10 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             desktop.hooks.exiting();
         }
-        let mut core = self.model.lock();
+        let model = self.model.clone();
+        let mut core = model.lock();
+        // What was shown as deleted goes before the client is told to stop.
+        self.gallery_exit(&egui::Context::default(), &mut core);
         // What a conversation window had typed since its last pause.
         self.popouts.close_all(&mut self.conversation, &mut core);
         self.chat_list.settle_undo(&mut core);

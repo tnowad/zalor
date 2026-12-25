@@ -6,6 +6,7 @@
 //! by `build-apk.sh` next to this crate.
 #![cfg(target_os = "android")]
 
+mod alarms;
 mod backups;
 mod diagnostics;
 mod gallery;
@@ -166,6 +167,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             ..ModelOptions::default()
         },
     );
+    voice_controls::watch_model(model.clone());
     notify::apply_file_prefs(&app);
     // The last run's chat list, before the first frame and any network call.
     let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {
@@ -175,6 +177,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .ok()
     });
     backups::install(&app, &model, &waker);
+    alarms::install(&app, &model);
     // A paused app may be ended without another word: save at once.
     notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
     let (desktop, notices) = notify::start(&app, &waker, &model)?;

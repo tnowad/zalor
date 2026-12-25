@@ -67,7 +67,8 @@ use chat::history::{
 };
 use chat::local_history;
 use chat::{
-    actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
+    actions, chat_list, cloud_segments, gallery, remote_delete, social, translate, vanish,
+    voice_text,
 };
 pub(crate) use composer::my_stickers::restore as restore_stickers;
 use composer::{emoji, gif, link, quick_manage, sticker_store};
@@ -89,6 +90,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use stores::{
     call_note_store, draft_store, list_store, recent_store, synced_search, versions_live,
+    writing_store,
 };
 use zalor_ui::i18n::{t, tf};
 
@@ -221,6 +223,8 @@ struct Live<T> {
     outbox: Arc<outbox::Outbox>,
     /// The composer drafts ([`draft_store`]).
     drafts: draft_store::Store,
+    /// Orders the writes of [`writing_store`].
+    writing_writer: list_store::Writer,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
     server_versions: zalo_client::versions::ServerVersions,
     /// Orders the cache's background writes and stops them at sign-out.
@@ -287,7 +291,7 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 4], String)>,
+    ended: Vec<(files::Fence, [list_store::Writer; 5], String)>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,

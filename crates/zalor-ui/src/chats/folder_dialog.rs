@@ -256,7 +256,7 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
     }
     ui.label(
         RichText::new(t("folders.local_note"))
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }
@@ -340,8 +340,26 @@ fn chat_choices(ui: &mut Ui, state: &State, draft: &mut Draft) {
                 ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
                     ui.set_min_height(height);
                     ui.set_max_height(height);
-                    let name = name.replace('\n', " ");
-                    let cut: String = name.chars().take(40).collect();
+                    // One line: the rows of this list are all as tall.
+                    let mut cut: String = name.replace('\n', " ").chars().take(40).collect();
+                    let room = ui.available_width() - 2.0 * size::ICON_LARGE;
+                    let font = theme::regular(text::BODY);
+                    let wide = |words: &str| {
+                        ui.painter()
+                            .layout_no_wrap(
+                                words.to_owned(),
+                                font.clone(),
+                                egui::Color32::PLACEHOLDER,
+                            )
+                            .size()
+                            .x
+                    };
+                    if wide(&cut) > room {
+                        while !cut.is_empty() && wide(&format!("{cut}\u{2026}")) > room {
+                            cut.pop();
+                        }
+                        cut.push('\u{2026}');
+                    }
                     if Checkbox::new(id, on, &cut).show_row(ui, None).clicked() {
                         if on {
                             rules.chats.remove(*conv);

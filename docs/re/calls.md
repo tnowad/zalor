@@ -585,6 +585,7 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
 | camera / decode threads, preview, fake peer | `crates/zalor-backend/src/video.rs` |
 | driver wiring | `crates/zalor-backend/src/real/call/mod.rs` (`CallInput::{Dial{video}, Camera, ShareScreen}`) |
 | send-side rate control on the ladder | `zalo_call::bwe::RateController` (in `RelaySession`, `RelayEvent::VideoRung`) |
+| (zalor's own) video pause below the lowest rung, silent group call ends after 90 s | `RateController::video_paused`, `RelayEvent::VideoHeld`, `GroupConfig::media_lost`; no new message to Zalo, only what is sent less or a normal leave |
 | camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `crates/zalor-backend/src/real/call/camera.rs` (`start_preview`), `zalor_ui::call_bar` |
 | pictures to the UI | `zalor_model::VideoFeed` (latest RGBA per source) |
 | stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `calls/video_view.rs`, `calls/call_bar.rs` |

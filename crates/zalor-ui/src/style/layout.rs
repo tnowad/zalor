@@ -38,6 +38,53 @@ pub const ZOOM_MIN: f32 = 0.5;
 pub const ZOOM_MAX: f32 = 3.0;
 pub const ZOOM_STEP: f32 = 0.1;
 
+/// Below this a large screen (an unfolded phone, a small tablet) shows one pane; it has room for
+/// two well before a window on a desktop is worth splitting.
+#[cfg(any(target_os = "android", test))]
+const LARGE_NARROW_BELOW: f32 = 660.0;
+
+thread_local! {
+    static NARROW: std::cell::Cell<f32> = const { std::cell::Cell::new(NARROW_BELOW) };
+}
+
+/// Says whether the screen is a large one (Android: 600 dp each way).
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_large_screen(large: bool) {
+    NARROW.set(if large {
+        LARGE_NARROW_BELOW
+    } else {
+        NARROW_BELOW
+    });
+}
+
+fn fold_id() -> egui::Id {
+    egui::Id::unique("zalor-fold")
+}
+
+/// Where a hinge or fold running from top to bottom divides the window, in points from the left.
+pub(crate) fn fold(ctx: &Context) -> Option<f32> {
+    ctx.data(|d| d.get_temp(fold_id()))
+}
+
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only a phone has a hinge")
+)]
+pub(crate) fn set_fold(ctx: &Context, at: Option<f32>) {
+    if fold(ctx) == at {
+        return;
+    }
+    ctx.data_mut(|d| {
+        if let Some(at) = at {
+            d.insert_temp(fold_id(), at);
+        } else {
+            d.remove::<f32>(fold_id());
+        }
+    });
+    ctx.request_repaint();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutMode {
     Narrow,
@@ -48,7 +95,7 @@ pub enum LayoutMode {
 impl LayoutMode {
     /// The mode for a window `width` points wide.
     pub fn for_width(width: f32) -> Self {
-        if width < NARROW_BELOW {
+        if width < NARROW.get() {
             Self::Narrow
         } else if width < WIDE_FROM {
             Self::Medium
@@ -179,6 +226,7 @@ pub(crate) fn system_text_rest(ctx: &Context) -> f32 {
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn set_system_text_rest(ctx: &Context, rest: f32) {
     ctx.data_mut(|d| d.insert_temp(text_rest_id(), rest));
+    crate::theme::set_text_scale(ctx, rest);
 }
 
 /// The zoom the user chose, which is what is shown, stepped and saved.
@@ -343,5 +391,15 @@ mod tests {
         assert!((frame(vec![press(Key::Equals)]) - 1.2).abs() < 1e-6);
         assert!((frame(vec![press(Key::Minus)]) - 1.1).abs() < 1e-6);
         assert!((frame(vec![press(Key::Num0)]) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_large_screen_shows_two_panes_sooner() {
+        assert_eq!(LayoutMode::for_width(673.0), LayoutMode::Narrow);
+        set_large_screen(true);
+        assert_eq!(LayoutMode::for_width(673.0), LayoutMode::Medium);
+        assert_eq!(LayoutMode::for_width(411.0), LayoutMode::Narrow);
+        set_large_screen(false);
+        assert_eq!(LayoutMode::for_width(673.0), LayoutMode::Narrow);
     }
 }

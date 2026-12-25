@@ -50,6 +50,8 @@ pub(super) struct PhotoTexts {
     entries: HashMap<(ConvId, MsgId), PhotoText>,
     /// The stored list was read: only then is it written over.
     loaded: bool,
+    /// The history was deleted: what is still to be read from the disk is not taken.
+    forgotten: bool,
     gone: Vec<Gone>,
     dirty: bool,
     /// The setting is off and the files of every account are still to be removed.
@@ -157,8 +159,8 @@ impl State {
     /// The stored list, read at sign-in.
     pub fn load_photo_texts(&mut self, stored: Vec<PhotoText>) {
         let p = &mut self.photo_texts;
-        // Nothing stored is no news to anyone.
-        if stored.is_empty() {
+        // Nothing stored is no news to anyone; neither is what was deleted before it was read.
+        if stored.is_empty() || p.forgotten {
             p.loaded = true;
             p.gone.clear();
             return;
@@ -255,6 +257,9 @@ impl State {
         let p = &mut self.photo_texts;
         p.entries.clear();
         p.gone.clear();
+        // The empty list replaces the stored one, also one not read yet.
+        p.forgotten = true;
+        p.loaded = true;
         p.dirty = true;
         self.mark_changed();
     }
@@ -468,6 +473,20 @@ mod tests {
         s.add_photo_text(&conv, &msg, "hoá đơn", true);
         assert!(!s.wants_photo_text(&conv, &msg, true));
         assert_eq!(s.photo_texts().next().unwrap().text, "hoá đơn");
+    }
+
+    #[test]
+    fn deleting_the_history_before_the_stored_list_is_read_still_counts() {
+        let (mut s, conv, msg) = state();
+        s.add_photo_text(&conv, &msg, "x", true);
+        let stored = s.take_photo_texts(None).unwrap();
+        let mut s = State::new();
+        s.set_photo_search(true);
+        s.forget_photo_texts();
+        assert_eq!(s.take_photo_texts(None), Some(Vec::new()), "written now");
+        s.load_photo_texts(stored);
+        assert!(words(&s).is_empty(), "read late");
+        assert_eq!(s.take_photo_texts(None), None);
     }
 
     #[test]

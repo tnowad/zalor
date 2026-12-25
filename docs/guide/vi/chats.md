@@ -23,6 +23,13 @@ tắt **Nhấn Enter để gửi** trong **Cài đặt**.
 - **Định dạng văn bản** để in đậm, in nghiêng hoặc tô màu chữ.
 - Trong nhóm, gõ @ để nhắc tên ai đó.
 
+## Trợ giúp khi soạn
+
+**Khung soạn lớn**, **Gửi sau**, **Tin hẹn gửi** và **Tin nhắn nhanh của tôi** nằm ở dấu ba chấm
+của ô nhập. Tin hẹn bằng **Gửi sau** chờ trên thiết bị này và chỉ được gửi khi zalor đang chạy.
+Bấm chuột phải hoặc nhấn giữ một từ được đánh dấu để xem gợi ý, **Thêm vào từ điển** và
+**Không kiểm tra trò chuyện này**. **Kiểm tra chính tả** trong Cài đặt tắt việc đánh dấu.
+
 ## Khi mất mạng
 
 Những gì bạn viết hoặc đính kèm khi không có mạng được giữ trên thiết bị này và gửi theo thứ tự
@@ -63,7 +70,7 @@ Bấm chuột phải vào tin. Trên màn hình cảm ứng, nhấn giữ tin, h
 | giữ tin ở đầu cuộc trò chuyện | **Ghim tin nhắn** |
 | sao chép một phần | **Chọn chữ** |
 
-Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm ở mục **Đánh Dấu** trên thanh bên.
+Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm ở mục **Đánh dấu** trên thanh bên.
 
 ## Làm việc với cả cuộc trò chuyện
 
@@ -79,7 +86,7 @@ Khi **Hoàn tác xóa trò chuyện** đang bật (**Cài đặt** > **Cài đ�
 Mọi thứ ở đây chỉ nằm trên máy này: Zalo và điện thoại của bạn không thấy.
 
 - **Phân loại** phía trên danh sách còn dùng để lọc: **Chưa đọc**, **Nhắc đến tôi**, **Nhóm**,
-  **Cá nhân**, **Tin cuối là của họ**, **Đang chờ gửi**.
+  **Cá nhân**, **Họ nhắn sau cùng**, **Đang chờ gửi**.
 - Thư mục: mở **Thư mục…** trong **Thêm** (nút ba chấm phía trên danh sách). Mỗi thư mục là một
   thẻ riêng, gồm các trò chuyện theo quy tắc của nó hoặc được thêm bằng **Thêm vào thư mục** trong
   menu của trò chuyện.
@@ -97,9 +104,23 @@ khi bạn bật trong "Tùy chọn". "Đang chờ" hiện các câu hỏi chưa 
 "Tùy chọn" cũng có tóm tắt hằng ngày (chỉ số lượng) và trò chuyện gợi ý, có thể xóa hoặc tắt.
 
 Trò chuyện có nhiều tin mới hiện thanh "Trong lúc bạn vắng" với nút đến tin chưa đọc đầu tiên,
-lượt nhắc tên, trả lời, bình chọn, tệp, và tóm tắt ai đã nhắn, có liên kết nào.
+lượt nhắc tên, trả lời, bình chọn, file, và tóm tắt ai đã nhắn, có link nào.
 
 ## Chỉnh cho dễ dùng
 
 Trong **Cài đặt** > **Cài đặt chung** bạn đổi được **Chủ đề**, **Ngôn ngữ**,
 **Cỡ chữ trong trò chuyện** và **Hình nền cho tất cả trò chuyện**.
+
+## Lịch hẹn và nhắc hẹn
+
+**To-Do** > **Lịch hẹn** liệt kê mọi thứ có ngày giờ: công việc, nhắc hẹn, trò chuyện và tin
+nhắn tạm ẩn, bình chọn sắp kết thúc và sinh nhật, kèm ngày âm lịch. Gõ chẳng hạn
+"mai 3h chiều gọi mẹ" vào ô ở trên cùng, hoặc bấm **Nhắc hẹn mới**. Nhắc hẹn đó chỉ nằm trên
+thiết bị này, có thể lặp theo âm lịch và bị xoá khi đăng xuất. Tin nhắn có nhắc đến thời gian
+sẽ hiện nút **Nhắc tôi** phía trên ô soạn tin.
+
+Trên máy tính, zalor phải đang chạy mới nhắc được; bản chạy trên trình duyệt không nhắc hẹn.
+Trên Android, điện thoại vẫn nhắc khi zalor đã đóng, chỉ là không nói nhắc việc gì. Việc đến hạn khi zalor đã đóng hoặc máy đang ngủ được báo
+một lần, và nhắc hẹn chờ hết giờ yên tĩnh. **Xuất tệp .ics** và **Nhập tệp .ics** chuyển nhắc
+hẹn qua lại với ứng dụng lịch bằng tệp; không gửi gì đi đâu cả. Nhắc hẹn và bình chọn trong trò
+chuyện hiện ra khi zalor đã thấy chúng trên thiết bị này.

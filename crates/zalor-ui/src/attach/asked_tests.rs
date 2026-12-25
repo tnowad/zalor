@@ -28,6 +28,7 @@ fn asked(account: &str, dropped: bool) -> (AttachUi, crate::SharedModel) {
             .map(|n| PathBuf::from(format!("/nowhere/báo cáo tài chính quý {n}.xlsx")))
             .collect(),
         dropped,
+        as_files: false,
     };
     let ui = AttachUi {
         asked: Some(asked),

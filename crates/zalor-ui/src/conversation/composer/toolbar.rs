@@ -96,6 +96,7 @@ pub(super) struct Toolbar<'a> {
     pub quick_pick: &'a mut Option<String>,
     pub manage_quick: &'a mut bool,
     pub record: &'a mut bool,
+    pub writing: &'a mut Option<super::writing::Tool>,
 }
 
 impl Toolbar<'_> {
@@ -423,7 +424,43 @@ impl Toolbar<'_> {
                 self.actions.push(action);
             }
         }
+        self.writing_entries(ui);
         urgency::menu(ui, state, conv, self.out);
+    }
+
+    /// The writing tools ([`super::writing`]).
+    fn writing_entries(&mut self, ui: &mut Ui) {
+        for (icon, label, tool) in [
+            (
+                icons::NOTE_PENCIL,
+                "writing.editor_title",
+                super::writing::Tool::Editor,
+            ),
+            (
+                icons::ALARM,
+                "writing.send_later",
+                super::writing::Tool::Later,
+            ),
+            (
+                icons::ALARM,
+                "writing.planned_title",
+                super::writing::Tool::Planned,
+            ),
+            (
+                crate::icons::LIGHTNING,
+                "writing.library_title",
+                super::writing::Tool::Library,
+            ),
+            (
+                crate::icons::TEXT_AA,
+                "writing.spelling_title",
+                super::writing::Tool::Spelling,
+            ),
+        ] {
+            if ui.button(format!("{icon}  {}", t(label))).clicked() {
+                *self.writing = Some(tool);
+            }
+        }
     }
 }
 

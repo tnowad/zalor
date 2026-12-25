@@ -12,8 +12,10 @@ mod chat;
 mod chat_order;
 mod composer;
 mod conversations;
+mod gallery;
 mod group;
 mod guard;
+pub use gallery::GALLERY_MAX_ACT;
 mod history_log;
 mod history_query;
 mod media;
@@ -32,6 +34,8 @@ mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
 mod organizer;
+mod planner;
+pub use planner::{AgendaItem, AgendaRef, AgendaUndo, PlannerDue};
 pub(crate) mod presence;
 mod snapshot;
 mod todo;
@@ -237,6 +241,7 @@ pub struct State {
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
+    gallery: crate::gallery::Gallery,
     history_queries: history_query::HistoryQueries,
     photo_texts: photo_text::PhotoTexts,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
@@ -248,6 +253,8 @@ pub struct State {
     pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// What is kept for writing ([`crate::writing`]).
+    pub(crate) writing: crate::writing::Writing,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
     pub(crate) search_words: crate::recent_search::SearchWords,
@@ -269,9 +276,9 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
-    group_admin: crate::group_admin::GroupAdmin,
+    pub(crate) group_admin: crate::group_admin::GroupAdmin,
     invites: crate::group_invite::Invites,
-    contacts: crate::contacts::Contacts,
+    pub(crate) contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
     pub(crate) security: crate::account_security::Security,
     translator: crate::translate::Translator,

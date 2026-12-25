@@ -45,3 +45,5 @@ pub(crate) mod transfer_tests;
 pub(crate) mod video_player_tests;
 #[cfg(test)]
 pub(crate) mod video_tests;
+#[cfg(test)]
+mod words_tests;
