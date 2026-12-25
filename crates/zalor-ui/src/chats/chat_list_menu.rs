@@ -112,7 +112,7 @@ pub enum MenuItem {
 
 /// What the menu offers for `conv`, in the official order (`docs/re/chat-list-actions.md` §1):
 /// pin | label, read mark, nickname | add to group, mute, the tab, hide, delete | unfriend or
-/// leave group, report. `muted` is whether `conv` is muted now.
+/// leave group, report. Archive, snooze and folders stand with the tab, apart from the rest. `muted` is whether `conv` is muted now.
 pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     let Some(c) = state.conversation(conv) else {
         return Vec::new();
@@ -152,6 +152,8 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
         items.push(MenuItem::Extra(Extra::AddToGroup));
     }
     items.push(MenuItem::Mute { muted });
+    // Where the chat is listed, apart from the two above and from what takes it away.
+    items.push(MenuItem::Separator);
     if state.privacy().separate_tabs() {
         items.push(match c.tab {
             ChatTab::Focused => action(
@@ -163,6 +165,10 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
                 ListIntent::Archive(conv.clone(), false),
             ),
         });
+    }
+    // Not twice running where nothing stands between (no tabs).
+    if items.last() != Some(&MenuItem::Separator) {
+        items.push(MenuItem::Separator);
     }
     if state.is_hidden(conv) {
         items.push(action(
@@ -738,6 +744,33 @@ mod tests {
             ]
         );
         assert!(menu_items(&s, &ConvId::new("nope"), false).is_empty());
+    }
+
+    #[test]
+    fn no_entry_or_line_stands_twice() {
+        use zalor_model::privacy::{PrivacyEvent, PrivacyKey};
+        let mut s = state();
+        for tabs in [1, 0] {
+            s.apply(ClientEvent::Privacy(PrivacyEvent::Loaded(vec![(
+                PrivacyKey::ArchivedChatStatus,
+                tabs,
+            )])));
+            assert_eq!(s.privacy().separate_tabs(), tabs == 1);
+            for conv in ["a", "e", "g1"] {
+                let items = menu_items(&s, &ConvId::new(conv), false);
+                let mut seen = labels(&items);
+                let all = seen.len();
+                seen.sort_unstable();
+                seen.dedup();
+                assert_eq!(seen.len(), all, "{conv} {tabs}");
+                assert!(
+                    !items
+                        .windows(2)
+                        .any(|w| w[0] == MenuItem::Separator && w[1] == MenuItem::Separator),
+                    "{conv} {tabs}"
+                );
+            }
+        }
     }
 
     #[test]

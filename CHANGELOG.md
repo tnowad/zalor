@@ -240,6 +240,8 @@
   can sign out other web or PC sessions; an empty chat list names a next step; the chat title
   has more room on a narrow screen; plainer words in Settings; the two preview switches sit under
   the one that turns them off.
+- A message's menu lists "Add to collection" once, and long menus are no longer cut off at 400
+  points in a window with room for them.
 - A voice message sent on to another site names that site on the card before the press that
   loads it, as pictures and videos do.
 - A Zalo address that sends a download on to another site is not followed by itself: it now says
