@@ -556,6 +556,11 @@ pub fn paint(
         )
     });
     let mut actions = Vec::new();
+    // Sent on to a site that is not Zalo's: the card names it before the press that goes there.
+    let elsewhere = (!playing)
+        .then(|| crate::media::moved_to(ui.ctx(), url))
+        .flatten()
+        .map(|host| crate::media::shown_host(Some(&host), url));
     // The bars stand a whole number of points apart, as many as fit: a narrow card draws fewer
     // of them rather than unevenly spaced ones.
     let levels = bar_levels(entry.as_ref());
@@ -586,10 +591,10 @@ pub fn paint(
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if playing {
-            crate::i18n::t("chat.voice_pause")
-        } else {
-            crate::i18n::t("chat.voice_play")
+        .on_hover_text(match &elsewhere {
+            _ if playing => crate::i18n::t("chat.voice_pause").to_owned(),
+            Some(host) => crate::i18n::tf("media.load_from", &[("host", host)]),
+            None => crate::i18n::t("chat.voice_play").to_owned(),
         });
     let wave_response = ui
         .interact(
@@ -655,11 +660,19 @@ pub fn paint(
         ),
         _ => zalor_model::format_duration(u32::try_from(total / 1000).unwrap_or(0)),
     };
-    let galley = ui.painter().layout_no_wrap(
-        label,
-        crate::theme::regular(text::CAPTION),
-        p.text_secondary,
-    );
+    let font = crate::theme::regular(text::CAPTION);
+    let galley = match &elsewhere {
+        Some(host) => crate::media::host_label(
+            ui.painter(),
+            "media.load_from",
+            host,
+            &font,
+            p.text_secondary,
+            right - wave.min.x,
+            1,
+        ),
+        None => ui.painter().layout_no_wrap(label, font, p.text_secondary),
+    };
     ui.painter().galley(
         Pos2::new(wave.min.x, rect.max.y - 4.0 - galley.size().y),
         galley,
@@ -867,6 +880,50 @@ mod tests {
             let heard = out.pull(1600, 16_000, 1);
             assert!(heard.iter().any(|s| s.abs() > 0.01), "{key} is silent");
         }
+    }
+
+    /// A voice message sent on to another site says which before the press that goes there.
+    #[test]
+    fn a_moved_message_names_the_site_before_the_second_press() {
+        use zalor_model::{Account, ClientEvent, State, UserId};
+        let url = "https://voice.zadn.vn/a.m4a";
+        let ctx = egui::Context::default();
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(state.request_media(url).is_some());
+        state.apply(ClientEvent::MediaMoved {
+            url: url.into(),
+            host: "other.test".into(),
+        });
+        state.apply(ClientEvent::MediaFailed {
+            url: url.into(),
+            reason: String::new(),
+        });
+        crate::media::set_hold_foreign(&ctx, true);
+        crate::media::after_frame(&ctx, &mut state);
+        let attachment = zalor_model::Attachment {
+            kind: zalor_model::AttachmentKind::Voice,
+            url: Some(url.to_owned()),
+            ..zalor_model::Attachment::default()
+        };
+        let mut drawn = String::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(260.0, 56.0));
+            let tile = egui::Rect::from_min_size(rect.min, egui::vec2(40.0, 40.0));
+            paint(ui, rect, tile, rect.max.x, 1, "You", &attachment);
+        });
+        for clipped in &out.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                drawn.push_str(text.galley.text());
+            }
+        }
+        out.textures_delta.clear();
+        assert!(drawn.contains("other.test"), "{drawn:?}");
     }
 
     #[test]
