@@ -82,6 +82,17 @@ const PLANETS: [(f64, f64, f64); 14] = [
     (239.56, 25.513_099, 0.000_035), (331.55, 3.592_518, 0.000_023),
 ];
 
+/// The new moons on which the printed calendars differ from this computation, as (computed
+/// day, printed day): all but 1925's fall within ten minutes of midnight.
+const PRINTED: [(i64, i64); 6] = [
+    (2_417_325, 2_417_324), // April 1906
+    (2_420_455, 2_420_454), // November 1914
+    (2_420_898, 2_420_897), // February 1916
+    (2_422_640, 2_422_639), // November 1920
+    (2_424_175, 2_424_176), // January 1925
+    (2_471_396, 2_471_395), // May 2054
+];
+
 /// The day (at [`zone`]'s meridian) of the `k`th new moon since January 2000.
 #[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn new_moon(k: i64) -> i64 {
