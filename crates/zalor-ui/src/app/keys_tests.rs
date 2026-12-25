@@ -197,7 +197,8 @@ fn a_viewer_has_its_keys_unless_a_dialog_is_over_it() {
 fn space_held_after_closing_a_cover_does_not_talk() {
     let mut found = Vec::new();
     let mut closed = 0;
-    let on_close = |s: &Screen| format!("{:?}", s.ctx.memory(|m| m.focused())).contains("close");
+    let on_close =
+        |s: &Screen| format!("{:?}", s.ctx.memory(egui::Memory::focused)).contains("close");
     for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
         for (name, open) in covers() {
             let mut s = in_a_call();
