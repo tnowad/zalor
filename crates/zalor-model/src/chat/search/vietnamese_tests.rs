@@ -56,3 +56,15 @@ fn filters_alone_and_kinds() {
     assert!(!only.allows_message(&ConvId::new("a"), &who, Timestamp(9), &link));
     assert!(!only.allows_message(&ConvId::new("b"), &who, Timestamp(99), &link));
 }
+
+#[test]
+fn a_further_page_lists_more_of_the_same_matches() {
+    let mut filter = Filter::default();
+    assert_eq!(filter.pages(), 1);
+    filter.more = u16::MAX;
+    assert_eq!(
+        filter.pages(),
+        usize::from(crate::search_filter::MAX_MORE_PAGES) + 1
+    );
+    assert!(!filter.is_active());
+}

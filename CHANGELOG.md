@@ -17,6 +17,7 @@
   is known to be saved is let go, search and the call history still find it, and where no
   history is saved nothing is let go.
 - The automatic backup is told when you sign in or out instead of asking every five seconds.
+- Search results go on as you scroll to their end, and a line says how many there are.
 
 ### Speed with large accounts
 - Messages arriving with thousands of chats are applied about 100 times faster: only the chat

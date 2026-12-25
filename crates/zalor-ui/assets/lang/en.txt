@@ -3237,7 +3237,9 @@ hub.sign_out_removes = Signing out removes this account's chats, message history
 hub.sign_out_keeps = It keeps the files, exports and backups you saved, messages you imported (unless you tick “Also delete imported messages” when signing out), your attachment settings, your choices for this account on this device (muted chats, passcode and so on), app settings, other accounts' data, and the encryption keys, without which old encrypted messages may not open again.
 
 find.searching = Searching…
-find.more = The newest matches are shown. Add a filter to narrow them.
+find.count = {n} messages found
+find.count_some = {shown} of {n} messages shown. Scroll down for more.
+find.count_least = {shown} messages shown, at least {n} found. Scroll down for more.
 find.looked_for = Looked for {what}.
 find.looked_back = Searched {chats} chats kept on this device, back to {date}. Messages that are only on your phone are not included.
 find.looked_loaded = Searched the messages loaded on this device. Messages that are only on your phone are not included.

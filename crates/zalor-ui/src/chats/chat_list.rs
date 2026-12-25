@@ -100,6 +100,8 @@ pub struct ChatList {
     search_filter: zalor_model::search_filter::Filter,
     search_filter_row: crate::search_filter_ui::FilterRow,
     senders: Option<SenderCache>,
+    /// The further pages of results scrolled to.
+    pages: global_search::Pages,
     filters: Filters,
     /// Open the filter menu on the next frame.
     open_filters: bool,
@@ -814,11 +816,14 @@ impl ChatList {
         {
             self.searching = None;
         }
-        if self
-            .cached
-            .as_ref()
-            .is_some_and(|c| !asked(&c.query, &c.filter, c.revision))
-        {
+        // A further page is the same search: what is shown stays while it is made.
+        let same_search = |f: &zalor_model::search_filter::Filter| {
+            let more = filter.more;
+            zalor_model::search_filter::Filter { more, ..f.clone() } == filter
+        };
+        if self.cached.as_ref().is_some_and(|c| {
+            c.query != query || c.revision.1 != revision.1 || !same_search(&c.filter)
+        }) {
             self.cached = None;
         }
         if self.senders.as_ref().is_some_and(|(k, _)| k.0 != query) {
@@ -836,7 +841,7 @@ impl ChatList {
             }
         }
         if self.searching.is_none() {
-            if let Some(c) = &self.cached {
+            if let Some(c) = self.cached.as_ref().filter(|c| c.filter == filter) {
                 if c.revision.0 == revision.0 {
                     return;
                 }

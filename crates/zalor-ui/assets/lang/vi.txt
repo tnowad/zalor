@@ -3237,7 +3237,9 @@ hub.sign_out_removes = Đăng xuất sẽ xóa trò chuyện, lịch sử tin nh
 hub.sign_out_keeps = Giữ lại file, file xuất và bản sao lưu bạn đã lưu, tin nhắn bạn đã nhập (trừ khi bạn chọn “Xóa cả tin nhắn đã nhập” lúc đăng xuất), cài đặt tệp đính kèm, các lựa chọn cho tài khoản này trên máy (tắt thông báo, mã khóa, v.v.), cài đặt ứng dụng, dữ liệu của tài khoản khác, và khóa mã hóa; không có khóa này, tin mã hóa cũ có thể không mở lại được.
 
 find.searching = Đang tìm…
-find.more = Đang hiện các kết quả mới nhất. Thêm bộ lọc để thu hẹp.
+find.count = Tìm thấy {n} tin nhắn
+find.count_some = Đang hiện {shown} trong {n} tin nhắn. Cuộn xuống để xem thêm.
+find.count_least = Đang hiện {shown} tin nhắn, tìm thấy ít nhất {n}. Cuộn xuống để xem thêm.
 find.looked_for = Đã tìm {what}.
 find.looked_back = Đã tìm trong {chats} cuộc trò chuyện lưu trên thiết bị này, từ ngày {date}. Không gồm tin nhắn chỉ có trên điện thoại.
 find.looked_loaded = Đã tìm trong tin nhắn đã tải trên thiết bị này. Không gồm tin nhắn chỉ có trên điện thoại.

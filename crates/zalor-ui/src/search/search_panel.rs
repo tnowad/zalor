@@ -90,6 +90,8 @@ pub struct SearchPanel {
     /// The message results, newest drawn first, and the one opened last: F3 goes on from it.
     messages: Vec<(ConvId, MsgId, Timestamp)>,
     opened: Option<usize>,
+    /// The line under the messages was on screen last frame and there is more to show.
+    pub at_end: bool,
 }
 
 /// The rows of one frame as they are drawn.
@@ -192,10 +194,11 @@ impl SearchPanel {
             self.names(ui, state, results, &mut rows);
         }
         self.message_groups(ui, state, results, &hits, &mut rows);
+        self.at_end = false;
         if told.searching {
             line(ui, t("find.searching"));
-        } else if told.scope.is_some_and(|s| s.more) {
-            line(ui, t("find.more"));
+        } else if !hits.is_empty() {
+            self.at_end = self.count_line(ui, results, hits.len(), told);
         }
         let picked = rows.picked;
         self.rows = drawn;
@@ -295,6 +298,30 @@ impl SearchPanel {
                 rows.drawn(ui, rect, clicked);
             }
         }
+    }
+
+    /// How many messages there are, under them. Returns whether it is on screen with more to
+    /// show.
+    fn count_line(&self, ui: &mut Ui, results: &SearchResults, shown: usize, told: &Told) -> bool {
+        // The type of a file is not in the counts, so the Files tab only knows what it lists.
+        let counted = results.per_conv.iter();
+        let total: usize = counted
+            .filter(|c| self.only.as_ref().is_none_or(|only| only == &c.conv))
+            .map(|c| c.count)
+            .sum();
+        let total = if self.files { shown } else { total.max(shown) };
+        let more = told.scope.is_some_and(|s| s.more);
+        let key = match (more, shown < total) {
+            (true, _) => "find.count_least",
+            (false, true) => "find.count_some",
+            (false, false) => "find.count",
+        };
+        let at_end = more || shown < total;
+        let (shown, total) = (shown.to_string(), total.to_string());
+        let top = ui.cursor().top();
+        line(ui, &tf(key, &[("shown", &shown), ("n", &total)]));
+        let drawn = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+        at_end && ui.is_rect_visible(drawn)
     }
 
     /// Remembers which message was opened.
