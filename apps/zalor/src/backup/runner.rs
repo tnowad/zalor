@@ -476,7 +476,11 @@ impl BackupRunner {
             let files: Vec<(String, Vec<u8>)> = scoped
                 .files
                 .iter()
-                .filter(|(name, _)| !(signed_in && name.starts_with("chat-cache/")))
+                // And what is kept for writing, which the app saves itself.
+                .filter(|(name, _)| {
+                    !(signed_in
+                        && (name.starts_with("chat-cache/") || name.starts_with("writing/")))
+                })
                 .cloned()
                 .collect();
             self.write_for(who, || write_files(&self.dirs, &files))
@@ -498,6 +502,29 @@ impl BackupRunner {
         self.step("backup.step_restore", 0.8);
         // Into the running app: no restart needed.
         for (name, data) in &scoped.files {
+            if name.starts_with("writing/") {
+                let other = match zalor_model::writing::WritingData::from_file(data) {
+                    Ok(other) => other,
+                    Err(e) => {
+                        log::warn!(
+                            "the restored writing file cannot be read: {}",
+                            zalo_redact::scrub(&e.to_string())
+                        );
+                        continue;
+                    }
+                };
+                let mut core = self.model.lock();
+                if core
+                    .state()
+                    .account()
+                    .is_some_and(|a| a.user_id.as_str() == uid)
+                {
+                    let merge = zalor_model::writing::WritingOp::Merge(Box::new(other));
+                    let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
+                    let save = core.state_mut().writing_op(merge, now);
+                    core.dispatch_all(save);
+                }
+            }
             if name.starts_with("chat-cache/") {
                 let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
                     Ok(snapshot) => snapshot,

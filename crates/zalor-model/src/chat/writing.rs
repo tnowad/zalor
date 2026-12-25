@@ -64,6 +64,9 @@ pub enum PlanState {
     QuoteUnknown,
     /// The chat became encrypted since it was planned.
     EncryptionChanged,
+    /// Came from a backup or another device: switched off, so that two devices never both
+    /// send it.
+    Moved,
 }
 
 /// A state this version does not know (a newer one wrote it) is one to ask about.
@@ -234,6 +237,8 @@ pub enum WritingOp {
     CancelPlan(u64),
     /// The person says: send it now, whatever held it.
     SendPlanNow(u64),
+    /// What a restored backup holds ([`WritingData::merge_moved`]).
+    Merge(Box<WritingData>),
     /// The history is deleted: no planned text or draft version stays.
     ForgetHistory,
     KeepVersion {
@@ -254,6 +259,7 @@ zalo_redact::redacted_debug!(
         Replan,
         CancelPlan,
         SendPlanNow,
+        Merge,
         ForgetHistory,
         KeepVersion,
     }
@@ -263,6 +269,46 @@ impl WritingData {
     fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+
+    /// Adds what a backup or another device had of the own quick messages, planned messages
+    /// and words. What is here stays; a planned one arrives switched off.
+    pub fn merge_moved(&mut self, other: WritingData) {
+        for mut quick in other.quick.into_iter().take(MAX_LOCAL_QUICK) {
+            let known = self
+                .quick
+                .iter()
+                .any(|q| q.keyword.eq_ignore_ascii_case(&quick.keyword));
+            if !known {
+                quick.id = 0;
+                self.put_quick(quick);
+            }
+        }
+        for mut planned in other.planned {
+            let known = self.planned.iter().any(|p| {
+                (&p.conv, p.at, &p.account) == (&planned.conv, planned.at, &planned.account)
+                    && p.text == planned.text
+            });
+            if !known
+                && self.planned.len() < MAX_PLANNED
+                && planned.text.text.chars().count() <= MAX_TEXT
+            {
+                planned.id = self.id();
+                planned.state = PlanState::Moved;
+                planned.told = true;
+                self.planned.push(planned);
+            }
+        }
+        for word in other.words {
+            if self.words.len() < MAX_WORDS && !self.words.contains(&word) {
+                self.words.push(word);
+            }
+        }
+        for conv in other.spell_off {
+            if !self.spell_off.contains(&conv) {
+                self.spell_off.push(conv);
+            }
+        }
     }
 
     fn put_quick(&mut self, mut item: LocalQuick) {
@@ -528,6 +574,7 @@ impl State {
             }
             WritingOp::CancelPlan(id) => self.writing.data.planned.retain(|p| p.id != id),
             WritingOp::SendPlanNow(id) => check = self.take_planned(id, now, true),
+            WritingOp::Merge(other) => self.writing.data.merge_moved(*other),
             WritingOp::ForgetHistory => {
                 self.writing.data.versions.clear();
                 self.writing.data.planned.clear();

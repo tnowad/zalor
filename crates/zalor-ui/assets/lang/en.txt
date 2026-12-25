@@ -3424,3 +3424,4 @@ battery.unrestricted = Android does not restrict zalor to save battery.
 battery.optimised = Android may restrict zalor to save battery. You can change this in Android's settings for zalor.
 writing.notice_title = Planned message
 writing.held_heading = Planned messages not sent
+writing.moved = From a backup or another device, so it is switched off. Send it now or choose a new time.

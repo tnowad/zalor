@@ -36,7 +36,9 @@ nếu muốn, rồi bấm **Sao lưu…**. Muốn lấy lại, bấm **Khôi ph�
 rồi đóng zalor và mở lại. Hãy đăng nhập đúng tài khoản đó.
 
 Bản sao lưu chứa trò chuyện của tài khoản này trên máy, tin soạn dở, tin đã nhập và cài đặt; lịch
-sử tin nhắn nếu bạn chọn kèm. Không chứa thông tin đăng nhập, khóa mã hóa hay tin đang chờ gửi.
+sử tin nhắn nếu bạn chọn kèm. Tin trả lời nhanh của riêng bạn, từ điển cá nhân và tin hẹn gửi
+cũng có trong đó; tin hẹn gửi khi khôi phục sẽ ở trạng thái tắt để hai máy không cùng gửi: bạn tự
+gửi hoặc chọn giờ mới. Không chứa thông tin đăng nhập, khóa mã hóa hay tin đang chờ gửi.
 Nếu không đặt mật khẩu, ai có file đều đọc được tin nhắn.
 
 ## Nhập bản sao lưu từ Zalo PC

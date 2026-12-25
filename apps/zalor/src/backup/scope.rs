@@ -152,7 +152,7 @@ pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
 /// the names it has now.
 fn add_legacy_files(
     scoped: &mut Scoped,
-    own: &[String; 5],
+    own: &[String; 6],
     legacy_cache: Option<Vec<u8>>,
     legacy_history: &History,
 ) {

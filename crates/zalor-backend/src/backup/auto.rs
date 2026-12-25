@@ -20,6 +20,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
+use zalor_model::writing::{WritingData, WritingOp};
 use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft, Timestamp};
 use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
@@ -27,6 +28,7 @@ use zalor_ui::{Password, SharedModel, Waker};
 use super::archive::{self, Dirs, Key};
 use super::{
     CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR,
+    WRITING_DIR,
 };
 use crate::cache::history::History;
 
@@ -52,13 +54,13 @@ const LOOKS_PER_CHECK: u32 = 12;
 /// The drafts of an archive, by conversation.
 pub type Drafts = BTreeMap<String, StoredDraft>;
 
-type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts) + Send + Sync>;
+type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts, Option<WritingData>) + Send + Sync>;
 
 /// The running app, as far as backups need it.
 pub struct App {
     /// The signed-in account.
     pub account: Box<dyn Fn() -> Option<String> + Send + Sync>,
-    /// Puts a restored chat cache and drafts into the running app. Only adds: what the app has
+    /// Puts a restored chat cache, drafts and writing tools into the running app. Only adds: what the app has
     /// now is newer than any backup.
     pub restore: Restore,
     /// Draws a frame: the status changed.
@@ -75,7 +77,7 @@ impl App {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned())
             }),
-            restore: Box::new(move |uid, snapshot, drafts| {
+            restore: Box::new(move |uid, snapshot, drafts, writing| {
                 let mut core = model.lock();
                 if core
                     .state()
@@ -91,6 +93,12 @@ impl App {
                     core.dispatch(zalor_model::Command::MyStickers(
                         zalor_model::my_stickers::MyStickersCommand::Load,
                     ));
+                    if let Some(writing) = writing {
+                        let now = Timestamp(chrono::Utc::now().timestamp_millis());
+                        let merge = WritingOp::Merge(Box::new(writing));
+                        let save = core.state_mut().writing_op(merge, now);
+                        core.dispatch_all(save);
+                    }
                     for (conv, draft) in drafts {
                         let conv = ConvId::new(conv);
                         if core.state().draft(&conv).is_some() {
@@ -701,7 +709,7 @@ impl AutoBackup {
         setup: &Setup,
         password: &Password,
     ) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts, messages, stickers), used) =
+        let ((snapshot, drafts, messages, stickers, writing), used) =
             match self.open_newest(uid, setup, password) {
                 Ok(opened) => opened,
                 Err(e) => return (e, None),
@@ -736,7 +744,7 @@ impl AutoBackup {
         if self.gone(uid, session) {
             return (Outcome::Data, None);
         }
-        (self.0.app.restore)(uid, snapshot, drafts);
+        (self.0.app.restore)(uid, snapshot, drafts, writing);
         (Outcome::Restored, Some(used))
     }
 }
@@ -748,6 +756,7 @@ type Contents = (
     Drafts,
     Option<Vec<u8>>,
     Vec<(String, Vec<u8>)>,
+    Option<WritingData>,
 );
 
 /// The chats cache and drafts of `uid` in an archive's files.
@@ -778,7 +787,13 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
         .iter()
         .filter_map(|dir| find(&format!("{dir}/{uid}.json")).cloned())
         .collect();
-    Ok((snapshot, drafts, messages, stickers))
+    let writing = format!("{WRITING_DIR}/{uid}.json");
+    let writing = match find(&writing).map(|(_, data)| WritingData::from_file(data)) {
+        Some(Ok(writing)) => Some(writing),
+        Some(Err(_)) => return Err(Outcome::Verify),
+        None => None,
+    };
+    Ok((snapshot, drafts, messages, stickers, writing))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.

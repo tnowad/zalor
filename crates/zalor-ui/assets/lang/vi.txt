@@ -3424,3 +3424,4 @@ battery.unrestricted = Android không hạn chế zalor để tiết kiệm pin.
 battery.optimised = Android có thể hạn chế zalor để tiết kiệm pin. Bạn có thể đổi trong phần cài đặt Android của zalor.
 writing.notice_title = Tin hẹn giờ
 writing.held_heading = Tin hẹn giờ chưa gửi
+writing.moved = Tin từ bản sao lưu hoặc thiết bị khác nên đang tắt. Hãy gửi ngay hoặc chọn giờ mới.

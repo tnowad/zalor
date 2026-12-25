@@ -519,3 +519,31 @@ fn what_a_newer_version_wrote_is_kept() {
         data
     );
 }
+
+#[test]
+fn what_comes_from_a_backup_never_sends_by_itself() {
+    let mut s = state();
+    let mut w = World::new();
+    plan(&mut s, &mut w);
+    let file = w.disk.to_file().unwrap();
+    // The same device: what is here stays as it is.
+    let commands = s.writing_op(
+        WritingOp::Merge(Box::new(WritingData::from_file(&file).unwrap())),
+        Timestamp(0),
+    );
+    assert!(commands.is_empty());
+    let mut other = state();
+    let mut w = World::new();
+    let commands = other.writing_op(
+        WritingOp::Merge(Box::new(WritingData::from_file(&file).unwrap())),
+        Timestamp(0),
+    );
+    w.run(&mut other, commands);
+    assert_eq!(states(&other), [PlanState::Moved]);
+    w.tick(&mut other, 1_000);
+    assert!(w.sent.is_empty());
+    assert!(other.take_held_planned().is_empty());
+    let id = other.writing().planned[0].id;
+    w.now(&mut other, id);
+    assert_eq!(w.sent.len(), 1);
+}

@@ -16,6 +16,8 @@ pub const CACHE_DIR: &str = "chat-cache";
 /// The per-account composer drafts: unlike the derived caches they cannot be rebuilt, so the
 /// archive holds them.
 pub const DRAFTS_DIR: &str = "drafts";
+/// Own quick messages, planned messages and words (`real/stores/writing_store.rs`).
+pub const WRITING_DIR: &str = "writing";
 /// The person's GIF favourites, hidden sticker sets and the like, and the pictures of the
 /// stickers they made (`real/composer/my_stickers.rs`): neither can be rebuilt.
 pub const MY_STICKERS_DIR: &str = "my-stickers";
