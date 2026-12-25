@@ -156,7 +156,7 @@ pub(crate) fn show(ui: &mut Ui, run: &mut Run) -> Option<(bool, String)> {
                     Outcome::Skipped => t("devcheck.skipped"),
                     Outcome::Absent => t("devcheck.absent"),
                 };
-                note::muted(ui, &format!("{word} {measured}"));
+                note::muted(ui, format!("{word} {measured}"));
             }
             ui.add_space(space::S);
             ui.label(RichText::new(t("devcheck.did_it")).strong());
@@ -430,7 +430,7 @@ fn notification(ui: &mut Ui, run: &mut Run) {
     };
     note::muted(
         ui,
-        &tf(
+        tf(
             "devcheck.pressed",
             &[
                 ("button", yes_no(answers.button)),
@@ -552,10 +552,7 @@ fn camera(ui: &mut Ui, run: &mut Run) {
     }
     if run.now.camera {
         let pictures = probe.camera_pictures();
-        note::muted(
-            ui,
-            &tf("devcheck.pictures", &[("n", &pictures.to_string())]),
-        );
+        note::muted(ui, tf("devcheck.pictures", &[("n", &pictures.to_string())]));
         if pictures >= 10 {
             probe.stop_camera();
             run.now.camera = false;

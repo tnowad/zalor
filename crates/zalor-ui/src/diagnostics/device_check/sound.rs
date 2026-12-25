@@ -29,10 +29,9 @@ pub(crate) fn take_control(control: &MediaControl) -> bool {
         return false;
     };
     match control {
-        MediaControl::Play => audio.play(),
         MediaControl::Pause => audio.pause(),
         MediaControl::PlayPause if audio.is_playing() => audio.pause(),
-        MediaControl::PlayPause => audio.play(),
+        MediaControl::Play | MediaControl::PlayPause => audio.play(),
         MediaControl::Stop => audio.stop(),
         MediaControl::SeekTo(ms) => audio.seek_ms(*ms),
         MediaControl::SeekBy(_) => {}

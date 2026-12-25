@@ -180,6 +180,16 @@ public class ZalorActivity extends NativeActivity {
         return voiceControls;
     }
 
+    /** Called from the Rust thread (apps/zalor-android/src/check.rs). */
+    public DeviceCheck deviceCheck() {
+        if (deviceCheck == null) {
+            deviceCheck = new DeviceCheck(this);
+        }
+        return deviceCheck;
+    }
+
+    private DeviceCheck deviceCheck;
+
     /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
     public Vault vault() {
         return vault;

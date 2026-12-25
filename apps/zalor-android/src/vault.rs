@@ -1,6 +1,6 @@
 //! The Android Keystore as `zalo-client`'s [`Sealer`]: the calls go to `Vault.java`.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use jni::objects::{JByteArray, JObject, JValue};
 use jni::refs::Global;
@@ -11,6 +11,19 @@ use zalor_ui::AndroidApp;
 struct Keystore {
     vm: JavaVM,
     vault: Global<JObject<'static>>,
+}
+
+static KEPT: OnceLock<Arc<Keystore>> = OnceLock::new();
+
+/// Seals a few bytes and opens them again, for "Check this device". `None` with no key store.
+pub(crate) fn round_trip() -> Option<bool> {
+    const CONTEXT: &str = "device-check";
+    const PLAIN: &[u8] = b"zalor";
+    let keystore = KEPT.get()?;
+    let opened = keystore
+        .seal(CONTEXT, PLAIN)
+        .and_then(|sealed| keystore.open(CONTEXT, &sealed));
+    Some(opened.is_ok_and(|opened| opened == PLAIN))
 }
 
 /// Makes the secrets on disk sealed. Call before anything reads them.
@@ -38,7 +51,9 @@ pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
             vault
         })
         .map_err(|e| e.to_string())?;
-    zalo_client::seal::install(Arc::new(Keystore { vm, vault }));
+    let keystore = Arc::new(Keystore { vm, vault });
+    let _ = KEPT.set(keystore.clone());
+    zalo_client::seal::install(keystore);
     Ok(())
 }
 

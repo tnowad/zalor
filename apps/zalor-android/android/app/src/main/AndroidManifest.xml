@@ -160,6 +160,9 @@
             android:exported="false"
             android:foregroundServiceType="microphone|camera|shortService" />
         <receiver
+            android:name=".DeviceCheck"
+            android:exported="false" />
+        <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
         <receiver

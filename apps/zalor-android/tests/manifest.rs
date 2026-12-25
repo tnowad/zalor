@@ -86,6 +86,7 @@ fn only_the_activity_is_exported() {
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatsWidget", false),
+            ("receiver", ".DeviceCheck", false),
             ("receiver", ".NotificationActionReceiver", false),
             ("receiver", ".ReminderAlarms", false),
             ("service", ".CallService", false),

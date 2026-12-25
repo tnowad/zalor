@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 pub(crate) use page::{Run, show};
-pub(crate) use sound::{background_clip, take_control};
+#[cfg(any(target_os = "android", test))]
+pub(crate) use sound::background_clip;
+pub(crate) use sound::take_control;
 
 /// Something a device may or may not have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
