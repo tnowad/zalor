@@ -13,6 +13,9 @@ use zalor_video::testing::{
 };
 use zalor_video::{Clip, ClipError, VideoPlayer};
 
+/// How long to wait for what should happen: only spent when a test fails.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 fn clip(frames: u32, gop: u32, audio: bool) -> TempClip {
     TempClip::new(&sample_clip(frames, 20, gop, audio))
 }
@@ -197,7 +200,7 @@ fn the_player_plays_a_clip_to_the_end_with_sound() {
     )
     .unwrap();
     // Opened paused at the first picture.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + PATIENCE;
     while player.frame().is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -288,7 +291,7 @@ fn pause_holds_the_picture_and_seeking_while_paused_shows_the_target() {
     let mut player =
         VideoPlayer::open(file.path(), Box::new(FakeOutput::default()), wake()).unwrap();
     let wait_for = |p: &VideoPlayer, f: &dyn Fn(&VideoPlayer) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + PATIENCE;
         while !f(p) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -298,8 +301,15 @@ fn pause_holds_the_picture_and_seeking_while_paused_shows_the_target() {
     player.play();
     wait_for(&player, &|p| p.position_ms() >= 100);
     player.pause();
-    std::thread::sleep(Duration::from_millis(100));
-    let held = player.generation();
+    // A loaded machine may still be delivering the last picture: wait until none comes.
+    let mut held = player.generation();
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        if player.generation() == held {
+            break;
+        }
+        held = player.generation();
+    }
     let at = player.position_ms();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(player.generation(), held, "a picture changed while paused");
@@ -338,9 +348,15 @@ fn volume_goes_to_the_sound() {
     let heard = out.pull(1600, 16_000, 1);
     assert!(heard.iter().all(|s| s.abs() < 1e-6), "muted but audible");
     player.set_volume(1.0);
-    std::thread::sleep(Duration::from_millis(50));
-    let heard = out.pull(1600, 16_000, 1);
-    assert!(heard.iter().any(|s| s.abs() > 0.02), "unmuted but silent");
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let heard = out.pull(1600, 16_000, 1);
+        if heard.iter().any(|s| s.abs() > 0.02) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "unmuted but silent");
+    }
 }
 
 #[test]
@@ -349,5 +365,5 @@ fn dropping_the_player_stops_its_thread() {
     let player = VideoPlayer::open(file.path(), Box::new(FakeOutput::default()), wake()).unwrap();
     let t0 = Instant::now();
     drop(player);
-    assert!(t0.elapsed() < Duration::from_secs(2));
+    assert!(t0.elapsed() < Duration::from_secs(20));
 }

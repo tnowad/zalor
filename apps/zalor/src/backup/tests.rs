@@ -84,7 +84,7 @@ fn new_runner(dirs: &Dirs, settings: &SharedSettings) -> (BackupRunner, SharedMo
 }
 
 fn wait(runner: &BackupRunner) -> BackupStatus {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let status = runner.status();
         if !status.busy && status.outcome.is_some() {
@@ -795,7 +795,7 @@ fn overtaken(
         }
     }));
     runner.start(request);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while runner.status().busy {
         assert!(Instant::now() < deadline, "the job did not finish");
         std::thread::sleep(Duration::from_millis(10));

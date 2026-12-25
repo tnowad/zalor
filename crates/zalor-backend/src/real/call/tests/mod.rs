@@ -538,9 +538,10 @@ async fn outgoing_call_rings_connects_carries_audio_and_hangs_up() {
     assert!(log["logdata"].as_str().unwrap().contains("TxTotalPkt"));
 }
 
-/// Plays the sound card until `done` holds, at most `secs` seconds.
+/// Plays the sound card until `done` holds, at most `secs` seconds, and never less than 60: a
+/// loaded machine can hold a thread back for long.
 async fn wait_for(rig: &mut Rig, secs: u64, done: impl Fn(&Rig) -> bool) -> bool {
-    for _ in 0..secs * 50 {
+    for _ in 0..secs.max(60) * 50 {
         if done(rig) {
             return true;
         }

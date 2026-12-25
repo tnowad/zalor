@@ -373,7 +373,7 @@ fn open_while_downloading_ahead(h: &mut Harness, conn: &ServerConn) {
     h.http.serve_bytes(url, 200, b"%PDF-1.4 slow".to_vec());
     let release = h.http.hold_bytes(url);
     push_file(conn, "83", "slow.pdf", url, 13);
-    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = Instant::now() + WAIT;
     while downloads_of(h, url) == 0 {
         assert!(Instant::now() < deadline, "the download did not start");
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -447,8 +447,11 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
     // Under the limit: fetched into ZaloDownloads and indexed.
     push_file(&conn, "80", "auto.pdf", auto, 13);
     let dir = h.dir.path().join("media").join(UID).join("ZaloDownloads");
-    let deadline = Instant::now() + std::time::Duration::from_secs(10);
-    while !dir.join("auto.pdf").exists() {
+    let deadline = Instant::now() + WAIT;
+    // The file first, then its line in the index: opening it before that would fetch it again.
+    let index = h.dir.path().join("download-index").join(format!("{UID}.json"));
+    let indexed = || fs::read_to_string(&index).is_ok_and(|text| text.contains("auto.pdf"));
+    while !dir.join("auto.pdf").exists() || !indexed() {
         assert!(
             Instant::now() < deadline,
             "the file was not downloaded ahead"
