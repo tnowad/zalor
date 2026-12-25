@@ -23,19 +23,18 @@ use crate::components::tabs;
 use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::touch_rows;
-use crate::keyboard::Kind;
 use crate::tokens::radius;
 use crate::tokens::{size, space, text};
-use chrono::{Datelike, Local, NaiveDate};
+
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    vec2,
+    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2,
 };
 use zalor_model::group_tools::{POLL_MAX_OPTIONS, POLL_MAX_QUESTION, POLL_MIN_OPTIONS};
 use zalor_model::{ConvId, Timestamp};
 
 use super::forms::{Outcome, PollForm};
-use super::time::{self, Quick, TimeInput};
+use super::time::{Quick, TimeInput};
+use crate::components::when_field::WhenField;
 use crate::i18n::{t, tf};
 use crate::icons;
 use crate::theme::{self, Palette};
@@ -256,7 +255,7 @@ fn deadline_field(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let shown = if form.has_deadline {
-        form.deadline.resolve(now).map(time::when)
+        form.deadline.resolve(now).map(super::time::when)
     } else {
         None
     };
@@ -285,11 +284,6 @@ fn deadline_field(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
         .show(|ui| picker(ui, form, now));
 }
 
-/// `(year, month)` of `date`.
-fn month_of(date: NaiveDate) -> (i32, u32) {
-    (date.year(), date.month())
-}
-
 /// The picker: the time chips, a month calendar and the time of day.
 fn picker(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
     // Seven days of a finger target each, as far as the window allows.
@@ -304,7 +298,6 @@ fn picker(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
 }
 
 fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
-    let p = theme::palette(ui);
     ui.set_width(width);
     ui.spacing_mut().item_spacing = vec2(space::S, space::S);
     touch_rows(ui);
@@ -320,145 +313,24 @@ fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
         if let Some(at) = chip.resolve(now) {
             form.deadline = TimeInput::at(at, q);
             form.has_deadline = true;
-            form.picker_month = None;
         }
     }
-    let today = Local::now().date_naive();
-    let picked = time::parse(&form.deadline.date, "00:00")
-        .map(|d| d.date())
-        .filter(|_| form.has_deadline);
-    let (year, month) = form
-        .picker_month
-        .unwrap_or_else(|| month_of(picked.unwrap_or(today)));
-    ui.horizontal(|ui| {
-        let step = |ui: &mut Ui, icon: &str| Button::text(icon).show(ui).clicked();
-        let mut shift = 0;
-        if step(ui, icons::CARET_LEFT) {
-            shift = -1;
-        }
-        let name = NaiveDate::from_ymd_opt(year, month, 1)
-            .map(|d| d.format("%m/%Y").to_string())
-            .unwrap_or_default();
-        ui.allocate_ui_with_layout(
-            vec2(
-                width - 2.0 * crate::input_mode::target(ui.ctx(), 26.0) - 12.0,
-                24.0,
-            ),
-            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-            |ui| {
-                ui.label(
-                    RichText::new(name)
-                        .font(theme::semibold(text::BODY))
-                        .color(p.text),
-                )
-            },
-        );
-        if step(ui, icons::CARET_RIGHT) {
-            shift = 1;
-        }
-        if shift != 0 {
-            form.picker_month = Some(time::shift_month(year, month, shift));
-        }
-    });
-    calendar(ui, form, year, month, today, picked);
-    ui.spacing_mut().item_spacing = vec2(space::S, space::S);
-    ui.horizontal(|ui| {
-        let height = crate::input_mode::target(ui.ctx(), size::CONTROL);
-        ui.allocate_ui(vec2(96.0, height), |ui| {
-            TextField::new("poll-deadline-time", &mut form.deadline.time)
-                .hint("HH:MM")
-                .enabled(form.has_deadline)
-                .kind(Kind::Time)
-                .show(ui);
-        });
-        if Button::text(t("tools.no_due")).show(ui).clicked() {
-            form.has_deadline = false;
-        }
-    });
-    if form.has_deadline
-        && form.deadline.quick == Quick::Other
-        && time::parse(&form.deadline.date, &form.deadline.time).is_none()
-    {
-        crate::components::note::error(ui, t("tools.err_deadline"));
+    // Empty while the poll has no deadline: typing or picking one gives it one.
+    let mut typed = if form.has_deadline {
+        form.deadline.text.clone()
+    } else {
+        String::new()
+    };
+    let shown = WhenField::time("poll-deadline", &mut typed)
+        .no_quick()
+        .show(ui);
+    if shown.changed {
+        form.has_deadline = !typed.trim().is_empty();
+        form.deadline.quick = Quick::Other;
+        form.deadline.text = typed;
     }
-}
-
-/// The weekday letters and the weeks of `month`; a click on a day that is not past picks it.
-fn calendar(
-    ui: &mut Ui,
-    form: &mut PollForm,
-    year: i32,
-    month: u32,
-    today: NaiveDate,
-    picked: Option<NaiveDate>,
-) {
-    let p = theme::palette(ui);
-    let cell = ui.available_width() / 7.0;
-    let height = crate::input_mode::target(ui.ctx(), 28.0);
-    ui.spacing_mut().item_spacing = vec2(0.0, space::XXS);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for d in ["M", "T", "W", "T", "F", "S", "S"] {
-            let (rect, _) = ui.allocate_exact_size(vec2(cell, 20.0), Sense::hover());
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                d,
-                theme::regular(text::CAPTION),
-                p.text_secondary,
-            );
-        }
-    });
-    for week in time::month_grid(year, month) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for day in week {
-                let in_month = day.month() == month;
-                let past = day < today;
-                let (rect, response) = ui.allocate_exact_size(
-                    vec2(cell, height),
-                    if past { Sense::hover() } else { Sense::click() },
-                );
-                let chosen = picked == Some(day);
-                let disc = Rect::from_center_size(rect.center(), vec2(26.0, 26.0));
-                let painter = ui.painter();
-                if chosen {
-                    painter.circle_filled(disc.center(), 13.0, p.primary_fill);
-                } else if day == today {
-                    painter.circle_stroke(disc.center(), 12.5, Stroke::new(1.0, p.primary));
-                } else if response.hovered() && !past {
-                    painter.circle_filled(disc.center(), 13.0, p.row_hover);
-                }
-                let color = if chosen {
-                    p.on_primary
-                } else if past || !in_month {
-                    hint(p)
-                } else {
-                    p.text
-                };
-                painter.text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    day.day().to_string(),
-                    theme::regular(text::SMALL),
-                    color,
-                );
-                if !past
-                    && response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                {
-                    if !form.has_deadline
-                        || time::parse(&form.deadline.date, &form.deadline.time).is_none()
-                    {
-                        form.deadline = TimeInput::default();
-                    }
-                    form.deadline.quick = Quick::Other;
-                    form.deadline.date = day.format("%d/%m/%Y").to_string();
-                    form.has_deadline = true;
-                }
-            }
-        });
+    if Button::text(t("tools.no_due")).show(ui).clicked() {
+        form.has_deadline = false;
     }
 }
 

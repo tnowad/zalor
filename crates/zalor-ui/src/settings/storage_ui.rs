@@ -15,7 +15,7 @@ use zalor_model::ConvId;
 use zalor_model::State;
 use zalor_model::storage::{
     AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, HISTORY_DAYS, HISTORY_SIZES_MB,
-    HistoryAsk, HistoryKeep, ITEM_SIZES_MB, MediaType, OpenCheck, StorageReport, format_bytes,
+    HistoryAsk, HistoryKeep, ITEM_SIZES_MB, MediaType, OpenCheck, StorageReport,
 };
 
 use crate::app_prefs::AppPrefs;
@@ -366,7 +366,7 @@ fn history_dialog(
         body.push(tf(
             "storage.history_confirm_size",
             &[
-                ("now", &format_bytes(now)),
+                ("now", &crate::locale_fmt::disk_size(now)),
                 ("limit", &size_label(to.max_mb)),
             ],
         ));
@@ -434,7 +434,7 @@ fn overview(
                 }
                 (Some(r), false) => {
                     ui.label(
-                        RichText::new(format_bytes(r.total()))
+                        RichText::new(crate::locale_fmt::disk_size(r.total()))
                             .font(theme::semibold(text::HEADLINE)),
                     );
                     muted(ui, &tf("storage.updated", &[("time", &clock(r.at_ms))]));
@@ -457,8 +457,8 @@ fn overview(
                 &tf(
                     "storage.disk",
                     &[
-                        ("free", &format_bytes(disk.free)),
-                        ("total", &format_bytes(disk.total)),
+                        ("free", &crate::locale_fmt::disk_size(disk.free)),
+                        ("total", &crate::locale_fmt::disk_size(disk.total)),
                         ("used", &percent(report.total(), disk.total)),
                     ],
                 ),
@@ -539,7 +539,7 @@ fn row(
         {
             on_click();
         }
-        ui.label(format_bytes(bytes));
+        ui.label(crate::locale_fmt::disk_size(bytes));
     });
     ui.add_space(space::XS);
 }
@@ -553,14 +553,14 @@ const HISTORY_CONTROL: f32 = 120.0;
 fn percent(part: u64, whole: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "a display figure")]
     let share = part as f64 * 100.0 / whole.max(1) as f64;
-    format!("{share:.1}%")
+    format!("{}%", crate::locale_fmt::decimal(share, 1))
 }
 
 fn clock(at_ms: u64) -> String {
     i64::try_from(at_ms)
         .ok()
         .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-        .map_or_else(String::new, |t| t.format("%H:%M - %d/%m/%Y").to_string())
+        .map_or_else(String::new, |t| crate::locale_fmt::clock_date(&t))
 }
 
 pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
@@ -573,7 +573,10 @@ pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
                 StorageJobKind::OtherAccounts => "storage.others_removed",
                 StorageJobKind::History => "storage.history_deleted",
             };
-            ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
+            ui.label(
+                RichText::new(tf(key, &[("size", &crate::locale_fmt::disk_size(*bytes))]))
+                    .color(p.primary),
+            );
         }
         Some(StorageOutcome::HistoryInUse) => {
             crate::components::note::error(ui, t("storage.history_in_use"));
@@ -611,6 +614,7 @@ fn conv_name(state: &State, conv: &ConvId) -> String {
         .map_or_else(|| conv.as_str().to_owned(), |c| c.name.clone())
 }
 
+#[expect(clippy::too_many_lines, reason = "one row for each figure")]
 fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageState) {
     let Some(report) = &status.report else {
         page.cleanup = false;
@@ -681,7 +685,7 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
                 for usage in &shown {
                     let on = page.view.is_selected(&usage.conv);
                     let id = Id::NULL.with(("storage-conv", usage.conv.as_str()));
-                    let bytes = format_bytes(page.view.bytes_of(usage));
+                    let bytes = crate::locale_fmt::disk_size(page.view.bytes_of(usage));
                     if Checkbox::new(id, on, &conv_name(state, &usage.conv))
                         .show_row(ui, Some(&bytes))
                         .clicked()
@@ -699,7 +703,11 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
     let any = !page.view.selected().is_empty();
     ui.horizontal_wrapped(|ui| {
         let label = if any {
-            format!("{} ({})", t("storage.delete_data"), format_bytes(picked))
+            format!(
+                "{} ({})",
+                t("storage.delete_data"),
+                crate::locale_fmt::disk_size(picked)
+            )
         } else {
             t("storage.delete_data").to_owned()
         };
@@ -775,7 +783,7 @@ fn item_list(
                 let detail = format!(
                     "{} · {}",
                     conv_name(state, &item.conv),
-                    format_bytes(item.size)
+                    crate::locale_fmt::disk_size(item.size)
                 );
                 if Checkbox::new(id, on, &shorten(&item.name))
                     .show_row(ui, Some(&detail))
@@ -791,7 +799,11 @@ fn item_list(
         let label = if urls.is_empty() {
             t("storage.delete_data").to_owned()
         } else {
-            format!("{} ({})", t("storage.delete_data"), format_bytes(bytes))
+            format!(
+                "{} ({})",
+                t("storage.delete_data"),
+                crate::locale_fmt::disk_size(bytes)
+            )
         };
         if Button::danger(&label)
             .enabled(!urls.is_empty() && !status.busy)
@@ -840,7 +852,7 @@ fn confirm_dialog(
                 tf(
                     "storage.items_confirm",
                     &[
-                        ("size", &format_bytes(page.items_bytes)),
+                        ("size", &crate::locale_fmt::disk_size(page.items_bytes)),
                         ("n", &page.items.len().to_string()),
                     ],
                 ),
@@ -891,7 +903,7 @@ fn confirm_text(
                 tf(
                     "storage.others_confirm",
                     &[
-                        ("size", &format_bytes(report.other_accounts)),
+                        ("size", &crate::locale_fmt::disk_size(report.other_accounts)),
                         ("n", &report.other_account_count.to_string()),
                     ],
                 ),
@@ -905,7 +917,10 @@ fn confirm_text(
                 tf(
                     "storage.delete_confirm",
                     &[
-                        ("size", &format_bytes(view.selected_bytes(report))),
+                        (
+                            "size",
+                            &crate::locale_fmt::disk_size(view.selected_bytes(report)),
+                        ),
                         ("n", &view.selected().len().to_string()),
                     ],
                 ),

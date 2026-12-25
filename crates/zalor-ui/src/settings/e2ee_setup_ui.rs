@@ -84,7 +84,7 @@ fn registered(ui: &mut Ui, since: Option<Timestamp>, devices: &[u32]) {
         |date| {
             tf(
                 "e2ee.setup_since",
-                &[("date", &date.format("%d/%m/%Y").to_string())],
+                &[("date", &crate::locale_fmt::date(&date))],
             )
         },
     );
@@ -126,7 +126,7 @@ fn problem_text(problem: SetupProblem) -> String {
         SetupProblem::Phone => t("e2ee.setup_phone_failed").to_owned(),
         SetupProblem::TooSoon(at) => {
             let day = crate::time_fmt::local_date(at)
-                .map(|d| d.format("%d/%m").to_string())
+                .map(|d| crate::locale_fmt::day_month(&d))
                 .unwrap_or_default();
             let time = format!("{} {day}", crate::time_fmt::clock(at));
             tf("e2ee.setup_too_soon", &[("time", &time)])

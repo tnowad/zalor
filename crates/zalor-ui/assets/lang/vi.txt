@@ -1527,7 +1527,6 @@ todo.editor.desc_hint = Mô tả (không bắt buộc)
 todo.editor.chat = Trong cuộc trò chuyện
 todo.editor.people = Đã chọn {n}
 todo.due.custom = Chọn ngày
-todo.due.format = YYYY-MM-DD HH:MM
 todo.row.due = Hạn {when}
 todo.row.from = Từ {name}
 todo.row.assignees = Giao cho: {names}
@@ -1733,7 +1732,6 @@ todo.err.remind_past = Thời gian nhắc không được ở quá khứ
 todo.err.remind_after_due = Thời gian nhắc không được sau thời hạn
 todo.err.same = Bạn cần thông tin mới để cập nhật công việc
 todo.field.remind = Nhắc hẹn
-todo.remind.hint = Không nhắc nhở (NNNN-TT-NN GG:PP)
 todo.repeat.none = Không lặp lại
 todo.repeat.daily = Hằng ngày
 todo.repeat.weekly = Hằng tuần
@@ -3944,3 +3942,14 @@ number.group = .
 group_call.pin = Giữ trên màn hình
 group_call.unpin = Bỏ giữ trên màn hình
 group_call.others = Còn {n} người
+# Words: first steps and "What can zalor do?".
+
+# The date and time field (when.*)
+when.hint = ví dụ: mai 9h, 25/12 14:30
+when.hint_day = ví dụ: 25/12, hôm qua
+when.calendar = Chọn trên lịch
+when.tonight = Tối nay
+when.tomorrow_morning = Sáng mai
+when.next_monday = Thứ Hai tới
+when.understood = = {when}
+when.bad = Chưa hiểu. Thử "mai 9h" hoặc "25/12 14:30".

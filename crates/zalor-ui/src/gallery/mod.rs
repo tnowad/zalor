@@ -911,7 +911,7 @@ pub(crate) fn sender_name(state: &State, user: &UserId) -> String {
 }
 
 pub(crate) fn date_text(ts: Timestamp) -> String {
-    time_fmt::local_date(ts).map_or_else(String::new, |d| d.format("%d/%m/%Y").to_string())
+    time_fmt::local_date(ts).map_or_else(String::new, |d| crate::locale_fmt::date(&d))
 }
 
 /// How many pictures "On this day" has at `now`.

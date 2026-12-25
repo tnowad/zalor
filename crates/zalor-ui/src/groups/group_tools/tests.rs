@@ -124,7 +124,7 @@ fn poll_form_builds_the_create_command() {
     );
     form.has_deadline = true;
     form.deadline.quick = Quick::Other;
-    form.deadline.date = "nope".into();
+    form.deadline.text = "nope".into();
     assert!(form.submit(&group(), now).is_err());
     form.deadline.quick = Quick::In15;
     let Ok(Command::GroupTools(ToolCommand::CreatePoll { draft, .. })) = form.submit(&group(), now)

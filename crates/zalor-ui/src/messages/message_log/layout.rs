@@ -308,9 +308,9 @@ pub(super) fn layout_group(
         let today = time_fmt::local_date(time_fmt::now());
         let label = match (sep, today) {
             (Separator::Day(date), Some(today)) => time_fmt::day_label(date, today),
-            (Separator::Day(date), None) => date.format("%d/%m/%Y").to_string(),
+            (Separator::Day(date), None) => crate::locale_fmt::date(&date),
             (Separator::Time(at), Some(today)) => time_fmt::time_separator(at, today),
-            (Separator::Time(at), None) => at.format("%H:%M %d/%m/%Y").to_string(),
+            (Separator::Time(at), None) => crate::locale_fmt::clock_date(&at),
             (Separator::Vanish(true), _) => t("vanish.sep_on").to_owned(),
             (Separator::Vanish(false), _) => t("vanish.sep_off").to_owned(),
         };

@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use egui::{RichText, Ui};
-use zalor_model::storage::format_bytes;
 use zalor_model::{State, Timestamp};
 
 use crate::app_prefs::AppPrefs;
@@ -153,7 +152,7 @@ fn backups(ui: &mut Ui, actions: &mut Vec<DialogAction>) {
             Some((outcome, _)) if outcome.failed() => t("hub.backup_failed").to_owned(),
             Some((_, at)) => {
                 let date = crate::time_fmt::local_date(Timestamp(at))
-                    .map(|d| d.format("%d/%m/%Y").to_string())
+                    .map(|d| crate::locale_fmt::date(&d))
                     .unwrap_or_default();
                 tf("hub.backup_last", &[("date", &date)])
             }
@@ -282,7 +281,7 @@ pub(crate) fn data(
             let size = match bytes {
                 None => t("hub.size_unknown").to_owned(),
                 Some(0) => t("hub.size_empty").to_owned(),
-                Some(n) => format_bytes(n),
+                Some(n) => crate::locale_fmt::disk_size(n),
             };
             let free = account && !status.busy && bytes.is_some_and(|b| b > 0);
             section::setting(ui, label, Some(&size), size::BUTTON_MIN_WIDTH, |ui| {

@@ -162,7 +162,7 @@ impl MyDocsPicker {
         let ticked = self.selected.contains(&item.server_id);
         let enabled = ticked || self.selected.len() < MAX_SEND;
         let size = if item.size > 0 {
-            format!(" · {}", crate::message_log::human_size(item.size))
+            format!(" · {}", crate::locale_fmt::size(item.size))
         } else {
             String::new()
         };

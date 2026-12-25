@@ -209,7 +209,7 @@ impl Tidy {
         }
         for (person, last) in quiet {
             let date = time_fmt::local_naive(last)
-                .map_or_else(String::new, |d| d.format("%d/%m/%Y").to_string());
+                .map_or_else(String::new, |d| crate::locale_fmt::date(&d));
             let line = tf("contacts.tidy.last_message", &[("date", &date)]);
             person_row(ui, state, "tidy-quiet", person, &line, actions);
         }

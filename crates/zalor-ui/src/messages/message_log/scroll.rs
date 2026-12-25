@@ -163,7 +163,7 @@ pub(super) fn paint_sticky_day(
     let p = theme::palette(ui);
     let label = match time_fmt::local_date(time_fmt::now()) {
         Some(today) => time_fmt::day_label(date, today),
-        None => date.format("%d/%m/%Y").to_string(),
+        None => crate::locale_fmt::date(&date),
     };
     let galley = ui
         .painter()

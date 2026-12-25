@@ -80,8 +80,14 @@ fn maintenance_text(state: &State, now: Timestamp) -> Option<String> {
         chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local))
     };
     let (start, end) = (local(start_ms)?, local(end_ms)?);
-    let (day, end_day) = (start.format("%d/%m/%Y"), end.format("%d/%m/%Y"));
-    let (from, to) = (start.format("%H:%M"), end.format("%H:%M"));
+    let (day, end_day) = (
+        crate::locale_fmt::date(&start),
+        crate::locale_fmt::date(&end),
+    );
+    let (from, to) = (
+        crate::locale_fmt::clock(&start),
+        crate::locale_fmt::clock(&end),
+    );
     let span = if start.date_naive() == end.date_naive() {
         format!("{from} - {to}, {day}")
     } else {

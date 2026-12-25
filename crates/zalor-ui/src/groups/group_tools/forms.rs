@@ -39,8 +39,6 @@ pub struct PollForm {
     pub deadline: TimeInput,
     /// The right column (deadline and settings) is open: the gear in the footer.
     pub settings_open: bool,
-    /// The month the deadline calendar shows (`None`: the picked date's, else this one).
-    pub picker_month: Option<(i32, u32)>,
     pub error: Option<String>,
 }
 
@@ -55,7 +53,6 @@ impl Default for PollForm {
                 ..TimeInput::default()
             },
             settings_open: false,
-            picker_month: None,
             error: None,
         }
     }

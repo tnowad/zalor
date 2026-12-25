@@ -8,7 +8,6 @@ use egui::{
 };
 use zalor_model::State;
 use zalor_model::gallery::{SimilarGroup, SimilarPicture};
-use zalor_model::storage::format_bytes;
 
 use super::view::View;
 use super::{Action, chat_name, date_text};
@@ -220,7 +219,7 @@ impl Review {
                     "gal.remove_n",
                     &[
                         ("n", &urls.len().to_string()),
-                        ("size", &format_bytes(bytes)),
+                        ("size", &crate::locale_fmt::disk_size(bytes)),
                     ],
                 );
                 remove = Button::danger(&words).show(ui).clicked();
@@ -262,7 +261,7 @@ impl Review {
             "{}×{} · {}",
             picture.width,
             picture.height,
-            format_bytes(picture.size)
+            crate::locale_fmt::disk_size(picture.size)
         );
         let name = format!("{chat}, {date}, {details}");
         ui.vertical(|ui| {

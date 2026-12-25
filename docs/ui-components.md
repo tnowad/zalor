@@ -20,6 +20,8 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `style/tokens
 | A title inside a card; a title with actions | `section::title`; `section::header` |
 | A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
 | Other one-line input | `TextField::new(id, &mut s)`; `.password()`, `.char_limit(n)`, `.enabled(bool)` |
+| A day, or a day and a time | `WhenField::time(id, &mut s)` or `WhenField::past_day(id, &mut s)`; read with `when_field::read` or `read_day` |
+| A number, size, date or time as text | `locale_fmt` (a test finds screens that format their own) |
 | Text of more than one line | `TextArea::new(id, name, &mut s)`; `.hint()`, `.rows(n)`, `.char_limit(n)`, `.counter()`, `.enabled(bool)`, `.width(w)` |
 | Switching between many views on a narrow screen | `tabs::show_scrolling(ui, id, &[(tab, icon, label, waiting)], &mut current)`: one line that scrolls sideways |
 | Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |

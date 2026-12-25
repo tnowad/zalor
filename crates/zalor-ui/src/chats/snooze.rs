@@ -10,13 +10,12 @@ use zalor_model::{ConvId, MsgId, Timestamp, UserId};
 
 use crate::components::button::Button;
 use crate::components::dialog;
-use crate::components::text_field::TextField;
-use crate::group_tools::time::{from_local, parse, when};
+use crate::components::when_field::{self, WhenField};
+use crate::group_tools::time::{from_local, when};
 use crate::i18n::{t, tf};
-use crate::keyboard::Kind;
+use crate::modal;
 use crate::model::ModelCore;
-use crate::tokens::{pad, size, space, text};
-use crate::{input_mode, modal};
+use crate::tokens::{pad, space, text};
 
 /// One of the ready-made times.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,8 +58,7 @@ impl Preset {
 struct Open {
     conv: ConvId,
     msg: Option<MsgId>,
-    date: String,
-    time: String,
+    when: String,
 }
 
 /// A chat was snoozed: the arrangement before, for "Undo", and when.
@@ -88,8 +86,7 @@ pub(crate) fn request(ctx: &Context, conv: ConvId, msg: Option<MsgId>) {
     let open = Open {
         conv,
         msg,
-        date: tomorrow.format("%d/%m/%Y").to_string(),
-        time: tomorrow.format("%H:%M").to_string(),
+        when: when_field::written(tomorrow),
     };
     ctx.data_mut(|d| d.insert_temp(open_id(), Some(open)));
     ctx.request_repaint();
@@ -126,7 +123,10 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
     }
     let now = crate::time_fmt::now();
     let local = crate::time_fmt::local_naive(now);
-    let typed = parse(&open.date, &open.time)
+    let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0);
+    let typed = local
+        .zip(nine)
+        .and_then(|(now, nine)| when_field::read(&open.when, now, nine))
         .and_then(from_local)
         .filter(|at| *at > now);
     let title = if open.msg.is_some() {
@@ -198,33 +198,17 @@ fn own_time(ui: &mut egui::Ui, open: &mut Open, typed: Option<Timestamp>) -> Opt
         crate::components::touch_rows(ui);
         ui.spacing_mut().item_spacing.y = space::M;
         ui.label(t("snooze.own_time"));
-        // Enter in either field sets the typed time, as the button does.
-        let mut entered = false;
-        ui.horizontal_wrapped(|ui| {
-            let height = input_mode::target(ui.ctx(), size::CONTROL);
-            ui.allocate_ui(egui::vec2(130.0, height), |ui| {
-                let field = TextField::new("zalor-snooze-date", &mut open.date)
-                    .hint("dd/mm/yyyy")
-                    .kind(Kind::Date)
-                    .show(ui);
-                entered |= crate::components::text_field::entered(ui, &field);
-            });
-            ui.allocate_ui(egui::vec2(80.0, height), |ui| {
-                let field = TextField::new("zalor-snooze-time", &mut open.time)
-                    .hint("HH:MM")
-                    .kind(Kind::Time)
-                    .show(ui);
-                entered |= crate::components::text_field::entered(ui, &field);
-            });
-            if Button::primary(t("snooze.set"))
-                .enabled(typed.is_some())
-                .show(ui)
-                .clicked()
-                || entered
-            {
-                chosen = typed;
-            }
-        });
+        let shown = WhenField::time("zalor-snooze-when", &mut open.when)
+            .no_quick()
+            .show(ui);
+        if Button::primary(t("snooze.set"))
+            .enabled(typed.is_some())
+            .show(ui)
+            .clicked()
+            || shown.entered
+        {
+            chosen = typed;
+        }
     });
     chosen
 }

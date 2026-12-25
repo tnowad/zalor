@@ -672,7 +672,10 @@ pub(crate) fn zoom_row(ui: &mut Ui) {
         if IconButton::new("−", t("zoom.out")).show(ui).clicked() {
             next = layout::zoom_step(zoom, -1);
         }
-        let percent = format!("{:.0} %", zoom * 100.0);
+        let percent = format!(
+            "{} %",
+            crate::locale_fmt::decimal(f64::from(zoom * 100.0), 0)
+        );
         if Button::text(&percent)
             .show(ui)
             .on_hover_text(t("zoom.reset"))

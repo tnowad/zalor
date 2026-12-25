@@ -4,7 +4,7 @@ use egui::Context;
 use zalor_model::Timestamp;
 
 use crate::components::dialog::{Choice, ConfirmDialog};
-use crate::components::text_field::TextField;
+use crate::components::when_field::WhenField;
 use crate::i18n::t;
 use crate::search_filter_ui::{day_start, parse_date};
 
@@ -33,13 +33,11 @@ impl DateJump {
             ConfirmDialog::new("zalor-date-jump", t("chat.date_go"), t("chat.date_show"))
                 .enabled(!self.text.trim().is_empty())
                 .show(ctx, |ui| {
-                    let field = TextField::new("date-jump", &mut self.text)
+                    let field = WhenField::past_day("date-jump", &mut self.text)
                         .autofocus()
-                        .submits()
-                        .hint(t("chat.date_go_hint"))
-                        .kind(crate::keyboard::Kind::Date)
+                        .name(t("chat.date_go_hint"))
                         .show(ui);
-                    if field.changed() {
+                    if field.changed {
                         self.error = None;
                     }
                     if let Some(error) = self.error {

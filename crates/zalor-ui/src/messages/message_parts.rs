@@ -21,7 +21,7 @@ use zalor_model::{
 };
 
 use crate::image_viewer::{self, Origin, ViewerItem};
-use crate::message_log::{LogAction, human_size};
+use crate::message_log::LogAction;
 use crate::theme::{self, Palette};
 use crate::time_fmt;
 use crate::{avatar, icons, media};
@@ -234,7 +234,7 @@ pub(crate) fn viewer_items(state: &State, url: &str) -> (Vec<ViewerItem>, usize)
                     msg: pic.msg,
                     sender: state.display_name(&pic.sender).to_owned(),
                     time: crate::time_fmt::local_naive(pic.ts)
-                        .map(|t| t.format("%H:%M %d/%m/%Y").to_string())
+                        .map(|t| crate::locale_fmt::clock_date(&t))
                         .unwrap_or_default(),
                 }),
                 url: pic.url,
@@ -403,12 +403,19 @@ pub(crate) fn file_detail(a: &Attachment) -> String {
             &[("t", &format_duration(a.duration_ms / 1000))],
         ),
         AttachmentKind::Voice => t("parts.voice_message").to_owned(),
-        AttachmentKind::Video { .. } => tf("parts.video_size", &[("size", &human_size(a.size))]),
+        AttachmentKind::Video { .. } => tf(
+            "parts.video_size",
+            &[("size", &crate::locale_fmt::size(a.size))],
+        ),
         _ if a.folder && a.size > 0 => {
-            format!("{} · {}", t("parts.folder"), human_size(a.size))
+            format!(
+                "{} · {}",
+                t("parts.folder"),
+                crate::locale_fmt::size(a.size)
+            )
         }
         _ if a.folder => t("parts.folder").to_owned(),
-        _ if a.size > 0 => human_size(a.size),
+        _ if a.size > 0 => crate::locale_fmt::size(a.size),
         _ => t("parts.file").to_owned(),
     }
 }
@@ -427,7 +434,7 @@ pub(crate) fn expiry_note(sent: Timestamp, size: u64, now: Timestamp) -> Option<
         n @ 2..=3 => tf("parts.expires_in_days", &[("n", &n.to_string())]),
         _ => tf(
             "parts.expires_on",
-            &[("date", &day.format("%d/%m/%Y").to_string())],
+            &[("date", &crate::locale_fmt::date(&day))],
         ),
     })
 }
@@ -599,7 +606,7 @@ pub(crate) fn card_layout(
             if let Some(due) = task.due
                 && let Some(at) = crate::time_fmt::local_naive(zalor_model::Timestamp(due))
             {
-                let when = at.format("%d/%m/%Y %H:%M").to_string();
+                let when = crate::locale_fmt::date_clock(&at);
                 lines[0] = format!("{status} · {}", tf("todo.card.due", &[("when", &when)]));
             }
             let named: Vec<&str> = card

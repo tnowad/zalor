@@ -16,7 +16,6 @@ use crate::components::empty_state::EmptyState;
 use crate::components::tabs;
 use crate::group_admin::{Out, glyphs, pad};
 use crate::i18n::{t, tf};
-use crate::message_log::human_size;
 use crate::tokens::{space, text};
 use crate::{modal, theme, time_fmt};
 
@@ -117,7 +116,7 @@ impl StorageView {
             let mut count = tf("gadmin.storage_count", &[("n", &shown.len().to_string())]);
             if self.tab == Tab::Largest {
                 let total = shown.iter().map(|i| i.size).sum();
-                count = format!("{count} · {}", human_size(total));
+                count = format!("{count} · {}", crate::locale_fmt::size(total));
             }
             ui.label(RichText::new(count).color(p.text_secondary));
         });

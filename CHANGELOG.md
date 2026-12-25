@@ -278,6 +278,13 @@
   hinted, which makes new text several times faster to draw. Android phones do not hint text
   either.
 
+### Dates, times and numbers
+
+- One date and time field for to-dos, reminders, planned messages, snoozing, polls, search, the
+  export and "go to date": type "tomorrow 9am", "mai 9h", "thứ hai tuần sau" or "25/12 14:30",
+  pick on the calendar, or take a quick choice. It says what it understood.
+- In Vietnamese, sizes and percentages are written with a decimal comma everywhere.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

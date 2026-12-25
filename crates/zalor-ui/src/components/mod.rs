@@ -24,6 +24,7 @@ pub mod tabs;
 pub mod text_area;
 pub mod text_field;
 pub mod toast;
+pub mod when_field;
 
 /// Names a hand-painted button for screen readers. `name` is only asked for when one listens.
 pub(crate) fn named(response: &egui::Response, name: impl Fn() -> String) {

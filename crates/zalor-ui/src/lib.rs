@@ -24,6 +24,7 @@ mod gallery;
 mod groups;
 pub mod i18n;
 mod leaving;
+mod locale_fmt;
 mod media;
 mod messages;
 mod ocr;
