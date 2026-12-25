@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- Installers, connection files, scripts, disk images and Access databases ask before they open.
+- A notification's buttons and clicks count only when they come from the notification server.
+- `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
+  readable by you only.
+- A hostile backup database or an oversized archive is refused instead of filling the memory.
+- A share from another Android app that arrives while you are choosing no longer ticks a chat.
+- docs/security.md says what zalor protects and what it does not.
+
 ## 0.1.1-nightly.20261225.1
 
 - Pictures that a message links to on other sites are no longer fetched just by showing the chat,

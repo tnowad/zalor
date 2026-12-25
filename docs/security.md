@@ -1,0 +1,59 @@
+# Security: threat model
+
+What zalor protects, from whom, how, and what it does not protect. It describes the code, not an
+audit by a third party. Report a weakness privately to the maintainer.
+
+## What is worth protecting
+
+- The signed-in session (cookies and secret key): whoever has it can act as the account.
+- End-to-end keys and the links to trusted devices.
+- Messages, media, contacts and drafts, on the wire and on the disk.
+- The user's machine: nothing received may run code, fill the memory or reach the home network.
+- That reading is not told to strangers (no requests to a sender's address without a press).
+
+## Who is assumed to attack, and what stands in the way
+
+| From | Defences |
+|---|---|
+| A stranger or group member who sends something | Sizes, counts and time are limited before decoding; decoder panics are caught; pictures are decoded in the formats Zalo sends only; pictures and videos from outside Zalo wait for a press; automatic downloads stay on Zalo's hosts through every redirect; only `http`, `https`, `mailto`, `tel` and `sms` links are handed to the system; file names are made safe; anything but documents, pictures, sound, video and archives asks before it opens. |
+| A web page or server behind a link | Downloads refuse this machine and private networks, also after redirects and name lookups; cookies go to Zalo's hosts over `https` only; no redirect from `https` to `http`. |
+| Somebody on the network | TLS (rustls with the Mozilla roots) for the API and the realtime connection; no switch turns certificate checks off. |
+| Another user of the same computer | Session, key, cache and export files are written for this user only; temporary copies are in a folder closed to others. |
+| Another program on the session bus | Replies, clicks and buttons of notifications are taken from the notification server only; the single-instance socket is in a folder closed to others and bounds what it reads. |
+| Another Android app | Only the launcher activity is exported; notification and widget intents carry a private token; only `content:` URIs of other apps are read; a share that arrives while the send dialog is open ticks no chat. |
+| A hostile backup or archive | Unpacked size and database contents are bounded; names are matched against a fixed list; restored settings cannot loosen privacy or start-up. |
+| Somebody with the unlocked device | App lock: covers the window, and stops notification replies, mark-as-read, launch links and desktop search; hidden chats stay out of lists, search and notifications. |
+
+## Cryptography
+
+- zalor's own archives: Argon2id and AES-256-GCM, salt and nonce from the system's generator.
+- Stored end-to-end keys: AES-GCM under a random key kept in the system keyring.
+- App lock passcode: PBKDF2-HMAC-SHA256 with a random salt; only the hash is kept.
+- Zalo's own formats (transport encryption, PC backups with CBC and no authentication,
+  WinZip AES for password-protected exports) are used as they are, with their limits.
+
+## What is not protected
+
+- **Programs running as you.** They can read zalor's files, ask the keyring, use the session
+  bus (desktop search returns chat names and last-message previews while unlocked) and drive the
+  single-instance socket.
+- **A disk read without the computer running.** Message cache, history, search index, drafts and
+  downloaded or decrypted media are plain files. Without a keyring the session and the keys are
+  plain files too (mode 0600). Use full-disk encryption.
+- **The app lock is a screen lock, not encryption.** The count of wrong passcodes is kept in
+  memory, so restarting zalor gives new tries.
+- **Sign-out keeps** the end-to-end keys, trusted-device links, the device id, imported history
+  and files you saved.
+- **Exports** without a password are plain. With a password, names of files in the zip can be
+  read, and the zip format's key derivation is weak: use a long password.
+- **Command line.** `--password` and `--key` can be seen by other processes; use the environment
+  variables.
+- **Received files** are not marked as downloaded from the internet (Mark-of-the-Web on Windows,
+  quarantine on macOS), and a file without an extension opens without asking.
+- **Video decoding** (OpenH264, C++) runs in the zalor process, without a sandbox.
+- **Flatpak** can reach the whole Secret Service, not zalor's items only.
+- **Proxies** named in the environment resolve names themselves; zalor can only check beforehand.
+- **Android:** screenshots and the recent-apps picture are blocked only with a passcode set; call
+  notifications show on the lock screen.
+- **Zalo itself** sees what the official client would send it. Chats that are not end-to-end
+  encrypted are readable by the server.
