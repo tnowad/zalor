@@ -70,10 +70,10 @@ mod tests {
             ..WritingData::default()
         };
         save(dir.path(), "1", &data);
-        assert!(load(dir.path(), "1") == data);
+        assert_eq!(load(dir.path(), "1"), data);
         let file = path(dir.path(), "1").unwrap();
         fs::write(&file, "{").unwrap();
-        assert!(load(dir.path(), "1") == WritingData::default());
+        assert_eq!(load(dir.path(), "1"), WritingData::default());
         assert!(file.with_extension("broken").exists());
         assert!(path(dir.path(), "../x").is_none());
     }

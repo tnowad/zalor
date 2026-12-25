@@ -84,10 +84,9 @@ fn onset_fits(onset: &str, rime: &str) -> bool {
     let front = rime.starts_with(['e', 'ê', 'i', 'y']);
     match onset {
         "k" => front,
-        "c" => !front,
+        "c" | "ng" => !front,
         "g" => !rime.starts_with(['e', 'ê']),
         "gh" | "ngh" => front && !rime.starts_with('y'),
-        "ng" => !front,
         _ => true,
     }
 }

@@ -22,6 +22,7 @@ use crate::tokens::space;
 const WIDTH: f32 = 440.0;
 
 /// What was done in a window.
+#[allow(clippy::large_enum_variant, reason = "a handful at most, for one frame")]
 pub(crate) enum Done {
     Op(WritingOp),
     /// Put this quick message into the input.
@@ -80,16 +81,15 @@ impl Schedule {
                 let Some(at) = at else {
                     return true;
                 };
-                out.push(Done::Op(match self.replan {
-                    Some(id) => WritingOp::Replan(id, at.0),
-                    None => {
-                        let (text, quote, _) = draft.take();
-                        WritingOp::Plan {
-                            conv: conv.clone(),
-                            text,
-                            quote,
-                            at: at.0,
-                        }
+                out.push(Done::Op(if let Some(id) = self.replan {
+                    WritingOp::Replan(id, at.0)
+                } else {
+                    let (text, quote, _) = draft.take();
+                    WritingOp::Plan {
+                        conv: conv.clone(),
+                        text,
+                        quote,
+                        at: at.0,
                     }
                 }));
                 false
@@ -411,6 +411,7 @@ impl Library {
     fn poll(&mut self, _: &Context) {}
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[expect(clippy::unused_self, reason = "the web and Android note the copy")]
     fn export(&mut self, ctx: &Context, items: &[LocalQuick]) {
         let text = library::export(items);
         let ctx = ctx.clone();

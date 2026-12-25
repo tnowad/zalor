@@ -88,6 +88,7 @@ impl Editor {
         asked
     }
 
+    #[allow(clippy::too_many_lines)] // one pass: bar, preview or input
     fn body(
         &mut self,
         ui: &mut Ui,

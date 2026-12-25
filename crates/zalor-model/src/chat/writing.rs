@@ -170,11 +170,11 @@ impl WritingData {
         }
     }
 
-    fn keep_version(&mut self, conv: ConvId, text: RichText, at: i64) {
+    fn keep_version(&mut self, conv: &ConvId, text: RichText, at: i64) {
         if text.text.trim().is_empty() || text.text.chars().count() > MAX_TEXT {
             return;
         }
-        let last = self.versions.iter().rfind(|v| v.conv == conv);
+        let last = self.versions.iter().rfind(|v| v.conv == *conv);
         if last.is_some_and(|v| v.text == text) {
             return;
         }
@@ -183,9 +183,9 @@ impl WritingData {
             at,
             text,
         });
-        let mut of_chat = self.versions.iter().filter(|v| v.conv == conv).count();
+        let mut of_chat = self.versions.iter().filter(|v| v.conv == *conv).count();
         self.versions.retain(|v| {
-            let drop = v.conv == conv && of_chat > MAX_VERSIONS_PER_CHAT;
+            let drop = v.conv == *conv && of_chat > MAX_VERSIONS_PER_CHAT;
             of_chat -= usize::from(drop);
             !drop
         });
@@ -291,7 +291,7 @@ impl State {
                 if self.conv_ttl(&conv) > 0 {
                     self.writing.data.versions.retain(|v| v.conv != conv);
                 } else {
-                    self.writing.data.keep_version(conv, text, now.0);
+                    self.writing.data.keep_version(&conv, text, now.0);
                 }
             }
         }

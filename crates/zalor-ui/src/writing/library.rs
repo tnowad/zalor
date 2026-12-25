@@ -41,7 +41,7 @@ mod tests {
             keyword: "chao".into(),
             text: "Chào {name}".into(),
         }];
-        assert!(import(&export(&items)) == Some(items));
+        assert_eq!(import(&export(&items)).map(|i| i == items), Some(true));
         assert!(import("{}").is_none());
         assert!(import("hello").is_none());
     }

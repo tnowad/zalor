@@ -109,7 +109,7 @@ fn words(text: &str, skip: &[Range<usize>]) -> Vec<(Range<usize>, String)> {
                 .enumerate()
                 .any(|(i, c)| *c == m && i + 1 < run.len() && (i > 0 || m == '@'))
         };
-        let code = run.iter().any(|c| c.is_ascii_digit())
+        let code = run.iter().any(char::is_ascii_digit)
             || inner('.')
                 && !run
                     .windows(2)
