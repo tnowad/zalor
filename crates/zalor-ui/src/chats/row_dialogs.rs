@@ -421,6 +421,15 @@ fn report_footer(ui: &mut Ui, state: &State, reason: ReportReason, text: &str) -
         .is_some()
 }
 
+/// A four-digit field of the PIN dialog.
+fn pin_field<'a>(id: &'a str, text: &'a mut String, hint: &'static str) -> TextField<'a> {
+    TextField::new(id, text)
+        .password()
+        .char_limit(4)
+        .kind(Kind::Number)
+        .hint(t(hint))
+}
+
 /// Returns the PIN once it was typed twice, equally.
 fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
     let p = theme::palette(ui);
@@ -428,13 +437,6 @@ fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
     dialog::body(ui, |ui| {
         ui.label(RichText::new(t("hidden.pin_intro")).color(p.text_secondary));
         ui.add_space(space::S);
-        fn pin_field<'a>(id: &'a str, text: &'a mut String, hint: &'static str) -> TextField<'a> {
-            TextField::new(id, text)
-                .password()
-                .char_limit(4)
-                .kind(Kind::Number)
-                .hint(t(hint))
-        }
         pin_field("row-pin-new", &mut d.first, "hidden.pin_new")
             .autofocus()
             .show(ui);

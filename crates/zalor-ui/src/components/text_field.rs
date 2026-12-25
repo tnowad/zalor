@@ -22,6 +22,10 @@ pub enum FieldStyle {
 }
 
 #[must_use = "a field does nothing until shown"]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the builder"
+)]
 pub struct TextField<'a> {
     id: &'a str,
     value: &'a mut String,

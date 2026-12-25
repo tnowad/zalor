@@ -23,23 +23,23 @@ use crate::icons;
 use crate::snapshot_tests::{Canvas, Textures};
 
 /// The picture's name, its height and what is drawn.
-type Entry = (&'static str, f32, fn(&mut Ui));
+type Entry = (&'static str, u16, fn(&mut Ui));
 
 const ENTRIES: [Entry; 17] = [
-    ("button", 210.0, |ui| {
+    ("button", 210, |ui| {
         let _ = Button::primary("Save").show(ui);
         let _ = Button::secondary("Cancel").show(ui);
         let _ = Button::danger("Delete").show(ui);
         let _ = Button::text("Learn more").show(ui);
     }),
-    ("icon-button", 70.0, |ui| {
+    ("icon-button", 70, |ui| {
         ui.horizontal(|ui| {
             ui.add(IconButton::new(icons::MAGNIFYING_GLASS, "Search"));
             ui.add(IconButton::new(icons::GEAR_SIX, "Settings").round());
             ui.add(IconButton::new(icons::X, "Close"));
         });
     }),
-    ("list-row", 160.0, |ui| {
+    ("list-row", 160, |ui| {
         ListRow::new(Id::unique("a"), "Nguyễn Lan")
             .subtitle("Last seen yesterday")
             .show(ui);
@@ -48,21 +48,21 @@ const ENTRIES: [Entry; 17] = [
             .icon(icons::FOLDER)
             .show(ui);
     }),
-    ("confirm-dialog", 230.0, |ui| {
+    ("confirm-dialog", 230, |ui| {
         let dialog = ConfirmDialog::new("c", "Delete conversation", "Delete").danger();
         dialog.show(ui.ctx(), |ui| {
             ui.label("Its messages go from this device.");
         });
     }),
-    ("footer", 80.0, |ui| {
+    ("footer", 80, |ui| {
         Footer::new("Save").show(ui);
     }),
-    ("section", 150.0, |ui| {
+    ("section", 150, |ui| {
         section::card(ui, "Notifications", |ui| {
             Switch::new(Id::unique("s"), true).show_row(ui, "Sound", Some("Play a sound"));
         });
     }),
-    ("text-field", 130.0, |ui| {
+    ("text-field", 130, |ui| {
         let (mut name, mut query) = (String::new(), String::from("lan"));
         TextField::new("name", &mut name)
             .hint("Group name")
@@ -71,7 +71,7 @@ const ENTRIES: [Entry; 17] = [
             .style(FieldStyle::Filled)
             .show(ui);
     }),
-    ("text-area", 150.0, |ui| {
+    ("text-area", 150, |ui| {
         let mut note = String::new();
         TextArea::new("note", "Note", &mut note)
             .hint("Write a note")
@@ -80,33 +80,33 @@ const ENTRIES: [Entry; 17] = [
             .char_limit(200)
             .show(ui);
     }),
-    ("tabs", 70.0, |ui| {
+    ("tabs", 70, |ui| {
         let mut current = 0;
         tabs::show(ui, "t", &[(0, "All"), (1, "Unread")], &mut current);
     }),
-    ("empty-state", 180.0, |ui| {
+    ("empty-state", 180, |ui| {
         EmptyState::new("No conversations yet")
             .detail("Add a friend to start one.")
             .icon(icons::CHAT_CIRCLE)
             .show(ui);
     }),
-    ("badge-loading", 110.0, |ui| {
+    ("badge-loading", 110, |ui| {
         ui.add(Badge::new(7));
         loading::show(ui, Some("Loading"));
     }),
-    ("switch-checkbox", 120.0, |ui| {
+    ("switch-checkbox", 120, |ui| {
         Switch::new(Id::unique("w"), false).show_row(ui, "Read receipts", None);
         Checkbox::new(Id::unique("x"), true, "Also delete files").show_row(ui, None);
     }),
-    ("radio", 120.0, |ui| {
+    ("radio", 120, |ui| {
         let mut choice = 1;
         radio::show(ui, "r", &[(0, "Everyone"), (1, "Friends")], &mut choice);
     }),
-    ("dropdown", 70.0, |ui| {
+    ("dropdown", 70, |ui| {
         let mut choice = 0;
         Dropdown::new("d", "Language").show(ui, &[(0, "English"), (1, "Tiếng Việt")], &mut choice);
     }),
-    ("menu", 150.0, |ui| {
+    ("menu", 150, |ui| {
         egui::containers::menu::menu_style(ui.style_mut());
         crate::components::menu_body(ui, |ui| {
             let _ = menu::entry(ui, icons::PUSH_PIN, "Pin conversation");
@@ -115,11 +115,11 @@ const ENTRIES: [Entry; 17] = [
             let _ = menu::danger(ui, icons::X, "Delete conversation");
         });
     }),
-    ("note", 90.0, |ui| {
+    ("note", 90, |ui| {
         note::muted(ui, "Only you can see this.");
         note::error(ui, "Could not save. Try again.");
     }),
-    ("toast", 100.0, |ui| {
+    ("toast", 100, |ui| {
         let mut toast = Toast::default();
         toast.say("Saved", ui.input(|i| i.time));
         toast.show(ui.ctx(), "g");
@@ -157,7 +157,7 @@ fn component_gallery_pictures() {
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         ctx.set_theme(egui::Theme::Light);
-        let size = vec2(360.0, height);
+        let size = vec2(360.0, f32::from(height));
         let mut textures = Textures::default();
         let mut last = None;
         for frame in 0..6 {
@@ -180,7 +180,7 @@ fn component_gallery_pictures() {
         let (shapes, pixels) = last.expect("a frame");
         let primitives = ctx.tessellate(shapes, pixels);
         let fill = crate::theme::palette_of(false).surface;
-        let mut canvas = Canvas::new([360, height as usize], fill);
+        let mut canvas = Canvas::new([360, usize::from(height)], fill);
         canvas.draw(&primitives, &textures);
         canvas.save(&dir.join(format!("{name}.png")));
     }
