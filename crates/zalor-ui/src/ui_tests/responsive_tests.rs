@@ -546,12 +546,15 @@ fn long_press_opens_the_context_menus() {
 // --- Settings, account, login and the lock screen under a finger --------------------------------
 
 /// The window sizes every screen has to work at.
-const SIZES: [(f32, f32); 5] = [
+const SIZES: [(f32, f32); 7] = [
     (320.0, 568.0),
     (360.0, 800.0),
     (800.0, 360.0),
     (768.0, 1024.0),
     (1280.0, 800.0),
+    (2560.0, 1440.0),
+    // 360x800 with a phone's large text (1.3), which leaves this many points.
+    (277.0, 615.0),
 ];
 
 /// The pressable things of an accessibility tree.
@@ -580,6 +583,20 @@ fn pressables(
             .filter(|_| pressable)
             .map(|at| (*id, node, at))
     })
+}
+
+/// Where the widget behind an accessibility node can be pressed: its box less what the scroll
+/// area or panel around it cuts away. `None` for a node that is no widget's, or out of view.
+fn shown_rect(
+    ctx: &egui::Context,
+    node: egui::accesskit::NodeId,
+) -> Option<(egui::LayerId, egui::Rect)> {
+    // SAFETY: a node id is the value of the `egui::Id` it was made from.
+    #[allow(unsafe_code, reason = "no memory safety involved: the id's entropy")]
+    let id = (node.0 != 0).then(|| unsafe { egui::Id::from_high_entropy_bits(node.0) })?;
+    let response = ctx.read_response(id)?;
+    let at = response.interact_rect;
+    at.is_positive().then_some((response.layer_id, at))
 }
 
 /// Turns the wheel over the middle and the sides of the window (a second list) in turn until everything in `update` that is above or
@@ -643,7 +660,8 @@ pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
     "a section's own button, down a settings page that is read by scrolling",
 )];
 
-/// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
+/// Draws `screen` in touch mode at every size and checks it: no words cut off or too faint
+/// ([`crate::painted_checks`]), and of its pressable things that none lies over another, each is at least 44 pt
 /// each way, none of them past a side of the window, and those above or below it reached by
 /// scrolling, and a dialog's main buttons in view without it
 /// ([`BELOW_THE_FOLD`] apart). Once with the modifier keys named as on
@@ -663,9 +681,14 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
         ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
+        // The two passes share the themes out too: light on Linux, dark on macOS.
+        if os == Mac {
+            ctx.set_theme(egui::Theme::Dark);
+        }
         ctx.enable_accesskit();
         crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
         let mut update = None;
+        let mut shapes = Vec::new();
         for frame in 0..6 {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
@@ -676,6 +699,7 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             let mut output = ctx.run_ui(input, |ui| screen(ui));
             output.textures_delta.clear();
             update = output.platform_output.accesskit_update.or(update);
+            shapes = output.shapes;
         }
         let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height));
         let hidden = crate::components::main_actions::out_of_view(window, BELOW_THE_FOLD);
@@ -684,6 +708,27 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             "{what} {width}x{height} {os:?}: below the fold {hidden:?}"
         );
         let update = update.expect("an accessibility tree");
+        let controls: Vec<(String, egui::LayerId, egui::Rect)> = pressables(&update)
+            .filter_map(|(id, node, _)| {
+                let name = node.label().unwrap_or_default().to_owned();
+                let (layer, at) = shown_rect(&ctx, id)?;
+                Some((name, layer, at))
+            })
+            .collect();
+        let fields: Vec<egui::Rect> = pressables(&update)
+            .filter(|(_, node, _)| {
+                use egui::Role;
+                matches!(node.role(), Role::TextInput | Role::PasswordInput)
+            })
+            .filter_map(|(id, ..)| Some(shown_rect(&ctx, id)?.1))
+            .collect();
+        let mut wrong = crate::painted_checks::cut_off(&shapes, window, &fields);
+        wrong.extend(crate::painted_checks::faint(&shapes));
+        wrong.extend(crate::painted_checks::overlapping(&controls));
+        assert!(
+            wrong.is_empty(),
+            "{what} {width}x{height} {os:?}: {wrong:#?}"
+        );
         let mut seen = 0;
         for (_, node, at) in pressables(&update) {
             let name = node.label().unwrap_or_default();
@@ -692,7 +737,9 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
                 "{what} {width}x{height} {os:?}: {:?} {name:?} {at:?}",
                 node.role()
             );
-            assert!(at.width() >= 43.5 && at.height() >= 43.5, "{place}");
+            // Narrower than 320 is a phone zoomed by its text size: its points are larger.
+            let least = if width < 320.0 { 43.5 / 1.3 } else { 43.5 };
+            assert!(at.width() >= least && at.height() >= least, "{place}");
             assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
         }
         assert!(seen > 0, "{what} {width}x{height}: nothing to press");
