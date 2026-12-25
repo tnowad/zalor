@@ -74,7 +74,7 @@ Limits to know before you rely on it:
 
 ### Organising chats (on this device only; Zalo does not see any of it)
 - Filters over the list: unread, mentions, groups, people, "their message is last" and waiting
-  to be sent, combined with each other and a label (Ctrl+Shift+L; Ctrl+Shift+U for unread).
+  to be sent, combined with each other and a label (Ctrl+Shift+L; Ctrl+Shift+M for unread).
 - Folders with a name, an icon and rules (labels, people or groups, chosen chats), as tabs or,
   in a wide column, a side list; in your order, with unread counts. Focused, Other and, if you
   like, the Media Box are entries of the same list.
@@ -88,6 +88,8 @@ Limits to know before you rely on it:
   A bulk "mark as read" is sent only once "Undo" is gone.
 
 ### Fixed
+- A long menu is no longer cut off in a window that has room for it, and a chat's menu is
+  grouped.
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
@@ -118,42 +120,16 @@ Limits to know before you rely on it:
 - "Voice to text" is offered only in chats known not to be encrypted: the recording would go to
   Zalo, and failed there anyway.
 
-### Desktop
-- A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
-  window title; the app lock takes notifications off the screen (Linux).
-- Global shortcuts to show zalor and to mute in a call (Settings > General, off by default).
-- Check for updates (Settings > About), by hand or daily; nothing is downloaded or installed.
-- The window comes back on a screen after one was removed.
-- A phone number or username from a `zalo:` link is sent to Zalo only after you confirm it.
-- Windows installer: `zalo:` links, "Send to > zalor", and a cleaner uninstall. Linux packages:
-  man pages and shell completions.
-### Added
+### Privacy
 - One privacy page (Settings > Privacy): app lock, encrypted chats, backups and what is stored
   here at the top; where to sign out other devices; everything zalor sends and to whom; the
   data on this device by kind, with a delete for each; and what signing out removes and keeps.
   A setting Zalo does not report is shown as "Not known" rather than off.
 - Privacy settings on Zalo now change one at a time, and a failed read offers "Retry" instead of
   asking again and again (the block list too).
-- Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
-  with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
-  which use the newest backup that is whole. They can include the message history (off unless
-  you turn it on, with its size shown). The key is kept in the keyring or Android's Keystore.
-  Android can wait for unmetered Wi-Fi or the charger.
-- Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
-  recent apps while app lock is on; keep message notifications off the lock screen.
-- Android: notification channels per kind, pictures and bubbles; recent chats as app shortcuts and
-  share targets; an unread widget; Zalo links open in the app (one that would look
-  someone up asks first, on the desktop too); hardware keyboard shortcuts and drag
-  and drop from other apps.
-- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
-  Vietnamese accents, recent first. Hidden chats are never listed.
-- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
-  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
-- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
-  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
-- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
-  errors announced to screen readers (never the message text), and focus returns to where it was
-  when a dialog closes.
+- Signing out keeps imported messages, and the dialog says so, with "Also delete imported
+  messages" (off by default).
+
 ### Writing and sending
 - Messages, replies, stickers, photos and files written while offline, or while the connection
   drops, are kept on disk per account and sent in order when it returns, also after a restart.
