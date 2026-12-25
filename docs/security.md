@@ -15,12 +15,12 @@ audit by a third party. Report a weakness privately to the maintainer.
 
 | From | Defences |
 |---|---|
-| A stranger or group member who sends something | Sizes, counts and time are limited before decoding; decoder panics are caught; pictures are decoded in the formats Zalo sends only; pictures and videos from outside Zalo wait for a press; automatic downloads stay on Zalo's hosts through every redirect; only `http`, `https`, `mailto`, `tel` and `sms` links are handed to the system; file names are made safe; anything but documents, pictures, sound, video and archives asks before it opens. |
+| A stranger or group member who sends something | Sizes, counts and time are limited before decoding; decoder panics are caught; pictures are decoded in the formats Zalo sends only; pictures and videos from outside Zalo wait for a press; automatic downloads stay on Zalo's hosts through every redirect; only `http`, `https`, `mailto`, `tel` and `sms` links are handed to the system; file names are made safe; only a short list of pictures, sound, video, text, PDF and macro-free office documents opens without asking, and the question shows the name, its ending and the sender. |
 | A web page or server behind a link | Downloads refuse this machine and private networks, also after redirects and name lookups; cookies go to Zalo's hosts over `https` only; no redirect from `https` to `http`. |
 | Somebody on the network | TLS (rustls with the Mozilla roots) for the API and the realtime connection; no switch turns certificate checks off. |
 | Another user of the same computer | Session, key, cache and export files are written for this user only; temporary copies are in a folder closed to others. |
 | Another program on the session bus | Replies, clicks and buttons of notifications are taken from the notification server only; the single-instance socket is in a folder closed to others and bounds what it reads. |
-| Another Android app | Only the launcher activity is exported; notification and widget intents carry a private token; only `content:` URIs of other apps are read; a share that arrives while the send dialog is open ticks no chat. |
+| Another Android app | Only the launcher activity is exported; notification and widget intents carry a private token; only `content:` URIs of other apps are read; a share that arrives while the send dialog is open ticks no chat; the dialog names the chat it ticked and, when the system says, the sharing app. |
 | A hostile backup or archive | Unpacked size and database contents are bounded; names are matched against a fixed list; restored settings cannot loosen privacy or start-up. |
 | Somebody with the unlocked device | App lock: covers the window, and stops notification replies, mark-as-read, launch links and desktop search; hidden chats stay out of lists, search and notifications. |
 
@@ -35,8 +35,8 @@ audit by a third party. Report a weakness privately to the maintainer.
 ## What is not protected
 
 - **Programs running as you.** They can read zalor's files, ask the keyring, use the session
-  bus (desktop search returns chat names and last-message previews while unlocked) and drive the
-  single-instance socket.
+  bus and drive the single-instance socket. Desktop search gives them chat names while zalor is
+  unlocked (never hidden chats), and last messages only if previews are switched on.
 - **A disk read without the computer running.** Message cache, history, search index, drafts and
   downloaded or decrypted media are plain files. Without a keyring the session and the keys are
   plain files too (mode 0600). Use full-disk encryption.
@@ -45,7 +45,8 @@ audit by a third party. Report a weakness privately to the maintainer.
 - **Sign-out keeps** the end-to-end keys, trusted-device links, the device id, imported history
   and files you saved.
 - **Exports** without a password are plain. With a password, names of files in the zip can be
-  read, and the zip format's key derivation is weak: use a long password.
+  read, and the zip format's key derivation is weak: the dialog shows the password's strength
+  and points to zalor's own encrypted backup.
 - **Command line.** `--password` and `--key` can be seen by other processes; use the environment
   variables.
 - **Received files** are not marked as downloaded from the internet (Mark-of-the-Web on Windows,

@@ -3,7 +3,11 @@
 ## Unreleased
 
 ### Security
-- Installers, connection files, scripts, disk images and Access databases ask before they open.
+- Only a short list of harmless kinds of file opens without asking. Everything else, a file
+  without an extension included, asks first and shows its name, ending and sender.
+- Desktop search shows names only; last messages are a setting that is off.
+- The export dialog shows how strong a zip password is and what a zip does not hide.
+- The share dialog names the chat it ticked and, when the system says, the sharing app.
 - A notification's buttons and clicks count only when they come from the notification server.
 - `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
   readable by you only.
