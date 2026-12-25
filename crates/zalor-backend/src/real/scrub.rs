@@ -21,6 +21,20 @@ static STARTED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// between the two.
 pub(super) static SYNCED: Mutex<()> = Mutex::new(());
 
+/// Held while the synced copy is removed or rewritten.
+pub(crate) fn synced() -> std::sync::MutexGuard<'static, ()> {
+    SYNCED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Removes the search index of `uid`, on disk and in memory: it holds the messages' text.
+pub(crate) fn forget_search_index(root: &Path, uid: &str) -> std::io::Result<()> {
+    search_index::forget(uid);
+    match search_index::path(root, uid).map(std::fs::remove_file) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Once per start, and before anything stored is shown or searched: what disappeared while
 /// zalor was not running leaves the disk, and so does what an earlier run or version removed
 /// from the history only. Whoever calls this meanwhile waits for it. Not under the files' lock.

@@ -53,8 +53,9 @@ impl Kind {
 /// What the data card remembers between frames.
 #[derive(Default)]
 pub(crate) struct DataState {
-    /// The sizes were asked for.
-    asked: bool,
+    /// The frame the card was last drawn in, once the sizes were asked for. A gap means the
+    /// page was opened again, and they are measured anew.
+    drawn: Option<u64>,
     confirm: Option<Kind>,
 }
 
@@ -205,12 +206,13 @@ pub(crate) fn leaves(
     actions: &mut Vec<DialogAction>,
 ) {
     card(ui, t("leaves.title"), |ui| {
-        words(ui, t("leaves.intro"));
         let shown = outside::LIST
             .iter()
             .filter(|e| updater || e.title != outside::UPDATES);
-        for entry in shown {
-            ui.separator();
+        for (n, entry) in shown.enumerate() {
+            if n > 0 {
+                ui.separator();
+            }
             heading(ui, t(entry.title));
             muted(ui, t(entry.body));
             if let Some((label, page)) = entry.setting {
@@ -247,14 +249,17 @@ pub(crate) fn data(
     actions: &mut Vec<DialogAction>,
 ) {
     let account = state.account().is_some();
-    if account && !page.asked && status.report.is_none() && !status.busy {
-        page.asked = true;
+    let frame = ui.ctx().cumulative_frame_nr();
+    if page.drawn.is_some_and(|at| at + 1 >= frame) {
+        page.drawn = Some(frame);
+    } else if account && !status.busy {
+        page.drawn = Some(frame);
         actions.push(DialogAction::Storage(StorageJob::Scan));
     }
     card(ui, t("hub.data"), |ui| {
         let report = status.report.as_ref();
         for (kind, bytes) in [
-            (Kind::History, report.map(|r| r.history)),
+            (Kind::History, report.map(|r| r.history + r.history_synced)),
             (Kind::Downloads, report.map(|r| r.chat_data)),
             (Kind::Pictures, report.map(|r| r.cache)),
             (Kind::Reports, crate::diagnostics::size()),

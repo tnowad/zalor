@@ -148,6 +148,11 @@ impl Privacy {
         self.shown.get(&key).copied().unwrap_or(0)
     }
 
+    /// The value, or `None` when the server has not said: its default is not known.
+    pub fn known(&self, key: PrivacyKey) -> Option<i64> {
+        self.shown.get(&key).copied()
+    }
+
     /// Whether the chat list has the "Focused" and "Other" tabs. On until the server says
     /// otherwise, unlike the other switches: a list that loads late must not lose its tabs.
     pub fn separate_tabs(&self) -> bool {
@@ -198,7 +203,7 @@ impl Privacy {
     /// Shows `value` at once and returns the update to send. `None` for a value the setting does
     /// not take, one that is already shown, or while another change waits for its answer.
     pub fn set(&mut self, key: PrivacyKey, value: i64) -> Option<PrivacyCommand> {
-        if self.busy() || !key.accepts(value) || self.get(key) == value {
+        if self.busy() || !key.accepts(value) || self.known(key) == Some(value) {
             return None;
         }
         self.shown.insert(key, value);
@@ -358,6 +363,20 @@ mod tests {
         assert!(!p.busy());
         assert_eq!(p.get(PrivacyKey::ViewBirthday), 0);
         assert!(p.set(PrivacyKey::DisplaySeenStatus, 0).is_some());
+    }
+
+    #[test]
+    fn a_setting_the_server_left_out_is_not_off() {
+        let mut p = Privacy::default();
+        p.apply(PrivacyEvent::Loaded(Vec::new()));
+        assert_eq!(p.known(PrivacyKey::DisplaySeenStatus), None);
+        // Turning it off is a change like any other, and a refusal leaves it unknown.
+        assert!(p.set(PrivacyKey::DisplaySeenStatus, 0).is_some());
+        p.apply(PrivacyEvent::UpdateFailed {
+            key: PrivacyKey::DisplaySeenStatus,
+            reason: "x".into(),
+        });
+        assert_eq!(p.known(PrivacyKey::DisplaySeenStatus), None);
     }
 
     #[test]

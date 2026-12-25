@@ -188,21 +188,19 @@ pub(crate) fn privacy(
 
 /// "Search source" and "Allow strangers to add you as friend" (modules `Va` and `Ha`).
 fn find_me(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
-    let settings = state.privacy();
     card(ui, t("privacy.search_title"), |ui| {
         let phone = state
             .account()
             .and_then(|a| a.phone.as_deref())
             .unwrap_or_default();
-        let mut on = settings.flag(PrivacyKey::AddFriendViaPhone);
         let phone = (!phone.is_empty()).then_some(phone);
         let label = t("privacy.search_desc");
-        if switch::setting(ui, &mut on, label, phone, true).changed() {
-            actions.push(DialogAction::PrivacySet(
-                PrivacyKey::AddFriendViaPhone,
-                on.into(),
-            ));
-        }
+        switch_row(
+            ui,
+            (PrivacyKey::AddFriendViaPhone, label, phone),
+            state,
+            actions,
+        );
     });
     card(ui, t("privacy.fr_title"), |ui| {
         for (key, label) in [
@@ -211,10 +209,7 @@ fn find_me(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
             (PrivacyKey::AddFriendViaContact, t("privacy.name_card")),
             (PrivacyKey::DisplayOnRecommendFriend, t("privacy.recommend")),
         ] {
-            let mut on = settings.flag(key);
-            if switch::setting(ui, &mut on, label, None, true).changed() {
-                actions.push(DialogAction::PrivacySet(key, on.into()));
-            }
+            switch_row(ui, (key, label, None), state, actions);
         }
     });
 }
@@ -227,10 +222,41 @@ fn toggle_row(
     state: &State,
     actions: &mut Vec<DialogAction>,
 ) {
-    let mut on = state.privacy().flag(key);
-    if switch::setting(ui, &mut on, label, None, true).changed() {
-        actions.push(DialogAction::PrivacySet(key, on.into()));
+    switch_row(ui, (key, label, None), state, actions);
+}
+
+/// A switch; where Zalo has not said how the setting stands, a choice that says so instead of a
+/// switch that would look off.
+fn switch_row(
+    ui: &mut Ui,
+    (key, label, subtitle): (PrivacyKey, &str, Option<&str>),
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    let settings = state.privacy();
+    if let Some(value) = settings.known(key) {
+        let mut on = value != 0;
+        if switch::setting(ui, &mut on, label, subtitle, true).changed() {
+            actions.push(DialogAction::PrivacySet(key, on.into()));
+        }
+    } else {
+        section::setting(ui, label, subtitle, CHOICE_WIDTH, |ui| {
+            let options = [(1, t("privacy.on")), (0, t("privacy.off"))];
+            let mut chosen = -1;
+            if Dropdown::new(key.wire(), label)
+                .width(CHOICE_WIDTH)
+                .placeholder(unknown(settings.loaded()))
+                .show(ui, &options, &mut chosen)
+            {
+                actions.push(DialogAction::PrivacySet(key, chosen));
+            }
+        });
     }
+}
+
+/// What stands in for a value that is not there: nothing before the settings are read.
+fn unknown(loaded: bool) -> &'static str {
+    if loaded { t("privacy.unknown") } else { "" }
 }
 
 /// A title (with an optional subtitle) and a dropdown (`si.DropDown`).
@@ -241,13 +267,17 @@ fn choice_row(
     state: &State,
     actions: &mut Vec<DialogAction>,
 ) {
-    let current = state.privacy().get(key);
+    let current = state.privacy().known(key);
     section::setting(ui, title, subtitle, CHOICE_WIDTH, |ui| {
         let options: Vec<_> = choices.iter().map(|c| (c.value, t(c.label))).collect();
-        let mut chosen = current;
+        let mut chosen = current.unwrap_or(-1);
+        let placeholder = current.map_or_else(
+            || unknown(state.privacy().loaded()),
+            |value| choice_label(choices, value),
+        );
         if Dropdown::new(key.wire(), title)
             .width(CHOICE_WIDTH)
-            .placeholder(choice_label(choices, current))
+            .placeholder(placeholder)
             .show(ui, &options, &mut chosen)
         {
             actions.push(DialogAction::PrivacySet(key, chosen));

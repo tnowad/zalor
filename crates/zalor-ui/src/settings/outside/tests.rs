@@ -33,6 +33,10 @@ const OPENERS: &[&str] = &[
     "TcpStream::connect",
     "UdpSocket::bind",
     "openConnection(",
+    "openStream(",
+    "loadUrl(",
+    "XMLHttpRequest",
+    "web_sys::WebSocket",
     "new Socket(",
     "OkHttpClient",
     "new WebView",
@@ -83,7 +87,9 @@ fn code(text: &str) -> String {
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("<!--") {
+        // Not every line that starts with `*`: `*url = "https://..."` is code.
+        let block = trimmed == "*" || trimmed.starts_with("* ") || trimmed.starts_with("*/");
+        if trimmed.starts_with("//") || block || trimmed.starts_with("<!--") {
             continue;
         }
         let inline = |l: &&str| l.trim_start().contains("mod ") && l.trim_end().ends_with('{');
@@ -170,6 +176,59 @@ fn only_the_known_files_open_connections() {
     for (_, entry) in CONNECTS {
         assert!(LIST.iter().any(|e| e.title == *entry), "{entry}");
     }
+}
+
+/// The crates that bring a network library with them: a new one can connect with addresses
+/// the scan above cannot read, put together as they are from parts.
+const NETWORK: &[&str] = &["apps/zalor", "crates/zalo-client", "crates/zalo-realtime"];
+
+const LIBRARIES: &[&str] = &[
+    "reqwest",
+    "ureq",
+    "hyper",
+    "ehttp",
+    "curl",
+    "isahc",
+    "tokio-tungstenite",
+    "tungstenite",
+    "gloo-net",
+];
+
+/// Whether the manifest has one of [`LIBRARIES`] among what ships.
+fn brings_network(manifest: &str) -> bool {
+    let mut ships = false;
+    manifest.lines().any(|line| {
+        if let Some(table) = line.strip_prefix('[') {
+            ships = table.contains("dependencies") && !table.contains("dev-dependencies");
+            // `[dependencies.name]`
+            let name = table.trim_end_matches(']').rsplit('.').next();
+            return ships && name.is_some_and(|n| LIBRARIES.contains(&n));
+        }
+        let name = line.split(['=', '.', ' ']).next().unwrap_or_default();
+        ships && LIBRARIES.contains(&name)
+    })
+}
+
+#[test]
+fn only_the_known_crates_bring_a_network_library() {
+    let root = root();
+    let mut found = Vec::new();
+    for parent in ["apps", "crates"] {
+        for entry in fs::read_dir(root.join(parent)).expect("the sources") {
+            let folder = entry.expect("an entry");
+            let manifest = fs::read_to_string(folder.path().join("Cargo.toml"));
+            if manifest.is_ok_and(|m| brings_network(&m)) {
+                found.push(format!("{parent}/{}", folder.file_name().to_string_lossy()));
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found, NETWORK,
+        "a crate that can open connections: say in settings/outside.rs what it sends"
+    );
+    assert!(brings_network("[dependencies.ureq]\nversion = \"3\"\n"));
+    assert!(!brings_network("[dev-dependencies]\nreqwest = \"0.12\"\n"));
 }
 
 #[test]

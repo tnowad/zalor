@@ -102,6 +102,11 @@ impl DownloadIndex {
         self.files.remove(url)
     }
 
+    /// Puts back an entry whose file could not be removed after all.
+    pub fn restore(&mut self, url: String, entry: Entry) {
+        self.files.insert(url, entry);
+    }
+
     /// Drops the entries past their shelf life and those whose file is gone; returns the files
     /// of expired kept entries that [may be deleted](Self::may_delete), for the caller to do so.
     pub fn prune(&mut self, now_ms: u64) -> Vec<PathBuf> {

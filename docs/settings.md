@@ -68,10 +68,17 @@ the data on this device.
 code gains an address that no entry covers, or a new file that opens connections: add what it
 sends there, in both languages.
 
-Delete "Message history" removes the long history (`messages/<uid>/`) as a history limit would:
-removed ids stay remembered and nothing that old is stored again. It also removes the copies
-synced from the phone (`history/<uid>/`, `imported-history/<uid>.json`). The chat cache's newest
-messages stay.
+A setting `setting/me` leaves out is shown as "Not known", not as off: the PC client reads it as
+0, but nothing shows what the server does with it.
+
+Delete "Message history" removes the copies synced from the phone (`history/<uid>/`,
+`imported-history/<uid>.json`), the search index made from them and the chat cache's set-aside
+messages, then the long history (`messages/<uid>/`) as a history limit would: removed ids stay
+remembered and nothing that old is stored again. The chat cache's newest messages, stars and
+collections stay. A later phone sync stores its copy again.
+
+Delete "Files from chats" removes only indexed downloads inside `media/<uid>/ZaloDownloads` that
+are still what was downloaded. A file that cannot be removed now stays in the index.
 
 ## Login storage
 

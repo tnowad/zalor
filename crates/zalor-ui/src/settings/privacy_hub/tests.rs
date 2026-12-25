@@ -22,7 +22,8 @@ fn state() -> State {
 fn status() -> StorageStatus {
     StorageStatus {
         report: Some(StorageReport {
-            history: 3 << 20,
+            history: 2 << 20,
+            history_synced: 1 << 20,
             chat_data: 5 << 20,
             cache: 7 << 20,
             ..StorageReport::default()
@@ -108,6 +109,16 @@ impl Bench {
         self.frame(vec![button(false)]);
         self.frame(Vec::new());
     }
+
+    /// What was asked to be done, besides measuring.
+    fn asked(&self) -> Vec<DialogAction> {
+        let scan = DialogAction::Storage(StorageJob::Scan);
+        self.actions
+            .iter()
+            .filter(|a| **a != scan)
+            .cloned()
+            .collect()
+    }
 }
 
 #[test]
@@ -121,16 +132,16 @@ fn nothing_is_deleted_without_the_answer() {
         for (row, job) in kinds {
             let mut bench = Bench::new();
             bench.click("Delete", row);
-            assert_eq!(bench.actions, [], "asked first");
+            assert_eq!(bench.asked(), [], "asked first");
             bench.click("Cancel", 0);
-            assert_eq!(bench.actions, []);
+            assert_eq!(bench.asked(), []);
             assert!(bench.page.confirm.is_none());
             bench.click("Delete", row);
             // The question's own button is painted last.
             let shown = bench.frame(Vec::new());
             let deletes = shown.iter().filter(|(t, _)| t == "Delete").count();
             bench.click("Delete", deletes - 1);
-            assert_eq!(bench.actions, [DialogAction::Storage(job)]);
+            assert_eq!(bench.asked(), [DialogAction::Storage(job)]);
         }
     });
 }
@@ -142,6 +153,12 @@ fn the_sizes_are_asked_for_once() {
     bench.frame(Vec::new());
     bench.frame(Vec::new());
     assert_eq!(bench.actions, [DialogAction::Storage(StorageJob::Scan)]);
+    // Away from the page and back: what was measured then may not hold now.
+    bench.status = status();
+    let _ = bench.ctx.run_ui(egui::RawInput::default(), |_| {});
+    bench.frame(Vec::new());
+    bench.frame(Vec::new());
+    assert_eq!(bench.actions.len(), 2);
 }
 
 #[test]
@@ -276,7 +293,7 @@ fn looks_at_the_privacy_page() {
     }
     let (state, status) = (state(), status());
     let mut page = DataState {
-        asked: true,
+        drawn: None,
         confirm: Some(Kind::History),
     };
     let mut actions = Vec::new();
