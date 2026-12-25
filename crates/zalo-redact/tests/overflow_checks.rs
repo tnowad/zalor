@@ -18,7 +18,10 @@ const PARSING: &[&str] = &[
 #[test]
 fn release_builds_check_overflow_where_outside_input_is_read() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
-    let manifest = std::fs::read_to_string(path).expect("the workspace manifest");
+    // A Windows checkout has "\r\n" endings.
+    let manifest = std::fs::read_to_string(path)
+        .expect("the workspace manifest")
+        .replace('\r', "");
     let off: Vec<_> = PARSING
         .iter()
         .filter(|name| {
