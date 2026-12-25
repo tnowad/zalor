@@ -11,6 +11,7 @@ use eframe::egui;
 pub use winit::platform::android::activity::AndroidApp;
 
 use crate::app::Back;
+use crate::diagnostics::vitals;
 use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::system_config;
 use crate::{
@@ -18,9 +19,9 @@ use crate::{
     android_a11y, android_ime, android_window, keyboard, mobile_notify,
 };
 
-/// How often the content rect is read again while nothing else repaints the window, where the
-/// activity does not report the insets (before Android 11).
-const INSETS_POLL: Duration = Duration::from_millis(250);
+/// How long after a new layout the content rect is read once more, where the activity does not
+/// report the insets (before Android 11): it may follow the layout by a moment.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// How long a finger rests before it counts as a right-click, in seconds (egui's own long
 /// touch, which every context menu answers to; its default is 0.8).
@@ -54,6 +55,7 @@ pub fn launch_android(
         &options.title,
         native,
         Box::new(move |cc| {
+            vitals::mark("window");
             let inner = crate::build_app(
                 cc,
                 &waker,
@@ -153,16 +155,20 @@ impl AndroidShell {
 
 impl eframe::App for AndroidShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Otherwise nothing wakes the window: it sleeps until something happens.
+        // Nothing else redraws under a resting finger; with nothing happening, no frame is
+        // drawn.
         if ctx.input(egui::InputState::any_touches) {
             ctx.request_repaint_after(TOUCH_POLL);
-        } else if android_window::insets().is_none() {
-            ctx.request_repaint_after(INSETS_POLL);
+        } else if android_window::take_moved() {
+            ctx.request_repaint_after(SETTLE);
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
+        self.inner.resume_frame(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        vitals::mark("first frame");
+        vitals::frame();
         // The root `Ui` covers the whole window whatever the insets say, so the app is drawn in
         // a child of the part nothing covers, over a plain background for the rest.
         let safe = ui.ctx().content_rect();

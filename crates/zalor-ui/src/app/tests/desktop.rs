@@ -230,8 +230,12 @@ fn window_lifecycle_reaches_model_and_hooks() {
     rig.app.shell_logic(&h.ctx);
     assert!(rig.app.window_open());
     let status = last_status(&seen);
-    assert_eq!((status.unread, status.active), (2, Some(ConvId::new("b"))));
+    assert_eq!((status.unread, status.active), (6, Some(ConvId::new("b"))));
     assert!(status.visible);
+    // It is read once the window has the keyboard.
+    rig.app.lifecycle.observe(Some(true), Some(false));
+    rig.app.sync();
+    assert_eq!(last_status(&seen).unread, 2);
 
     // Quit from the tray.
     assert!(shell.send(ShellRequest::Quit));

@@ -913,6 +913,19 @@ impl ConversationView {
         &self.composer
     }
 
+    /// The server id of the message the log of `conv` is held at, and how far below its top;
+    /// `None` at the newest message.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn place(&self, conv: &ConvId, state: &zalor_model::State) -> Option<(String, f32)> {
+        self.log.place(conv, state)
+    }
+
+    /// Scrolls the log of `conv` there when it is next drawn.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn resume_at(&mut self, conv: &ConvId, message: String, delta: f32) {
+        self.log.resume_at(conv, message, delta);
+    }
+
     pub fn composer_mut(&mut self) -> &mut Composer {
         &mut self.composer
     }

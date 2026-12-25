@@ -36,31 +36,14 @@ use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui};
 use zalor_model::{Command, Media, State};
 
 use crate::picture;
+use crate::platform::budget;
 
-/// Textures kept at most; the least recently used go first. This is a hard ceiling on the
-/// number of entries, but [`MAX_CACHE_BYTES`] is what normally binds (see [`evict`]).
-const MAX_TEXTURES: usize = 300;
-/// Approximate bytes of the `Ready` textures kept at most. An uploaded RGBA8 texture costs four
-/// bytes per pixel on the CPU and again on the GPU, so this bounds the cache to about 64 MB of
-/// each; without it, 300 entries of the (old) 1024 px inline size could retain hundreds of MB.
-/// A phone gets half: it has less to give, and shows fewer pictures at once.
-const MAX_CACHE_BYTES: usize = if cfg!(target_os = "android") {
-    32 * 1024 * 1024
-} else {
-    64 * 1024 * 1024
-};
 /// Inline pictures (avatars, chat photos, posters, stickers) fit this many pixels on their longer
 /// side. Chat pictures and avatars are drawn well under 512 logical pixels, so this keeps them
 /// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming
-/// the image viewer uses [`MAX_FULL_SIDE`] instead.
+/// the image viewer uses [`budget::full_side`] instead.
 const MAX_SIDE: u32 = 512;
-/// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
-/// 16 MB rather than the 64 MB a 4096 px picture would cost.
-const MAX_FULL_SIDE: u32 = 2048;
 const MAX_THUMB_SIDE: u32 = 256;
-/// Decoder threads (native only; the web decodes inline, see [`lookup`]).
-#[cfg(not(target_arch = "wasm32"))]
-const DECODERS: usize = 2;
 
 /// How large a texture of a URL is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -75,7 +58,7 @@ impl Size {
     fn max_side(self) -> u32 {
         match self {
             Self::Inline => MAX_SIDE,
-            Self::Full => MAX_FULL_SIDE,
+            Self::Full => budget::full_side(),
             Self::Thumb => MAX_THUMB_SIDE,
         }
     }
@@ -214,7 +197,7 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, picture::Error> {
 fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
     let (tx, rx) = channel::<Job>();
     let rx = Arc::new(Mutex::new(rx));
-    for i in 0..DECODERS {
+    for i in 0..budget::decoders() {
         let (rx, done, ctx) = (rx.clone(), done.clone(), ctx.clone());
         let spawned = std::thread::Builder::new()
             .name(format!("zalor-decode-{i}"))
@@ -563,7 +546,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
             #[cfg(target_arch = "wasm32")]
             {
                 // There are no worker threads on the web, so the picture is decoded inline. Chat
-                // pictures are small and capped at MAX_SIDE/MAX_FULL_SIDE, so this stays a short,
+                // pictures are small and capped at MAX_SIDE/the viewer's side, so this stays a short,
                 // one-frame hitch rather than a frozen tab.
                 cache.insert(key.clone(), Entry::Decoding);
                 cache.taken.push(url.to_owned());
@@ -625,10 +608,11 @@ pub(crate) fn trim(ctx: &Context) {
     ctx.request_repaint();
 }
 
-/// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]
-/// and [`MAX_TEXTURES`]. `Broken` entries cost no texture and `Decoding` ones are transient.
+/// Evicts least-recently-used `Ready` textures until the cache is under both limits of
+/// [`budget::textures`]. `Broken` entries cost no texture and `Decoding` ones are transient.
 fn evict(cache: &mut Cache) {
-    evict_to(cache, MAX_CACHE_BYTES, MAX_TEXTURES);
+    let (bytes, textures) = budget::textures();
+    evict_to(cache, bytes, textures);
 }
 
 /// [`evict`] with explicit limits, so tests need not allocate megabytes.
@@ -742,7 +726,9 @@ mod tests {
         let image = decode(&png(2048, 512)).unwrap();
         assert_eq!(image.size, [512, 128]);
         assert_eq!(
-            decode_max(&png(4096, 512), MAX_FULL_SIDE).unwrap().size,
+            decode_max(&png(4096, 512), budget::full_side())
+                .unwrap()
+                .size,
             [2048, 256]
         );
         assert!(decode(b"not a picture").is_err());

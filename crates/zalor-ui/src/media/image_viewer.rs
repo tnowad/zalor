@@ -513,7 +513,21 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         let turned = turned(tex.size_vec2(), v.turns[v.index]);
                         fitted(turned, area.size(), v.zoom)
                     });
-                closed |= touch_input(ctx, &mut v, &backdrop, area, picture);
+                // A finger that rested takes the picture out; any other gesture is the
+                // viewer's.
+                if v.zoom <= 1.0
+                    && !blocked
+                    && crate::platform::get().is_some_and(|p| p.drags_out())
+                    && crate::platform::outward::held_drag(ui, area)
+                {
+                    action = Some(ViewerAction::DragOut {
+                        url: item.url.clone(),
+                        name: item.name.clone(),
+                    });
+                    v.touch = Gesture::default();
+                } else {
+                    closed |= touch_input(ctx, &mut v, &backdrop, area, picture);
+                }
             } else {
                 v.touch = Gesture::default();
                 // A whole picture has nowhere to pan: a mouse drags it out.

@@ -139,6 +139,9 @@ pub(crate) fn compose(
     let _ = writeln!(out, "system: {}", super::checks::system());
     let _ = writeln!(out, "language: {}", crate::i18n::language().code());
     out.push_str(facts);
+    for line in super::vitals::lines() {
+        let _ = writeln!(out, "{line}");
+    }
     if let Some(bytes) = storage_bytes {
         let _ = writeln!(out, "storage used: {} MiB", bytes.div_ceil(1024 * 1024));
     }

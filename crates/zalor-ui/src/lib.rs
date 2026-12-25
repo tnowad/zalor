@@ -167,7 +167,12 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform::budget::set_low_memory;
 pub use platform::outward;
+#[cfg(target_os = "android")]
+pub use platform::resume;
+#[cfg(all(test, not(target_os = "android")))]
+pub(crate) use platform::resume;
 pub use settings::auto_backup;
 pub use settings::battery_ui::{PowerState, set_power_reader};
 pub use settings::{move_api, move_prefs};

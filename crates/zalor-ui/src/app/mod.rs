@@ -7,6 +7,8 @@
 
 mod desktop;
 mod gallery;
+#[cfg(any(target_os = "android", test))]
+mod resume;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
@@ -185,6 +187,9 @@ pub struct UiApp {
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
+    /// Where to take the user back to after the system ended the app.
+    #[cfg(any(target_os = "android", test))]
+    resume: Option<crate::resume::Place>,
     contacts: ContactsView,
     info: InfoPanel,
     /// Photos, files, cards and screenshots for the open conversation.
@@ -376,6 +381,8 @@ impl UiApp {
             collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
+            #[cfg(any(target_os = "android", test))]
+            resume: None,
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
             // The composer toolbar drives the attachments and draws the upload chips.
@@ -917,6 +924,7 @@ impl UiApp {
             return;
         }
         if self.restored_lock_gate(ui, &mut core) {
+            core.set_in_view(false);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -938,6 +946,8 @@ impl UiApp {
             self.main_notices(ui.ctx(), &core);
             // After every dialog and viewer, so that a password field in one is seen at once.
             self.call_tools(ui.ctx(), &mut core);
+            let in_view = self.chat_in_view(ui.ctx(), &core);
+            core.set_in_view(in_view);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();

@@ -1059,7 +1059,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     for open in [Dialog::Settings(Page::General), Dialog::Account] {
         let what = format!("{open:?}");
         let mut dialog = Some(open);
-        fits_a_finger_at(&SIDEWAYS, 1.0, &what, &mut |ui: &mut egui::Ui| {
+        fits_a_finger_at(&SIDEWAYS, 2.0 / 1.125, &what, &mut |ui: &mut egui::Ui| {
             let mut extra = crate::dialogs::DialogContext {
                 video: &zalor_model::VideoFeed::new(),
                 desktop: &crate::desktop_prefs::DesktopInfo::default(),
@@ -1074,7 +1074,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     let mut signing_in = zalor_model::State::new();
     let _ = signing_in.start_qr_login();
     let mut login = crate::login::LoginScreen::default();
-    fits_a_finger_at(&SIDEWAYS, 1.0, "login", &mut |ui: &mut egui::Ui| {
+    fits_a_finger_at(&SIDEWAYS, 2.0 / 1.125, "login", &mut |ui: &mut egui::Ui| {
         login.show(ui, &signing_in, Timestamp(0));
     });
 }
