@@ -1,6 +1,8 @@
 //! Numbers, sizes, dates and times become text in `locale_fmt`, which knows the language. A
 //! screen that formats one on its own fails here.
 
+use std::fmt::Write as _;
+
 use super::sources;
 
 /// What only `locale_fmt` calls.
@@ -43,7 +45,7 @@ fn numbers_and_dates_are_formatted_in_one_place() {
             .map_or(0, |(_, n)| *n);
         let found = own_formats(&code);
         if found != allowed {
-            wrong.push_str(&format!("\n{name}: {found} (allowed {allowed})"));
+            let _ = write!(wrong, "\n{name}: {found} (allowed {allowed})");
         }
     }
     assert!(wrong.is_empty(), "use crate::locale_fmt:{wrong}");

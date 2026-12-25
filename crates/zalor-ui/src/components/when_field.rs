@@ -82,8 +82,7 @@ fn numeric_date(word: &str, today: NaiveDate, toward: Toward) -> Option<NaiveDat
         .collect::<Option<_>>()?;
     let year = |y: u32| i32::try_from(y).ok().filter(|y| *y >= 1000);
     match (n.as_slice(), parts.first()?.len()) {
-        (&[y, m, d], 4) => NaiveDate::from_ymd_opt(year(y)?, m, d),
-        (&[d, m, y], _) => NaiveDate::from_ymd_opt(year(y)?, m, d),
+        (&[y, m, d], 4) | (&[d, m, y], _) => NaiveDate::from_ymd_opt(year(y)?, m, d),
         (&[d, m], _) => {
             let this = today.year();
             let years = match toward {
@@ -161,13 +160,10 @@ impl Part {
 
 /// "in 30 minutes", "2 gio nua", "3 days".
 fn from_now(words: &[&str], now: NaiveDateTime) -> Option<Parsed> {
-    let words = match words {
-        ["in", rest @ ..] => rest,
-        [rest @ .., "nua" | "sau"] => rest,
-        [rest @ .., "later"] => rest,
-        _ => return None,
+    let (["in", rest @ ..] | [rest @ .., "nua" | "sau" | "later"]) = words else {
+        return None;
     };
-    let [n, unit] = words else { return None };
+    let [n, unit] = rest else { return None };
     let n: i64 = n.parse().ok().filter(|n| (0..=10_000).contains(n))?;
     let after = |minutes: i64| {
         let at = now.checked_add_signed(chrono::Duration::minutes(minutes))?;
@@ -191,6 +187,7 @@ fn from_now(words: &[&str], now: NaiveDateTime) -> Option<Parsed> {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm for each kind of word")]
 /// Reads "mai 9h", "tối nay", "thứ hai tuần sau", "next monday 14:30", "5/1 at 9am", ...
 /// `None` when any word is not understood.
 pub fn parse(text: &str, now: NaiveDateTime, toward: Toward) -> Option<Parsed> {
@@ -238,11 +235,7 @@ pub fn parse(text: &str, now: NaiveDateTime, toward: Toward) -> Option<Parsed> {
                 set(&mut date, days(2))?;
                 used = 2;
             }
-            ("tuan", Some("sau" | "toi")) => {
-                next_week = true;
-                used = 2;
-            }
-            ("next", Some("week")) => {
+            ("tuan", Some("sau" | "toi")) | ("next", Some("week")) => {
                 next_week = true;
                 used = 2;
             }
@@ -336,16 +329,14 @@ pub fn parse(text: &str, now: NaiveDateTime, toward: Toward) -> Option<Parsed> {
     } else if next {
         return None;
     }
-    let date = match date {
-        Some(date) => date,
+    let date = if let Some(date) = date {
+        date
+    } else {
         // A time alone: today, or tomorrow once it has passed.
-        None => {
-            let time = time?;
-            if toward == Toward::Future && time <= now.time() {
-                days(1)?
-            } else {
-                today
-            }
+        if toward == Toward::Future && time? <= now.time() {
+            days(1)?
+        } else {
+            time.map(|_| today)?
         }
     };
     Some(Parsed { date, time })
@@ -424,6 +415,10 @@ impl<'a> WhenField<'a> {
     }
 
     /// Without the line that says what was understood, for a form that says it itself.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "only the export uses it, which the page has not")
+    )]
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
@@ -447,6 +442,7 @@ impl<'a> WhenField<'a> {
         self
     }
 
+    #[expect(clippy::too_many_lines, reason = "the field and the parts under it")]
     pub fn show(self, ui: &mut Ui) -> Shown {
         let now = Local::now().naive_local();
         let today = now.date();

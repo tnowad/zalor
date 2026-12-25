@@ -553,7 +553,7 @@ const HISTORY_CONTROL: f32 = 120.0;
 fn percent(part: u64, whole: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "a display figure")]
     let share = part as f64 * 100.0 / whole.max(1) as f64;
-    format!("{}%", crate::locale_fmt::decimal(share.into(), 1))
+    format!("{}%", crate::locale_fmt::decimal(share, 1))
 }
 
 fn clock(at_ms: u64) -> String {
@@ -614,6 +614,7 @@ fn conv_name(state: &State, conv: &ConvId) -> String {
         .map_or_else(|| conv.as_str().to_owned(), |c| c.name.clone())
 }
 
+#[expect(clippy::too_many_lines, reason = "one row for each figure")]
 fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageState) {
     let Some(report) = &status.report else {
         page.cleanup = false;

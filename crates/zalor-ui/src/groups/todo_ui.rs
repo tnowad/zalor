@@ -927,12 +927,12 @@ impl TodoUi {
                         (DueChoice::Custom, t("todo.due.custom")),
                     ];
                     radio::show(ui, "todo-due", &choices, &mut ed.due);
-                    if ed.due == DueChoice::Custom {
-                        if let Some(end) = NaiveTime::from_hms_opt(23, 59, 0) {
-                            WhenField::time("todo-due-custom", &mut ed.custom)
-                                .usual(end)
-                                .show(ui);
-                        }
+                    if ed.due == DueChoice::Custom
+                        && let Some(end) = NaiveTime::from_hms_opt(23, 59, 0)
+                    {
+                        WhenField::time("todo-due-custom", &mut ed.custom)
+                            .usual(end)
+                            .show(ui);
                     }
                     if state.todo().can_repeat() || !ed.remind.is_empty() {
                         ui.add_space(space::XS);
