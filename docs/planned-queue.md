@@ -64,12 +64,14 @@ Only the process that holds `outbox/<uid>.lock` does it. Each step is on disk be
 
 1. Check what is checked today (chat there, not blocked, encryption, disappearing time, quote).
 2. Mark the entry `"hold": "going"`.
-3. Add it to the queue under a new local id, with `planned_id` in the entry (a field older
-   versions ignore; the entry is due, so sending it is right).
+3. Take the new local id and write it into the planned entry (`"queue_id"`), then add it to
+   the queue under that id.
 4. Remove it from the planned file.
 
-At start, an entry held as `going`: in the queue (by `planned_id`) means step 4 is finished
-now; not there means it may or may not have gone, so it stays held and the person decides.
+At start, an entry held as `going`: in the queue (an item with `queue_id`) means step 4 is
+finished now; not there means it may or may not have gone, so it stays held and the person
+decides. The queue item itself carries no new field: an older version that rewrites the queue
+would drop one, but it keeps the local ids.
 
 The `.ok`/`.dirty` mark of the queue and of `writing_store` applies to this file as well: after
 a take-back or a write that did not finish, everything due is held.

@@ -159,18 +159,23 @@ impl Outbox {
         let (queue, events, fence) = (self.clone(), events.clone(), fence.clone());
         let pending = Pending::begin();
         std::thread::spawn(move || {
-            // A newer write that went first has all of this one: then this one is skipped.
-            queue.writer.run(ticket, || {
+            // Before waiting behind a write under way: a kill now must not leave the old queue
+            // to be sent.
+            if !queue.writer.is_closing() {
                 store::mark_dirty(&root, &queue.uid);
-                write(
-                    &root,
-                    &queue.uid,
-                    &items,
-                    ticket,
-                    &queue.doubt,
-                    &queue.unwritten,
-                );
-            });
+            }
+            if !queue.write_now(&root, ticket, &items) {
+                // A newer write went first, maybe before the mark: written once more, so
+                // that the mark goes. A closed writer leaves it, for the next start to ask.
+                let (ticket, items) = {
+                    let inner = queue.lock();
+                    (queue.writer.ticket(), inner.to_disk())
+                };
+                if !queue.write_now(&root, ticket, &items) && queue.writer.is_closed() {
+                    drop(pending);
+                    return;
+                }
+            }
             let ok = !queue.unwritten.load(Ordering::SeqCst);
             let gone = queue.written(&mut queue.lock(), ticket, ok, &events, &fence);
             for id in gone {
@@ -178,6 +183,16 @@ impl Outbox {
             }
             drop(pending);
         });
+    }
+
+    /// Writes `items` unless a newer snapshot was written or the writer is closed.
+    fn write_now(&self, root: &Path, ticket: u64, items: &[Item]) -> bool {
+        let mut ran = false;
+        self.writer.run(ticket, || {
+            ran = true;
+            write(root, &self.uid, items, ticket, &self.doubt, &self.unwritten);
+        });
+        ran
     }
 
     /// The disk has (`ok`) or could not take what was asked up to `ticket`. Returns the ids

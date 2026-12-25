@@ -45,7 +45,11 @@ fn write_note(folder: &Path, at: i64, stop: Stop) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = folder.join(format!("{at}-{}-{n}.json", std::process::id()));
-    fs::create_dir_all(folder)?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder)?;
     let bytes = serde_json::to_vec(&Note { at, stop }).map_err(io::Error::other)?;
     zalo_client::session::write_private_with(&path, &bytes, true).map_err(io::Error::other)?;
     #[cfg(unix)]
@@ -62,13 +66,20 @@ impl Outbox {
         let Some(folder) = self.shared.as_deref().and_then(|r| folder(r, &self.uid)) else {
             return;
         };
+        // A recall is heard by the sending copy itself, most likely: only a user's word that
+        // was not passed on is worth saying.
+        let say = !matches!(stop, Stop::Recalled { .. });
         let (events, fence) = (events.clone(), fence.clone());
         let pending = super::take_back::Pending::begin();
         let at = crate::real::map::now().millis();
         std::thread::spawn(move || {
             if let Err(e) = write_note(&folder, at, stop) {
                 log::warn!("cannot tell the other zalor to stop: {}", e.kind());
-                fence.send(|| crate::real::emit_to(&events, ClientEvent::OutboxOtherNotTold));
+                if say {
+                    fence.send(|| {
+                        crate::real::emit_to(&events, ClientEvent::OutboxOtherNotTold);
+                    });
+                }
             }
             drop(pending);
         });
@@ -114,6 +125,8 @@ impl Outbox {
             }
             self.lock().applied.insert(path);
         }
-        self.lock().drop_applied(self.is_written());
+        // Asked first: it may wait for a write under way, which the queue's lock must not.
+        let written = self.is_written();
+        self.lock().drop_applied(written);
     }
 }

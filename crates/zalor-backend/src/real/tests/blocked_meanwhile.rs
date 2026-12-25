@@ -180,9 +180,8 @@ fn a_photo_still_being_shrunk_is_not_uploaded_after_a_block() {
     block_u3_elsewhere(&h, &conn);
     heard_block(&mut h);
     release.send(()).unwrap();
-    h.run_until("stopped", |s, _| {
-        states(s) == [OutboxState::Failed(BLOCKED.into())]
-    });
+    // As with an upload under way: what the block stopped is cancelled.
+    h.run_until("stopped", |s, _| s.outbox().is_empty());
     let after = h.http.requests().split_off(before);
     assert!(
         after.iter().all(|r| !r.url.path().contains("upload")),

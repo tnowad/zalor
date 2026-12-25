@@ -95,9 +95,11 @@ impl Outbox {
                 reach.blocked.remove(who.as_str());
             }
             ClientEvent::Contacts(ContactsEvent::BlockedLoaded(list)) => {
-                reach.blocked = list.iter().map(|b| b.user.to_string()).collect();
+                let now: HashSet<String> = list.iter().map(|b| b.user.to_string()).collect();
+                let new = now.difference(&reach.blocked).map(|id| user(id)).collect();
+                reach.blocked = now;
                 reach.list = List::Known;
-                return reach.blocked.iter().map(|id| user(id)).collect();
+                return new;
             }
             ClientEvent::Contacts(ContactsEvent::BlockedFailed) => {
                 if reach.list == List::Loading {

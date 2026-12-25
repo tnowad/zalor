@@ -135,11 +135,16 @@ impl Inner {
     /// Removes the notes that are done, when nothing still waits for the disk.
     fn drop_applied(&mut self, written: bool) {
         if written && self.taking.is_empty() {
-            for path in self.applied.drain() {
-                if let Err(e) = std::fs::remove_file(path) {
-                    log::warn!("cannot remove a note: {}", e.kind());
-                }
-            }
+            // One that cannot be removed stays known, so that it is not applied again.
+            self.applied
+                .retain(|path| match std::fs::remove_file(path) {
+                    Ok(()) => false,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(e) => {
+                        log::warn!("cannot remove a note: {}", e.kind());
+                        true
+                    }
+                });
         }
     }
 

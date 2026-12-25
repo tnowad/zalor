@@ -484,8 +484,9 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Arc<Outbox>) -> St
     let now = Instant::now();
     let wall = map::now().millis();
     let mut inner = outbox.lock();
+    let again = outbox.try_write_again(&mut inner, &live.events, &live.fence);
     if !inner.online {
-        return Step::Wait(None);
+        return Step::Wait(again);
     }
     if let Some((group, id)) = due_check(&mut inner, now) {
         return Step::Check { group, id };
@@ -493,7 +494,7 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Arc<Outbox>) -> St
     let mut wake = inner.check.values().min().copied();
     let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |w| w.min(at)));
 
-    if let Some(at) = outbox.try_write_again(&mut inner, &live.events, &live.fence) {
+    if let Some(at) = again {
         sooner(at);
     }
     // Another copy may leave a note at any time.

@@ -303,7 +303,7 @@ impl State {
 
     pub(crate) fn outbox_not_saved(&mut self) {
         self.set_error(encode(
-            "The disk could not be written. The message is kept and will not be sent by itself.",
+            "The disk could not be written. zalor tries again, and asks before sending if it is restarted first.",
             "outbox.not_saved",
             &[],
         ));
