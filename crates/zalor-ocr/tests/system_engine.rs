@@ -35,6 +35,17 @@ fn read(engine: &dyn Engine, line: &str) -> usize {
     errors
 }
 
+/// Every way of handing Apple Vision a picture, each with its result.
+#[cfg(target_os = "macos")]
+fn probe() {
+    let (rgba, w, h) = draw(&[ENGLISH], 40.0, 1100);
+    let grey = rgba.chunks(4).map(|p| p[0]).collect();
+    let grey = image::GrayImage::from_raw(w, h, grey).expect("the drawn picture");
+    for (way, result) in zalor_ocr::apple_probe(&grey) {
+        say(format_args!("{way}: {result:?}"));
+    }
+}
+
 #[test]
 fn the_system_engine_reads_a_drawn_line() {
     let Some(engine) = system_engine() else {
@@ -48,6 +59,8 @@ fn the_system_engine_reads_a_drawn_line() {
         "running {} (Vietnamese: {})",
         info.name, info.vietnamese
     ));
+    #[cfg(target_os = "macos")]
+    probe();
     assert!(read(engine.as_ref(), ENGLISH) <= 70, "English is misread");
     let errors = read(engine.as_ref(), VIETNAMESE);
     if info.vietnamese {
