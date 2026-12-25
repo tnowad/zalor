@@ -56,6 +56,10 @@ env:
   RUST_BACKTRACE: "1"
   CARGO_NET_RETRY: "10"
   RUSTUP_MAX_RETRIES: "10"
+  # No debug info in CI builds: less to write and link (tried on Windows: about a seventh off
+  # the build). Panics still name their file and line.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   plan:
@@ -174,6 +178,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust
+      # D: is the fast disk of the Windows runners; C:, where crates go by default, is slow to
+      # write. Before the cache step, which saves and restores this folder.
+      - name: Keep the crates on the fast disk
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo 'CARGO_HOME=D:\cargo-home' >> "$GITHUB_ENV"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: .github/scripts/apt-install.sh --build-deps

@@ -1,15 +1,12 @@
 //! Every menu a screen can open, through the checks of `fits_a_finger`. Nothing is named: each
 //! control of the screen is clicked and right-clicked, and whatever opens is checked, so a new
-//! menu of a screen that is here is checked with it. [`MENUS`] is compared with the code.
+//! menu of a screen that is here is checked with it.
 
 use std::collections::BTreeSet;
 
 use egui::{Event, PointerButton, Pos2, Rect, vec2};
 
 use crate::responsive_tests::{pressables, shown_rect, whole_rect};
-
-/// The places in the code that open a menu, by file, and the test that opens them.
-const MENUS: &[(&str, usize, &str)] = &[];
 
 /// A window, and whether it is used with a finger.
 const WINDOWS: [(f32, f32, bool); 3] = [
