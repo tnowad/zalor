@@ -283,6 +283,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
     files: JObjectArray<'local, JString<'local>>,
     text: JString<'local>,
     target: JString<'local>,
+    from: JString<'local>,
 ) {
     env.with_env(|env| {
         let target = if target.is_null() {
@@ -296,10 +297,16 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
         } else {
             shared_text(&text.try_to_string(env)?)
         };
+        let from = if from.is_null() {
+            None
+        } else {
+            Some(from.try_to_string(env)?)
+        };
         deliver(Incoming::Share(Share {
             files,
             text,
             target,
+            from,
         }));
         Ok::<_, jni::errors::Error>(())
     })
@@ -388,6 +395,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>
             files,
             text,
             target: crate::notify::active_chat(),
+            from: None,
         }));
         Ok::<_, jni::errors::Error>(())
     })

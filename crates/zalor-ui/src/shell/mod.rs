@@ -427,7 +427,7 @@ pub enum NoticeKind {
     Birthday,
     /// A snooze the user set is over: a muted chat does not hold it back.
     Snooze,
-    /// The daily summary of "Catch up" ([`catch_up_notice`]).
+    /// The daily summary of "Catch up" (`catch_up_notice`).
     CatchUp,
 }
 

@@ -43,6 +43,7 @@ tokio = { workspace = true, features = ["rt", "time", "macros", "signal", "sync"
 rqrr = { version = "0.11", default-features = false }
 # `zalor export --download` keeps what it fetched until the export has copied it.
 tempfile = "3.27"
+rpassword = "7"
 
 # The man pages and shell completions written by build.rs.
 [build-dependencies]

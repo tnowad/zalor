@@ -1,5 +1,7 @@
 //! D-Bus pieces notify-rust does not cover, kept off the UI thread.
 //!
+//! - [`Bus::notify`]: `Notify` itself. Servers send a notification's signals only to the
+//!   connection that asked for it, so it is sent on the one that listens.
 //! - [`capabilities`]: what the notification server supports (`GetCapabilities`), so the
 //!   notifier only asks for actions, an inline reply field or a sound where they exist.
 //! - [`Bus::close`]: `CloseNotification`, to take a notification away once its conversation is
@@ -129,11 +131,16 @@ pub fn launcher_uri(desktop_entry: &str) -> String {
     format!("application://{desktop_entry}.desktop")
 }
 
+/// What [`Bus::listen_actions`] reports for a notification the server has closed.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const CLOSED: &str = "__closed";
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::collections::HashMap;
     use std::sync::mpsc::{self, Sender};
     use std::thread;
+    use std::time::Duration;
 
     use zbus::blocking::Connection;
     use zbus::zvariant::Value;
@@ -144,9 +151,30 @@ mod imp {
     const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
     const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
+    /// How long a call waits for a service that is there but does not answer: the notifier
+    /// thread also rings, and must not hang with it.
+    const METHOD_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 10 });
+
+    fn session_with_timeout() -> zbus::Result<Connection> {
+        zbus::blocking::connection::Builder::session()?
+            .method_timeout(METHOD_TIMEOUT)
+            .build()
+    }
+
     /// Asks the notification server what it supports. `None` when there is no server or bus.
     pub fn capabilities() -> Option<Caps> {
-        match notify_rust::get_capabilities() {
+        let names = session_with_timeout().and_then(|conn| {
+            conn.call_method(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                Some(NOTIFICATIONS),
+                "GetCapabilities",
+                &(),
+            )?
+            .body()
+            .deserialize::<Vec<String>>()
+        });
+        match names {
             Ok(names) => Some(Caps::from_names(&names)),
             Err(e) => {
                 log::debug!("cannot read the notification server's capabilities: {e}");
@@ -161,13 +189,47 @@ mod imp {
 
     impl Bus {
         pub fn session() -> Option<Self> {
-            match Connection::session() {
+            match session_with_timeout() {
                 Ok(c) => Some(Self(c)),
                 Err(e) => {
                     log::debug!("no session bus for notification extras: {e}");
                     None
                 }
             }
+        }
+
+        /// Shows `n`, replacing notification `replaces` (0: a new one), and returns its id.
+        /// Its clicks and replies come back to this connection. `custom` repeats the hints
+        /// `n` was given as [`notify_rust::Hint::Custom`], which cannot be read back from it.
+        pub fn notify(
+            &self,
+            n: &notify_rust::Notification,
+            replaces: u32,
+            custom: &[(&str, String)],
+        ) -> Result<u32, String> {
+            let mut hints: HashMap<&str, Value<'_>> = n.hints.iter().map(Into::into).collect();
+            for (key, value) in custom {
+                hints.insert(key, Value::from(value.as_str()));
+            }
+            self.0
+                .call_method(
+                    Some(NOTIFICATIONS),
+                    NOTIFICATIONS_PATH,
+                    Some(NOTIFICATIONS),
+                    "Notify",
+                    &(
+                        &n.appname,
+                        replaces,
+                        &n.icon,
+                        &n.summary,
+                        &n.body,
+                        &n.actions,
+                        hints,
+                        i32::from(n.timeout),
+                    ),
+                )
+                .and_then(|reply| reply.body().deserialize())
+                .map_err(|e| e.to_string())
         }
 
         /// Closes notification `id`. A notification already gone is not an error.
@@ -183,13 +245,44 @@ mod imp {
             }
         }
 
-        /// Collects every `ActivationToken` signal into `tokens`, on its own thread.
+        /// Calls `on_action(id, key)` for every button or click the notification server reports
+        /// (`ActionInvoked`), and with [`super::CLOSED`] when it closes one, on its own thread.
+        /// notify-rust takes these signals from anybody on the session bus, who could then
+        /// answer a call or mark a chat read. Listening has begun when this returns.
+        pub fn listen_actions(&self, on_action: impl FnMut(u32, &str) + Send + 'static) {
+            let signals = match notification_signals(&self.0) {
+                Ok(signals) => signals,
+                Err(e) => {
+                    log::debug!("not listening for notification clicks: {e}");
+                    return;
+                }
+            };
+            let spawned = thread::Builder::new()
+                .name("zalor-notify-action".into())
+                .spawn(move || {
+                    if let Err(e) = action_loop(signals, on_action) {
+                        log::debug!("stopped listening for notification clicks: {e}");
+                    }
+                });
+            if let Err(e) = spawned {
+                log::debug!("cannot start the notification click listener: {e}");
+            }
+        }
+
+        /// Collects every `ActivationToken` signal into `tokens`, on its own thread. Listening
+        /// has begun when this returns.
         pub fn listen_tokens(&self, tokens: std::sync::Arc<super::TokenBook>) {
-            let conn = self.0.clone();
+            let signals = match signals_named(&self.0, "ActivationToken") {
+                Ok(signals) => signals,
+                Err(e) => {
+                    log::debug!("not listening for activation tokens: {e}");
+                    return;
+                }
+            };
             let spawned = thread::Builder::new()
                 .name("zalor-notify-token".into())
                 .spawn(move || {
-                    if let Err(e) = token_loop(&conn, &tokens) {
+                    if let Err(e) = token_loop(signals, &tokens) {
                         log::debug!("not listening for activation tokens: {e}");
                     }
                 });
@@ -199,12 +292,19 @@ mod imp {
         }
 
         /// Calls `on_reply(id, text)` for every `NotificationReplied` signal, on its own thread.
+        /// Listening has begun when this returns.
         pub fn listen_replies(&self, on_reply: impl Fn(u32, String) + Send + 'static) {
-            let conn = self.0.clone();
+            let signals = match signals_named(&self.0, "NotificationReplied") {
+                Ok(signals) => signals,
+                Err(e) => {
+                    log::debug!("not listening for inline replies: {e}");
+                    return;
+                }
+            };
             let spawned = thread::Builder::new()
                 .name("zalor-notify-reply".into())
                 .spawn(move || {
-                    if let Err(e) = reply_loop(&conn, &on_reply) {
+                    if let Err(e) = reply_loop(signals, &on_reply) {
                         log::debug!("not listening for inline replies: {e}");
                     }
                 });
@@ -214,17 +314,64 @@ mod imp {
         }
     }
 
-    fn token_loop(
-        conn: &Connection,
-        tokens: &std::sync::Arc<super::TokenBook>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn notification_signals(conn: &Connection) -> zbus::Result<zbus::blocking::MessageIterator> {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(NOTIFICATIONS)?
-            .member("ActivationToken")?
+            .path(NOTIFICATIONS_PATH)?
             .build();
+        zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)
+    }
+
+    fn signals_named(
+        conn: &Connection,
+        member: &'static str,
+    ) -> zbus::Result<zbus::blocking::MessageIterator> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(NOTIFICATIONS)?
+            .member(member)?
+            .build();
+        zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)
+    }
+
+    fn action_loop(
+        signals: zbus::blocking::MessageIterator,
+        mut on_action: impl FnMut(u32, &str),
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let queries = Connection::session()?;
-        for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
+        for message in signals {
+            let message = message?;
+            let header = message.header();
+            let member = header.member().map(zbus::names::MemberName::as_str);
+            if !matches!(member, Some("ActionInvoked" | "NotificationClosed")) {
+                continue;
+            }
+            if !sent_by_owner_of(&queries, &header, NOTIFICATIONS) {
+                log::debug!("ignoring a signal that is not the notification server's");
+                continue;
+            }
+            if member == Some("ActionInvoked") {
+                match message.body().deserialize::<(u32, String)>() {
+                    Ok((id, key)) => on_action(id, &key),
+                    Err(e) => log::debug!("odd ActionInvoked signal: {e}"),
+                }
+            } else {
+                match message.body().deserialize::<(u32, u32)>() {
+                    Ok((id, _reason)) => on_action(id, super::CLOSED),
+                    Err(e) => log::debug!("odd NotificationClosed signal: {e}"),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn token_loop(
+        signals: zbus::blocking::MessageIterator,
+        tokens: &std::sync::Arc<super::TokenBook>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let queries = Connection::session()?;
+        for message in signals {
             let message = message?;
             if !sent_by_owner_of(&queries, &message.header(), NOTIFICATIONS) {
                 log::debug!("ignoring a signal that is not the notification server's");
@@ -239,16 +386,11 @@ mod imp {
     }
 
     fn reply_loop(
-        conn: &Connection,
+        signals: zbus::blocking::MessageIterator,
         on_reply: &impl Fn(u32, String),
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface(NOTIFICATIONS)?
-            .member("NotificationReplied")?
-            .build();
         let queries = Connection::session()?;
-        for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
+        for message in signals {
             let message = message?;
             if !sent_by_owner_of(&queries, &message.header(), NOTIFICATIONS) {
                 log::debug!("ignoring a signal that is not the notification server's");
@@ -357,6 +499,62 @@ mod imp {
             reply(&server, None, "typed");
             assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "typed");
         }
+
+        /// Nor answer a call or mark a chat read by faking a click.
+        #[test]
+        #[ignore = "needs a private session bus: dbus-run-session"]
+        fn only_the_notification_server_can_click() {
+            assert!(
+                std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+                "refusing to run on a session bus that is not private"
+            );
+            let server = Connection::session().unwrap();
+            server.request_name(NOTIFICATIONS).unwrap();
+            let ours = Connection::session().unwrap();
+            let name = ours.unique_name().unwrap().to_owned();
+            let (tx, rx) = mpsc::channel();
+            Bus(ours).listen_actions(move |id, key| {
+                let _ = tx.send((id, key.to_owned()));
+            });
+
+            let forger = Connection::session().unwrap();
+            for to in [None, Some(&name)] {
+                forger
+                    .emit_signal(
+                        to,
+                        NOTIFICATIONS_PATH,
+                        NOTIFICATIONS,
+                        "ActionInvoked",
+                        &(1u32, "accept"),
+                    )
+                    .unwrap();
+            }
+            thread::sleep(Duration::from_millis(200));
+            let emit = |member: &str, body: (u32, &str)| {
+                server
+                    .emit_signal(
+                        None::<&str>,
+                        NOTIFICATIONS_PATH,
+                        NOTIFICATIONS,
+                        member,
+                        &body,
+                    )
+                    .unwrap();
+            };
+            emit("ActionInvoked", (2, "decline"));
+            server
+                .emit_signal(
+                    None::<&str>,
+                    NOTIFICATIONS_PATH,
+                    NOTIFICATIONS,
+                    "NotificationClosed",
+                    &(2u32, 2u32),
+                )
+                .unwrap();
+            let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(next(), (2, "decline".to_owned()));
+            assert_eq!(next(), (2, super::super::CLOSED.to_owned()));
+        }
     }
 }
 
@@ -378,8 +576,17 @@ mod imp {
         pub fn session() -> Option<Self> {
             None
         }
+        pub fn notify(
+            &self,
+            _n: &notify_rust::Notification,
+            _replaces: u32,
+            _custom: &[(&str, String)],
+        ) -> Result<u32, String> {
+            Err("no D-Bus here".into())
+        }
         pub fn close(&self, _id: u32) {}
         pub fn listen_replies(&self, _on_reply: impl Fn(u32, String) + Send + 'static) {}
+        pub fn listen_actions(&self, _on_action: impl FnMut(u32, &str) + Send + 'static) {}
         pub fn listen_tokens(&self, _tokens: std::sync::Arc<super::TokenBook>) {}
     }
 

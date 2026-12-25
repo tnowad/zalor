@@ -60,8 +60,12 @@ impl ClientThread {
     /// Waits up to `timeout` for the client thread to finish. Returns whether it did.
     pub fn join(self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
+        // What the user took back gets longer to reach the disk; past that, the next start
+        // asks before it sends anything.
+        let longest = deadline + Duration::from_secs(20);
         while !self.handle.is_finished() {
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= longest || (now >= deadline && !crate::real::taking_back()) {
                 log::warn!("client thread did not stop within {timeout:?}; leaving it");
                 return false;
             }

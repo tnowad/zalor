@@ -73,6 +73,7 @@ pub(super) fn persist(
         let _ = std::fs::remove_file(&path);
         format!("cannot write {}: {e}", path.display())
     })?;
+    zalor_model::origin::mark_received(&path);
     Ok((path, size))
 }
 

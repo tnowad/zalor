@@ -366,3 +366,41 @@ pub(crate) fn state_words(state: &State) -> Option<&'static str> {
         None
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_call_tools_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let call = Call {
+            call_id: Some(1),
+            conv: zalor_model::ConvId::new("u:2"),
+            peer: zalor_model::UserId::new("2"),
+            peer_name: crate::test_support::LONG.into(),
+            outgoing: true,
+            video: true,
+            phase: CallPhase::Connected,
+            connected_at: Some(Timestamp(1_000)),
+            muted: true,
+            peer_muted: false,
+            camera_on: true,
+            peer_camera_on: false,
+            held: false,
+            peer_held: false,
+            link: CallLink::OwnUnstable,
+            sharing: false,
+            group: None,
+        };
+        let mut tools = CallTools {
+            open: true,
+            ..Default::default()
+        };
+        fits_a_finger("zalor-call-tools", |ui| {
+            tools.panel(ui.ctx(), &mut core, &call, Timestamp(2_000));
+        });
+    }
+}

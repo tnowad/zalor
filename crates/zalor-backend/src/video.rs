@@ -540,6 +540,7 @@ fn decode_loop(
         let now = Instant::now();
         receiver.handle_timeout(now);
         while let Some(picture) = receiver.poll_picture() {
+            let picture = zalo_call_media::video::limits::to_show(picture);
             if shown == 0 {
                 log::info!(
                     "call video rx: first picture decoded, {}x{}",
@@ -719,9 +720,10 @@ fn screen_loop(
             }
             log::info!("call video: screen recording started");
             let mut next = Instant::now();
-            // The newest picture, said once more when the screen goes still: it is held back
-            // (see `SCREEN_HOLD`) until another one follows it.
+            // The newest picture, said twice more when the screen goes still: the first time it is
+            // only queued (see `SCREEN_HOLD`), the second releases it.
             let mut last = None;
+            let mut again = 0u8;
             while !stop.load(Ordering::Relaxed) {
                 match rx.recv_timeout(SCREEN_HOLD + Duration::from_millis(20)) {
                     Ok(frame) => {
@@ -735,13 +737,16 @@ fn screen_loop(
                             }
                         }
                         last = Some(frame);
+                        again = 2;
                     }
                     Err(std_mpsc::RecvTimeoutError::Timeout) => {
-                        if let Some(frame) = last.take()
+                        if again > 0
+                            && let Some(frame) = &last
                             && let Some(f) =
                                 I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
                         {
                             frames(f);
+                            again -= 1;
                         }
                     }
                     Err(std_mpsc::RecvTimeoutError::Disconnected) => {

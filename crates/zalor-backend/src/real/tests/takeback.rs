@@ -430,6 +430,113 @@ fn blocking_a_person_stops_the_uploads_to_them() {
     assert_eq!(h.http.requests_to(&upload_url()).len(), 1);
 }
 
+/// Two files of one batch to `conv`, the first upload held. Whoever cancels the first is
+/// then held up: what else it cancels has to be marked by then.
+#[test]
+fn what_stops_a_batch_stops_all_of_it_before_its_next_file_starts() {
+    use crate::real::attach::slow_cancel;
+    for (first, how) in [(71, "block"), (73, "leave"), (75, "delete")] {
+        slow_cancel::IDS.lock().unwrap().push(LocalId(first));
+        let mut h = offline(|_| {}, |_| {});
+        let _conn = online(&mut h);
+        let group = how == "leave";
+        let (conv, url) = if group {
+            (g1(), upload_url_group())
+        } else {
+            (u3(), upload_url())
+        };
+        let release = h.http.hold(&url);
+        h.send(Command::Attach(AttachCommand::SendFiles {
+            conv: conv.clone(),
+            items: vec![file(first), file(first + 1)],
+        }));
+        h.requests_to(&url, 1);
+        h.run_until("on its way", |s, _| states(s) == [OutboxState::Sending]);
+        match how {
+            "block" => h.send(block_u3()),
+            "leave" => leave_g1(&mut h),
+            _ => h.send(Command::List(zalor_model::ListCommand::Delete {
+                conv,
+                ticket: 1,
+                last: None,
+            })),
+        }
+        h.run_until("both stopped", |s, _| s.outbox().is_empty());
+        drop(release);
+        assert_eq!(h.http.requests_to(&url).len(), 1, "{how}");
+    }
+}
+
+#[test]
+fn an_upload_that_fails_after_its_cancel_is_cancelled() {
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    // It answers from inside the call, so that the call ends before the cancel is looked at.
+    h.http.route(&upload_url(), move |_| {
+        let _ = held.lock().unwrap().recv();
+        Err(TransportError::Timeout)
+    });
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![file(81)],
+    }));
+    h.requests_to(&upload_url(), 1);
+    h.send(Command::Attach(AttachCommand::Cancel {
+        local_id: LocalId(81),
+    }));
+    // Commands run in turn: the cancel is done once this one is answered.
+    h.send(Command::Outbox(OutboxCommand::Delete {
+        local_id: LocalId(999),
+    }));
+    h.run_until("cancel taken", |_, seen| {
+        refused_too_late(seen, LocalId(999))
+    });
+    release.send(()).unwrap();
+    h.run_until("ended", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SendFailed { .. }))
+    });
+    let reasons: Vec<&str> = h
+        .seen
+        .iter()
+        .filter_map(|e| match e {
+            ClientEvent::SendFailed { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasons, ["cancelled"]);
+    h.run_until("gone", |s, _| s.outbox().is_empty());
+}
+
+#[test]
+fn signing_out_stops_an_upload_itself() {
+    crate::real::attach::slow_cancel::LATE_DROP
+        .lock()
+        .unwrap()
+        .push(91);
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let mut release = h.http.hold(&upload_url());
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![file(91), file(92)],
+    }));
+    h.requests_to(&upload_url(), 1);
+    h.send(Command::Logout);
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
+    });
+    h.rt.block_on(async {
+        tokio::time::timeout(WAIT, release.closed())
+            .await
+            .expect("the upload is still awaited");
+    });
+    assert_eq!(h.http.requests_to(&upload_url()).len(), 1);
+}
+
 #[test]
 fn leaving_a_group_stops_the_uploads_to_it() {
     let mut h = offline(|_| {}, |_| {});
@@ -603,4 +710,109 @@ fn a_send_from_before_the_next_login_does_not_write_over_its_queue() {
     // Its write follows; a slow one only lets a regression pass, never fails the test.
     std::thread::sleep(Duration::from_secs(2));
     assert!(stored(&h).is_empty(), "written back");
+}
+
+fn two_queued() -> [store::Item; 2] {
+    [
+        item("u:u3", 4, "xóa", Saved::Waiting),
+        item("g:g1", 5, "giữ", Saved::Waiting),
+    ]
+}
+
+fn on_disk(h: &Harness) -> Vec<(u64, Saved)> {
+    let items = store::read(h.dir.path(), UID).unwrap();
+    items.into_iter().map(|i| (i.ids[0], i.state)).collect()
+}
+
+fn marker(h: &Harness, kind: &str) -> std::path::PathBuf {
+    store::path(h.dir.path(), UID).unwrap().with_extension(kind)
+}
+
+fn queued() -> Harness {
+    let items = two_queued();
+    let mut h = offline(move |root| store::save_ok(root, UID, &items), acks);
+    h.run_until("the queue", |s, _| s.outbox().len() == 2);
+    h
+}
+
+const DELETE: Command = Command::Outbox(OutboxCommand::Delete {
+    local_id: LocalId(4),
+});
+
+#[test]
+fn what_is_shown_as_taken_back_is_off_the_disk_already() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "slow"), b"").unwrap();
+    h.send(DELETE);
+    h.run_until("being deleted", |s, _| {
+        states(s).first() == Some(&OutboxState::Deleting)
+    });
+    h.run_until("gone", |s, _| s.outbox().len() == 1);
+    assert_eq!(on_disk(&h), [(5, Saved::Waiting)]);
+    assert!(!marker(&h, "dirty").exists());
+    h.send(Command::Outbox(OutboxCommand::Hold));
+    h.run_until("held", |s, _| states(s) == [OutboxState::Held]);
+    assert_eq!(on_disk(&h), [(5, Saved::Held)]);
+}
+
+#[test]
+fn a_delete_the_disk_will_not_take_is_said_and_nothing_goes_by_itself() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "full"), b"").unwrap();
+    h.send(DELETE);
+    h.run_until("said", |_, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+    });
+    h.run_until("kept and held", |s, _| {
+        states(s).first() == Some(&OutboxState::Held)
+    });
+    assert_eq!(h.state.outbox().len(), 2);
+    assert!(marker(&h, "dirty").exists(), "the next start asks");
+    assert!(sent(&h).is_empty());
+}
+
+/// Killed before the queue was written, or after it but before the mark was cleared: either
+/// way the start asks. Without the mark it sends.
+#[test]
+fn a_start_after_a_take_back_that_did_not_end_asks_before_it_sends() {
+    let both = two_queued();
+    for stored in [&both[..], &both[1..]] {
+        let stored = stored.to_vec();
+        let count = stored.len();
+        let mut h = offline(
+            move |root| {
+                store::save_ok(root, UID, &stored);
+                store::mark_dirty(root, UID);
+            },
+            acks,
+        );
+        let _conn = online(&mut h);
+        h.run_until("held", |s, _| states(s) == vec![OutboxState::Held; count]);
+        assert!(sent(&h).is_empty());
+    }
+    let mut h = queued();
+    let _conn = online(&mut h);
+    h.run_until("sent", |s, _| s.outbox().is_empty());
+}
+
+#[test]
+fn quitting_knows_of_a_take_back_being_written() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "slow"), b"").unwrap();
+    h.send(DELETE);
+    wait_until("the write", crate::real::taking_back);
+    h.run_until("gone", |s, _| s.outbox().len() == 1);
+}
+
+#[test]
+fn a_chat_deleted_on_a_full_disk_is_said_and_the_next_start_asks() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "full"), b"").unwrap();
+    let command = h.state.delete_conversation(&u3()).unwrap();
+    h.send(command);
+    h.run_until("said", |_, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+    });
+    assert!(marker(&h, "dirty").exists());
+    assert!(sent(&h).is_empty());
 }

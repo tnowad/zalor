@@ -9,8 +9,9 @@ fn store_with(user: &str, pin: &str) -> LockStore {
 
 /// Waits for the background check, like frames would.
 fn settle(lock: &mut AppLock) {
-    for _ in 0..200 {
-        lock.poll_check(now_ms());
+    // The count is synced to disk on the way, which a busy disk makes slow.
+    for _ in 0..4000 {
+        lock.poll_check(tries::now_ms());
         if lock.check.is_none() {
             return;
         }
@@ -68,7 +69,7 @@ fn the_shortcut_locks_and_the_right_passcode_unlocks() {
     assert!(lock.lock_now("42", &store));
     assert!(lock.is_locked());
     lock.input = "1234".into();
-    lock.submit(&entry);
+    lock.submit("42", &entry);
     settle(&mut lock);
     assert!(!lock.is_locked());
 }
@@ -81,27 +82,27 @@ fn a_wrong_passcode_shows_the_message_and_six_lock_out() {
     lock.lock_now("42", &store);
     for n in 1..=5 {
         lock.input = "0000".into();
-        lock.submit(&entry);
+        lock.submit("42", &entry);
         settle(&mut lock);
         assert!(lock.is_locked() && lock.wrong && lock.alert, "try {n}");
         assert!(lock.locked_out.is_none());
     }
     lock.input = "0000".into();
-    lock.submit(&entry);
+    lock.submit("42", &entry);
     settle(&mut lock);
     let (until, multiplier) = lock.locked_out.expect("locked out");
     assert_eq!(multiplier, 1);
-    assert!(until - now_ms() > 170_000 && until - now_ms() <= 180_000);
+    assert!(until - tries::now_ms() > 170_000 && until - tries::now_ms() <= 180_000);
     assert!(lock.input.is_empty(), "the field is cleared and disabled");
     // Nothing is accepted meanwhile, even the right passcode.
     lock.input = "1234".into();
-    lock.submit(&entry);
+    lock.submit("42", &entry);
     assert!(lock.check.is_none() && lock.is_locked());
-    let secs = lock.lockout_secs(now_ms()).expect("counting down");
+    let secs = lock.lockout_secs(tries::now_ms()).expect("counting down");
     assert!((170..=180).contains(&secs));
     // When it ends the field works again.
-    lock.locked_out = Some((now_ms() - 1, 1));
-    assert!(lock.lockout_secs(now_ms()).is_none());
+    lock.locked_out = Some((tries::now_ms() - 1, 1));
+    assert!(lock.lockout_secs(tries::now_ms()).is_none());
     assert!(lock.locked_out.is_none());
 }
 
@@ -112,7 +113,7 @@ fn a_malformed_passcode_is_not_submitted() {
     let mut lock = AppLock::new(&LockStore::default());
     lock.lock_now("42", &store);
     lock.input = "12".into();
-    lock.submit(&entry);
+    lock.submit("42", &entry);
     assert!(lock.check.is_none());
 }
 
@@ -456,4 +457,33 @@ fn removing_the_passcode_forgets_the_key_even_with_no_finger_left() {
     phone.state().biometric = Biometric::Unavailable;
     lock.sync(Who::SignedIn("42"), &LockStore::default(), 1.0);
     assert_eq!(phone.state().biometric, Biometric::Off);
+}
+
+#[test]
+fn a_restart_keeps_the_wait_and_removing_the_passcode_ends_it() {
+    let dir = std::env::temp_dir().join(format!("zalor-lock-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = store_with("42", "1234");
+    let entry = store.get("42").cloned().expect("stored");
+    let start = || {
+        let mut lock = AppLock::new(&store);
+        let kept = Tries::open(dir.join(tries::FILE), tries::now_ms());
+        lock.tries = Arc::new(Mutex::new(kept));
+        lock.sync(Who::SignedIn("42"), &store, 0.0);
+        lock
+    };
+    for _ in 0..6 {
+        let mut lock = start();
+        lock.input = "0000".into();
+        lock.submit("42", &entry);
+        settle(&mut lock);
+    }
+    let mut lock = start();
+    lock.follow("42");
+    assert!(lock.lockout_secs(tries::now_ms()).is_some());
+    lock.sync(Who::SignedIn("42"), &LockStore::default(), 1.0);
+    let mut lock = start();
+    lock.follow("42");
+    assert!(lock.lockout_secs(tries::now_ms()).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

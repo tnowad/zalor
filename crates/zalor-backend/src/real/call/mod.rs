@@ -31,6 +31,7 @@ pub(in crate::real) use signal::*;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -320,7 +321,26 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
+/// Runs a parse of what a peer or the server sent: a panic (an overflow is one) costs that
+/// packet or answer, not the task every call runs on.
+fn guarded(parse: impl FnOnce()) {
+    if zalo_redact::catching(AssertUnwindSafe(parse)).is_err() {
+        log::warn!("call: a packet or answer could not be read");
+    }
+}
+
 impl<A: AudioIo> CallDriver<A> {
+    /// A datagram of the call's socket.
+    fn datagram(&mut self, from: SocketAddr, data: &[u8], now: Instant) {
+        guarded(|| {
+            if !self.group_datagram(from, data, now)
+                && let Some(m) = &mut self.media
+            {
+                m.relay.handle_datagram(from, data, now);
+            }
+        });
+    }
+
     pub fn new(imei: String, events: EventSink, conv_for: ConvFor, audio_io: A) -> Self {
         let (audio_errors_tx, audio_errors) = mpsc::unbounded_channel();
         let (video_errors_tx, video_errors) = mpsc::unbounded_channel();
@@ -445,15 +465,12 @@ impl<A: AudioIo> CallDriver<A> {
                 Step::Response(Some((command, result))) => {
                     let data = result.unwrap_or_else(|e| json!({"status": -1, "msg": e}));
                     match command {
-                        SigCmd::One(c) => self.engine.on_response(c, &data, now),
-                        SigCmd::Group(c) => self.group.on_response(c, &data, now),
+                        SigCmd::One(c) => guarded(|| self.engine.on_response(c, &data, now)),
+                        SigCmd::Group(c) => guarded(|| self.group.on_response(c, &data, now)),
                     }
                 }
                 Step::Datagram(Ok((n, from))) => {
-                    if self.group_datagram(from, &buf[..n], now) {
-                    } else if let Some(m) = &mut self.media {
-                        m.relay.handle_datagram(from, &buf[..n], now);
-                    }
+                    self.datagram(from, &buf[..n], now);
                 }
                 Step::Datagram(Err(e)) => {
                     // ICMP unreachable shows up here on some systems; keep going.
@@ -501,7 +518,8 @@ impl<A: AudioIo> CallDriver<A> {
                 Step::Encoded(frame) => self.send_video(&frame, now),
                 Step::Screen(frame) => self.group_send_screen(&frame, now),
                 Step::ShareDatagram(Ok((n, from))) => {
-                    self.group_share_datagram(from, &share_buf[..n], now);
+                    let data = &share_buf[..n];
+                    guarded(|| self.group_share_datagram(from, data, now));
                 }
                 Step::ShareDatagram(Err(e)) => log::debug!("call: share UDP receive error: {e}"),
                 Step::MemberKey(uid) => self.group_member_key(uid, now),

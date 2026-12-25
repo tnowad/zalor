@@ -63,9 +63,9 @@
     <content_attribute id="social-contacts">intense</content_attribute>
   </content_rating>
   <releases>
-    <release version="0.1.1~nightly.20261225.1" date="2026-12-25" type="development">
+    <release version="0.1.1~nightly.20261225.2" date="2026-12-25" type="development">
       <description>
-        <p>Messages wait while you are offline, message history, chat export and many fixes.</p>
+        <p>Pasted pictures wait for Send. Messages wait while you are offline, message history, chat export, Catch up and many fixes.</p>
       </description>
     </release>
     <release version="0.1.1~nightly.20261224.2" date="2026-12-24" type="development">
