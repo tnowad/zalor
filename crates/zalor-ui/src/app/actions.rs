@@ -661,6 +661,7 @@ impl UiApp {
                     self.lock.open_dialog(&user, &self.app_prefs.app_lock);
                 }
             }
+            Action::CatchUp => self.open_catch_up(core),
             Action::FocusSearch => {
                 // The search field is under the page.
                 self.catch_up_open = false;
@@ -672,6 +673,7 @@ impl UiApp {
             }
             Action::FilterUnread | Action::OpenFilters => {
                 self.section = Section::Messages;
+                (self.noti_open, self.catch_up_open) = (false, false);
                 if self.mode.single_pane() {
                     core.state_mut().close_conversation();
                 }
@@ -684,6 +686,8 @@ impl UiApp {
             }
             Action::NewGroup => {
                 self.section = Section::Messages;
+                // The dialog is drawn with the chat list.
+                (self.noti_open, self.catch_up_open) = (false, false);
                 self.chat_list.open_new_group();
             }
             Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => {

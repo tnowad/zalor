@@ -18,6 +18,7 @@ pub use page::{CatchUpItem, CatchUpWhy, Summary, Tally};
 pub use waiting::{Waiting, WaitingList};
 
 use super::State;
+use crate::MessageWindow;
 use crate::domain::{Conversation, SpecialChat};
 use crate::event::Command;
 use crate::ids::{ConvId, Timestamp};
@@ -71,7 +72,11 @@ impl State {
         if fresh || self.is_hidden(conv) {
             return Vec::new();
         }
-        if self.organizer.catchup.send_seen {
+        // With no message loaded there is nothing to send a receipt for: the mark still goes.
+        let receipt = (self.windows.get(conv))
+            .and_then(MessageWindow::newest_server_id)
+            .is_some();
+        if self.organizer.catchup.send_seen && receipt {
             self.mark_conversation_read(conv)
         } else {
             self.mark_unread(conv, false).into_iter().collect()
@@ -108,7 +113,13 @@ impl State {
         utc_offset_s: i32,
         muted: &dyn Fn(&ConvId) -> bool,
     ) -> Option<Summary> {
-        if self.account().is_none() || self.organizer.catchup.summary_day >= day {
+        // Before the chats and the hidden ones are known there is nothing to count, and the day
+        // must not be used up by that.
+        if self.account().is_none()
+            || self.hidden_withheld()
+            || self.conversations.is_empty()
+            || self.organizer.catchup.summary_day >= day
+        {
             return None;
         }
         let summary = self.catch_up_summary(now, utc_offset_s, muted);

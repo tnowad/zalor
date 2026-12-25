@@ -244,3 +244,39 @@ fn escape_leaves_the_page_and_the_visit_is_noted() {
     assert!(shell.text_at(t("catchup.tab_new")).is_none());
     assert!(shell.model.lock().state().catch_up_data().visited > 0);
 }
+
+#[test]
+fn the_shortcut_opens_the_page_over_a_phones_open_chat() {
+    let mut shell = Shell::build(setup, &[], [360, 800]);
+    shell.click_text(GROUP);
+    shell.frame(vec![egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+    }]);
+    shell.frames(10);
+    assert!(shell.text_at(t("catchup.tab_new")).is_some());
+    assert!(shell.model.lock().state().active().is_none());
+}
+
+#[test]
+fn a_dismissed_question_can_be_taken_back() {
+    let mut shell = open([360, 800]);
+    shell.click_text(t("catchup.tab_waiting"));
+    assert!(shell.text_at("Trần Văn An").is_some());
+    let waiting = |shell: &Shell| {
+        let core = shell.model.lock();
+        let now = crate::time_fmt::now();
+        core.state().waiting(now, &|_| false).mine.len()
+    };
+    let before = waiting(&shell);
+    // The cross at the row's right end.
+    let name = shell.text_at("Trần Văn An").expect("the row");
+    shell.click_at(egui::pos2(360.0 - 36.0, name.y + 10.0));
+    assert_eq!(waiting(&shell), before - 1);
+    assert!(shell.text_at(t("catchup.dismissed")).is_some());
+    shell.click_text(t("list.undo"));
+    assert_eq!(waiting(&shell), before);
+}

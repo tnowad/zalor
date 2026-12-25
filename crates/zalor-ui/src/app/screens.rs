@@ -336,6 +336,7 @@ impl UiApp {
         if let Some(tab) = self.chat_list.take_noti_open() {
             self.noti.open(tab);
             self.noti_open = true;
+            self.catch_up_open = false;
         }
     }
 
@@ -344,10 +345,19 @@ impl UiApp {
         self.chat_list.header_rect()
     }
 
-    pub(super) fn open_catch_up(&mut self) {
+    /// Shows "Catch up" where it can be seen: a phone's open chat and a folded sidebar give way.
+    pub(super) fn open_catch_up(&mut self, core: &mut ModelCore) {
+        let single = self.mode.single_pane();
+        if single && self.asks_before_leaving(Leave::Shortcut(Action::CatchUp)) {
+            return;
+        }
+        if single {
+            core.state_mut().close_conversation();
+        }
         self.section = Section::Messages;
         self.noti_open = false;
         self.catch_up_open = true;
+        self.prefs.sidebar_collapsed = false;
     }
 
     /// "Catch up", in the chat list's place: a line opens its chat at the message.
@@ -441,7 +451,7 @@ impl UiApp {
             self.section = Section::Contacts;
         }
         if self.chat_list.take_catch_up_open() {
-            self.open_catch_up();
+            self.open_catch_up(core);
         }
         if self.chat_list.take_add_friend() {
             self.contacts.open_find();

@@ -2,6 +2,8 @@
 //! unread messages, with jumps to what one looks for, and a summary of who wrote and what was
 //! shared ([`State::away_digest`]).
 
+use std::sync::Arc;
+
 use egui::{Context, Margin, RichText, ScrollArea, Ui};
 use zalor_model::{AwayDigest, ConvId, State};
 
@@ -29,6 +31,8 @@ pub(crate) struct AwayBar {
     summary: bool,
     /// How often each jump was pressed: it goes through its rows.
     pressed: [usize; 4],
+    /// The digest, and the model and minute it was made from: making it reads every new message.
+    made: Option<((u64, u64, i64), Arc<AwayDigest>)>,
 }
 
 /// One jump of the bar.
@@ -46,11 +50,11 @@ fn jump(ui: &mut Ui, label: &'static str, rows: &[u64], pressed: &mut usize, to:
 impl AwayBar {
     /// Draws the bar as a top panel of the conversation; the row to scroll to.
     pub(crate) fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Option<u64> {
-        let digest = state.away_digest(conv, crate::time_fmt::now())?;
-        if !(digest.count >= MANY || (digest.long && digest.count >= FEW)) {
+        let first = state.first_unread(conv)?;
+        if state.unread_at_open(conv) < FEW {
             return None;
         }
-        let of = Some((conv.clone(), digest.first));
+        let of = Some((conv.clone(), first));
         if self.of != of {
             *self = Self {
                 of,
@@ -58,6 +62,15 @@ impl AwayBar {
             };
         }
         if self.closed {
+            return None;
+        }
+        let now = crate::time_fmt::now();
+        let key = (state.changes(), state.data_epoch(), now.millis() / 60_000);
+        if self.made.as_ref().is_none_or(|m| m.0 != key) {
+            self.made = Some((key, Arc::new(state.away_digest(conv, now)?)));
+        }
+        let digest = self.made.as_ref()?.1.clone();
+        if !(digest.count >= MANY || (digest.long && digest.count >= FEW)) {
             return None;
         }
         let mut to = None;

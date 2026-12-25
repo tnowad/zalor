@@ -643,11 +643,12 @@ impl ChatList {
         }
     }
 
-    /// Whether the add-friend button was clicked since the last call.
+    /// Whether the "Catch up" button was clicked since the last call.
     pub(crate) fn take_catch_up_open(&mut self) -> bool {
         std::mem::take(&mut self.catch_up_open)
     }
 
+    /// Whether the add-friend button was clicked since the last call.
     pub(crate) fn take_add_friend(&mut self) -> bool {
         std::mem::take(&mut self.add_friend)
     }

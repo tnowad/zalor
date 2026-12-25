@@ -23,7 +23,7 @@ use crate::{icons, theme, time_fmt};
 pub(crate) const UNDO_SECONDS: f64 = 5.0;
 /// Lines drawn at first, and added by "Show more".
 const PAGE: usize = 60;
-/// A page of more lines than this is made again at most once a second while messages come in.
+/// A page of more lines or chats than this is made again at most once a second while messages come in.
 const LONG: usize = 500;
 
 /// What the user wants to go to.
@@ -53,7 +53,7 @@ struct Held {
 }
 
 /// What the lines were made for.
-type Made = (u64, u64, u64, i64, MuteList);
+type Made = (u64, u64, u64, i64);
 
 #[derive(Default)]
 pub(crate) struct CatchUpPage {
@@ -63,6 +63,10 @@ pub(crate) struct CatchUpPage {
     /// The page was on screen in the last frame.
     open: bool,
     lines: Option<(Made, Vec<CatchUpItem>, WaitingList)>,
+    /// The mutes the lines were made with.
+    mutes: MuteList,
+    /// Making them takes long enough to be spaced out.
+    long: bool,
     /// When the lines were last made, on the window's clock.
     made_at: f64,
     /// The summary time as it is being typed.
@@ -85,12 +89,11 @@ impl CatchUpPage {
             state.data_epoch(),
             state.group_tools().rev(),
             now.millis() / 60_000,
-            mutes.clone(),
         );
         let time = ctx.input(|i| i.time);
-        let outdated = self.lines.as_ref().is_none_or(|l| l.0 != made);
+        let outdated = self.lines.as_ref().is_none_or(|l| l.0 != made) || self.mutes != *mutes;
         let wait = self.made_at + 1.0 - time;
-        if outdated && wait > 0.0 && self.lines.as_ref().is_some_and(|l| l.1.len() > LONG) {
+        if outdated && wait > 0.0 && self.long {
             // What was marked or hidden meanwhile is left out when the lines are drawn.
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.min(1.0)));
         } else if outdated {
@@ -98,6 +101,8 @@ impl CatchUpPage {
             let quiet = muted_at(mutes, now);
             let items = state.catch_up(now, utc_offset_s(), &quiet);
             let waiting = state.waiting(now, &quiet);
+            self.long = items.len() > LONG || state.conversations().count() > LONG;
+            self.mutes.clone_from(mutes);
             self.lines = Some((made, items, waiting));
         }
     }
@@ -141,7 +146,12 @@ impl CatchUpPage {
         ui.add_space(space::S);
         if !self.held.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t("catchup.marked")).color(p.text_secondary));
+                let said = if self.held.iter().any(|h| h.read.is_some()) {
+                    "catchup.marked"
+                } else {
+                    "catchup.dismissed"
+                };
+                ui.label(RichText::new(t(said)).color(p.text_secondary));
                 if Button::text(t("list.undo")).show(ui).clicked() {
                     self.undo(core);
                 }
@@ -248,31 +258,44 @@ impl CatchUpPage {
         if more && Button::secondary(t("catchup.more")).show(ui).clicked() {
             self.shown += PAGE;
         }
-        // No undo: it comes back with the next question.
         if let Some((key, stamp)) = dismissed {
-            core.state_mut().mark_catch_up(&key, stamp);
+            let due = ui.input(|i| i.time) + UNDO_SECONDS;
+            self.hold(core, key, stamp, None, due);
+            ui.ctx().request_repaint();
         }
     }
 
     /// Takes `items` off the page. Their chats are read once "Undo" has passed.
     fn mark(&mut self, core: &mut ModelCore, items: Vec<CatchUpItem>, due: f64) {
-        let Some(account) = core.state().account().map(|a| a.user_id.clone()) else {
-            return;
-        };
         for item in items {
-            let before = core.state_mut().mark_catch_up(&item.key, item.stamp);
             let read = item
                 .conv
                 .filter(|_| item.why.is_of_messages())
                 .map(|conv| (conv, item.stamp));
-            self.held.push(Held {
-                key: item.key,
-                before,
-                read,
-                due,
-                account: account.clone(),
-            });
+            self.hold(core, item.key, item.stamp, read, due);
         }
+    }
+
+    /// Marks the line `key` as handled, to be taken back until `due`.
+    fn hold(
+        &mut self,
+        core: &mut ModelCore,
+        key: String,
+        stamp: i64,
+        read: Option<(ConvId, i64)>,
+        due: f64,
+    ) {
+        let Some(account) = core.state().account().map(|a| a.user_id.clone()) else {
+            return;
+        };
+        let before = core.state_mut().mark_catch_up(&key, stamp);
+        self.held.push(Held {
+            key,
+            before,
+            read,
+            due,
+            account,
+        });
     }
 
     pub(crate) fn undo(&mut self, core: &mut ModelCore) {

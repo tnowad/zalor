@@ -242,7 +242,8 @@ impl UiApp {
             .is_some_and(|c| c.as_str() == crate::catch_up_notice::CATCH_UP_NOTICE)
         {
             open = None;
-            self.open_catch_up();
+            let model = self.model.clone();
+            self.open_catch_up(&mut model.lock());
         }
         if let Some(conv) = open {
             self.held_open = Some(HeldOpen {

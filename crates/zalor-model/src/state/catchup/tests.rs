@@ -199,6 +199,31 @@ fn reading_on_the_page_tells_the_sender_only_when_asked_to() {
     }
 }
 
+/// With the switch on and nothing of the chat loaded there is no receipt to send: the unread
+/// mark must still go to the server, or the chat comes back unread.
+#[test]
+fn reading_a_chat_with_nothing_loaded_still_clears_its_mark() {
+    let mut s = state(&["anna"]);
+    s.set_send_seen_on_catch_up(true);
+    s.mark_unread(&id("anna"), true);
+    let stamp = s.conversation(&id("anna")).unwrap().last_activity.millis();
+    let commands = s.read_from_catch_up(&id("anna"), stamp);
+    assert!(
+        matches!(
+            commands[..],
+            [Command::List(ListCommand::MarkUnread { unread: false, .. })]
+        ),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn the_daily_summary_waits_for_the_chats() {
+    let mut s = login();
+    assert_eq!(s.take_daily_summary(10, Timestamp(NOW), 0, &nobody), None);
+    assert_eq!(s.catch_up_data().summary_day, 0, "the day is not used up");
+}
+
 #[test]
 fn what_arrives_after_the_mark_stays_unread_and_comes_back() {
     let mut s = busy();

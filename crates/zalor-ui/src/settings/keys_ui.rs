@@ -15,6 +15,7 @@ use crate::theme;
 const CHANGEABLE: &[Action] = &[
     Action::CommandPalette,
     Action::FocusSearch,
+    Action::CatchUp,
     Action::NewGroup,
     Action::NextConversation,
     Action::PreviousConversation,
