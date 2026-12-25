@@ -9,7 +9,8 @@ public final class A11yTreeTest {
         aFingerFindsTheDeepestLastView();
         onlyWhatChangedIsReported();
         textIsReadByCharacterWordAndLine();
-        System.out.println("A11yTree: ok");
+        theSystemIsToldOfJumpsOnly();
+        System.out.println("A11yTree and MediaClock: ok");
     }
 
     private static int[] ints(int[]... nodes) {
@@ -91,6 +92,18 @@ public final class A11yTreeTest {
         check(A11yTree.move(text, text.length(), A11yTree.BY_WORD, true) == null);
         check(A11yTree.move(text, 0, A11yTree.BY_CHARACTER, false) == null);
         check(A11yTree.move("", -1, A11yTree.BY_LINE, true) == null);
+    }
+
+    private static void theSystemIsToldOfJumpsOnly() {
+        MediaClock clock = new MediaClock();
+        check(clock.news(1, 9000, 0, true, 100));
+        check(!clock.news(1, 9000, 2000, true, 2100));
+        check(clock.news(1, 9000, 6000, true, 2200));
+        check(clock.news(1, 9000, 6000, false, 2300));
+        check(!clock.news(1, 9000, 6000, false, 90000));
+        check(clock.news(2, 9000, 6000, false, 90000));
+        clock.forget();
+        check(clock.news(2, 9000, 6000, false, 90000));
     }
 
     private static void piece(String expected, String text, int cursor, int by, boolean forward) {

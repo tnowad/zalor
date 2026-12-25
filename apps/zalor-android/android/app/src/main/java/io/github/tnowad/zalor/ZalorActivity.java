@@ -23,6 +23,8 @@ public class ZalorActivity extends NativeActivity {
     private Guard guard;
     private InputLayer layer;
     private SystemUi systemUi;
+    /** Made with the activity: the Rust thread may ask for it before the first frame. */
+    private VoiceControls voiceControls;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -30,6 +32,7 @@ public class ZalorActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         report(getResources().getConfiguration());
+        voiceControls = new VoiceControls(this);
         files = new FileActions(this);
         backups = new BackupFolder(this);
         // Before the first frame: the recent apps must not see a locked app's window.
@@ -55,11 +58,13 @@ public class ZalorActivity extends NativeActivity {
     protected void onStart() {
         super.onStart();
         layer.show();
+        voiceControls.visible(true);
     }
 
     @Override
     protected void onStop() {
         layer.hide();
+        voiceControls.visible(false);
         super.onStop();
     }
 
@@ -127,6 +132,11 @@ public class ZalorActivity extends NativeActivity {
     /** apps/zalor-android/src/platform.rs. */
     private static native void nativeConfiguration(
             float fontScale, boolean dark, String languages, int widthDp, int heightDp);
+
+    /** Called from the Rust thread (apps/zalor-android/src/voice_controls.rs). */
+    public VoiceControls voiceControls() {
+        return voiceControls;
+    }
 
     /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
     public Vault vault() {

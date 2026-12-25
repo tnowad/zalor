@@ -7,5 +7,6 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 javac="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-"$javac" -d "$out" "$src/A11yTree.java" "$here/A11yTreeTest.java"
+"$javac" -d "$out" "$src/A11yTree.java" "$src/MediaClock.java" \
+    "$here/A11yTreeTest.java"
 "$java" -ea -cp "$out" io.github.tnowad.zalor.A11yTreeTest

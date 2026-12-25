@@ -16,6 +16,7 @@ mod media;
 mod notify;
 mod platform;
 mod vault;
+mod voice_controls;
 
 use std::time::Duration;
 
@@ -124,6 +125,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     platform::install(&app);
+    voice_controls::install(&app);
     guard::install(&app);
     if !live::DEMO {
         diagnostics::install(&app);
