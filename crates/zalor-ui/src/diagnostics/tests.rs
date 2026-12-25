@@ -244,3 +244,27 @@ fn the_pages_work_under_a_finger() {
         });
     }
 }
+
+/// The published nightly logged the whole settings, with the account id, chosen folders and
+/// device names. Such a line, in the terminal's or the journal's form, is not passed on.
+#[test]
+fn the_settings_line_of_an_old_log_does_not_reach_the_report() {
+    let dump = "settings saved: Settings { sync_handled: {\"123456789012345\"}, \
+                download_dir: Some(\"/home/lan/Zalo\"), microphone: \"Lan's headset\" }";
+    let lines = [
+        format!("[2026-12-25T01:02:03Z INFO  zalor::settings::store] {dump}"),
+        format!("<6>zalor::settings::store: {dump}"),
+        format!("2026-12-25 01:02:03 I zalor::settings::store: {dump}"),
+    ];
+    let text = report::compose(
+        &report::facts(&State::new()),
+        &[],
+        None,
+        None,
+        &Results::default(),
+        &lines,
+    );
+    for private in ["123456789012345", "/home/", "headset", "download_dir"] {
+        assert!(!text.to_lowercase().contains(private), "{private}: {text}");
+    }
+}

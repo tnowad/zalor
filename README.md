@@ -41,11 +41,6 @@ QR code (or phone number and password): chats, groups, photos, files, voice mess
 encrypted chats, hidden chats and an app lock, in Vietnamese and English. It also has a command
 line tool ([docs/cli.md](docs/cli.md)).
 
-New since the nightly 0.1.1-nightly.20261224.2 (in a later release, or else in the source): setting up encrypted chats with a
-button (also on Android; the nightly needs `ZALOR_E2EE=register`, on a computer only), sending
-that waits while you are offline, message history on the device, chat export and problem reports
-([changelog](CHANGELOG.md#unreleased)).
-
 It is **not** made, approved or supported by Zalo or VNG, and it is not a finished replacement for
 their apps.
 
@@ -63,14 +58,14 @@ changes. Formats were taken from the official clients, so things can fail or beh
 The Android app has not been run on a real phone. Details:
 [api-verification.md](docs/re/api-verification.md) and [live-checks.md](docs/live-checks.md).
 
-Also new since that nightly: a picture that a message keeps on a site that is not
+A picture that a message keeps on a site that is not
 Zalo's loads only when you press it, so that site does not learn your IP address by itself.
 Settings > General > "Load pictures from other sites" turns that off.
 
 ## Install
 
 Download from the [releases page](https://github.com/tnowad/zalor/releases). All releases so far
-are pre-releases, so take the newest in the list; this table follows 0.1.1-nightly.20261224.2. A
+are pre-releases, so take the newest in the list; this table follows 0.1.1-nightly.20261225.1. A
 release can be older than the guide. `SHA256SUMS` lets you check a download.
 
 | System | What to do |
@@ -78,11 +73,11 @@ release can be older than the guide. `SHA256SUMS` lets you check a download.
 | Linux, any | Download the `.AppImage` (x86_64 or aarch64), then `chmod +x zalor-*.AppImage` and run it. |
 | Debian, Ubuntu | `sudo apt install ./zalor_*.deb` |
 | Fedora | `sudo dnf install ./zalor-*.rpm` |
-| Arch (x86_64) | `sudo pacman -U zalor-*-x86_64.pkg.tar.zst`. New: only installed in a test container, not run from there. |
-| Flatpak (x86_64) | `flatpak install --user zalor-*-x86_64.flatpak`. New: it has not been installed or run yet. |
+| Arch (x86_64) | `sudo pacman -U zalor-*-x86_64.pkg.tar.zst`. So far only installed in a test container, not run from there. |
+| Flatpak (x86_64) | `flatpak install --user zalor-*-x86_64.flatpak`. It has not been installed or run yet. |
 | Windows (64-bit) | Run `...-windows-x86_64-setup.exe`, or unpack the `.zip`. It is not signed, so Windows warns: choose "More info", then "Run anyway". |
 | macOS | Open the `.dmg` and drag zalor to Applications. It is not signed: after the first try, allow it in System Settings > Privacy & Security. |
-| Android 8 or newer (arm64) | Install `...-android-arm64-v8a-debug.apk` and allow installing from your browser when asked. It is a test-signed build that has never run on a phone: it does not install over an earlier nightly (uninstall that first), a later version may not install over it, and uninstalling erases zalor's data on the phone. |
+| Android 8 or newer (arm64) | Install `...-android-arm64-v8a-debug.apk` and allow installing from your browser when asked. It is a test-signed build that has never run on a phone: it installs over the APK of 0.1.1-nightly.20261224.2 but not over an older one (uninstall that first), a later version may not install over it, and uninstalling erases zalor's data on the phone. |
 
 The Linux builds need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40). A web page with
 made-up data, to look around without an account: <https://tnowad.github.io/zalor/>.

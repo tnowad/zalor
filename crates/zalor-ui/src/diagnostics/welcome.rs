@@ -17,20 +17,28 @@ use crate::tokens::{pad, space, text};
 pub(crate) const WELCOMED: &str = "welcome-seen";
 pub(crate) const SEEN_VERSION: &str = "seen-version";
 
-/// The release this build belongs to: nightly builds of one release are not announced
-/// each on their own.
+/// The release this build belongs to, without what marks one nightly from another.
 pub(crate) fn release() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.split(['-', '+']).next().unwrap_or(version)
 }
 
+/// Raised with every change of the notes, so that they are announced once more, also to someone
+/// who updates from one nightly of a release to the next.
+const EDITION: u32 = 2;
+
+/// What is noted as seen: the release and the edition of its notes.
+pub(crate) fn mark() -> String {
+    format!("{}+{EDITION}", release())
+}
+
 /// What is new in the release `whatsnew.version` names, in short words for a user.
 const NOTES: [&str; 5] = [
-    "whatsnew.note.messages",
-    "whatsnew.note.encrypted",
-    "whatsnew.note.language",
-    "whatsnew.note.search",
-    "whatsnew.note.help",
+    "whatsnew.note.offline",
+    "whatsnew.note.history",
+    "whatsnew.note.pictures",
+    "whatsnew.note.vanish",
+    "whatsnew.note.export",
 ];
 
 /// The notes about `release`; none when nobody wrote them, and then nothing is said.
@@ -51,7 +59,7 @@ pub(crate) struct Notices {
     loaded: bool,
     welcome: bool,
     whats_new: bool,
-    /// The release is noted as announced.
+    /// The notes are noted as announced.
     marked: bool,
     crash: bool,
     /// Diagnostics opened from the sign-in screen, which has no Settings.
@@ -76,7 +84,7 @@ impl Notices {
         // Someone signed in already has used zalor before.
         self.welcome = !welcomed && !signed_in;
         let seen = read_in(dir, SEEN_VERSION);
-        self.whats_new = !self.welcome && seen.as_deref() != Some(release());
+        self.whats_new = !self.welcome && seen.as_deref() != Some(mark().as_str());
         if !welcomed && signed_in {
             save_in(dir, WELCOMED, "1");
         }
@@ -97,7 +105,7 @@ impl Notices {
         }
         if welcome_screen(ui, set_language) {
             self.save(WELCOMED, "1");
-            self.save(SEEN_VERSION, release());
+            self.save(SEEN_VERSION, &mark());
             self.welcome = false;
         }
         true
@@ -119,10 +127,10 @@ impl Notices {
                 open = Some(super::page::View::Diagnostics);
             }
         } else if self.whats_new && !busy && !notes_for(release()).is_empty() {
-            // Once: whether or not it is read, this release is not announced again.
+            // Once: whether or not they are read, these notes are not announced again.
             if !self.marked {
                 self.marked = true;
-                self.save(SEEN_VERSION, release());
+                self.save(SEEN_VERSION, &mark());
             }
             // Clear of the tab bar under a narrow window's lists; over the chat list in a
             // wide one.

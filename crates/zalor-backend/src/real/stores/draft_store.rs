@@ -116,7 +116,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
             Err(e) => {
                 log::warn!(
                     "the drafts {} are not valid: {}",
-                    path.display(),
+                    zalo_redact::file_label(&path),
                     zalo_redact::scrub(&e.to_string())
                 );
                 Map::new()
@@ -124,7 +124,10 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => Map::new(),
         Err(e) => {
-            log::warn!("cannot read the drafts {}: {e}", path.display());
+            log::warn!(
+                "cannot read the drafts {}: {e}",
+                zalo_redact::file_label(&path)
+            );
             Map::new()
         }
     }
@@ -141,7 +144,10 @@ fn save(root: &Path, uid: &str, drafts: &Map) {
         if let Err(e) = fs::remove_file(&path)
             && e.kind() != io::ErrorKind::NotFound
         {
-            log::warn!("cannot remove the drafts {}: {e}", path.display());
+            log::warn!(
+                "cannot remove the drafts {}: {e}",
+                zalo_redact::file_label(&path)
+            );
         }
         return;
     }
@@ -152,7 +158,10 @@ fn save(root: &Path, uid: &str, drafts: &Map) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the drafts {}: {e}", path.display());
+        log::warn!(
+            "cannot write the drafts {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 
@@ -179,8 +188,10 @@ impl Store {
             .collect()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Map> {
-        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> crate::lock_order::Ranked<std::sync::MutexGuard<'_, Map>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::Drafts, || {
+            self.map.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     pub(in crate::real) fn writer(&self) -> Writer {

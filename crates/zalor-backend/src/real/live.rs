@@ -38,10 +38,14 @@ impl<T: Transport + 'static> Live<T> {
         }
     }
 
-    pub(in crate::real) fn list_cache(&self) -> MutexGuard<'_, zalo_client::list_cache::ListCache> {
-        self.list_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    pub(in crate::real) fn list_cache(
+        &self,
+    ) -> crate::lock_order::Ranked<MutexGuard<'_, zalo_client::list_cache::ListCache>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::ListCache, || {
+            self.list_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     /// Writes the list cache in the background.
@@ -91,16 +95,26 @@ impl<T: Transport + 'static> Live<T> {
         }));
     }
 
-    pub(in crate::real) fn names(&self) -> MutexGuard<'_, Names> {
-        self.names.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(in crate::real) fn names(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Names>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::Names, || {
+            self.names.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
-    pub(in crate::real) fn known(&self) -> MutexGuard<'_, social::KnownMessages> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(in crate::real) fn known(
+        &self,
+    ) -> crate::lock_order::Ranked<MutexGuard<'_, social::KnownMessages>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::Known, || {
+            self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
-    pub(in crate::real) fn social(&self) -> MutexGuard<'_, social::Social> {
-        self.social.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(in crate::real) fn social(
+        &self,
+    ) -> crate::lock_order::Ranked<MutexGuard<'_, social::Social>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::Social, || {
+            self.social.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     /// Remembers messages of `conv` for reactions and pins.

@@ -32,6 +32,20 @@ pub struct BackupRunner {
     waker: Waker,
     /// The account whose imported history is in the model. Held while history files change.
     shown: Arc<Mutex<Option<String>>>,
+    /// Run at each step of a job.
+    #[cfg(test)]
+    pub(super) on_step: Arc<Mutex<Option<StepHook>>>,
+}
+
+#[cfg(test)]
+pub(super) type StepHook = Box<dyn FnMut(&str, f32) + Send>;
+
+/// The sign-in a job was started for: what it writes of the account, and what it says, ends
+/// with that.
+struct SignedIn {
+    uid: String,
+    /// [`crate::cache::sign_outs`] of it then.
+    session: u64,
 }
 
 impl BackupRunner {
@@ -43,6 +57,8 @@ impl BackupRunner {
             settings,
             waker,
             shown: Arc::default(),
+            #[cfg(test)]
+            on_step: Arc::default(),
         }
     }
 
@@ -77,6 +93,8 @@ impl BackupRunner {
             return;
         }
         shown.clone_from(&account);
+        // How the last job of another account ended is not this one's to read.
+        self.update(|s| s.outcome = None);
         let (history, unowned) = match (&account, &self.dirs.data) {
             (Some(uid), Some(data_dir)) => history_of(data_dir, uid),
             _ => (History::default(), false),
@@ -87,6 +105,25 @@ impl BackupRunner {
             self.show(uid, &history);
         }
         self.update(|s| s.unowned_history = unowned);
+    }
+
+    fn signed_in(&self) -> Option<SignedIn> {
+        let uid = self.account()?;
+        let data = self.dirs.data.as_deref();
+        let session = data.map_or(0, |data| crate::cache::sign_outs(data, &uid));
+        Some(SignedIn { uid, session })
+    }
+
+    /// Runs `write` unless `who` has signed out since its job started.
+    fn write_for<R>(&self, who: &SignedIn, write: impl FnOnce() -> R) -> Option<R> {
+        match self.dirs.data.as_deref() {
+            Some(data) => crate::cache::unless_signed_out(data, &who.uid, who.session, write),
+            None => Some(write()),
+        }
+    }
+
+    fn gone(&self, who: &SignedIn) -> bool {
+        self.write_for(who, || ()).is_none()
     }
 
     /// Puts `history` into the model, unless another account is signed in by now.
@@ -142,14 +179,19 @@ impl BackupRunner {
         let spawned = std::thread::Builder::new()
             .name("zalor-backup".into())
             .spawn(move || {
-                let outcome = runner.run(request);
+                let who = runner.signed_in();
+                let outcome = runner.run(request, who.as_ref());
                 log::info!("backup job finished: {outcome:?}");
+                // Nothing is said of an account that signed out meanwhile.
+                let gone = who.is_some_and(|who| {
+                    runner.gone(&who) || runner.account().as_ref() != Some(&who.uid)
+                });
                 runner.update(|s| {
                     *s = BackupStatus {
                         busy: false,
                         fraction: None,
                         step: None,
-                        outcome: Some(outcome),
+                        outcome: (!gone).then_some(outcome),
                         unowned_history: s.unowned_history,
                     };
                 });
@@ -166,39 +208,54 @@ impl BackupRunner {
     }
 
     fn step(&self, step: &'static str, fraction: f32) {
+        #[cfg(test)]
+        if let Some(hook) = self
+            .on_step
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            hook(step, fraction);
+        }
         self.update(|s| {
             s.step = Some(step);
             s.fraction = Some(fraction);
         });
     }
 
-    fn run(&self, request: BackupRequest) -> BackupOutcome {
+    fn run(&self, request: BackupRequest, who: Option<&SignedIn>) -> BackupOutcome {
+        let signed_out =
+            || BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
         match request {
-            BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
+            BackupRequest::ImportZalo { path, key } => match who {
+                Some(who) => self.run_import(&path, &key, who),
+                None => signed_out(),
+            },
             BackupRequest::ClaimHistory => self.run_claim(),
             BackupRequest::DeleteUnownedHistory => self.run_delete_unowned(),
             BackupRequest::Export {
                 path,
                 password,
                 history,
-            } => self
-                .run_export(&path, &password.0, history.then_some(HISTORY_BUDGET))
-                .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
+            } => match who {
+                Some(who) => self
+                    .run_export(&path, &password.0, history.then_some(HISTORY_BUDGET), who)
+                    .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
+                None => signed_out(),
+            },
             BackupRequest::Restore { path, password } => self
-                .run_restore(&path, &password.0)
+                .run_restore(&path, &password.0, who)
                 .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
         }
     }
 
-    fn run_import(&self, path: &Path, key: &str) -> BackupOutcome {
+    fn run_import(&self, path: &Path, key: &str, who: &SignedIn) -> BackupOutcome {
         let Some(data_dir) = &self.dirs.data else {
             return BackupOutcome::Failed(zalor_ui::i18n::t("err.no_data_dir").to_owned());
         };
         // The import is this account's, whoever is signed in when it ends.
-        let Some(uid) = self.account() else {
-            return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
-        };
-        let Some(file) = account_history_path(data_dir, &uid) else {
+        let uid = &who.uid;
+        let Some(file) = account_history_path(data_dir, uid) else {
             return BackupOutcome::Failed(zalor_ui::i18n::t("err.bad_account").to_owned());
         };
         // The file itself is held in memory too.
@@ -223,10 +280,14 @@ impl BackupRunner {
                 Err(outcome) => return outcome,
             };
         self.step("backup.step_apply", 0.8);
-        if let Err(e) = save_history(&file, &history) {
-            return BackupOutcome::Failed(format!("{}: {e}", file.display()));
+        match self.write_for(who, || save_history(&file, &history)) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => return BackupOutcome::Failed(format!("{}: {e}", file.display())),
+            None => {
+                return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
+            }
         }
-        self.show(&uid, &history);
+        self.show(uid, &history);
         BackupOutcome::Imported {
             messages: history.message_count(),
             conversations,
@@ -271,11 +332,10 @@ impl BackupRunner {
         path: &Path,
         password: &str,
         history: Option<usize>,
+        who: &SignedIn,
     ) -> io::Result<BackupOutcome> {
         self.step("backup.step_export", 0.3);
-        let uid = self
-            .account()
-            .ok_or_else(|| io::Error::other("not signed in"))?;
+        let uid = who.uid.clone();
         // The history is not deleted by hand while a copy of it is made.
         let _history = zalor_model::storage::use_history(&uid);
         // Not while a history file is being moved or written.
@@ -297,6 +357,10 @@ impl BackupRunner {
                 .ok_or_else(|| io::Error::other("the archive could not be encrypted"))?;
         }
         self.step("backup.step_export", 0.8);
+        // What was collected as the account signed out must not leave, and may be incomplete.
+        if self.gone(who) {
+            return Err(io::Error::other("signed out"));
+        }
         zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)?;
         Ok(if cut {
             BackupOutcome::ExportedRecent
@@ -319,7 +383,34 @@ impl BackupRunner {
         }
     }
 
-    fn run_restore(&self, path: &Path, password: &str) -> io::Result<BackupOutcome> {
+    /// The restored settings and preferences of `who`, unless it has signed out.
+    fn restore_settings(
+        &self,
+        who: &SignedIn,
+        settings: Option<crate::settings::Settings>,
+        prefs: Option<zalor_ui::account_prefs::AccountPrefs>,
+    ) -> Option<()> {
+        let uid = who.uid.as_str();
+        let restore = |s: &mut crate::settings::Settings| {
+            if let Some(restored) = settings {
+                *s = super::scope::restored_settings(s, restored, uid);
+            }
+            if let Some(prefs) = prefs {
+                let mut all = s.app_prefs();
+                let kept = all.all_accounts().remove(uid).unwrap_or_default();
+                all.put_account(uid, super::scope::restored_prefs(kept, prefs));
+                s.set_app_prefs(&all);
+            }
+        };
+        self.write_for(who, || drop(self.settings.update(restore)))
+    }
+
+    fn run_restore(
+        &self,
+        path: &Path,
+        password: &str,
+        who: Option<&SignedIn>,
+    ) -> io::Result<BackupOutcome> {
         self.step("backup.step_restore", 0.2);
         let mut bytes = fs::read(path)?;
         if zalor_backend::backup::archive::is_sealed(&bytes) {
@@ -335,11 +426,13 @@ impl BackupRunner {
         };
         self.step("backup.step_restore", 0.5);
         // The restore is this account's, whoever is signed in when it ends.
-        let Some(uid) = self.account() else {
+        let Some(who) = who else {
             return Ok(BackupOutcome::Failed(
                 zalor_ui::i18n::t("err.not_signed_in").to_owned(),
             ));
         };
+        let uid = who.uid.clone();
+        let signed_out = || io::Error::other("signed out");
         let mut scoped = super::scope::scope(files, &uid);
         forget_old_snoozes(&mut scoped.files);
         {
@@ -366,7 +459,8 @@ impl BackupRunner {
                 .filter(|(name, _)| !(signed_in && name.starts_with("chat-cache/")))
                 .cloned()
                 .collect();
-            write_files(&self.dirs, &files)?;
+            self.write_for(who, || write_files(&self.dirs, &files))
+                .ok_or_else(signed_out)??;
             if let (Some(messages), Some(data_dir)) = (&scoped.messages, &self.dirs.data) {
                 crate::cache::history::import(data_dir, &uid, messages)?;
                 // The synced copy that came back may hold what was removed since.
@@ -377,7 +471,8 @@ impl BackupRunner {
                 let path = history_path(data_dir);
                 let mut history = load_history(&path)?;
                 history.absorb(unowned);
-                save_history(&path, &history)?;
+                self.write_for(who, || save_history(&path, &history))
+                    .ok_or_else(signed_out)??;
             }
         }
         self.step("backup.step_restore", 0.8);
@@ -408,17 +503,8 @@ impl BackupRunner {
             }
         }
         self.reload_stickers(&uid);
-        self.settings.update(|s| {
-            if let Some(restored) = scoped.settings {
-                *s = super::scope::restored_settings(s, restored, &uid);
-            }
-            if let Some(prefs) = scoped.prefs {
-                let mut all = s.app_prefs();
-                let kept = all.all_accounts().remove(&uid).unwrap_or_default();
-                all.put_account(&uid, super::scope::restored_prefs(kept, prefs));
-                s.set_app_prefs(&all);
-            }
-        });
+        self.restore_settings(who, scoped.settings, scoped.prefs)
+            .ok_or_else(signed_out)?;
         // Restored imported history: read again, for the account it belongs to only.
         *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.follow_account();
