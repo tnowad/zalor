@@ -494,6 +494,7 @@ impl UiApp {
                 );
                 core.dispatch_all(command);
             }
+            #[cfg(not(target_arch = "wasm32"))]
             ViewerAction::Copy { url, name } => {
                 let command = self.file_jobs.request(
                     core.state_mut(),

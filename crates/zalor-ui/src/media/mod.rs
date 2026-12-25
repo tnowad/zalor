@@ -20,6 +20,10 @@ pub(crate) mod video_viewer;
 pub(crate) mod voice;
 pub(crate) mod voice_rec;
 #[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "read by the Android app only")
+)]
 pub mod voice_remote;
 pub(crate) mod voice_text_ui;
 

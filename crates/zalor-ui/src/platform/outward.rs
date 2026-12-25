@@ -70,10 +70,10 @@ mod tests {
             vec![Event::PointerMoved(pos2(200.0, 50.0))],
             vec![button(false)],
         ];
-        for (n, events) in frames.into_iter().enumerate() {
+        for (n, events) in (0_u32..).zip(frames) {
             let input = egui::RawInput {
                 events,
-                time: Some(n as f64 / 10.0),
+                time: Some(f64::from(n) / 10.0),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| told.push(drag_started(ui, inside)));

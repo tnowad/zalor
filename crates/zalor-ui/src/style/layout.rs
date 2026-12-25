@@ -40,6 +40,7 @@ pub const ZOOM_STEP: f32 = 0.1;
 
 /// Below this a large screen (an unfolded phone, a small tablet) shows one pane; it has room for
 /// two well before a window on a desktop is worth splitting.
+#[cfg(any(target_os = "android", test))]
 const LARGE_NARROW_BELOW: f32 = 660.0;
 
 thread_local! {
@@ -66,6 +67,10 @@ pub(crate) fn fold(ctx: &Context) -> Option<f32> {
 }
 
 #[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only a phone has a hinge")
+)]
 pub(crate) fn set_fold(ctx: &Context, at: Option<f32>) {
     if fold(ctx) == at {
         return;
