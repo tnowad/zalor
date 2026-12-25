@@ -78,6 +78,15 @@ strip = true
 [profile.release.package.zalor-web]
 strip = false
 
+# The web build (apps/zalor-web/index.html picks it for `trunk build --release`): every byte is
+# downloaded and compiled by the browser before the first picture, so size comes first.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"

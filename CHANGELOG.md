@@ -42,6 +42,13 @@
   profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
 - Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
 - `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
+### Web demo
+- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
+- Installable, starts offline and updates itself; shared text, opened pictures and an unread
+  badge where the browser supports them.
+- Paste or drop a picture into the message box; screen readers can read and use the app; the
+  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
+- A strict content security policy; browser zoom is no longer blocked.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
