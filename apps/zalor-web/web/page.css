@@ -1,0 +1,109 @@
+/* Allow the canvas to fill the entire page. The browser must not scroll, zoom, bounce or pull to
+   refresh: every touch, the pinch included, goes to the app. */
+html,
+body {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: 100%;
+    width: 100%;
+}
+
+body {
+    /* Holding the page still keeps iOS from scrolling it when the keyboard opens. */
+    position: fixed;
+    inset: 0;
+    /* Shows around the canvas, in the safe-area insets. */
+    background: #ffffff;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: system-ui, sans-serif;
+}
+
+/* The page inside the safe-area insets. --viewport-height and --viewport-top follow the visual
+   viewport (page.js), so the keyboard does not cover the message box. */
+canvas,
+#a11y {
+    display: block;
+    position: absolute;
+    top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px));
+    left: env(safe-area-inset-left, 0px);
+    width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    height: calc(var(--viewport-height, 100%) - env(safe-area-inset-top, 0px)
+        - var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+canvas {
+    touch-action: none;
+}
+
+/* iOS Safari zooms the page into a focused field whose text is smaller than this. */
+input,
+textarea {
+    font-size: 16px !important;
+}
+
+/* The accessibility tree, under the canvas: there for screen readers, never seen or touched. */
+#a11y {
+    overflow: hidden;
+    pointer-events: none;
+    color: transparent;
+    font-size: 8px;
+}
+
+#a11y * {
+    position: absolute;
+    overflow: hidden;
+    white-space: nowrap;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: transparent;
+    font: inherit;
+    text-align: left;
+    outline: none;
+}
+
+#note {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 8px 8px 16px;
+    border-radius: 8px;
+    background: #1f2937;
+    color: #ffffff;
+    font-size: 14px;
+    z-index: 1;
+}
+
+#note[hidden] {
+    display: none;
+}
+
+#note button {
+    min-width: 44px;
+    min-height: 44px;
+    border: 1px solid #ffffff80;
+    border-radius: 6px;
+    background: none;
+    color: inherit;
+    font: inherit;
+}
+
+@media (prefers-color-scheme: dark) {
+    body {
+        background: #1b1b1b;
+    }
+}
