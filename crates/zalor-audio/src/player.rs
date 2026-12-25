@@ -35,6 +35,8 @@ pub struct Feed {
     lost: AtomicBool,
     /// A [`crate::Remote`] has an output of its own on this: the player opens none beside it.
     pub(crate) borrowed: AtomicBool,
+    /// How often a device asked for samples: a feed that is not asked has no device.
+    pub(crate) pulls: AtomicUsize,
     /// How many devices were lost.
     pub(crate) losses: AtomicUsize,
 }
@@ -55,6 +57,7 @@ impl Feed {
             volume: AtomicU32::new(1.0_f32.to_bits()),
             lost: AtomicBool::new(false),
             borrowed: AtomicBool::new(false),
+            pulls: AtomicUsize::new(0),
             losses: AtomicUsize::new(0),
         }
     }
@@ -95,6 +98,7 @@ impl Feed {
     /// resampled linearly and mixed to the output's channels; silence while paused. At the end
     /// of the audio playback stops and goes back to the start.
     pub fn fill(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
+        self.pulls.fetch_add(1, Ordering::Relaxed);
         out.fill(0.0);
         if let Some(stream) = &self.stream {
             stream.fill(self, out, out_rate, out_channels);

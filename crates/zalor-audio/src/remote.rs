@@ -14,6 +14,8 @@ type Maker = Arc<dyn Fn() -> Box<dyn Output> + Send + Sync>;
 
 /// How often the thread with an output looks whether it is still needed.
 const LOOK: Duration = Duration::from_millis(100);
+/// How long a device that is there takes, at most, to ask for samples.
+const PULL: Duration = Duration::from_millis(150);
 /// How long it keeps the output through a pause.
 const PAUSED: Duration = Duration::from_secs(1);
 
@@ -45,12 +47,11 @@ impl Remote {
         }
     }
 
-    /// Goes on. Where the device is gone (headphones pulled out), another is opened.
+    /// Goes on. Where no device pulls it any more (closed after a pause, headphones pulled
+    /// out), another is opened.
     pub fn play(&self) {
         self.feed.lock().playing = true;
-        if self.feed.output_lost() {
-            self.open_own();
-        }
+        self.open_own();
     }
 
     /// Call every so often while it goes on alone: opens an output when it should be playing
@@ -76,25 +77,15 @@ impl Remote {
         let spawned = std::thread::Builder::new()
             .name("zalor-audio-alone".into())
             .spawn(move || {
-                let losses = feed.losses.load(Ordering::SeqCst);
-                let mut output = make();
-                if let Err(e) = output.open(feed.clone()) {
-                    log::warn!("cannot go on with the voice message: {e}");
-                    feed.lock().playing = false;
-                } else {
-                    let mut heard = Instant::now();
-                    while heard.elapsed() < PAUSED
-                        && output.holds_device()
-                        && feed.losses.load(Ordering::SeqCst) == losses
-                    {
-                        std::thread::sleep(LOOK);
-                        if feed.playing() {
-                            heard = Instant::now();
-                        }
+                loop {
+                    let went = carry(&feed, &make);
+                    feed.borrowed.store(false, Ordering::SeqCst);
+                    // Told to go on while this one was closing: the player, seeing it
+                    // borrowed, opened nothing.
+                    if !went || !feed.playing() || feed.borrowed.swap(true, Ordering::SeqCst) {
+                        break;
                     }
-                    output.close();
                 }
-                feed.borrowed.store(false, Ordering::SeqCst);
             });
         if spawned.is_err() {
             self.feed.borrowed.store(false, Ordering::SeqCst);
@@ -145,6 +136,35 @@ impl Remote {
     }
 }
 
+/// Pulls `feed` through an output of its own until it has been paused for a while, unless a
+/// device already does. `false` when there is nothing to go round again for.
+fn carry(feed: &Arc<Feed>, make: &Maker) -> bool {
+    let before = feed.pulls.load(Ordering::SeqCst);
+    std::thread::sleep(PULL);
+    if feed.pulls.load(Ordering::SeqCst) != before {
+        return false;
+    }
+    let losses = feed.losses.load(Ordering::SeqCst);
+    let mut output = make();
+    if let Err(e) = output.open(feed.clone()) {
+        log::warn!("cannot go on with the voice message: {e}");
+        feed.lock().playing = false;
+        return false;
+    }
+    let mut heard = Instant::now();
+    while heard.elapsed() < PAUSED
+        && output.holds_device()
+        && feed.losses.load(Ordering::SeqCst) == losses
+    {
+        std::thread::sleep(LOOK);
+        if feed.playing() {
+            heard = Instant::now();
+        }
+    }
+    output.close();
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,7 +194,11 @@ mod tests {
         let out = FakeOutput::default();
         let mut player = loaded(&out);
         player.play().expect("an output");
-        let remote = player.remote().expect("loaded");
+        let made = FakeOutput::default();
+        let remote = Remote::with_output(
+            player.feed().expect("loaded"),
+            Arc::new(move || Box::new(made.clone())),
+        );
         std::thread::spawn({
             let remote = remote.clone();
             move || remote.pause()
