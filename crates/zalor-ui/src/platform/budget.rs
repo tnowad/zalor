@@ -41,6 +41,7 @@ pub(crate) fn full_side() -> u32 {
 }
 
 /// Picture decoder threads: each holds a whole decoded photo while it works.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the web has none"))]
 pub(crate) fn decoders() -> usize {
     if low_memory() { 1 } else { 2 }
 }

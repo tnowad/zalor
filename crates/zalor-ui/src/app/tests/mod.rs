@@ -1099,3 +1099,42 @@ fn a_sign_out_resets_the_views_even_for_the_same_account() {
         assert_eq!(!rig.app.noti_open, reset);
     }
 }
+
+#[test]
+fn coming_back_opens_the_same_chat_unless_it_is_hidden_now() {
+    use crate::resume::{Place, restore, saved};
+    for hidden in [false, true] {
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let conv = ConvId::new("u:2");
+        rig.events.send(ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                conv.clone(),
+                zalor_model::ConversationKind::Direct {
+                    peer: UserId::new("2"),
+                },
+                "Lan",
+            ),
+        ]));
+        if hidden {
+            rig.events
+                .send(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+                    conv.clone(),
+                ])));
+        }
+        rig.pump();
+        restore(
+            Place {
+                account: "me".into(),
+                conv: "u:2".into(),
+                at: None,
+            }
+            .write(),
+        );
+        let ctx = egui::Context::default();
+        rig.app.resume_frame(&ctx);
+        let open = rig.app.model().lock().state().active().cloned();
+        assert_eq!(open, (!hidden).then_some(conv));
+        assert_eq!(saved().is_empty(), hidden, "{:?}", saved());
+    }
+}

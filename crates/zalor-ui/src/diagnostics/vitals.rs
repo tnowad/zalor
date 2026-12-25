@@ -19,6 +19,10 @@ pub fn mark(what: &'static str) {
 }
 
 /// A frame was drawn.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "Android counts them")
+)]
 pub(crate) fn frame() {
     FRAMES.fetch_add(1, Ordering::Relaxed);
 }
