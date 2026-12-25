@@ -470,3 +470,61 @@ fn quick_messages_and_versions_are_bounded() {
     }
     assert_eq!(s.writing().versions.len(), MAX_VERSIONS_PER_CHAT);
 }
+
+#[test]
+fn one_that_is_never_answered_is_given_up() {
+    let mut s = state();
+    let mut w = World::new();
+    plan(&mut s, &mut w);
+    s.run_planned(Timestamp(1_000));
+    assert_eq!(s.next_planned(), Some(1_001 + LATE_MS));
+    w.tick(&mut s, 1_001 + LATE_MS);
+    assert_eq!(states(&s), [PlanState::Unchecked]);
+    assert!(w.sent.is_empty());
+}
+
+#[test]
+fn what_a_newer_version_wrote_is_kept() {
+    let file = br#"{"next_id":3,"later":{"a":1},
+        "quick":[{"id":1,"keyword":"a","text":"b"},{"id":"new kind"}],
+        "planned":[{"id":2,"conv":"u:a","at":1,"text":{"text":"x","styles":[],"mentions":[]},
+                    "quote":null,"encrypted":false,"ttl":0,"state":"SomethingNew"}]}"#;
+    let data = WritingData::from_file(file).unwrap();
+    assert_eq!(data.quick.len(), 1);
+    assert_eq!(data.planned[0].state, PlanState::Unsure);
+    let written: serde_json::Value = serde_json::from_slice(&data.to_file().unwrap()).unwrap();
+    assert_eq!(written["later"]["a"], 1);
+    assert_eq!(written["quick"][1]["id"], "new kind");
+    assert_eq!(
+        WritingData::from_file(&data.to_file().unwrap()).unwrap(),
+        data
+    );
+}
+
+#[test]
+fn what_comes_from_a_backup_never_sends_by_itself() {
+    let mut s = state();
+    let mut w = World::new();
+    plan(&mut s, &mut w);
+    let file = w.disk.to_file().unwrap();
+    // The same device: what is here stays as it is.
+    let commands = s.writing_op(
+        WritingOp::Merge(Box::new(WritingData::from_file(&file).unwrap())),
+        Timestamp(0),
+    );
+    assert!(commands.is_empty());
+    let mut other = state();
+    let mut w = World::new();
+    let commands = other.writing_op(
+        WritingOp::Merge(Box::new(WritingData::from_file(&file).unwrap())),
+        Timestamp(0),
+    );
+    w.run(&mut other, commands);
+    assert_eq!(states(&other), [PlanState::Moved]);
+    w.tick(&mut other, 1_000);
+    assert!(w.sent.is_empty());
+    assert!(other.take_held_planned().is_empty());
+    let id = other.writing().planned[0].id;
+    w.now(&mut other, id);
+    assert_eq!(w.sent.len(), 1);
+}

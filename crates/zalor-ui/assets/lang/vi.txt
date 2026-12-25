@@ -3422,3 +3422,4 @@ battery.metered = Mạng này tính phí theo dung lượng: video không tự p
 battery.unmetered = Mạng này không tính phí theo dung lượng.
 battery.unrestricted = Android không hạn chế zalor để tiết kiệm pin.
 battery.optimised = Android có thể hạn chế zalor để tiết kiệm pin. Bạn có thể đổi trong phần cài đặt Android của zalor.
+writing.moved = Tin từ bản sao lưu hoặc thiết bị khác nên đang tắt. Hãy gửi ngay hoặc chọn giờ mới.

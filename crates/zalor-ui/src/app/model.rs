@@ -306,7 +306,8 @@ impl ModelCore {
             let notice = self
                 .reminder_notice(conv, title, emoji, *at)
                 .redacted_if_hidden(&self.state);
-            self.state.apply(event);
+            let follow_ups = self.state.apply(event);
+            self.dispatch_all(follow_ups);
             return Some(notice);
         }
         if let ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(request)) = &event

@@ -131,6 +131,7 @@ fn status(p: &Planned) -> String {
         PlanState::Unchecked => "writing.unchecked",
         PlanState::QuoteUnknown => "writing.quote_unknown",
         PlanState::EncryptionChanged => "writing.encryption_changed",
+        PlanState::Moved => "writing.moved",
     };
     tf(key, &[("time", &when(p.at))])
 }
