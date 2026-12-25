@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
+  a phone or another computer of the same account straight over the local network, with a QR
+  code and a number to compare. No cloud. On Android the document scanner can now use the camera.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy
@@ -30,9 +36,6 @@
 - Damaged history files and ids at the edge of their range are read without crashing.
 - On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
 
-- Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
-  a phone or another computer of the same account straight over the local network, with a QR
-  code and a number to compare. No cloud. On Android the document scanner can now use the camera.
 ### Pasting
 
 - Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
