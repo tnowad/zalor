@@ -8,6 +8,7 @@ use zalor_model::{ConvId, PlannerDue, Timestamp};
 use super::{MessageNotice, ModelCore, NoticeKind};
 use crate::app_prefs::DoNotDisturb;
 use crate::i18n::{t, tf};
+use crate::mute::{ExceptionList, MuteList, exceptions_of};
 use crate::notify_rules::NO_CHAT;
 
 /// A reminder this late was missed rather than merely due.
@@ -88,9 +89,16 @@ type AlarmSink = Box<dyn FnMut(Vec<i64>, bool) + Send>;
 #[derive(Default)]
 pub(super) struct Alarms {
     sink: Option<AlarmSink>,
-    last: Vec<i64>,
-    /// Somebody has been signed in: an empty list now means there is nothing left.
-    seen_account: bool,
+    last: Option<Vec<i64>>,
+    /// It is known who is signed in, or that nobody is: an empty list means nothing is left.
+    known: bool,
+}
+
+impl Alarms {
+    /// The session is over, or the sign-in screen is up.
+    pub(super) fn signed_out(&mut self) {
+        self.known = true;
+    }
 }
 
 impl ModelCore {
@@ -107,26 +115,43 @@ impl ModelCore {
             return;
         }
         let account = self.state.account().is_some();
-        // Before the first sign-in the last run's alarms stay.
-        if !account && !self.alarms.seen_account {
+        // While it is not known whether anybody is signed in, the last run's alarms stay.
+        if !account && !self.alarms.known {
             return;
         }
-        self.alarms.seen_account |= account;
+        self.alarms.known |= account;
         let now = crate::time_fmt::now();
         let zone = &crate::time_fmt::offset_at;
         let mut times: Vec<i64> = self
             .state
-            .upcoming_alarms(now, zone, ALARMS)
+            .upcoming_alarms(now, zone, ALARMS, &|conv, at| {
+                let conv = conv.as_str();
+                self.mutes.is_muted(conv, at)
+                    && !exceptions_of(&self.mute_exceptions, conv, false).reminders
+            })
             .into_iter()
             .map(|at| after_quiet(self.quiet, Timestamp(at)).millis())
             .collect();
         times.sort_unstable();
         times.dedup();
-        if (times != self.alarms.last || said)
+        if (self.alarms.last.as_ref() != Some(&times) || said)
             && let Some(sink) = &mut self.alarms.sink
         {
-            self.alarms.last.clone_from(&times);
+            self.alarms.last = Some(times.clone());
             sink(times, said);
+        }
+    }
+
+    /// The muted chats and what gets through, before there is a frame to say so.
+    pub fn set_mutes(&mut self, mutes: MuteList, exceptions: ExceptionList) {
+        (self.mutes, self.mute_exceptions) = (mutes, exceptions);
+        self.sync_alarms(false);
+    }
+
+    /// [`Self::set_mutes`] each frame, when they changed.
+    pub(crate) fn follow_mutes(&mut self, mutes: &MuteList, exceptions: &ExceptionList) {
+        if self.mutes != *mutes || self.mute_exceptions != *exceptions {
+            self.set_mutes(mutes.clone(), exceptions.clone());
         }
     }
 
@@ -375,8 +400,30 @@ mod tests {
         let given = given.lock().unwrap();
         assert_eq!(
             *given,
-            [(vec![at.millis()], false), (Vec::new(), false)],
+            [
+                (Vec::new(), false),
+                (vec![at.millis()], false),
+                (Vec::new(), false)
+            ],
             "once per change, none left"
         );
+    }
+
+    #[test]
+    fn a_launch_that_finds_nobody_signed_in_takes_the_alarms_down() {
+        let (tx, _commands) = std::sync::mpsc::channel();
+        let options = crate::model::ModelOptions {
+            auto_start_login: false,
+            ..Default::default()
+        };
+        let model = crate::model::SharedModel::new(Box::new(tx), &options);
+        let mut core = model.lock();
+        let given = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&given);
+        core.set_alarms(move |times, _| log.lock().unwrap().push(times));
+        assert!(given.lock().unwrap().is_empty(), "not known yet");
+        core.apply(ClientEvent::LoggedOut { reason: None });
+        core.reschedule();
+        assert_eq!(*given.lock().unwrap(), [Vec::<i64>::new()]);
     }
 }

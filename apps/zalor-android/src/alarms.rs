@@ -56,15 +56,25 @@ fn run(app: &AndroidApp, rx: &mpsc::Receiver<(Vec<i64>, bool)>) -> jni::errors::
         }
         created
     })?;
+    let (mut last, mut off) = (None, false);
     loop {
         ask(&vm, alarms.as_ref());
-        let (times, said) = match rx.recv_timeout(ASK_EVERY) {
-            Ok(given) => given,
-            Err(RecvTimeoutError::Timeout) => continue,
+        let got = match rx.recv_timeout(ASK_EVERY) {
+            Ok(given) => Some(given),
+            Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
+        // Switched off in zalor: no alarm, until it is on again.
+        let now_off = crate::notify::off();
+        let said = got.as_ref().is_some_and(|(_, said)| *said);
+        let changed = got.is_some() || now_off != off;
+        (last, off) = (got.map(|(times, _)| times).or(last), now_off);
+        let Some(times) = last.as_ref().filter(|_| changed) else {
+            continue;
+        };
+        let times: &[i64] = if off { &[] } else { times };
         let given = vm.attach_current_thread(|env| {
-            let done = give(env, alarms.as_ref(), &times, said);
+            let done = give(env, alarms.as_ref(), times, said);
             if done.is_err() {
                 env.exception_clear();
             }

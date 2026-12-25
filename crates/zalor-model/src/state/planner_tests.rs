@@ -444,9 +444,38 @@ fn alarms_are_the_times_still_to_come_of_what_is_not_done() {
     s.agenda_done(&AgendaRef::Own(id), now() + HOUR, t).unwrap();
     s.agenda_done(&AgendaRef::Own(b), now() + 2 * HOUR, t)
         .unwrap();
-    let times = s.upcoming_alarms(t, &VN, 3);
+    let times = s.upcoming_alarms(t, &VN, 3, &|_, _| false);
     let first = now() + 2 * HOUR;
     assert_eq!(times, [first + DAY, first + 2 * DAY, first + 3 * DAY]);
     s.apply(ClientEvent::LoggedOut { reason: None });
-    assert!(s.upcoming_alarms(t, &VN, 3).is_empty());
+    assert!(s.upcoming_alarms(t, &VN, 3, &|_, _| false).is_empty());
+}
+
+#[test]
+fn a_due_alarm_stays_until_it_is_said_and_every_snooze_has_one() {
+    let mut s = state();
+    let t = Timestamp(now());
+    s.add_reminder(own("a", now() + HOUR), t).unwrap();
+    for (conv, at) in [("a", now() + HOUR), ("b", now() + 5 * HOUR)] {
+        s.snooze_chat(&ConvId::new(conv), Timestamp(at));
+    }
+    let later = Timestamp(now() + 2 * HOUR);
+    let all = |s: &State| s.upcoming_alarms(later, &VN, 9, &|_, _| false);
+    assert_eq!(all(&s), [now() + HOUR, now() + 5 * HOUR]);
+    take(&mut s, now() + 2 * HOUR);
+    s.take_due_snoozes(later);
+    assert_eq!(all(&s), [now() + 5 * HOUR]);
+}
+
+#[test]
+fn muted_and_hidden_chats_set_no_alarm_for_what_they_would_not_show() {
+    let mut s = state();
+    let t = Timestamp(now());
+    s.apply(reminder("a", "r", now() + HOUR, group_tools::Repeat::None));
+    s.planner_stamp(t);
+    let alarms = |s: &State, muted: bool| s.upcoming_alarms(t, &VN, 9, &move |_, _| muted);
+    assert_eq!(alarms(&s, false), [now() + HOUR]);
+    assert!(alarms(&s, true).is_empty());
+    let _ = s.hide_conversation(&ConvId::new("a"), true);
+    assert!(alarms(&s, false).is_empty());
 }

@@ -226,9 +226,7 @@ impl UiApp {
         crate::snooze::show(&ctx, core);
         self.chat_list.settle_held(&ctx, core);
         self.catch_up.drive(&ctx, core, self.catch_up_open);
-        if core.mutes != *self.app_prefs.mutes {
-            core.mutes = (*self.app_prefs.mutes).clone();
-        }
+        core.follow_mutes(&self.app_prefs.mutes, &self.app_prefs.mute_exceptions);
         if let Some((conv, msg)) = self.collections.show(&ctx, core) {
             self.leave(core, Leave::chat(conv, Some(msg), None));
         }

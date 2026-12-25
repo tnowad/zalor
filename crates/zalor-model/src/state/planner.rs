@@ -470,35 +470,50 @@ impl State {
         }
     }
 
-    /// The times still to come at which something of this account is to be said, soonest
-    /// first, at most `most`: for the system's alarms while zalor is not running.
-    pub fn upcoming_alarms(&self, now: Timestamp, zone: Zone<'_>, most: usize) -> Vec<i64> {
-        /// Times of one repeat, so that it goes on although zalor is not opened for days.
+    /// The times at which something of this account is still to be said, soonest first, at
+    /// most `most`: for the system's alarms while zalor is not running. Ones that are due and
+    /// not yet said stay, as the alarm may not have gone off. `silent`: a chat's notification
+    /// is not shown at that time (muted). Nothing of a hidden chat that would tell nothing.
+    pub fn upcoming_alarms(
+        &self,
+        now: Timestamp,
+        zone: Zone<'_>,
+        most: usize,
+        silent: &dyn Fn(&ConvId, i64) -> bool,
+    ) -> Vec<i64> {
+        /// Times to come of one repeat, so that it goes on although zalor is not opened.
         const EACH: usize = 8;
         if self.account().is_none() {
             return Vec::new();
         }
         let now = now.millis();
         let p = self.planner();
-        let own = p.own.iter().filter(|o| !o.done).flat_map(|o| {
-            let after = now.max(o.told);
-            Self::times(after + 1, i64::MAX, EACH, &o.skipped, |a| {
-                o.next_after(a, zone)
-            })
-        });
-        let seen = p.seen.iter().filter(|s| s.mine).flat_map(|s| {
-            let after = now.max(s.told);
-            Self::times(after + 1, i64::MAX, EACH, &s.skipped, |a| {
-                s.next_after(a, zone)
-            })
-        });
-        let others = [self.next_task_reminder(Timestamp(now)), self.next_snooze()];
-        let others = others.into_iter().flatten().map(Timestamp::millis);
-        let mut out: Vec<i64> = own
-            .chain(seen)
-            .chain(others)
-            .filter(|at| *at > now)
-            .collect();
+        let mut out: Vec<i64> = Vec::new();
+        for o in p.own.iter().filter(|o| !o.done) {
+            let next = |a| o.next_after(a, zone);
+            out.extend(o.pending(zone).filter(|at| *at <= now));
+            let from = now.max(o.told) + 1;
+            out.extend(Self::times(from, i64::MAX, EACH, &o.skipped, next));
+        }
+        let told_in = |conv: &ConvId, at: i64| {
+            !self.hidden_withheld() && !self.is_hidden(conv) && !silent(conv, at)
+        };
+        for s in p.seen.iter().filter(|s| s.mine) {
+            let next = |a| s.next_after(a, zone);
+            let from = now.max(s.told) + 1;
+            let due = s.pending(zone).filter(|at| *at <= now);
+            let times = due
+                .into_iter()
+                .chain(Self::times(from, i64::MAX, EACH, &s.skipped, next));
+            out.extend(times.filter(|at| told_in(&s.conv, *at)));
+        }
+        let tasks = self.task_alarms(now);
+        out.extend(tasks.filter(|(c, at)| !silent(c, *at)).map(|(_, at)| at));
+        // A snooze was asked for: it gets past a mute.
+        if !self.hidden_withheld() {
+            let snoozes = self.snooze_alarms().filter(|(c, _)| !self.is_hidden(c));
+            out.extend(snoozes.map(|(_, at)| at));
+        }
         out.sort_unstable();
         out.dedup();
         out.truncate(most);

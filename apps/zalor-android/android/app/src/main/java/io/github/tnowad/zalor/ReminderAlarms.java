@@ -46,9 +46,16 @@ public final class ReminderAlarms extends BroadcastReceiver {
      */
     public synchronized void update(long[] times, boolean said, String title, String text,
             String channel) {
+        // A due time stays in the list until zalor has said it; one already told here is not
+        // told again.
+        long told = preferences(context).getLong("told", 0);
         StringBuilder kept = new StringBuilder();
-        for (int i = 0; i < times.length && i < MOST; i++) {
-            kept.append(times[i]).append(' ');
+        int count = 0;
+        for (long at : times) {
+            if (at > told && count < MOST) {
+                kept.append(at).append(' ');
+                count++;
+            }
         }
         preferences(context).edit()
                 .putString("times", kept.toString())
@@ -78,9 +85,11 @@ public final class ReminderAlarms extends BroadcastReceiver {
         long now = System.currentTimeMillis();
         List<Long> left = new ArrayList<>();
         boolean due = false;
+        long told = preferences(context).getLong("told", 0);
         for (long at : times(preferences(context))) {
             if (at <= now + EARLY_MS) {
                 due = true;
+                told = Math.max(told, at);
             } else {
                 left.add(at);
             }
@@ -89,7 +98,10 @@ public final class ReminderAlarms extends BroadcastReceiver {
         for (long at : left) {
             kept.append(at).append(' ');
         }
-        preferences(context).edit().putString("times", kept.toString()).apply();
+        preferences(context).edit()
+                .putString("times", kept.toString())
+                .putLong("told", told)
+                .apply();
         set(context);
         // Several missed while the phone was off are told once.
         if (due) {

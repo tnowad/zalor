@@ -112,6 +112,7 @@ impl CallTone {
 pub struct ModelCore {
     /// The muted chats, for the daily summary. Set by the UI.
     pub(crate) mutes: crate::mute::MuteList,
+    pub(super) mute_exceptions: crate::mute::ExceptionList,
     /// The day whose birthdays were announced.
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
@@ -274,6 +275,12 @@ impl ModelCore {
     /// [`Self::apply`] without the status: a batch builds one for all its notices.
     fn apply_event(&mut self, event: ClientEvent) -> Option<MessageNotice> {
         self.applied += 1;
+        if matches!(
+            event,
+            ClientEvent::LoggedOut { .. } | ClientEvent::QrReady { .. }
+        ) {
+            self.alarms.signed_out();
+        }
         let pending = match &event {
             // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
@@ -780,6 +787,7 @@ impl SharedModel {
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             mutes: crate::mute::MuteList::default(),
+            mute_exceptions: crate::mute::ExceptionList::new(),
             reminders: None,
             scheduled: None,
             quiet: crate::app_prefs::DoNotDisturb::default(),

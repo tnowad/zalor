@@ -93,6 +93,11 @@ static FOREGROUND: AtomicBool = AtomicBool::new(false);
 /// Keeps the calls that tell Java about the call service in the order of what they read.
 static CALL: Mutex<()> = Mutex::new(());
 
+/// Whether notifications are switched off in zalor.
+pub(crate) fn off() -> bool {
+    NOTIFY_OFF.load(Ordering::SeqCst)
+}
+
 /// Never held while the model is locked or Java is called.
 fn hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
     let mut guard: MutexGuard<'_, Option<Hub>> = HUB.lock().unwrap_or_else(PoisonError::into_inner);
@@ -371,6 +376,9 @@ pub(crate) fn start(
     }
     (stored.accounts, stored.unowned) = account_prefs::load(dir);
     let mut prefs = stored.to_prefs();
+    model
+        .lock()
+        .set_mutes((*prefs.mutes).clone(), (*prefs.mute_exceptions).clone());
     // The account of the last run's chat list, so its mutes hold before the first frame.
     let cached = model
         .lock()
