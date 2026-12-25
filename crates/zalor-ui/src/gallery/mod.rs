@@ -166,8 +166,6 @@ impl Gallery {
         self.grid.reset_gestures();
     }
 
-    /// The deletion whose time is up. Taken back, or dropped when the app is locked or another
-    /// account is signed in: what was not sent then is never sent later.
     /// Selects the first two items and opens one of the dialogs, for the screenshots.
     #[cfg(test)]
     pub(crate) fn show_dialog(&mut self, which: &str) {
@@ -226,6 +224,8 @@ impl Gallery {
         self.flush = self.pending.is_some();
     }
 
+    /// The deletion whose time is up. Taken back, or dropped when the app is locked or another
+    /// account is signed in: what was not sent then is never sent later.
     pub(crate) fn drive(&mut self, ctx: &Context, state: &State, locked: bool) -> Option<Action> {
         // What is being made when the app locks is thrown away, and made again after.
         if locked && (self.asked.is_some() || self.built.is_some()) {

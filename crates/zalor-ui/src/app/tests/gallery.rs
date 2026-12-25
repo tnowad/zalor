@@ -549,7 +549,7 @@ fn a_removal_that_leaves_files_behind_says_how_many() {
         .remove_files(&ctx, &core.lock(), crate::StorageJob::DeleteItems(urls));
     busy.set(true);
     wait(&mut s);
-    assert!(!said(&s).contains("Could not be removed"), "{}", said(&s));
+    assert!(!said(&s).contains("Still on this device"), "{}", said(&s));
     *outcome.borrow_mut() = Some(crate::StorageOutcome::Partly {
         removed: 1,
         left: crate::LeftFiles(vec!["b".to_owned()]),
@@ -558,13 +558,13 @@ fn a_removal_that_leaves_files_behind_says_how_many() {
     busy.set(false);
     wait(&mut s);
     assert!(
-        said(&s).contains("Removed from this device: 1. Could not be removed"),
+        said(&s).contains("Removed from this device: 1. Still on this device: 1"),
         "{}",
         said(&s)
     );
     s.click("Dismiss");
     s.settle();
-    assert!(!said(&s).contains("Could not be removed"), "{}", said(&s));
+    assert!(!said(&s).contains("Still on this device"), "{}", said(&s));
 }
 
 #[test]
