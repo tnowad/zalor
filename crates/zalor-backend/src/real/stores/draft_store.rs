@@ -179,8 +179,10 @@ impl Store {
             .collect()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Map> {
-        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> crate::lock_order::Ranked<std::sync::MutexGuard<'_, Map>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::Drafts, || {
+            self.map.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     pub(in crate::real) fn writer(&self) -> Writer {

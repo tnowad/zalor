@@ -674,6 +674,7 @@ fn old_partial_downloads_are_swept_at_sign_in() {
     }
 }
 
+mod all_at_once;
 mod catalog;
 mod chat_list;
 mod delivery;

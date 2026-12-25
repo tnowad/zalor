@@ -37,8 +37,12 @@ pub(in crate::real) async fn open(
 }
 
 impl<T: Transport + 'static> Live<T> {
-    pub(in crate::real) fn versions(&self) -> MutexGuard<'_, VersionCache> {
-        self.versions.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(in crate::real) fn versions(
+        &self,
+    ) -> crate::lock_order::Ranked<MutexGuard<'_, VersionCache>> {
+        crate::lock_order::ranked(crate::lock_order::Rank::Versions, || {
+            self.versions.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     /// Writes the versioned settings cache in the background.
