@@ -25,7 +25,7 @@
 //! version answers `ok` right after it and closes; the newer second launch ignores a failed
 //! write of the rest, so the two interoperate across an upgrade.
 //!
-//! craft-ipc (docs/stage2-ui.md §1.5) covers the same ground with discovery records and token
+//! craft-ipc (docs/architecture.md) covers the same ground with discovery records and token
 //! auth; this is the small version until craft-libs is adopted.
 
 use std::fs::{self, File, OpenOptions, TryLockError};

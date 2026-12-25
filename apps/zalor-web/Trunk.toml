@@ -6,3 +6,9 @@
 # `trunk serve`) correct too.
 [build]
 public_url = "/zalor/"
+
+# The content security policy and the service worker's file list (release builds).
+[[hooks]]
+stage = "post_build"
+command = "python3"
+command_arguments = ["-I", "../../packaging/web/postbuild.py"]

@@ -138,6 +138,11 @@ impl<A: AudioIo> CallDriver<A> {
                 self.engine.set_muted(muted);
             }
             CallInput::Camera(on) => self.set_camera(on),
+            CallInput::Deafen(on) => self.desk.deafened = on,
+            CallInput::Volume { uid, percent } => self.desk.set_volume(uid, percent),
+            CallInput::Talk(on) => self.talk(on),
+            CallInput::PauseShare(on) => self.pause_share(on),
+            CallInput::TileWidths(widths) => self.tile_widths(&widths, now),
             CallInput::BoostVolume => self.boost_volume(),
             CallInput::TestCamera(on) => self.test_camera(on),
             CallInput::Hold(on) => {
@@ -193,6 +198,19 @@ impl<A: AudioIo> CallDriver<A> {
                     peer,
                     peer_name: inc.caller_name.clone(),
                     video,
+                });
+            }
+            CallEvent::Busy(inc) => {
+                log::info!("call {}: missed, another call runs", inc.call_id);
+                self.emit(ClientEvent::CallEnded {
+                    call_id: Some(inc.call_id),
+                    conv: (self.conv_for)(&inc.caller_id),
+                    peer: UserId::new(inc.caller_id.as_str()),
+                    outgoing: false,
+                    video: inc.kind() == CallKind::Video,
+                    outcome: CallOutcome::Missed,
+                    duration_s: 0,
+                    ts: super::super::map::now(),
                 });
             }
             CallEvent::Phase { call_id, phase } => {

@@ -360,3 +360,29 @@ mod tests {
         assert!(vanish.picker.is_some(), "the chat may set it");
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_introduction_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut vanish = VanishUi::default();
+        core.apply(zalor_model::ClientEvent::Vanish(
+            zalor_model::VanishEvent::Changed(zalor_model::TtlChange {
+                conv: zalor_model::ConvId::new("u:2"),
+                ttl_ms: 86_400_000,
+                actor: zalor_model::UserId::new("me"),
+                ts: zalor_model::Timestamp(1),
+                sub_act: 0,
+                show_line: false,
+            }),
+        ));
+        fits_a_finger("vanish-intro", |ui| {
+            vanish.show(ui.ctx(), &mut core);
+        });
+    }
+}

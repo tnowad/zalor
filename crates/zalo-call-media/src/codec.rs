@@ -78,6 +78,14 @@ impl Encoder {
         })
     }
 
+    /// Changes bitrate and FEC without starting the codec over.
+    pub fn reconfigure(&mut self, cfg: EncoderConfig) {
+        self.inner.bitrate_bps = cfg.bitrate_bps;
+        self.inner.complexity = cfg.complexity;
+        self.inner.use_inband_fec = cfg.fec;
+        self.inner.packet_loss_perc = if cfg.fec { cfg.loss_percent } else { 0 };
+    }
+
     /// Encode one frame into one Opus packet.
     pub fn encode(&mut self, pcm: &Frame) -> Result<Vec<u8>, AudioError> {
         let n = self.inner.encode_s16(pcm, FRAME_SAMPLES, &mut self.buf)?;

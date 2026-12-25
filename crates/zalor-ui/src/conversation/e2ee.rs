@@ -390,3 +390,36 @@ mod size_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_encryption_offer_fits() {
+        fits_a_finger("zalor-e2ee-offer", |ui| {
+            offer(ui.ctx());
+        });
+    }
+
+    #[test]
+    fn the_full_group_fits() {
+        fits_a_finger("zalor-e2ee-group-full", |ui| {
+            group_full(ui.ctx());
+        });
+    }
+
+    #[test]
+    fn leaving_encryption_fits() {
+        fits_a_finger("zalor-e2ee-leave", |ui| {
+            let leaving = Leaving {
+                conv: zalor_model::ConvId::new("g:1"),
+                action: ConversationAction::SyncFromPhone,
+                line: "e2ee.copy_note",
+                confirm: "common.save",
+            };
+            leaving.ask(ui.ctx(), &zalor_model::ConvId::new("g:1"));
+        });
+    }
+}

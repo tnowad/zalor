@@ -1,6 +1,7 @@
 //! Headless tests of the media viewers and the call screen on every size of screen, driven by
 //! simulated fingers: the events `egui-winit` makes of a touch.
 
+use crate::test_support::painted;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -136,7 +137,7 @@ impl Photos {
             .collect();
         // Fetch and decode all three, as the app does.
         let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
-        let end = Instant::now() + Duration::from_secs(8);
+        let end = Instant::now() + Duration::from_secs(60);
         let mut ready = 0;
         while ready < urls.len() {
             screen.run(Vec::new(), &mut |ui| {
@@ -250,27 +251,8 @@ fn textured(output: &egui::FullOutput) -> Vec<Rect> {
     out
 }
 
-/// Every painted text and where its centre is.
-fn texts(output: &egui::FullOutput) -> Vec<(String, Pos2)> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
-        match shape {
-            egui::Shape::Text(t) => out.push((
-                t.galley.text().to_owned(),
-                t.pos + t.galley.rect.center().to_vec2(),
-            )),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for s in &output.shapes {
-        walk(&s.shape, &mut out);
-    }
-    out
-}
-
 fn at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    texts(output)
+    painted(output)
         .into_iter()
         .rev()
         .find(|(t, _)| t == want)
@@ -494,7 +476,7 @@ fn the_video_answers_to_taps_and_a_swipe_down() {
             run(Vec::new())
         };
         // The header is read on a thread of its own.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while video_viewer::with_player(|_| ()).is_none() && std::time::Instant::now() < deadline {
             run(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(2));

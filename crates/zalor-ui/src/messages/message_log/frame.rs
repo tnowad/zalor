@@ -69,8 +69,7 @@ impl MessageLog {
         let width = ui.available_width();
         let messages: Vec<&Message> = window.iter().collect();
 
-        let prefs = crate::chat_prefs::get(ui.ctx());
-        let scale = prefs.text_scale().to_bits();
+        let scale = crate::chat_prefs::message_scale(ui.ctx()).to_bits();
         if self.heights_scale != scale {
             self.heights_scale = scale;
             self.heights.clear();

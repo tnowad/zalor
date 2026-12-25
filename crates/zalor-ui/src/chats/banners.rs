@@ -1,4 +1,4 @@
-//! Status strips at the top of the chat-list column (docs/ui-reference.md §2 S2, §5 step 7):
+//! Status strips at the top of the chat-list column (docs/ui-reference.md §2 S2):
 //! the connection when it is not online (with a "Reconnect now" button and the countdown to the
 //! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
 //! They replace the old top status bar.

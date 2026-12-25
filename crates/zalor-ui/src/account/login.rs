@@ -1,4 +1,4 @@
-//! QR login screen (docs/ui-reference.md §2 S1, §5 step 13): the zalor icon and wordmark above
+//! QR login screen (docs/ui-reference.md §2 S1): the zalor icon and wordmark above
 //! a card with the QR code in a frame and the login state under it.
 
 use crate::components::scroll::finger_scroll;

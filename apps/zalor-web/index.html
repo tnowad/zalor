@@ -5,7 +5,7 @@
     <!-- viewport-fit=cover: draw up to the screen edges and keep clear of notches with
          env(safe-area-inset-*) below. interactive-widget: the on-screen keyboard shrinks the page
          (Chrome and Firefox on Android; Safari needs the script at the end). -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1b" />
     <link rel="manifest" href="manifest.webmanifest" />
@@ -15,136 +15,29 @@
     <link data-trunk rel="copy-file" href="../../packaging/icons/png/64x64.png" />
     <link data-trunk rel="copy-file" href="../../packaging/icons/png/256x256.png" />
     <link data-trunk rel="copy-file" href="../../packaging/icons/png/512x512.png" />
+    <link data-trunk rel="copy-file" href="web/maskable-512.png" />
+    <link data-trunk rel="copy-file" href="web/page.css" />
+    <link data-trunk rel="copy-file" href="web/page.js" />
+    <link data-trunk rel="copy-file" href="web/a11y.js" />
+    <link data-trunk rel="copy-file" href="web/sw.js" />
+    <!-- Fetched by page.js after the first picture (2.4 MB). -->
+    <link data-trunk rel="copy-file" href="../../crates/zalor-ui/assets/fonts/Noto-COLRv1.ttf.br" />
+    <link data-trunk rel="copy-file" href="../../crates/zalor-ui/assets/fonts/NotoColorEmoji-OFL.txt" />
+    <link rel="stylesheet" href="page.css" />
     <meta name="description" content="zalor — the Zalo client's web demo (scripted fake backend, no account)." />
     <title>zalor — web demo</title>
-    <!-- `data-wasm-opt="0"` skips the optional binaryen pass: its bundled wasm-opt (v131) rejects
-         the newer wasm features (bulk memory, non-trapping float-to-int) that rustc emits. The
-         release LLVM build is already optimized, so this only forgoes a small extra size win. -->
-    <link data-trunk rel="rust" data-wasm-opt="0" />
-    <style>
-        /* Allow the canvas to fill the entire page. The browser must not scroll, zoom, bounce or
-           pull to refresh: every touch, the pinch included, goes to the app. */
-        html,
-        body {
-            overflow: hidden;
-            overscroll-behavior: none;
-            touch-action: none;
-            margin: 0 !important;
-            padding: 0 !important;
-            height: 100%;
-            width: 100%;
-        }
-
-        body {
-            /* Holding the page still keeps iOS from scrolling it when the keyboard opens. */
-            position: fixed;
-            inset: 0;
-            /* Shows around the canvas, in the safe-area insets. */
-            background: #ffffff;
-            -webkit-user-select: none;
-            user-select: none;
-            -webkit-touch-callout: none;
-            -webkit-tap-highlight-color: transparent;
-        }
-
-        @media (prefers-color-scheme: dark) {
-            body {
-                background: #1b1b1b;
-            }
-        }
-
-        /* The page inside the safe-area insets. --viewport-height and --viewport-top follow the
-           visual viewport (the script below), so the keyboard does not cover the message box. */
-        canvas {
-            display: block;
-            position: absolute;
-            touch-action: none;
-            top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px));
-            left: env(safe-area-inset-left, 0px);
-            width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-            height: calc(var(--viewport-height, 100%) - env(safe-area-inset-top, 0px)
-                - var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
-        }
-    </style>
+    <!-- Release builds use the size-first `web` profile (root Cargo.toml) and binaryen, which is
+         told about the features rustc emits and drops the name section. -->
+    <link data-trunk rel="rust" data-cargo-profile-release="web" data-wasm-opt="s"
+        data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --strip-debug --strip-producers" />
 </head>
 <body>
+    <!-- The accessibility tree (a11y.js), under the canvas. -->
+    <div id="a11y"></div>
     <canvas id="zalor"></canvas>
-    <script>
-        // Back (docs/web.md): one history entry for each level the app can go back, so the
-        // browser's Back pops one level and, with none left, leaves the page.
-        (() => {
-            // The level of the current entry, and the app's depth.
-            let level = history.state?.zalor ?? 0;
-            let depth = 0;
-            // Set while our own history.go() is on its way.
-            let moving = false;
-            const sync = () => {
-                if (moving) {
-                    return;
-                }
-                while (level < depth) {
-                    history.pushState({ zalor: ++level }, "");
-                }
-                if (level > depth) {
-                    moving = true;
-                    history.go(depth - level);
-                }
-            };
-            // Called by the app at its start and whenever its depth changes. Entries are only added
-            // to follow that depth, never to undo a Back, so Back cannot be caught in a loop.
-            window.zalorBackDepth = (value) => {
-                depth = value;
-                sync();
-            };
-            window.addEventListener("popstate", (event) => {
-                const previous = level;
-                level = event.state?.zalor ?? 0;
-                if (moving) {
-                    moving = false;
-                    sync();
-                    return;
-                }
-                // Back: pop as many levels. Forward cannot reopen anything, so it does nothing.
-                for (let i = level; i < previous; i++) {
-                    window.wasmBindings?.zalor_back();
-                }
-            });
-        })();
-    </script>
-    <script>
-        (() => {
-            const root = document.documentElement.style;
-            const viewport = window.visualViewport;
-            if (viewport) {
-                const fit = () => {
-                    // Zoomed in (desktop trackpad, accessibility settings): leave the page at full
-                    // size. A canvas that followed the visual viewport would move along with every
-                    // pan, and its lower part could never be brought into view.
-                    if (viewport.scale > 1.01) {
-                        for (const name of ["--viewport-height", "--viewport-top", "--safe-bottom"]) {
-                            root.removeProperty(name);
-                        }
-                        return;
-                    }
-                    const height = viewport.height;
-                    root.setProperty("--viewport-height", `${height}px`);
-                    root.setProperty("--viewport-top", `${viewport.offsetTop}px`);
-                    // The keyboard covers the home indicator, so its inset is not wanted then.
-                    if (window.innerHeight - height > 100) {
-                        root.setProperty("--safe-bottom", "0px");
-                    } else {
-                        root.removeProperty("--safe-bottom");
-                    }
-                };
-                viewport.addEventListener("resize", fit);
-                viewport.addEventListener("scroll", fit);
-                fit();
-            }
-            // iOS Safari pinch-zooms the page whatever the viewport tag and touch-action say.
-            for (const name of ["gesturestart", "gesturechange"]) {
-                document.addEventListener(name, (event) => event.preventDefault(), { passive: false });
-            }
-        })();
-    </script>
+    <div id="note" role="status" hidden></div>
+    <noscript>zalor needs JavaScript and WebAssembly.</noscript>
+    <script src="a11y.js"></script>
+    <script src="page.js"></script>
 </body>
 </html>

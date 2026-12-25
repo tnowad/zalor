@@ -151,6 +151,27 @@ fn telling(s: &Screen) -> Vec<String> {
         .collect()
 }
 
+/// [`telling`], of the views `TalkBack` is given (`a11y_bridge`).
+fn handed_to_android(s: &Screen) -> Vec<String> {
+    let change = crate::a11y_bridge::Bridge::default().update(&s.tree());
+    let views = change.snapshot.expect("a first tree").nodes;
+    assert!(!views.is_empty());
+    let words = views.into_iter().flat_map(|n| [n.name, n.text, n.hint]);
+    words
+        .filter(|w| {
+            [
+                "Nhóm",
+                "Xin chào",
+                "Chợ Bến Thành",
+                "example.test",
+                "báo cáo",
+            ]
+            .iter()
+            .any(|t| w.contains(t))
+        })
+        .collect()
+}
+
 #[test]
 fn the_app_lock_leaves_nothing_of_them_in_the_tree() {
     for (what, with_chat, open) in SURFACES {
@@ -162,6 +183,7 @@ fn the_app_lock_leaves_nothing_of_them_in_the_tree() {
         s.settle();
         s.settle();
         assert_eq!(telling(&s), Vec::<String>::new(), "{what}");
+        assert_eq!(handed_to_android(&s), Vec::<String>::new(), "{what}");
     }
 }
 
@@ -176,7 +198,8 @@ fn a_chat_hidden_meanwhile_leaves_the_tree() {
         s.settle();
         s.settle();
         s.settle();
-        let told = telling(&s);
+        let mut told = telling(&s);
+        told.extend(handed_to_android(&s));
         if !told.is_empty() {
             left.push((what, told));
         }

@@ -100,7 +100,7 @@ More, step by step: [the user guide](docs/guide/README.md) (English and Tiếng 
 ## For developers
 
 Build, test, layout of the code and capture tools: [CONTRIBUTING.md](CONTRIBUTING.md).
-Plans: [docs/ROADMAP.md](docs/ROADMAP.md). Packages: [docs/packaging.md](docs/packaging.md).
+Direction: [docs/ROADMAP.md](docs/ROADMAP.md); what is missing: [docs/parity.md](docs/parity.md). Packages: [docs/packaging.md](docs/packaging.md).
 
 ## License
 

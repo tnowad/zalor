@@ -420,17 +420,15 @@ fn encrypted_sends_carry_the_disappearing_time() {
     assert_eq!(p["ttl"], 86_400_000);
 }
 
-/// A forwarded video's caption that is refused after the video arrived: the forward counts as
-/// sent, and the retry sends the caption alone, encrypted, also after a restart.
-#[test]
-fn a_refused_caption_is_retried_without_its_media() {
+/// An encrypted group holding a video with a caption, ready to be forwarded.
+fn captioned_video(caption: &str) -> (E2eeStore, Harness, ServerConn, Others) {
     let (phone, mut mine) = devices();
     let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
     mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
         .unwrap();
-    let (mut h, mut conn) = ready(&mine, &phone);
+    let (mut h, conn) = ready(&mine, &phone);
     uploads(&h);
-    let mut others = Others {
+    let others = Others {
         stores: vec![(PEER, phone)],
         named: 0,
         frames: Vec::new(),
@@ -447,13 +445,21 @@ fn a_refused_caption_is_retried_without_its_media() {
         0,
         &json!({"lastActionId": "10", "groupMsgs": [{"msgId": "65", "cliMsgId": "65",
             "uidFrom": "u5", "idTo": "g1", "dName": "N", "msgType": "chat.video.msg",
-            "content": {"href": "https://plain.zdn.vn/v.mp4", "title": "xem này"},
+            "content": {"href": "https://plain.zdn.vn/v.mp4", "title": caption},
             "ts": "1800000000065"}]}),
     );
     h.run_until("the video", |s, _| {
         s.messages(&g1())
             .is_some_and(|w| w.by_server_id(&MsgId::new("65")).is_some())
     });
+    (mine, h, conn, others)
+}
+
+/// A forwarded video's caption that is refused after the video arrived: the forward counts as
+/// sent, and the retry sends the caption alone, encrypted, also after a restart.
+#[test]
+fn a_refused_caption_is_retried_without_its_media() {
+    let (mine, mut h, mut conn, mut others) = captioned_video("xem này");
     h.http
         .push_ok(&api("forward"), 200, &ok(&json!({"msgId": "960"})));
     let refused = json!({"error_code": 114, "error_message": "no", "data": null}).to_string();
@@ -560,4 +566,133 @@ fn a_video_is_cleaned_before_it_is_encrypted() {
         zalor_video::scrub::scrub(&mut whole).unwrap();
         assert!(bytes == whole, "{name}");
     }
+}
+
+fn forward_captioned(h: &mut Harness) {
+    h.http
+        .push_ok(&api("forward"), 200, &ok(&json!({"msgId": "960"})));
+    h.send(Command::Forward {
+        conv: g1(),
+        msg: MsgId::new("65"),
+        targets: vec![u3()],
+        note: None,
+        drop_caption: false,
+    });
+}
+
+/// A caption whose place in the queue cannot be written waits, and goes once it can.
+#[test]
+fn a_caption_that_cannot_be_written_waits_and_goes_later() {
+    let (_mine, mut h, mut conn, mut others) = captioned_video("xem này");
+    let blocked = h
+        .dir
+        .path()
+        .join(store::DIR)
+        .join(format!("{UID}.json.tmp"));
+    std::fs::create_dir_all(&blocked).unwrap();
+    forward_captioned(&mut h);
+    serve_until(&h, &mut conn, &mut others, &api("forward"), 0);
+    h.run_until("the caption, waiting", |s, seen| {
+        s.outbox()
+            .iter()
+            .any(|e| e.state == zalor_model::outbox::OutboxState::Waiting)
+            && seen
+                .iter()
+                .any(|e| matches!(e, ClientEvent::Forwarded { .. }))
+    });
+    assert!(h.http.requests_to(&api("sms")).is_empty());
+    h.http
+        .push_ok(&api("sms"), 200, &ok(&json!({"msgId": "962"})));
+    std::fs::remove_dir(&blocked).unwrap();
+    serve_until(&h, &mut conn, &mut others, &api("sms"), 0);
+    h.run_until("sent", |s, _| s.outbox().is_empty());
+}
+
+/// What is stopped while the caption is being written to the queue does not leave.
+#[test]
+fn a_caption_stopped_while_it_is_written_is_not_sent() {
+    let (_mine, mut h, mut conn, mut others) = captioned_video("chỉ bài này");
+    let (release, held) = tokio::sync::oneshot::channel();
+    *crate::real::outbox::CAPTION_GATE.lock().unwrap() = Some(("chỉ bài này", held));
+    forward_captioned(&mut h);
+    serve_until(&h, &mut conn, &mut others, &api("forward"), 0);
+    h.run_until("the caption, queued", |s, _| !s.outbox().is_empty());
+    h.send(Command::Outbox(zalor_model::outbox::OutboxCommand::Hold));
+    h.send(Command::Outbox(zalor_model::outbox::OutboxCommand::Edit {
+        local_id: LocalId(1),
+    }));
+    h.run_until("the hold was taken", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::OutboxTaken { .. }))
+    });
+    release.send(()).unwrap();
+    h.run_until("held", |s, _| {
+        s.outbox()
+            .iter()
+            .all(|e| e.state == zalor_model::outbox::OutboxState::Held)
+    });
+    assert!(h.http.requests_to(&api("sms")).is_empty());
+}
+
+fn two_files(h: &mut Harness) {
+    let file = |id: u64, name: &str| OutgoingItem {
+        local_id: LocalId(id),
+        source: MediaSource::Bytes {
+            name: name.into(),
+            data: b"abc".to_vec().into(),
+        },
+        size: 3,
+    };
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![file(31, "a.txt"), file(32, "b.txt")],
+    }));
+}
+
+fn delete_u3(h: &mut Harness) {
+    let command = h.state.delete_conversation(&u3()).unwrap();
+    h.send(command);
+}
+
+/// An encrypted file the server refused is not said to be on its way when its chat goes while
+/// the rest of its batch is being sent.
+#[test]
+fn a_refused_encrypted_file_is_not_said_to_be_on_its_way() {
+    let (mut h, mut conn, mut others) = chat();
+    let refused = json!({"error_code": 114, "error_message": "no", "data": null}).to_string();
+    h.http.push_ok(&api("file"), 200, &refused);
+    let first = h.http.hold(&api("file"));
+    two_files(&mut h);
+    serve_until(&h, &mut conn, &mut others, &api("file"), 0);
+    let second = h.http.hold(&api("file"));
+    first.send(()).unwrap();
+    serve_until(&h, &mut conn, &mut others, &api("file"), 1);
+    let failed =
+        |e: &ClientEvent| matches!(e, ClientEvent::SendFailed { local_id, .. } if local_id.0 == 31);
+    h.run_until("the first failed", |s, seen| {
+        !s.outbox().is_empty() && seen.iter().any(failed)
+    });
+    delete_u3(&mut h);
+    let told = |e: &ClientEvent, id: u64| matches!(e, ClientEvent::OutboxRemoved { local_id, removed: false } if local_id.0 == id);
+    h.run_until("told of the one that is out", |_, seen| {
+        seen.iter().any(|e| told(e, 32))
+    });
+    assert!(!h.seen.iter().any(|e| told(e, 31)), "nothing of it arrives");
+    drop(second);
+}
+
+#[test]
+fn a_chat_deleted_while_an_encrypted_file_is_being_sent_is_told_of_it() {
+    let (mut h, mut conn, mut others) = chat();
+    let release = h.http.hold(&api("file"));
+    h.http
+        .route(&api("file"), |_| Ok(reply(ok(&json!({"msgId": "963"})))));
+    h.send(file("a.txt", b"abc"));
+    serve_until(&h, &mut conn, &mut others, &api("file"), 0);
+    delete_u3(&mut h);
+    h.run_until("told", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::OutboxRemoved { removed: false, .. }))
+    });
+    release.send(()).unwrap();
 }

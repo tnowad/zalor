@@ -187,7 +187,10 @@ public final class FileActions {
 
     // ---- Shares from other apps ----
 
-    /** Takes a SEND or SEND_MULTIPLE intent; anything else is ignored. */
+    /**
+     * Takes a SEND or SEND_MULTIPLE intent, or text selected in another app (PROCESS_TEXT);
+     * anything else is ignored.
+     */
     void receive(Intent intent) {
         if (intent == null
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
@@ -195,7 +198,8 @@ public final class FileActions {
         }
         String action = intent.getAction();
         boolean multiple = Intent.ACTION_SEND_MULTIPLE.equals(action);
-        if (!multiple && !Intent.ACTION_SEND.equals(action)) {
+        boolean selected = Intent.ACTION_PROCESS_TEXT.equals(action);
+        if (!multiple && !selected && !Intent.ACTION_SEND.equals(action)) {
             return;
         }
         List<Uri> uris = new ArrayList<>();
@@ -210,8 +214,11 @@ public final class FileActions {
                     }
                 }
             } else {
-                add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
-                CharSequence extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (!selected) {
+                    add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
+                }
+                CharSequence extra = intent.getCharSequenceExtra(
+                        selected ? Intent.EXTRA_PROCESS_TEXT : Intent.EXTRA_TEXT);
                 if (extra != null) {
                     int length = Math.min(extra.length(), MAX_TEXT_CHARS);
                     // Never half of a surrogate pair.
@@ -610,6 +617,24 @@ public final class FileActions {
                 (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
         return (power != null && power.isPowerSaveMode())
                 || (network != null && network.isActiveNetworkMetered());
+    }
+
+    /** For the battery page: 1 power saver, 2 data saver, 4 metered, 8 no battery optimisation. */
+    public int powerState() {
+        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        ConnectivityManager network =
+                (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+        int bits = 0;
+        if (power != null) {
+            bits |= power.isPowerSaveMode() ? 1 : 0;
+            bits |= power.isIgnoringBatteryOptimizations(activity.getPackageName()) ? 8 : 0;
+        }
+        if (network != null) {
+            bits |= network.getRestrictBackgroundStatus()
+                    == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED ? 2 : 0;
+            bits |= network.isActiveNetworkMetered() ? 4 : 0;
+        }
+        return bits;
     }
 
     /** Rust has checked the scheme (web, mail, phone, a place on the map). */

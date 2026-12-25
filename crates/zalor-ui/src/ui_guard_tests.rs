@@ -41,21 +41,7 @@ const IMPORTS: [&str; 5] = ["Button", "Checkbox", "RadioButton", "ComboBox", "Te
 const DELIBERATE: &[(&str, usize)] = &[
     // The bank list is long and has a search of its own, which `Dropdown` does not.
     ("attach/dialogs.rs", 1),
-    // Context and popup menu items, sized by `menu_body` or `touch_rows`.
-    ("account/catalog_ui.rs", 4),
-    ("attach/editor.rs", 1),
-    ("chats/chat_list/folder.rs", 1),
-    ("chats/chat_list/rows.rs", 3),
-    ("chats/chat_select.rs", 2),
-    ("conversation/mod.rs", 1),
-    ("groups/group_admin/members.rs", 1),
-    ("groups/group_admin/storage/items.rs", 5),
-    ("messages/message_log/menu.rs", 26),
-    ("messages/msg_menu.rs", 7),
-    ("chats/noti_center.rs", 3),
-    ("conversation/pin_banner.rs", 2),
-    ("messages/speech_ui.rs", 2),
-    ("chats/starred_list.rs", 3),
+    ("chats/chat_list/rows.rs", 1),
     ("chats/rail.rs", 1),
     ("calls/video_view.rs", 1),
     ("calls/video_view/stage.rs", 1),
@@ -66,9 +52,7 @@ const DELIBERATE: &[(&str, usize)] = &[
     // The draft in the large editor, laid out as the composer lays it out.
     ("conversation/composer/editor.rs", 2),
     ("conversation/composer/quick_manager.rs", 1),
-    ("conversation/composer/toolbar.rs", 7),
-    // The row menu's entries, some in the error colour.
-    ("contacts/mod.rs", 1),
+    ("conversation/composer/toolbar.rs", 2),
     // Removable chips of the picked people, and a card's quick replies.
     ("groups/new_group.rs", 1),
     ("messages/card_actions.rs", 1),

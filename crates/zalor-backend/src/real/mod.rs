@@ -86,7 +86,10 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use stores::{draft_store, list_store, recent_store, search_index, versions_live, writing_store};
+use stores::{
+    call_note_store, draft_store, list_store, recent_store, search_index, versions_live,
+    writing_store,
+};
 use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
@@ -284,7 +287,7 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 5])>,
+    ended: Vec<(files::Fence, [list_store::Writer; 5], String)>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,

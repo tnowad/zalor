@@ -13,6 +13,21 @@
   new line; pasted text is tidied.
 - A question before mentioning everybody in a large group or sending many files at once
   (optionally also files to a rarely written chat).
+### Privacy
+- With notification previews off, a snoozed message's notification no longer shows its words.
+
+### Calls (tested on a made-up network, never on a live call)
+- Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
+  encoder follows the loss, and a call now survives 90 seconds without audio.
+- **Sound and notes** during a call: volume per person, mute everyone for me, push to talk, what
+  the connection is doing and what to do, and notes kept on this device and shown in the call
+  history.
+- A warning when you talk while muted; who is speaking is shown.
+- Changing the microphone or speaker no longer leaves a gap; a pulled-out headset is picked up
+  faster.
+- Your own picture is mirrored; group video asks for sizes that fit the tiles; a slow computer
+  sends smaller, fewer pictures.
+- A shared screen turns black while a password field, hidden chats or the app lock are on screen.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of
@@ -34,6 +49,32 @@
 - The chat list's row menu has icons; unfriend and report are in the error colour like delete.
 - Error messages say what failed and what to do; errors and remarks look alike everywhere.
 - Button labels are centred. The to-do month view fits a phone with large text.
+### Android, more like an Android app (not tried on a real phone)
+- TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
+  for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.
+- A mouse highlights, right-clicks and scrolls.
+- The window reaches the screen's edges (Android 11 and later); Back from the chat list
+  keeps messages arriving, however zalor was opened.
+- Message text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
+  on selected text in other apps, headset buttons for a playing voice message.
+- Settings, Notifications says what runs in the background and what the phone is sparing. The
+  app no longer redraws four times a second while idle (Android 11 and later).
+- Every menu is made of the same entries: an icon each, removals in the error colour.
+- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
+  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
+  call-problem button that were too small for a finger.
+### Requests to Zalo, compared with Zalo PC
+- Receipts after a long absence go 50 messages at a time with a short pause, and group and
+  profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
+- Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
+- `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
+### Web demo
+- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
+- Installable, starts offline and updates itself; shared text, opened pictures and an unread
+  badge where the browser supports them.
+- Paste or drop a picture into the message box; screen readers can read and use the app; the
+  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
+- A strict content security policy; browser zoom is no longer blocked.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
@@ -100,6 +141,27 @@
   grouped.
 - "Mark as read" that still shows Undo is sent when the app quits, and Enter confirms the snooze
   date and time and a folder's name.
+- Blocking somebody or leaving a group stops the files being uploaded there, and says when a
+  message on its way may still arrive. A cancelled upload no longer stays shown as being sent,
+  and a cancel is remembered after a restart.
+- When the session expires, what certainly never left goes by itself after you log in again.
+  Signed out, "Delete" on a waiting message says that nothing was changed.
+- Taking out a message whose sending is unconfirmed says that it may have arrived.
+- The caption of a forwarded picture or video is not sent once you stopped it, and no longer
+  stays "sending" when the queue cannot be written.
+
+### Signing out leaves nothing behind
+
+- A chat export or backup under way stops at the sign-out itself, and one at its end writes no
+  file.
+- `zalor logout` while the app runs signs the app out too.
+- What quitting left in a backup folder or in the queue of attachments is removed at the next
+  start.
+- After a sign-out, nothing still running can send a request, leave a notification on screen,
+  attach a picked file or restore history into the next sign-in.
+- A sign-in holds even when the note of an earlier sign-out cannot be removed, and says so.
+- A sign-out stops the copy of a large photo or video part way, and "Log in again" does not wait
+  for it. What one account was attaching is kept when another signs in.
 
 ## 0.1.1-nightly.20261225.1
 

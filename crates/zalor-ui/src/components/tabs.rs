@@ -110,7 +110,7 @@ fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32, wrap: bool) -> Vec<(usize,
                 theme::semibold(text::BODY),
                 egui::Color32::PLACEHOLDER,
             );
-            galley.size().x + 2.0 * space::M
+            (galley.size().x + 2.0 * space::M).max(input_mode::target(ui.ctx(), size::CONTROL))
         })
         .collect();
     #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]

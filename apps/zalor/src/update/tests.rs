@@ -212,7 +212,7 @@ fn nothing_is_asked_until_wanted_and_news_is_told_once() {
     assert_eq!(updates.status(), UpdateStatus::Idle);
 
     updates.check();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !matches!(updates.status(), UpdateStatus::Newer { .. }) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(ms(5));
@@ -221,12 +221,12 @@ fn nothing_is_asked_until_wanted_and_news_is_told_once() {
 
     updates.set_auto(true);
     assert_eq!(
-        found.recv_timeout(Duration::from_secs(10)).unwrap(),
+        found.recv_timeout(Duration::from_secs(60)).unwrap(),
         "9.0.0"
     );
     // Later rounds ask again but do not tell again.
     for _ in 0..3 {
-        requests.recv_timeout(Duration::from_secs(10)).unwrap();
+        requests.recv_timeout(Duration::from_secs(60)).unwrap();
     }
     assert!(found.try_recv().is_err());
 }

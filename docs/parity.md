@@ -1,5 +1,9 @@
 # Parity with Zalo PC: feature checklist
 
+The one checklist of what zalor still lacks against the desktop client; [ROADMAP.md](ROADMAP.md)
+gives only the direction. Gaps against the Android app are in
+[android/open-items.md](android/open-items.md).
+
 Written 2026-12-17 against zalor `main` at `393478b`. Research only: nothing here is implemented
 by this document. It lists every user-facing feature found in the official Zalo PC client
 (`~/Projects/zalo-for-linux/app/pc-dist`, version 26.11.20) and says where zalor stands.
@@ -161,7 +165,7 @@ is given while zalor runs, else at its next start; on Android not while it is in
 
 ## 4. Composer and sending
 
-- [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/stage2-ui.md §3.1
+- [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/architecture.md
 - [x] Rich-text formatting bar (bold, italic, underline, strike, size, colour, bullets, numbers, indent, undo/redo, clear) — ✅ — — — STR_FORMAT_*, STR_RTF_*
 - [x] Mentions with suggestions (@ and @All) — ✅ — — — STR_SETTING_SUGGEST_MENTION @8673013
 - [x] Quick messages (type `/keyword`) — ✅ — create, edit, delete — unverified on the wire — — Modal QM_MANAGER @1284006, QM_MODIFIER, QM_DELETION; `/api/quickmessage/create`
@@ -310,6 +314,7 @@ is given while zalor runs, else at its next start; on Android not while it is in
 - [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; zalor's page also checks microphone, speaker and camera before a call, which the PC page does not sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
 - [ ] Hold / resume — 🟡 — Hold button in 1-1 calls (not on a narrow video window); the incoming control's name is assumed and it has never been exercised live — S — `/api/voicecall/holdreq`, `unholdreq`; docs/re/calls.md §10.9
 - [ ] Voice call to video upgrade — ❌ — needs a capture of a phone upgrading: the keys of `requestaudio2video` are not in the PC client, which never sends it — S — `/api/voicecall/requestaudio2video`; docs/re/calls.md §9.7
+- [x] zalor's own in-call tools — plus — volume per person, mute everyone for me, push to talk, "you are muted" warning, connection advice, notes kept here and shown in the call history, screen share paused over private content, device change without a gap, lighter video on a slow computer; unverified live; no blurred background (needs an on-device segmentation model) — — docs/guide/en/calls.md
 - Call history page — ⛔ (PC) — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat. zalor adds its own list (all / missed / one chat, call back) from the loaded chats' call lines — — docs/re/calls.md §11
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
 - [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH
@@ -417,3 +422,17 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md
 - [x] CLI (`zalor`): login, chats, history, sync, send, tail, backup decrypt — ✅ — plus for zalor — — `apps/zalor-cli`
+
+## Open work that is not a feature
+
+- Live checks with a throwaway account: [live-checks.md](live-checks.md), the command line tool
+  included, a 1-1 call and a group call among them. No group call has been placed live; joining
+  one later (`12043 group/join`) and screen sharing on the wire are inferred (docs/re/calls.md).
+- Trusted-device login needs an account whose server turns `qr_format_trust_device` on; then
+  the Sync V2 live matrix S1-S5 (docs/re/sync-v2-flow.md).
+- Captures of 1-1 send, receipts, reactions, recall, image and file upload and calls, to move
+  them out of "unverified" (docs/re/api-verification.md).
+- The Vietnamese input matrix (docs/architecture.md, "Vietnamese input").
+- Packaging: a Windows MSI in the releases, and a signed apt/rpm repository (docs/packaging.md).
+- Dependency advisories ignored in `deny.toml` that need real fixes: `chrono` (move to jiff or
+  time) and `curve25519-dalek` 4 (move `zalo-sync` to curve25519-dalek 5 and x25519-dalek 3).

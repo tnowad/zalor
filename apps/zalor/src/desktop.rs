@@ -55,6 +55,7 @@ pub struct DesktopIntegration {
     updates: Option<Updates>,
     /// The app lock was on at the last status.
     locked: bool,
+    signed_in: bool,
 }
 
 impl DesktopIntegration {
@@ -82,6 +83,7 @@ impl DesktopIntegration {
             global_keys: None,
             updates: None,
             locked: false,
+            signed_in: false,
         }
     }
 
@@ -193,6 +195,13 @@ impl DesktopHooks for DesktopIntegration {
             notifier.locked();
         }
         self.locked = status.locked;
+        if self.signed_in
+            && !status.signed_in
+            && let Some(notifier) = &self.notifier
+        {
+            notifier.signed_out();
+        }
+        self.signed_in = status.signed_in;
         let attended = status.attended();
         if attended
             && !self.attended
@@ -285,9 +294,9 @@ impl DesktopHooks for DesktopIntegration {
         }
     }
 
-    fn backup_request(&mut self, request: BackupRequest) {
+    fn backup_request(&mut self, request: BackupRequest, account: Option<String>) {
         match &self.backups {
-            Some(backups) => backups.start(request),
+            Some(backups) => backups.start_for(request, account),
             None => log::warn!("no backup runner: {request:?}"),
         }
     }

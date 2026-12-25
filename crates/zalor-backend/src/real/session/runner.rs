@@ -58,7 +58,9 @@ impl<P: Platform> Runner<P> {
             _ => {}
         }
         if let Some(live) = &self.live
-            && !live.outbox.observe(&event, &self.events, &live.fence)
+            && !live
+                .outbox
+                .observe(&event, &self.events, &live.fence, &live.attachments)
         {
             return;
         }
@@ -91,6 +93,7 @@ impl<P: Platform> Runner<P> {
                     // Also the systemd watchdog's proof that this loop runs (`crate::service`).
                     crate::service::beat();
                     self.check_resume();
+                    self.check_signed_out_elsewhere().await;
                 }
             }
         }
@@ -131,7 +134,8 @@ impl<P: Platform> Runner<P> {
                 live.outbox.writer(),
                 live.writing_writer.clone(),
             ];
-            self.ended.push((live.fence.clone(), writers));
+            self.ended
+                .push((live.fence.clone(), writers, live.uid.clone()));
         }
     }
 
@@ -178,6 +182,9 @@ impl<P: Platform> Runner<P> {
     /// agrees ([`Self::log_in_again`]); the chats stay on screen.
     pub(in crate::real) fn session_expired(&mut self) {
         log::warn!("the session expired; asking the user to log in again");
+        if let Some(live) = &self.live {
+            live.fence.expire();
+        }
         self.end_session();
         self.connection = ConnectionState::Offline;
         self.emit(ClientEvent::SessionExpired);
@@ -221,13 +228,42 @@ impl<P: Platform> Runner<P> {
     /// [`Command::Logout`], also when the session has expired: removes what the account left on
     /// this computer ([`sign_out`] has the list).
     pub(in crate::real) async fn logout(&mut self) {
+        self.sign_out(true).await;
+    }
+
+    /// Another process (`zalor logout`) signed the account out: it left the note that its files
+    /// are to be removed. The same as a sign-out here, except that the stored session is left:
+    /// it was removed there, and one that is stored now is from a later login.
+    pub(in crate::real) async fn check_signed_out_elsewhere(&mut self) {
+        let Some(uid) = self.account.clone() else {
+            return;
+        };
+        let p = self.platform.clone();
+        let noted = tokio::task::spawn_blocking(move || sign_out::noted(&*p, &uid)).await;
+        if noted.is_ok_and(|noted| noted) {
+            log::info!("signed out by another process");
+            self.sign_out(false).await;
+        }
+    }
+
+    async fn sign_out(&mut self, clear_session: bool) {
         let uid = self
             .account
             .take()
             .or_else(|| self.live.as_ref().map(|l| l.uid.clone()));
         let live = self.live.as_ref().map(|l| &l.fence);
-        for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
+        // Another account's earlier sign-in is not signed out: it says nothing more, but its
+        // copies and its queue go on.
+        let gone = |owner: &str| uid.as_deref().is_none_or(|uid| uid == owner);
+        if let Some(fence) = live {
             fence.mute();
+        }
+        for (fence, _, owner) in &self.ended {
+            if gone(owner) {
+                fence.mute();
+            } else {
+                fence.silence();
+            }
         }
         // Session items still being handled may write the key store after the files are
         // removed: without the plaintexts.
@@ -238,24 +274,41 @@ impl<P: Platform> Runner<P> {
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
-        let ended = std::mem::take(&mut self.ended);
+        // A login that finished just now must not sign in after this.
+        while self.logged_in_rx.try_recv().is_ok() {}
+        let (ended, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ended)
+            .into_iter()
+            .partition(|(.., owner)| uid.as_deref().is_none_or(|uid| uid == owner));
+        let theirs: Vec<_> = others.iter().map(|e| e.0.clone()).collect();
+        self.ended = others;
+        // The copies stop now that the fences are muted; their folders are removed below.
+        for (fence, ..) in &ended {
+            fence.copied().await;
+        }
         let p = self.platform.clone();
         let account = uid.clone();
         let forgotten = blocking(move || {
             // What is being written finishes first, then goes with the rest; a background save
             // still to run must not bring a file back.
-            for (fence, writers) in &ended {
+            for (fence, writers, _) in &ended {
                 fence.wait();
                 for writer in writers {
                     writer.close();
                 }
+            }
+            for fence in &theirs {
+                fence.wait();
             }
             // Noted first: should the app end while the files are being removed, the next
             // start finishes.
             if let Some(uid) = &account {
                 sign_out::owe(&*p, uid);
             }
-            p.clear_session()
+            if clear_session {
+                p.clear_session()
+            } else {
+                Ok(())
+            }
         })
         .await;
         if let Err(e) = forgotten {

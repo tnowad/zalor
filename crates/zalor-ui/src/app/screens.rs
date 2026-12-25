@@ -118,7 +118,11 @@ impl UiApp {
                 self.export.open(None);
             } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
-                    desktop.hooks.backup_request(request);
+                    let account = core
+                        .state()
+                        .account()
+                        .map(|a| a.user_id.as_str().to_owned());
+                    desktop.hooks.backup_request(request, account);
                     self.backup_status.busy = true;
                     self.backup_status.outcome = None;
                 }

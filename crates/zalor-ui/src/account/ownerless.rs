@@ -268,13 +268,17 @@ mod tests {
                 fits_a_finger("ownerless question", |ui| {
                     assert_eq!(ask(ui.ctx(), &found), None);
                 });
-                for asking in [None, Some(Request::Claim), Some(Request::Delete)] {
+                for (what, asking) in [
+                    ("ownerless card", None),
+                    ("ownerless claim", Some(Request::Claim)),
+                    ("ownerless delete", Some(Request::Delete)),
+                ] {
                     let mut state = Card {
                         found: everything(),
                         asking,
                         request: None,
                     };
-                    fits_a_finger("ownerless card", |ui| card(ui, &mut state));
+                    fits_a_finger(what, |ui| card(ui, &mut state));
                     assert_eq!(state.request, None);
                 }
             });

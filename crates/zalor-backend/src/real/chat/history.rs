@@ -108,13 +108,42 @@ pub(in crate::real) async fn receipts_loop<T: Transport + 'static>(
         }
         let (encrypted, direct): (Vec<GroupMsg>, Vec<GroupMsg>) =
             direct.into_iter().partition(e2ee::is_e2ee_msg);
-        presence::send_user_delivered(&live, &direct).await;
-        e2ee::send_delivered(&live, &encrypted).await;
+        // A backlog arrives all at once: the receipts go in requests of the size and at the
+        // pace of Zalo PC, one after another.
+        let mut pace = Pace::default();
+        for part in direct.chunks(RECEIPT_BATCH) {
+            pace.wait().await;
+            presence::send_user_delivered(&live, part).await;
+        }
+        for part in encrypted.chunks(RECEIPT_BATCH) {
+            pace.wait().await;
+            e2ee::send_delivered(&live, part).await;
+        }
         for (grid, msgs) in by_group {
-            let call = GroupDelivered::delivered(&grid, &msgs);
-            if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
-                log::warn!("delivery receipt for group {grid} failed: {e}");
+            for part in msgs.chunks(RECEIPT_BATCH) {
+                pace.wait().await;
+                let call = GroupDelivered::delivered(&grid, part);
+                if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
+                    log::warn!("delivery receipt for group {grid} failed: {e}");
+                }
             }
+        }
+    }
+}
+
+/// The most messages in one delivery receipt (PC `sendDelivered`: `splice(0, 50)`).
+const RECEIPT_BATCH: usize = 50;
+/// The pause between two receipt requests (PC `ack_seen.queue_delay`, 150 ms).
+const RECEIPT_GAP: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Waits [`RECEIPT_GAP`] before every request but the first.
+#[derive(Default)]
+struct Pace(bool);
+
+impl Pace {
+    async fn wait(&mut self) {
+        if std::mem::replace(&mut self.0, true) {
+            tokio::time::sleep(RECEIPT_GAP).await;
         }
     }
 }

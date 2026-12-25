@@ -1050,3 +1050,58 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_history_limit_question_fits() {
+        let mut files = FilePrefs::default();
+        let status = StorageStatus::default();
+        let mut page = PageState {
+            confirm: Some(Confirm::History {
+                from: HistoryKeep::default(),
+                to: HistoryKeep::default(),
+            }),
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-history-confirm", |ui| {
+            history_dialog(ui.ctx(), &mut files, &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn the_clean_up_question_fits() {
+        let status = StorageStatus {
+            report: Some(zalor_model::storage::StorageReport::default()),
+            ..StorageStatus::default()
+        };
+        let mut page = PageState {
+            confirm: Some(Confirm::Items),
+            items: vec!["a".into()],
+            items_bytes: 5 * 1024 * 1024,
+            ..PageState::default()
+        };
+        fits_a_finger("zalor-storage-confirm", |ui| {
+            confirm_dialog(ui.ctx(), &status, &mut page, &mut Vec::new());
+        });
+    }
+
+    #[test]
+    fn opening_a_file_fits() {
+        let mut files = FilePrefs::default();
+        let mut gate = OpenGate {
+            pending: Some(Pending {
+                url: "https://example.com/a".into(),
+                name: "một-tên-tệp-rất-dài-không-có-dấu-cách-nào-cả.pdf".into(),
+                ext: "pdf".into(),
+                always: false,
+            }),
+        };
+        fits_a_finger("zalor-open-file", |ui| {
+            gate.show(ui.ctx(), &mut files);
+        });
+    }
+}

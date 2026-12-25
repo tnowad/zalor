@@ -9,24 +9,26 @@ pub(super) const FILE: &str = "live-checks.json";
 /// The longest note kept.
 pub(crate) const NOTE_LIMIT: usize = 300;
 
-/// The steps in order. Each has the strings `live.<id>.do` and `live.<id>.expect`.
+/// The steps in order: first the ten of "Start here" in `docs/live-checks.md`, then the finer
+/// ones. Each has the strings `live.<id>.do` and `live.<id>.expect`.
 pub(crate) const STEPS: &[(&str, &str, &str)] = &[
     ("sign-in", "live.sign_in.do", "live.sign_in.expect"),
-    ("receive", "live.receive.do", "live.receive.expect"),
+    ("times", "live.times.do", "live.times.expect"),
+    ("read-only", "live.read_only.do", "live.read_only.expect"),
     ("send", "live.send.do", "live.send.expect"),
+    ("seen", "live.seen.do", "live.seen.expect"),
+    ("send-media", "live.send_media.do", "live.send_media.expect"),
+    ("reactions", "live.reactions.do", "live.reactions.expect"),
+    ("chat-list", "live.chat_list.do", "live.chat_list.expect"),
+    ("call", "live.call.do", "live.call.expect"),
+    ("encrypted", "live.encrypted.do", "live.encrypted.expect"),
+    ("receive", "live.receive.do", "live.receive.expect"),
     (
         "attachments",
         "live.attachments.do",
         "live.attachments.expect",
     ),
     ("downloads", "live.downloads.do", "live.downloads.expect"),
-    ("encrypted", "live.encrypted.do", "live.encrypted.expect"),
-    (
-        "encryption-off",
-        "live.encryption_off.do",
-        "live.encryption_off.expect",
-    ),
-    ("history", "live.history.do", "live.history.expect"),
     ("phone-sync", "live.phone_sync.do", "live.phone_sync.expect"),
     ("key-notice", "live.key_notice.do", "live.key_notice.expect"),
     ("leaves", "live.leaves.do", "live.leaves.expect"),

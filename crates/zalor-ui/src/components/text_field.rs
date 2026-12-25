@@ -145,6 +145,10 @@ impl<'a> TextField<'a> {
     #[allow(clippy::too_many_lines, reason = "one field, painted back to front")]
     /// Takes the width that is left. Returns the text edit's response.
     pub fn show(self, ui: &mut Ui) -> Response {
+        if self.password {
+            // Not to be in a shared picture of the screen.
+            crate::calls::call_tools::mark_private(ui.ctx());
+        }
         let p = theme::palette(ui);
         let height = input_mode::target(ui.ctx(), size::CONTROL);
         let (rect, _) = ui.allocate_exact_size(

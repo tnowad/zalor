@@ -897,3 +897,32 @@ mod tests {
         assert!(manager.is_open() && pending.is_some());
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_a_chat_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut pending = Some(zalor_model::ConvId::new("g:1"));
+        fits_a_finger("chat-delete", |ui| {
+            delete_dialog(ui.ctx(), core.state(), &mut pending);
+        });
+    }
+
+    #[test]
+    fn the_labels_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut manager = LabelManager {
+            open: true,
+            ..LabelManager::default()
+        };
+        fits_a_finger("chat-labels", |ui| {
+            manager.show(ui.ctx(), core.state());
+        });
+    }
+}

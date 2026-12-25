@@ -58,3 +58,17 @@ impl DateJump {
         at.map(DateChoice::Go)
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_date_jump_fits() {
+        let mut jump = DateJump::default();
+        fits_a_finger("zalor-date-jump", |ui| {
+            jump.show(ui.ctx());
+        });
+    }
+}

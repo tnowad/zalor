@@ -407,7 +407,8 @@ impl EditorDialog {
         egui::Popup::menu(&filters).show(|ui| {
             menu_body(ui, |ui| {
                 for f in Filter::ALL {
-                    if ui.button(t(f.key())).clicked() {
+                    if crate::components::menu::entry(ui, crate::icons::IMAGE, t(f.key())).clicked()
+                    {
                         self.filter(&ctx, f);
                         ui.close();
                     }

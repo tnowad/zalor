@@ -182,7 +182,12 @@ pub fn note_signed_out(root: &Path, uid: &str) -> Result<()> {
     if !is_account_id(uid) {
         return Ok(());
     }
-    write_private_with(&root.join(SIGNED_OUT_DIR).join(uid), b"", false)
+    // Tells one sign-out from an earlier one whose note could not be removed.
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let id = format!("{at}-{}", std::process::id());
+    write_private_with(&root.join(SIGNED_OUT_DIR).join(uid), id.as_bytes(), false)
 }
 
 /// Writes `bytes` to `path` atomically, readable only by the owner on Unix.

@@ -162,7 +162,39 @@ pub enum CallCommand {
     BoostVolume,
     /// Show our camera's picture for the check in Settings > Calls, or stop. No call.
     TestCamera { on: bool },
+    /// Play nobody here.
+    Deafen { on: bool },
+    /// Play one person (media UID; 0 in a 1-1 call) at this percent.
+    Volume { uid: u32, percent: u16 },
+    /// Push to talk: send our voice although muted, or stop.
+    Talk { on: bool },
+    /// Send no picture of the shared screen for now.
+    PauseShare { on: bool },
+    /// How wide the group members' tiles are drawn, so that the pictures asked for fit them.
+    TileWidths(Vec<(u32, u32)>),
+    /// Store the call notes on this computer.
+    SaveNotes(Vec<CallNote>),
 }
+
+/// The loudest one person can be made here, in percent.
+pub const MAX_PEER_VOLUME: u16 = 200;
+/// The longest note about a call, in characters.
+pub const MAX_CALL_NOTE: usize = 2000;
+/// How many call notes are kept.
+pub const MAX_CALL_NOTES: usize = 300;
+
+/// What was written down about one call. It stays on this computer.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CallNote {
+    pub conv: ConvId,
+    /// When the call began, Unix ms.
+    pub started: i64,
+    pub outgoing: bool,
+    pub video: bool,
+    pub text: String,
+}
+
+zalo_redact::redacted_debug!(struct CallNote { conv, started });
 
 /// The most people in a group call, us included.
 pub const MAX_GROUP_CALL_USERS: usize = 8;
@@ -251,6 +283,10 @@ pub enum CallUpdate {
     Problem { problem: CallProblem, refused: bool },
     /// The microphone this call was refused is allowed now.
     MicrophoneAllowed,
+    /// We seem to talk while muted.
+    TalkingMuted { call_id: u32 },
+    /// The stored call notes.
+    NotesLoaded(Vec<CallNote>),
 }
 
 zalo_redact::redacted_debug!(
@@ -267,6 +303,8 @@ zalo_redact::redacted_debug!(
         Sharing,
         Problem,
         MicrophoneAllowed,
+        TalkingMuted,
+        NotesLoaded,
     },
     nested { Ongoing }
 );

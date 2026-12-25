@@ -261,3 +261,10 @@ fn a_held_enter_does_not_answer_the_question_about_everybody() {
         }
     }
 }
+
+#[test]
+fn the_question_before_mentioning_everybody_fits_a_finger() {
+    crate::ui_tests::responsive_tests::fits_a_finger("ask before @All", |ui| {
+        crate::writing::panel::ask_mention_all(ui.ctx(), 200);
+    });
+}

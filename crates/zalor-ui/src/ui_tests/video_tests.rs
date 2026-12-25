@@ -5,6 +5,7 @@
 //! leaving, the incoming group prompt with the camera preview, the "join" banner of a call we
 //! declined; the screen share picker and the "you are sharing" line.
 
+use crate::test_support::{click, click_at, frames, text_at, texts};
 use std::sync::mpsc;
 
 use egui::{Event, Pos2, vec2};
@@ -17,34 +18,6 @@ use zalor_model::{
 use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::{icons, time_fmt};
-
-fn texts(output: &egui::FullOutput) -> Vec<String> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for s in &output.shapes {
-        walk(&s.shape, &mut out);
-    }
-    out
-}
-
-fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == want => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
-            _ => None,
-        }
-    }
-    output.shapes.iter().find_map(|s| walk(&s.shape, want))
-}
 
 /// Rectangles of the meshes painted with a user texture (the video pictures).
 fn textured(output: &egui::FullOutput) -> Vec<egui::Rect> {
@@ -65,33 +38,6 @@ fn textured(output: &egui::FullOutput) -> Vec<egui::Rect> {
         walk(&s.shape, &mut out);
     }
     out
-}
-
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("one frame")
-}
-
-fn click(bench: &mut Bench, label: &str) -> egui::FullOutput {
-    let output = frames(bench, 1);
-    let pos = text_at(&output, label)
-        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", texts(&output)));
-    click_at(bench, pos)
-}
-
-fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![Event::PointerMoved(pos), button(true)]);
-    bench.run(vec![button(false)]);
-    frames(bench, 2)
 }
 
 /// Signed in, the 1-1 chat with Lan open.
@@ -141,6 +87,7 @@ fn sent(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
                     | Command::Privacy(_)
                     | Command::LoadLastOnline { .. }
                     | Command::LoadGroupMembers { .. }
+                    | Command::Call(CallCommand::TileWidths(_))
             )
         })
         .collect()
