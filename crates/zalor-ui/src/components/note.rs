@@ -9,7 +9,9 @@ use crate::tokens::text;
 /// What went wrong, and if the words say so, what to do about it. Drawn under what it is about.
 pub fn error(ui: &mut Ui, words: impl Into<String>) -> Response {
     let color = theme::palette(ui).error;
-    let words = RichText::new(words).size(text::SMALL).color(color);
+    let words = RichText::new(words)
+        .size(crate::theme::scaled(text::SMALL))
+        .color(color);
     ui.add(Label::new(words).wrap())
 }
 

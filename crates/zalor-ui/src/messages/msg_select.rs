@@ -404,7 +404,7 @@ pub(crate) fn row_overlay(ui: &Ui, uid: u64, rect: Rect, bubble: Rect) {
             centre,
             egui::Align2::CENTER_CENTER,
             icons::CHECK,
-            FontId::proportional(text::BADGE),
+            crate::theme::regular(text::BADGE),
             crate::tokens::overlay::FG,
         );
     } else {

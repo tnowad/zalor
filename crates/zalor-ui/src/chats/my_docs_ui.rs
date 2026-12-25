@@ -265,7 +265,7 @@ impl MyDocs {
                         rect.left_top() + vec2(14.0, 40.0),
                         Align2::LEFT_CENTER,
                         size_text(bytes),
-                        egui::FontId::proportional(text::CAPTION),
+                        crate::theme::regular(text::CAPTION),
                         p.text_secondary,
                     );
                 }
@@ -505,7 +505,7 @@ impl MyDocs {
             let cy = rect.center().y;
             let mut job = egui::text::LayoutJob::simple_singleline(
                 file_name(item),
-                egui::FontId::proportional(text::SMALL),
+                crate::theme::regular(text::SMALL),
                 p.text,
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 12.0);
@@ -521,14 +521,14 @@ impl MyDocs {
                 } else {
                     String::new()
                 },
-                egui::FontId::proportional(text::SMALL),
+                crate::theme::regular(text::SMALL),
                 p.text,
             );
             x += size_w;
             if conv_w > 0.0 {
                 let conv = ui.painter().layout(
                     conv_name.to_owned(),
-                    egui::FontId::proportional(text::SMALL),
+                    crate::theme::regular(text::SMALL),
                     p.text_secondary,
                     conv_w - 12.0,
                 );
@@ -542,7 +542,7 @@ impl MyDocs {
                     egui::pos2(x + date_w - 12.0, cy),
                     Align2::RIGHT_CENTER,
                     date_text(item),
-                    egui::FontId::proportional(text::SMALL),
+                    crate::theme::regular(text::SMALL),
                     p.text_secondary,
                 );
             }
@@ -585,7 +585,7 @@ impl MyDocs {
                     );
                     let label = ui.painter().layout(
                         file_name(item),
-                        egui::FontId::proportional(text::BADGE),
+                        crate::theme::regular(text::BADGE),
                         p.text,
                         rect.width() - 12.0,
                     );

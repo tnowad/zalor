@@ -176,7 +176,7 @@ impl DeviceTest {
                     } else {
                         "calls.check_mic_speak"
                     };
-                    ui.label(RichText::new(t(note)).size(text::CAPTION));
+                    ui.label(RichText::new(t(note)).size(crate::theme::scaled(text::CAPTION)));
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(100));
                 }

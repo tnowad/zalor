@@ -440,6 +440,10 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
                     );
                 }
                 if let Some(what) = sending(call) {
+                    // A box does not wrap as words do: give it a line of its own.
+                    if theme::text_scale() > 1.0 {
+                        ui.end_row();
+                    }
                     sending_mark(ui, what);
                 }
             },
@@ -549,7 +553,12 @@ fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: imp
         ui.horizontal_wrapped(text);
         let row = egui::vec2(ui.available_width(), input_mode::target(ui.ctx(), 30.0));
         let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
-        ui.allocate_ui_with_layout(row, layout, buttons);
+        // Enlarged text: right to left wraps past the edge, so the buttons go left to right.
+        if theme::text_scale() > 1.0 {
+            ui.horizontal_wrapped(buttons);
+        } else {
+            ui.allocate_ui_with_layout(row, layout, buttons);
+        }
     } else {
         // The buttons first: the words have what they leave, and are cut to it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -121,12 +121,14 @@ pub(super) fn text_format(font: FontId, color: Color32) -> TextFormat {
 
 /// Applies the "Text size in conversations" setting: every section's font and line height.
 pub(super) fn scale_text(job: &mut LayoutJob, scale: f32) {
-    if (scale - 1.0).abs() < f32::EPSILON {
+    if (scale - 1.0).abs() < f32::EPSILON && (crate::theme::text_scale() - 1.0).abs() < 0.001 {
         return;
     }
     for section in &mut job.sections {
         let f = &mut section.format;
-        f.font_id.size *= scale;
+        // The fonts came from `theme`, which already did the system's part; line heights
+        // are plain numbers.
+        f.font_id.size *= scale / crate::theme::text_scale();
         f.line_height = f.line_height.map(|h| h * scale);
     }
 }

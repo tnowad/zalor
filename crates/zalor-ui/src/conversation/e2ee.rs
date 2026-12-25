@@ -156,7 +156,9 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
 /// encrypted; nothing for a chat known not to be.
 pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
     if !state.may_look_up(conv) {
-        let line = egui::RichText::new(t(key)).weak().size(text::CAPTION);
+        let line = egui::RichText::new(t(key))
+            .weak()
+            .size(crate::theme::scaled(text::CAPTION));
         ui.add(egui::Label::new(line).wrap());
     }
 }
@@ -182,7 +184,7 @@ pub(crate) fn search_line(ui: &mut Ui) {
     if ui.data(|d| d.get_temp::<bool>(id)) == Some(true) {
         let line = egui::RichText::new(t("e2ee.search_goes"))
             .weak()
-            .size(text::CAPTION);
+            .size(crate::theme::scaled(text::CAPTION));
         ui.add(egui::Label::new(line).wrap());
     }
 }

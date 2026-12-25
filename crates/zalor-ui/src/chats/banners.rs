@@ -426,7 +426,7 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
             icon_center,
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(text::SUBTITLE),
+            crate::theme::regular(text::SUBTITLE),
             fg,
         );
     } else {

@@ -54,7 +54,7 @@ fn sharing_height(ctx: &egui::Context) -> f32 {
 
 /// The font of the group call's name and time.
 fn title_font() -> egui::FontId {
-    egui::FontId::proportional(text::SMALL)
+    crate::theme::regular(text::SMALL)
 }
 
 /// The video call's view state: textures, minimized, full screen, the share picker.
@@ -1030,7 +1030,7 @@ fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Cal
         center + vec2(0.0, size * 0.5 + 42.0),
         egui::Align2::CENTER_CENTER,
         line,
-        egui::FontId::proportional(text::BODY),
+        crate::theme::regular(text::BODY),
         overlay::FG_DIM,
     );
 }

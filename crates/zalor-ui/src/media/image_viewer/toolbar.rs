@@ -102,7 +102,7 @@ fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
         rect.center(),
         Align2::CENTER_CENTER,
         tool.icon,
-        FontId::proportional(text::LARGE),
+        crate::theme::regular(text::LARGE),
         overlay::FG,
     );
     response.clicked()

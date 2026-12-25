@@ -749,7 +749,11 @@ pub(crate) fn page(
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(egui::RichText::new(icon).size(text::LARGE).color(p.text));
+                ui.label(
+                    egui::RichText::new(icon)
+                        .size(crate::theme::scaled(text::LARGE))
+                        .color(p.text),
+                );
                 ui.label(
                     egui::RichText::new(title)
                         .font(theme::semibold(text::TITLE))

@@ -8,7 +8,7 @@
 - A mouse highlights, right-clicks and scrolls.
 - The window reaches the screen's edges (Android 11 and later); Back previews where it goes
   (Android 13 and later) and no longer closes the app from the chat list.
-- Message text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
+- All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - Settings, Notifications says what runs in the background and what the phone is sparing. The
   app no longer redraws four times a second while idle (Android 11 and later).

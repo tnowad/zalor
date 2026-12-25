@@ -129,7 +129,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
             cell(column).center(),
             Align2::CENTER_CENTER,
             name,
-            egui::FontId::proportional(text::CAPTION),
+            crate::theme::regular(text::CAPTION),
             p.text_secondary,
         );
     }
@@ -162,7 +162,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                 rect.center() - vec2(0.0, space::S),
                 Align2::CENTER_CENTER,
                 day.day(),
-                egui::FontId::proportional(text::SMALL),
+                crate::theme::regular(text::SMALL),
                 color,
             );
             if n > 0 {

@@ -155,7 +155,7 @@ impl CallHistory {
                                 time_fmt::list_time_relative(entry.ts, now)
                             );
                             let line = RichText::new(line)
-                                .size(text::CAPTION)
+                                .size(crate::theme::scaled(text::CAPTION))
                                 .color(p.text_secondary);
                             let line = ui
                                 .add(

@@ -433,7 +433,11 @@ impl TodoUi {
                 core.reschedule();
             }
             if let Some(limit) = reminder_limit(cfg!(target_os = "android")) {
-                ui.label(egui::RichText::new(limit).weak().size(text::CAPTION));
+                ui.label(
+                    egui::RichText::new(limit)
+                        .weak()
+                        .size(crate::theme::scaled(text::CAPTION)),
+                );
             }
         });
         ui.add_space(space::S);

@@ -145,7 +145,7 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
             };
             let p = crate::theme::palette(ui);
             let note = RichText::new(note)
-                .size(text::CAPTION)
+                .size(crate::theme::scaled(text::CAPTION))
                 .color(p.text_secondary);
             ui.add(egui::Label::new(note).wrap());
             for preset in Preset::ALL {

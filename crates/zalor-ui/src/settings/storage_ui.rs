@@ -114,7 +114,7 @@ fn muted(ui: &mut Ui, line: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(line)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }

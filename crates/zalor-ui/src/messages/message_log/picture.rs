@@ -101,7 +101,7 @@ pub(super) fn paint_picture(
             rect.center(),
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(text::HERO),
+            crate::theme::regular(text::HERO),
             p.text_secondary,
         );
         // Why a picture too large to decode is not shown.
@@ -110,7 +110,7 @@ pub(super) fn paint_picture(
                 rect.center_bottom() - egui::vec2(0.0, space::M),
                 Align2::CENTER_BOTTOM,
                 format!("{w} \u{d7} {h}"),
-                FontId::proportional(text::CAPTION),
+                crate::theme::regular(text::CAPTION),
                 p.text_secondary,
             );
         }

@@ -667,11 +667,20 @@ pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
 /// ([`BELOW_THE_FOLD`] apart). Once with the modifier keys named as on
 /// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, screen: impl FnMut(&mut egui::Ui)) {
-    fits_a_finger_at(&SIZES, what, screen);
+    let mut screen = screen;
+    fits_a_finger_at(&SIZES, 1.0, what, &mut screen);
+    // 360x800 with the largest system text: the zoom stops at 320 pt, the text grows on.
+    fits_a_finger_at(&[(320.0, 711.0)], 2.0 / 1.125, what, &mut screen);
+    crate::theme::set_text_scale(&egui::Context::default(), 1.0);
 }
 
 /// [`fits_a_finger`] at the given window sizes.
-fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
+fn fits_a_finger_at(
+    sizes: &[(f32, f32)],
+    scale: f32,
+    what: &str,
+    screen: &mut dyn FnMut(&mut egui::Ui),
+) {
     use egui::os::OperatingSystem::{Mac, Nix};
     for (os, (width, height)) in [Nix, Mac]
         .into_iter()
@@ -681,6 +690,7 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
         ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
+        crate::theme::set_text_scale(&ctx, scale);
         // The two passes share the themes out too: light on Linux, dark on macOS.
         if os == Mac {
             ctx.set_theme(egui::Theme::Dark);
@@ -743,7 +753,7 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
         }
         assert!(seen > 0, "{what} {width}x{height}: nothing to press");
-        let lost = out_of_reach(&ctx, vec2(width, height), update, &mut screen);
+        let lost = out_of_reach(&ctx, vec2(width, height), update, screen);
         assert!(
             lost.is_empty(),
             "{what} {width}x{height} {os:?}: scrolling does not reach {lost:?}"
@@ -1035,7 +1045,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     for open in [Dialog::Settings(Page::General), Dialog::Account] {
         let what = format!("{open:?}");
         let mut dialog = Some(open);
-        fits_a_finger_at(&SIDEWAYS, &what, |ui| {
+        fits_a_finger_at(&SIDEWAYS, 1.0, &what, &mut |ui: &mut egui::Ui| {
             let mut extra = crate::dialogs::DialogContext {
                 video: &zalor_model::VideoFeed::new(),
                 desktop: &crate::desktop_prefs::DesktopInfo::default(),
@@ -1050,7 +1060,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
     let mut signing_in = zalor_model::State::new();
     let _ = signing_in.start_qr_login();
     let mut login = crate::login::LoginScreen::default();
-    fits_a_finger_at(&SIDEWAYS, "login", |ui| {
+    fits_a_finger_at(&SIDEWAYS, 1.0, "login", &mut |ui: &mut egui::Ui| {
         login.show(ui, &signing_in, Timestamp(0));
     });
 }

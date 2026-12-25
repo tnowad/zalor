@@ -179,6 +179,7 @@ pub(crate) fn system_text_rest(ctx: &Context) -> f32 {
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn set_system_text_rest(ctx: &Context, rest: f32) {
     ctx.data_mut(|d| d.insert_temp(text_rest_id(), rest));
+    crate::theme::set_text_scale(ctx, rest);
 }
 
 /// The zoom the user chose, which is what is shown, stepped and saved.

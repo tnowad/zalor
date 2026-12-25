@@ -525,7 +525,7 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
     let p = theme::palette(ui);
     let text = ui.painter().layout_no_wrap(
         count.to_owned(),
-        FontId::proportional(text::BODY),
+        crate::theme::regular(text::BODY),
         if selected { p.primary } else { p.text },
     );
     let height = input_mode::target(ui.ctx(), TAB_HEIGHT);

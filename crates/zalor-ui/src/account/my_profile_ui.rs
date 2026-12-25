@@ -377,7 +377,7 @@ impl EditDialog {
                 if self.confirm {
                     ui.label(
                         RichText::new(t("myprofile.save_ask"))
-                            .size(text::SUBTITLE)
+                            .size(crate::theme::scaled(text::SUBTITLE))
                             .color(p.text),
                     );
                     return;
@@ -400,7 +400,7 @@ impl EditDialog {
                     Some(e) => crate::components::note::error(ui, e),
                     None => ui.label(
                         RichText::new(t("myprofile.name_rules"))
-                            .size(text::CAPTION)
+                            .size(crate::theme::scaled(text::CAPTION))
                             .color(p.text_secondary),
                     ),
                 };
@@ -517,7 +517,7 @@ fn label(ui: &mut Ui, line: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(line)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }

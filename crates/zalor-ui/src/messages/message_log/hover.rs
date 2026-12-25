@@ -111,7 +111,7 @@ pub(super) fn menu_button(
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(text::TITLE),
+        crate::theme::regular(text::TITLE),
         color,
     );
     response

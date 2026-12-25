@@ -103,7 +103,7 @@ fn registered(ui: &mut Ui, since: Option<Timestamp>, devices: &[u32]) {
     }
     ui.add_space(space::XS);
     let note = RichText::new(t("e2ee.setup_remove"))
-        .size(text::CAPTION)
+        .size(crate::theme::scaled(text::CAPTION))
         .color(theme::palette(ui).text_secondary);
     ui.add(egui::Label::new(note).wrap());
 }

@@ -357,7 +357,7 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(text::LARGE),
+        crate::theme::regular(text::LARGE),
         overlay::FG,
     );
     response.clicked()

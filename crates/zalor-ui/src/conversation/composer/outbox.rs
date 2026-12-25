@@ -250,7 +250,7 @@ impl Panel {
                     ui.set_min_width(width);
                     ui.add_space(space::M);
                     let label = egui::RichText::new(words)
-                        .size(text::SMALL)
+                        .size(crate::theme::scaled(text::SMALL))
                         .color(p.text_secondary);
                     ui.add(egui::Label::new(label).wrap());
                 });
@@ -360,7 +360,7 @@ fn entry_row(
         ui.add(
             egui::Label::new(
                 egui::RichText::new(chat)
-                    .size(text::SMALL)
+                    .size(crate::theme::scaled(text::SMALL))
                     .color(p.text_secondary),
             )
             .truncate(),
@@ -369,7 +369,7 @@ fn entry_row(
         ui.add(
             egui::Label::new(
                 egui::RichText::new(status_words(entry))
-                    .size(text::SMALL)
+                    .size(crate::theme::scaled(text::SMALL))
                     .color(p.text_secondary),
             )
             .wrap(),

@@ -274,7 +274,12 @@ mod tests {
                         asking,
                         request: None,
                     };
-                    fits_a_finger("ownerless card", |ui| card(ui, &mut state));
+                    // The settings page it is drawn in scrolls.
+                    fits_a_finger("ownerless card", |ui| {
+                        // Behind a question nothing scrolls: start at the card's end.
+                        let area = egui::ScrollArea::vertical().stick_to_bottom(asking.is_some());
+                        area.show(ui, |ui| card(ui, &mut state));
+                    });
                     assert_eq!(state.request, None);
                 }
             });

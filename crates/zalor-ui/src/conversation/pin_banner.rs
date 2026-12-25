@@ -304,7 +304,7 @@ fn paint_pin_text(
             icon,
             0.0,
             egui::TextFormat {
-                font_id: egui::FontId::proportional(text::BODY),
+                font_id: crate::theme::regular(text::BODY),
                 ..text.clone()
             },
         );

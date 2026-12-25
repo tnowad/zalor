@@ -256,7 +256,7 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
     }
     ui.label(
         RichText::new(t("folders.local_note"))
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }

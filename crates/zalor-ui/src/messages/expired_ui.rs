@@ -18,7 +18,7 @@ fn placeholder(ui: &Ui, rect: Rect, radius: CornerRadius, key: &'static str, res
         rect.center() - vec2(0.0, 12.0),
         Align2::CENTER_CENTER,
         icons::WARNING_CIRCLE,
-        FontId::proportional(text::HERO),
+        crate::theme::regular(text::HERO),
         p.text_secondary,
     );
     let mut job = egui::text::LayoutJob::simple(

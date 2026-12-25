@@ -820,7 +820,7 @@ fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
             c,
             egui::Align2::CENTER_CENTER,
             "\u{1F44D}",
-            egui::FontId::proportional(text::LARGE),
+            crate::theme::regular(text::LARGE),
             crate::tokens::overlay::FG,
         );
     };

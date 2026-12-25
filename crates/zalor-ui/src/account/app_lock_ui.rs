@@ -929,7 +929,7 @@ impl Dialog {
         let p = theme::palette(ui);
         ui.label(
             RichText::new(label)
-                .size(text::CAPTION)
+                .size(crate::theme::scaled(text::CAPTION))
                 .color(p.text_secondary),
         );
         let value = if index == 0 {
