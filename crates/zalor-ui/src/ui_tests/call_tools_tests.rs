@@ -10,6 +10,7 @@ use zalor_model::{
     ConversationKind, Timestamp, UserId, VideoFeed,
 };
 
+use crate::i18n::{Lang, with_lang};
 use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::snapshot_tests::{Canvas, Textures};
@@ -253,6 +254,35 @@ fn add_note(model: &SharedModel) {
         text: "Send the photos on Friday".into(),
     };
     model.lock().call_intent(|state| state.save_call_note(note));
+}
+
+#[test]
+fn the_call_tools_work_under_a_finger_at_every_size() {
+    use crate::calls::call_tools::{CallTools, request};
+    use crate::responsive_tests::fits_a_finger;
+    for lang in [Lang::En, Lang::Vi] {
+        with_lang(lang, || {
+            let (bench, _commands) = call(vec2(360.0, 800.0));
+            let model = bench.app.model().clone();
+            let mut tools = CallTools::default();
+            fits_a_finger("call sound and notes", |ui| {
+                request(ui.ctx());
+                tools.show(ui.ctx(), &mut model.lock(), time_fmt::now(), false);
+            });
+            {
+                let mut core = model.lock();
+                core.call_intent(|state| state.set_call_muted(true));
+                core.state_mut().set_push_to_talk(true);
+                core.apply(ClientEvent::CallUpdate(CallUpdate::TalkingMuted {
+                    call_id: 5,
+                }));
+            }
+            let mut tools = CallTools::default();
+            fits_a_finger("call warning and talk button", |ui| {
+                tools.show(ui.ctx(), &mut model.lock(), time_fmt::now(), false);
+            });
+        });
+    }
 }
 
 #[test]

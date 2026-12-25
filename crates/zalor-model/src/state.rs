@@ -6,6 +6,7 @@ pub use arrange::DueSnooze;
 mod call_desk;
 pub use call_desk::CallDesk;
 mod calls;
+pub mod catchup;
 mod chat;
 mod composer;
 mod conversations;

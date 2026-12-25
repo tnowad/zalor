@@ -106,14 +106,16 @@ impl Widget for Button<'_> {
             size::BUTTON_MIN_WIDTH
         };
         let height = input_mode::target(ui.ctx(), size::BUTTON);
-        let button = egui::Button::new(
-            RichText::new(self.label)
-                .font(theme::semibold(text::SMALL))
-                .color(color),
-        )
-        .fill(fill)
-        .corner_radius(radius::SMALL)
-        .min_size(vec2(width, height));
+        let words = RichText::new(self.label)
+            .font(theme::semibold(text::SMALL))
+            .color(color);
+        // Grown on both sides: egui puts a button's words at the side its layout starts from,
+        // and these stay in the middle of the box in a column as in a footer.
+        let button = egui::Button::new((egui::Atom::grow(), words, egui::Atom::grow()))
+            .gap(0.0)
+            .fill(fill)
+            .corner_radius(radius::SMALL)
+            .min_size(vec2(width, height));
         // The accent ring egui draws on focus does not show on a button filled with the accent.
         let ring = (self.kind == ButtonKind::Primary).then_some(p.on_primary);
         #[cfg(test)]

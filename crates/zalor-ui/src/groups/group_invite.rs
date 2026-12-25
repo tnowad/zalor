@@ -520,7 +520,7 @@ impl PhoneFind {
         }
         if let Some(note) = &self.note {
             pad(ui, |ui| {
-                ui.weak(note);
+                crate::components::note::muted(ui, note);
             });
         }
     }
