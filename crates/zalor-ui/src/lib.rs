@@ -123,7 +123,10 @@ use stickers::{
 use style::system_font;
 use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
 #[cfg(test)]
-use ui_tests::{painted_checks, perf_tests, responsive_tests, snapshot_tests};
+use ui_tests::{
+    painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
+    support as test_support,
+};
 
 pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]

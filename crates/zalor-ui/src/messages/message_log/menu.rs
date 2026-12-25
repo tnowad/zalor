@@ -443,7 +443,6 @@ pub(crate) fn file_icon(action: crate::files::FileAction) -> &'static str {
         FileAction::ScanQr => icons::MAGNIFYING_GLASS,
         FileAction::ScanDocument => icons::FILE,
         FileAction::ShowInFolder => icons::FOLDER,
-        FileAction::Share => icons::ARROW_SQUARE_OUT,
         _ => icons::ARROW_SQUARE_OUT,
     }
 }

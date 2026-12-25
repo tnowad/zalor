@@ -185,3 +185,20 @@ fn name_of(state: &State, conv: &ConvId) -> String {
         .conversation(conv)
         .map_or_else(String::new, |c| c.name.clone())
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_call_history_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut history = CallHistory::default();
+        history.open();
+        fits_a_finger("zalor-call-history", |ui| {
+            history.show(ui.ctx(), core.state());
+        });
+    }
+}

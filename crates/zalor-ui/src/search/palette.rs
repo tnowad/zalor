@@ -353,3 +353,20 @@ impl Palette {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_palette_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut palette = Palette::default();
+        palette.toggle();
+        fits_a_finger("zalor-palette", |ui| {
+            palette.show(ui.ctx(), core.state());
+        });
+    }
+}

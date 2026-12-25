@@ -1075,3 +1075,34 @@ fn highlighted_admin_messages_are_outlined_and_badged() {
     lock(&model);
     assert_eq!(outlines(&model), 1, "the owner's message only");
 }
+
+#[test]
+fn every_dialog_fits_a_finger() {
+    for (what, asked) in [
+        ("group-admin-members", Request::Members(conv())),
+        ("group-admin-settings", Request::Settings(conv())),
+        ("group-admin-link", Request::Link(conv())),
+        ("group-admin-join", Request::JoinLink(None)),
+        ("group-admin-confirm", Request::Disband(conv())),
+        ("group-admin-analyzer", Request::Analyzer(conv())),
+        (
+            "group-admin-storage",
+            Request::Storage(conv(), StorageTab::Files),
+        ),
+    ] {
+        let (model, _rx) = rig("o");
+        let mut core = model.lock();
+        core.apply(ClientEvent::GroupAdmin(AdminEvent::Loaded {
+            conv: conv(),
+            description: "Một lời giới thiệu nhóm khá dài để phải xuống dòng".into(),
+            settings: GroupSettings::default(),
+            link: None,
+            pending: Vec::new(),
+            blocked: Vec::new(),
+            profiles: Vec::new(),
+        }));
+        let mut admin = GroupAdminUi::default();
+        admin.open(&mut core, asked);
+        crate::responsive_tests::fits_a_finger(what, |ui| admin.show(ui.ctx(), &mut core));
+    }
+}

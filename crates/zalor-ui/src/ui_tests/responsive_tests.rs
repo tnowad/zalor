@@ -3,6 +3,7 @@
 //! in small windows, the remembered list width and zoom, and the scroll position when history
 //! is prepended or new messages arrive.
 
+use crate::test_support::{click, click_at, frames, text_at, texts};
 use std::sync::mpsc;
 
 use egui::{Event, Pos2, vec2};
@@ -17,35 +18,6 @@ use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::rail::Section;
 use crate::{icons, layout};
-
-fn texts(output: &egui::FullOutput) -> Vec<String> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for s in &output.shapes {
-        walk(&s.shape, &mut out);
-    }
-    out
-}
-
-/// The centre of the first painted text equal to `want`.
-fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == want => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
-            _ => None,
-        }
-    }
-    output.shapes.iter().find_map(|s| walk(&s.shape, want))
-}
 
 /// The centre of the last painted text equal to `want` (the header's sidebar icon is painted
 /// after the rail's identical one).
@@ -68,36 +40,6 @@ fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
 
 fn painted(output: &egui::FullOutput, want: &str) -> bool {
     texts(output).iter().any(|t| t == want)
-}
-
-/// A few frames without input; returns the last one's output.
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("at least one frame")
-}
-
-/// Clicks the painted text `label`; returns the output of a frame after the click.
-fn click(bench: &mut Bench, label: &str) -> egui::FullOutput {
-    let output = frames(bench, 1);
-    let pos = text_at(&output, label)
-        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", texts(&output)));
-    click_at(bench, pos)
-}
-
-fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![Event::PointerMoved(pos), button(true)]);
-    bench.run(vec![button(false)]);
-    // Modals and drawers measure themselves on their first frame.
-    frames(bench, 2)
 }
 
 fn message(i: i64, sender: &str) -> IncomingMessage {
@@ -702,6 +644,7 @@ fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mu
             shapes = output.shapes;
         }
         let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        crate::screen_list::assert_drawn(what, &ctx);
         let hidden = crate::components::main_actions::out_of_view(window, BELOW_THE_FOLD);
         assert!(
             hidden.is_empty(),
@@ -1108,4 +1051,9 @@ fn a_damaged_app_lock_explains_itself_at_every_size() {
             }
         });
     }
+}
+
+#[test]
+fn the_shortcuts_dialog_fits_a_finger() {
+    dialog_fits_a_finger("zalor-shortcuts", Dialog::Shortcuts);
 }

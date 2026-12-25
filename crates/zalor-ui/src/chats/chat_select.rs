@@ -365,3 +365,36 @@ fn mute_and_folder_menus(
     }
     done
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_selection_question_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut selection = Selection {
+            picked: Some(vec![zalor_model::ConvId::new("g:1")]),
+            confirm: Some(Confirm::Leave),
+            ..Selection::default()
+        };
+        fits_a_finger("zalor-select-confirm", |ui| {
+            selection.dialogs(ui.ctx(), core.state());
+        });
+    }
+
+    #[test]
+    fn a_refused_leave_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let mut selection = Selection {
+            failed: Some((crate::test_support::LONG.into(), "not allowed".into())),
+            ..Selection::default()
+        };
+        fits_a_finger("zalor-select-failed", |ui| {
+            selection.dialogs(ui.ctx(), core.state());
+        });
+    }
+}

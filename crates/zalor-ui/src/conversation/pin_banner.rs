@@ -489,3 +489,27 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_pinned_message_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let pin = PinnedMessage {
+            msg: zalor_model::MsgId::new("m1"),
+            sender: zalor_model::UserId::new("2"),
+            sender_name: crate::test_support::LONG.into(),
+            preview: "Một tin nhắn được ghim, đủ dài để phải xuống dòng".into(),
+            ts: zalor_model::Timestamp(1_700_000_000_000),
+            pinned_at: zalor_model::Timestamp(0),
+            pinned_by: None,
+        };
+        fits_a_finger("zalor-pin-preview", |ui| {
+            show_preview(ui.ctx(), core.state(), &pin);
+        });
+    }
+}

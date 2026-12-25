@@ -372,3 +372,55 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_folders_fit() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut dialog = FolderDialog::default();
+        dialog.open();
+        fits_a_finger("zalor-folders", |ui| {
+            dialog.manager(ui.ctx(), &mut core);
+        });
+    }
+
+    #[test]
+    fn the_folder_editor_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut dialog = FolderDialog {
+            open: true,
+            editing: Some(Draft::default()),
+            ..FolderDialog::default()
+        };
+        fits_a_finger("zalor-folder-edit", |ui| {
+            dialog.editor(ui.ctx(), &mut core);
+        });
+    }
+
+    #[test]
+    fn deleting_a_folder_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut id = None;
+        core.state_mut().arrange(|a| {
+            id = a.put_folder(Folder {
+                name: "Công việc".into(),
+                ..Default::default()
+            });
+        });
+        let mut dialog = FolderDialog {
+            open: true,
+            deleting: id,
+            ..FolderDialog::default()
+        };
+        fits_a_finger("zalor-folder-delete", |ui| {
+            dialog.confirm_delete(ui.ctx(), &mut core);
+        });
+    }
+}

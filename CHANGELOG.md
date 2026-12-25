@@ -9,6 +9,10 @@
 - The chat list's row menu has icons; unfriend and report are in the error colour like delete.
 - Error messages say what failed and what to do; errors and remarks look alike everywhere.
 - Button labels are centred. The to-do month view fits a phone with large text.
+- Every menu is made of the same entries: an icon each, removals in the error colour.
+- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
+  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
+  call-problem button that were too small for a finger.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;

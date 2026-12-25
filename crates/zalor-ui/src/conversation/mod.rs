@@ -531,7 +531,7 @@ fn header_buttons(
                     let look = tool_look(tool, state, direct, restricted, chrome);
                     let clicked = ui
                         .add_enabled_ui(look.enabled, |ui| {
-                            crate::components::menu::toggle(ui, look.active, look.icon, &look.label)
+                            crate::components::menu::toggle(ui, look.active, look.icon, look.label)
                                 .clicked()
                         })
                         .inner;
