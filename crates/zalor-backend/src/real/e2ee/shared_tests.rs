@@ -321,3 +321,33 @@ fn sign_out_does_not_count_a_held_store_as_cleaned() {
     ));
     assert_eq!(open(dir.path()).store().kept_plaintext("envelope"), None);
 }
+
+/// A sealed store another process keeps at the start: the file is looked into with the
+/// keyring's key, and opened once it is free, with what was learned meanwhile.
+#[test]
+fn a_busy_sealed_store_is_read_and_opened_once_free() {
+    let dir = TempDir::new("zalor-e2ee-reopen");
+    add(&open(dir.path()), "start");
+    let mut other = Other::start(dir.path());
+    assert_eq!(other.ask("encrypt-and-hold theirs"), "held");
+
+    let mine = open_busy(dir.path());
+    assert!(mine.busy());
+    assert!(mine.file_forbids(|file| file.is_peer("theirs")));
+    assert!(!mine.file_forbids(|file| file.is_peer("nobody")));
+    assert!(!mine.reopen(UID, Some(&FixedKey)));
+    add(&mine, "meanwhile");
+    assert!(!mine.save(&mine.store()), "nothing is written while busy");
+
+    assert_eq!(other.ask(""), "released");
+    assert!(mine.reopen(UID, Some(&FixedKey)));
+    assert!(!mine.busy());
+    for name in ["start", "theirs", "meanwhile"] {
+        assert!(has(&mine, name), "{name}");
+    }
+    assert_eq!(other.ask("has meanwhile"), "true");
+}
+
+fn open_busy(root: &Path) -> E2ee {
+    E2ee::open(Some(root), UID, Some(&FixedKey))
+}

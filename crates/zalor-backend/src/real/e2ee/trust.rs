@@ -60,7 +60,7 @@ fn listed<T: Transport + 'static>(live: &Live<T>) {
     // A computer with keys, or with a store it cannot read, goes by the server's list of
     // groups. Any other does not ask for it: there a group is encrypted when stored state or
     // something received from it has said so.
-    let by_list = super::registered(live) || matches!(live.e2ee.vault, super::Vault::Locked);
+    let by_list = super::registered(live) || matches!(live.e2ee.vault(), super::Vault::Locked);
     live.emit(ClientEvent::E2eeListed {
         peers: live.e2ee.listed.load(Relaxed),
         groups: !by_list || live.e2ee.groups_listed.load(Relaxed),
@@ -143,8 +143,11 @@ pub(in crate::real) fn held<T: Transport + 'static>(
     if live.e2ee.store().trust.is_off(chat.as_str()) {
         return Some(OFF_UNCONFIRMED);
     }
-    (matches!(live.e2ee.vault, Vault::Locked) && !live.e2ee.listed.load(Ordering::Relaxed))
-        .then_some(NOT_LISTED_YET)
+    // While another process keeps the store, the file itself answers ([`plain_refusal`]).
+    (matches!(live.e2ee.vault(), Vault::Locked)
+        && !live.e2ee.busy()
+        && !live.e2ee.listed.load(Ordering::Relaxed))
+    .then_some(NOT_LISTED_YET)
 }
 
 /// Why `chat` may not be written to without encryption now. Asked right before every such

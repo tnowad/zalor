@@ -278,6 +278,8 @@ impl<P: Platform> Runner<P> {
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
         self.start_calls(&live);
         self.outbox_task = Some(outbox::start(&live));
+        let keyring = self.platform.e2ee_keyring();
+        self.store_task = Some(tokio::spawn(e2ee::watch(live.clone(), keyring)));
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
         // Before any chat data: no chat is shown until the hidden ones are known.

@@ -25,6 +25,7 @@ impl<P: Platform> Runner<P> {
             live: None,
             receipts_task: None,
             outbox_task: None,
+            store_task: None,
             login_task: None,
             password_login: None,
             realtime: None,
@@ -106,6 +107,9 @@ impl<P: Platform> Runner<P> {
         self.realtime_events = None;
         self.link = None;
         if let Some(task) = self.receipts_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.store_task.take() {
             task.abort();
         }
         if let Some(task) = self.outbox_task.take() {

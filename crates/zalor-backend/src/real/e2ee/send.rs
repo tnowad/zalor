@@ -167,6 +167,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let id = u64::try_from(client_id).unwrap_or_default();
     let _work = live.e2ee.work.lock().await;
+    if live.e2ee.busy() {
+        live.outbox.note_unsent(id);
+        return Err(super::trust::STATE_UNKNOWN.to_owned());
+    }
     let prepared = prepare_peer(live, peer).await;
     super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
     if prepared.is_err() {

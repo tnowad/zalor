@@ -360,6 +360,9 @@ pub(super) async fn send_entry<T: Transport + 'static>(
         live.outbox.note_unsent(id);
         why
     };
+    if live.e2ee.busy() {
+        return Err(unsent(super::trust::STATE_UNKNOWN.to_owned()));
+    }
     if let E2eeStatus::NotReady(why) = live.e2ee.status() {
         return Err(unsent(why));
     }
