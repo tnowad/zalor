@@ -1,5 +1,7 @@
 //! The sound devices of a call.
 
+use zalo_call_media::adapt::AudioAdapter;
+
 use super::{
     ApmConfig, Audio, AudioProcessor, AudioReceiver, AudioSender, CallProblem, Duration,
     EncoderConfig, Instant, JitterConfig, NoiseWatch, PcmQueue, UnboundedSender,
@@ -9,6 +11,39 @@ use super::{
 pub trait AudioGuard: Send {}
 
 impl<T: Send> AudioGuard for T {}
+
+/// The encoder following the loss on the way.
+#[derive(Default)]
+pub(super) struct Follow {
+    adapter: AudioAdapter,
+    /// Frames received and frames that never came, as of the last look.
+    seen: (u64, u64),
+}
+
+impl Follow {
+    /// The share of frames missing since the last call, from the jitter buffer's counts
+    /// (`played`, `lost`); `None` with too few to say.
+    pub(super) fn missing(&mut self, played: u64, lost: u64) -> Option<f32> {
+        let (p, l) = (
+            played.saturating_sub(self.seen.0),
+            lost.saturating_sub(self.seen.1),
+        );
+        self.seen = (played, lost);
+        #[expect(clippy::cast_precision_loss, reason = "a second of frames")]
+        (p + l >= 20).then(|| l as f32 / (p + l) as f32)
+    }
+
+    pub(super) fn apply(&mut self, loss: f32, sender: &mut AudioSender) {
+        if let Some(cfg) = self.adapter.sample(loss) {
+            log::info!(
+                "call audio: {} kb/s, FEC for {}% loss",
+                cfg.bitrate_bps / 1000,
+                cfg.loss_percent
+            );
+            sender.reconfigure(cfg);
+        }
+    }
+}
 
 /// Opens capture and playback on the 16 kHz mono queues. Device errors go to `errors`.
 pub trait AudioIo: Send + 'static {
@@ -312,6 +347,7 @@ pub(super) fn start_audio(
         devices: Devices::now_open(),
         noise: NoiseWatch::default(),
         boosted: false,
+        follow: Follow::default(),
     })
 }
 

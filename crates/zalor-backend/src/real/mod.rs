@@ -86,7 +86,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use stores::{draft_store, list_store, recent_store, search_index, versions_live};
+use stores::{call_note_store, draft_store, list_store, recent_store, search_index, versions_live};
 use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};

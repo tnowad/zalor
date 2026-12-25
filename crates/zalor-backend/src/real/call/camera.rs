@@ -241,6 +241,7 @@ impl<A: AudioIo> CallDriver<A> {
             )),
             None => None,
         };
+        self.blank_share();
         self.emit(ClientEvent::CallUpdate(CallUpdate::Sharing { call_id, on }));
     }
 

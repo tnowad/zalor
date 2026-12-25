@@ -326,6 +326,8 @@ impl State {
         self.redial = None;
         self.member_outcomes = None;
         self.volume_offer = None;
+        self.desk = super::call_desk::CallDesk::default();
+        self.notes.clear();
         self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;

@@ -414,6 +414,27 @@ impl State {
                     }
                 }
             }
+            CallUpdate::Speaking { call_id, uid: 0, on } => {
+                if self.call.as_ref().and_then(|c| c.call_id) == Some(call_id)
+                    && let Some(desk) = self.desk_mut()
+                {
+                    desk.peer_speaking = on;
+                }
+            }
+            CallUpdate::TalkingMuted { call_id } => {
+                if self.call.as_ref().is_some_and(|c| c.call_id == Some(call_id) && c.muted)
+                    && let Some(desk) = self.desk_mut()
+                {
+                    desk.talking_muted = true;
+                }
+            }
+            CallUpdate::NotesLoaded(notes) => {
+                if self.account().is_some() {
+                    self.notes = notes;
+                    self.notes.sort_by_key(|n| std::cmp::Reverse(n.started));
+                    self.notes.truncate(crate::call::MAX_CALL_NOTES);
+                }
+            }
             CallUpdate::Speaking { call_id, uid, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id))
                     && let Some(g) = &mut c.group

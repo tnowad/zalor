@@ -1,0 +1,110 @@
+//! The running call's own switches: who is played how loud, push to talk, the "you are muted"
+//! warning, who speaks in a 1-1 call, group tile sizes and a paused screen share. Nothing here
+//! is signalled to anyone.
+
+use std::collections::HashMap;
+
+use zalo_call::group_media::pcm_level;
+use zalo_call_media::loudness::{SpeechWatch, gain};
+use zalo_call_media::{FRAME_SAMPLES, Frame};
+
+use super::{AudioIo, CallDriver, CallUpdate, ClientEvent, Instant};
+
+/// What the user chose for the running call.
+#[derive(Default)]
+pub(super) struct Desk {
+    pub(super) deafened: bool,
+    /// Percent by media UID (0: the 1-1 peer), where not 100.
+    volumes: HashMap<u32, u16>,
+    /// The talk key is held: our voice goes out although muted.
+    pub(super) talking: bool,
+    pub(super) share_paused: bool,
+    /// Listens to the muted microphone.
+    muted_speech: SpeechWatch,
+    /// Listens to the 1-1 peer.
+    peer_speech: SpeechWatch,
+}
+
+impl Desk {
+    /// Plays `uid`'s frame as loud as chosen.
+    pub(super) fn apply(&self, uid: u32, frame: &mut Frame) {
+        if self.deafened {
+            *frame = [0; FRAME_SAMPLES];
+        } else if let Some(&percent) = self.volumes.get(&uid) {
+            gain(frame, f32::from(percent) / 100.0);
+        }
+    }
+
+    pub(super) fn set_volume(&mut self, uid: u32, percent: u16) {
+        if percent == 100 {
+            self.volumes.remove(&uid);
+        } else if self.volumes.len() < 64 {
+            self.volumes.insert(uid, percent.min(zalor_model::MAX_PEER_VOLUME));
+        }
+    }
+
+    /// One processed microphone frame while muted. Whether to say "you are muted" now.
+    pub(super) fn heard_while_muted(&mut self, frame: &Frame) -> bool {
+        self.muted_speech.talked(pcm_level(frame))
+    }
+
+    /// One frame of the 1-1 peer; the new state when they start or stop speaking.
+    pub(super) fn peer_frame(&mut self, frame: &Frame) -> Option<bool> {
+        self.peer_speech.speaking(pcm_level(frame))
+    }
+}
+
+impl<A: AudioIo> CallDriver<A> {
+    /// Whether our voice is held back now.
+    pub(super) fn silent(&self) -> bool {
+        (self.muted && !self.desk.talking) || self.held
+    }
+
+    pub(super) fn talk(&mut self, on: bool) {
+        self.desk.talking = on;
+        let silent = self.silent();
+        let group = self
+            .group_state
+            .as_mut()
+            .and_then(|g| g.audio.as_mut())
+            .map(|g| &mut g.audio);
+        if let Some(a) = self.media.as_mut().and_then(|m| m.audio.as_mut()).or(group) {
+            a.sender.set_muted(silent);
+        }
+    }
+
+    pub(super) fn say_muted(&self) {
+        let group = self.group_state.as_ref().map(|g| g.call_id);
+        let one = self.current.as_ref().and_then(|c| c.call_id);
+        if let Some(call_id) = one.or(group) {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::TalkingMuted { call_id }));
+        }
+    }
+
+    /// Stops (or resumes) sending the shared screen's picture: black goes out meanwhile.
+    pub(super) fn pause_share(&mut self, on: bool) {
+        self.desk.share_paused = on;
+        self.blank_share();
+    }
+
+    /// Applies a pause to whichever capture carries the screen: a capture of its own in group
+    /// calls, the camera's place in 1-1 calls.
+    pub(super) fn blank_share(&mut self) {
+        let on = self.desk.share_paused;
+        let group = self.group.is_active();
+        let Some(v) = self.video.as_ref().filter(|_| self.sharing.is_some()) else {
+            return;
+        };
+        if let Some(u) = v.screen.as_ref().or(v.uplink.as_ref().filter(|_| !group)) {
+            u.set_blank(on);
+        }
+    }
+
+    pub(super) fn tile_widths(&mut self, widths: &[(u32, u32)], now: Instant) {
+        if let Some(s) = self.group_state.as_mut().and_then(|g| g.session.as_mut()) {
+            for &(uid, width) in widths.iter().take(64) {
+                s.set_tile_width(uid, width, now);
+            }
+        }
+    }
+}

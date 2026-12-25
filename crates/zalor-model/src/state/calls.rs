@@ -102,6 +102,10 @@ impl State {
             .as_mut()
             .filter(|c| c.phase != CallPhase::Ending)?;
         call.muted = muted;
+        if !muted && let Some(desk) = self.desk_mut() {
+            desk.talking_muted = false;
+            desk.talking = false;
+        }
         Some(Command::SetCallMuted { muted })
     }
 

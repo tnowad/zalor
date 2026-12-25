@@ -76,6 +76,7 @@ impl<A: AudioIo> CallDriver<A> {
             self.video_errors_tx.clone(),
             true,
         ));
+        self.blank_share();
         self.emit(ClientEvent::CallUpdate(CallUpdate::Sharing {
             call_id,
             on: true,

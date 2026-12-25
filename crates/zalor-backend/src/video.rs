@@ -178,6 +178,8 @@ pub struct Uplink {
     /// Whether the pictures go to the local preview (a camera that runs next to a shared screen
     /// leaves the preview to the screen).
     show: Arc<AtomicBool>,
+    /// Black pictures go out instead of the captured ones (a paused screen share).
+    blank: Arc<AtomicBool>,
     capture: Option<Box<dyn CaptureGuard>>,
 }
 
@@ -226,7 +228,14 @@ impl Uplink {
         let mut stats_at = Instant::now();
         let mut last = SenderStats::default();
         let mut first = true;
+        let blank = Arc::new(AtomicBool::new(false));
+        let blanked = blank.clone();
         let sink: FrameSink = Box::new(move |frame: I420Frame| {
+            let frame = if blanked.load(Ordering::Relaxed) {
+                I420Frame::new(frame.width(), frame.height())
+            } else {
+                frame
+            };
             if first {
                 first = false;
                 log::info!(
@@ -301,6 +310,7 @@ impl Uplink {
             feed,
             alive,
             show,
+            blank,
             capture: Some(capture),
         }
     }
@@ -309,6 +319,12 @@ impl Uplink {
     /// the caller's to clear (or replace).
     pub fn set_preview(&self, on: bool) {
         self.show.store(on, Ordering::Relaxed);
+    }
+
+    /// Sends black instead of what is captured, from the next picture on.
+    pub fn set_blank(&self, on: bool) {
+        self.blank.store(on, Ordering::Relaxed);
+        self.request_key();
     }
 
     /// The next encoded frame is a key frame.

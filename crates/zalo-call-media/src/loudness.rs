@@ -55,11 +55,16 @@ impl NoiseWatch {
 
 /// Makes `frame` louder, bending the peaks instead of clipping them.
 pub fn boost(frame: &mut [i16]) {
+    gain(frame, BOOST);
+}
+
+/// Plays `frame` `factor` times as loud; above 1 the peaks are bent instead of clipped.
+pub fn gain(frame: &mut [i16], factor: f32) {
     const KNEE: f32 = 0.75;
     for s in frame {
-        let x = f32::from(*s) / 32768.0 * BOOST;
+        let x = f32::from(*s) / 32768.0 * factor;
         let over = x.abs() - KNEE;
-        let y = if over <= 0.0 {
+        let y = if factor <= 1.0 || over <= 0.0 {
             x
         } else {
             // Above the knee the rest of the range is approached, never passed.
@@ -70,6 +75,64 @@ pub fn boost(frame: &mut [i16]) {
         {
             *s = (y * 32767.0) as i16;
         }
+    }
+}
+
+/// Frames (20 ms) at or under this level (-dBov) are speech.
+const SPEECH_LEVEL: u8 = 40;
+/// Loud frames among the last ten that start "speaking".
+const SPEECH_FRAMES: u32 = 4;
+/// Quiet frames that end it (600 ms).
+const SPEECH_HOLD: u16 = 30;
+/// Loud frames among the last fifty that count as talking while muted.
+const TALK_FRAMES: u32 = 20;
+/// "You are muted" is not said again for this many frames (20 s).
+const TOLD_FRAMES: u16 = 1000;
+
+/// Follows the level of one stream, frame by frame.
+#[derive(Debug, Default)]
+pub struct SpeechWatch {
+    recent: u64,
+    speaking: bool,
+    quiet: u16,
+    told: u16,
+}
+
+impl SpeechWatch {
+    fn push(&mut self, level: u8) -> bool {
+        let loud = level <= SPEECH_LEVEL;
+        self.recent = (self.recent << 1) | u64::from(loud);
+        loud
+    }
+
+    /// Takes a frame's level (-dBov); the new state when speaking starts or stops.
+    pub fn speaking(&mut self, level: u8) -> Option<bool> {
+        if self.push(level) {
+            self.quiet = 0;
+        } else {
+            self.quiet = self.quiet.saturating_add(1);
+        }
+        let now = if self.speaking {
+            self.quiet < SPEECH_HOLD
+        } else {
+            (self.recent & 0x3ff).count_ones() >= SPEECH_FRAMES
+        };
+        (now != self.speaking).then(|| {
+            self.speaking = now;
+            now
+        })
+    }
+
+    /// Takes a frame's level; `true` when there has been talking for a while (said at most
+    /// every 20 s).
+    pub fn talked(&mut self, level: u8) -> bool {
+        self.push(level);
+        self.told = self.told.saturating_sub(1);
+        let talked = self.told == 0 && (self.recent & ((1 << 50) - 1)).count_ones() >= TALK_FRAMES;
+        if talked {
+            self.told = TOLD_FRAMES;
+        }
+        talked
     }
 }
 
@@ -92,6 +155,28 @@ mod tests {
         let mut watch = NoiseWatch::default();
         let told = (0..1000).filter(|_| watch.push(&tone(2000))).count();
         assert_eq!(told, 1);
+    }
+
+    #[test]
+    fn speaking_starts_and_stops_and_muted_talk_is_told_once() {
+        let mut w = SpeechWatch::default();
+        let changes: Vec<bool> = (0..100)
+            .filter_map(|i| w.speaking(if i < 50 { 20 } else { 127 }))
+            .collect();
+        assert_eq!(changes, [true, false]);
+        let mut w = SpeechWatch::default();
+        // A cough says nothing; a sentence does, once.
+        assert!((0..100).all(|i| !w.talked(if i < 5 { 20 } else { 127 })));
+        assert_eq!((0..500).filter(|_| w.talked(20)).count(), 1);
+    }
+
+    #[test]
+    fn a_volume_of_half_and_none() {
+        let mut f = tone(10_000);
+        gain(&mut f, 0.5);
+        assert!((f[0] - 5000).abs() < 3);
+        gain(&mut f, 0.0);
+        assert!(f.iter().all(|&s| s == 0));
     }
 
     #[test]
