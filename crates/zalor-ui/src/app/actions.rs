@@ -334,6 +334,10 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::OpenTools {
+            self.open_call_tools = true;
+            return;
+        }
         if action == CallAction::PopOut {
             if let Some(call) = core.state().call() {
                 self.video.pop_out(call);
@@ -364,6 +368,7 @@ impl UiApp {
             CallAction::ShareScreen(source) => state.share_screen(source),
             CallAction::OpenAddMembers
             | CallAction::Snapshot
+            | CallAction::OpenTools
             | CallAction::PopOut
             | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
@@ -379,6 +384,31 @@ impl UiApp {
                 None
             }
         });
+    }
+
+    /// The call's panel, push to talk, warnings, and the pause of a shared screen while
+    /// something private is on screen.
+    pub(super) fn call_tools(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if std::mem::take(&mut self.open_call_tools) {
+            crate::calls::call_tools::request(ctx);
+        }
+        let private = self.lock.is_locked()
+            || crate::app_lock_ui::is_locked()
+            || core.state().active().is_some_and(|c| core.state().is_hidden(c))
+            || crate::calls::call_tools::private_drawn(ctx);
+        let private = private && self.video.shares_us();
+        // Where the system can leave our window out of pictures of the screen, ask it to.
+        let sharing = core.state().call().is_some_and(|c| c.sharing);
+        let protect = private && sharing;
+        if protect != self.content_protected {
+            self.content_protected = protect;
+            ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(protect));
+        }
+        self.call_tools.show(ctx, core, time_fmt::now(), private);
+        let widths = self.video.take_tile_widths();
+        if let Some(widths) = widths {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TileWidths(widths)));
+        }
     }
 
     /// The video call's stage over the whole content area. Returns whether it was drawn.

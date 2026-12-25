@@ -26,6 +26,11 @@ pub(crate) fn request(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(request_id(), true));
 }
 
+/// How much earlier than a call's start its line may be stamped (clocks differ), and how long
+/// after it, ms.
+const NOTE_SLACK: i64 = 60_000;
+const NOTE_WITHIN: i64 = 4 * 3_600_000;
+
 /// What a row asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HistoryAction {
@@ -110,15 +115,44 @@ impl CallHistory {
             // A chat hidden since the list was built.
             .filter(|e| !state.is_hidden(&e.conv))
             .collect();
-        if rows.is_empty() {
+        let mut only = None;
+        // Each note goes under the call it was written in: the entry of its chat nearest after
+        // its start. Notes of calls no longer loaded come at the end.
+        let notes: Vec<_> = state
+            .call_notes()
+            .filter(|n| self.person.as_ref().is_none_or(|c| *c == n.conv))
+            .filter(|_| !self.missed_only)
+            .collect();
+        let of_entry: Vec<Option<usize>> = notes
+            .iter()
+            .map(|n| {
+                rows.iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.conv == n.conv)
+                    .map(|(i, e)| (i, e.ts.millis() - n.started))
+                    .filter(|(_, after)| (-NOTE_SLACK..NOTE_WITHIN).contains(after))
+                    .min_by_key(|(_, after)| after.abs())
+                    .map(|(i, _)| i)
+            })
+            .collect();
+        if rows.is_empty() && notes.is_empty() {
             ui.add_space(space::L);
             ui.label(RichText::new(t("calls.history_empty")).color(p.text_secondary));
             return;
         }
-        let mut only = None;
+        let note_label = |ui: &mut Ui, text: &str| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(text::CAPTION)
+                        .color(p.text_secondary),
+                )
+                .wrap(),
+            );
+        };
         let room = (ui.ctx().content_rect().height() - 200.0).clamp(120.0, 480.0);
         ScrollArea::vertical().max_height(room).show(ui, |ui| {
-            for entry in rows {
+            for (row, entry) in rows.iter().enumerate() {
                 let missed = entry.record.outcome == CallOutcome::Missed;
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -171,6 +205,22 @@ impl CallHistory {
                         });
                     });
                 });
+                for (note, _) in notes.iter().zip(&of_entry).filter(|(_, at)| **at == Some(row)) {
+                    note_label(ui, &note.text);
+                }
+                ui.add_space(space::M);
+            }
+            for (note, _) in notes.iter().zip(&of_entry).filter(|(_, at)| at.is_none()) {
+                let when = time_fmt::list_time_relative(zalor_model::Timestamp(note.started), now);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{} · {when}", name_of(state, &note.conv)))
+                            .font(theme::semibold(text::BODY))
+                            .color(p.text),
+                    )
+                    .truncate(),
+                );
+                note_label(ui, &note.text);
                 ui.add_space(space::M);
             }
         });

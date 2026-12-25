@@ -60,6 +60,8 @@ pub enum CallAction {
     },
     /// Send a picture of the peer's video to the chat.
     Snapshot,
+    /// Open the "Sound and notes" panel.
+    OpenTools,
 }
 
 // Without whom a member action names.
@@ -85,6 +87,7 @@ zalo_redact::redacted_debug!(
         PopOut,
         Silence,
         Snapshot,
+        OpenTools,
     }
 );
 
@@ -191,7 +194,7 @@ pub fn show(
     let action = if call.phase == CallPhase::Incoming {
         incoming(ui.ctx(), state, call, now, preview)
     } else {
-        bar(ui, call, now)
+        bar(ui, call, now, crate::calls::call_tools::state_words(state))
     };
     // The duration (and the ringing state) change without client events.
     ui.ctx()
@@ -268,7 +271,7 @@ fn pop_out_button(ui: &mut Ui, action: &mut Option<CallAction>) {
 }
 
 /// The in-call bar: accent fill, white text, mute and hang up.
-fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+fn bar(ui: &mut Ui, call: &Call, now: Timestamp, note: Option<&str>) -> Option<CallAction> {
     let mut action = None;
     let p = theme::palette(ui);
     strip(ui, "zalor-call-bar", |ui, narrow| {
@@ -304,6 +307,12 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     });
                 }
                 ui.label(RichText::new(status).color(on));
+                if let Some(note) = note {
+                    ui.label(RichText::new(note).color(on));
+                }
+                if call.sharing {
+                    sending_mark(ui, Sending::Screen);
+                }
                 if call.peer_muted && call.phase == CallPhase::Connected {
                     ui.label(
                         RichText::new(format!("{} {}", icons::MICROPHONE_SLASH, t("call.muted")))
@@ -330,6 +339,12 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     speaker_button(ui);
                 }
                 pop_out_button(ui, &mut action);
+                if ui
+                    .add(call_button(ui, t("calltools.title"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::OpenTools);
+                }
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
                         (t("call.resume"), overlay::CONTROL_BG)

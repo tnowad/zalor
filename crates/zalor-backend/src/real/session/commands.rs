@@ -540,7 +540,9 @@ impl<P: Platform> Runner<P> {
                 {
                     // Written here and now, so that they land in order and before a sign-out.
                     let uid = live.uid.clone();
-                    call_note_store::save(&root, &uid, &notes);
+                    let _ = live
+                        .fence
+                        .write(|| call_note_store::save(&root, &uid, &notes));
                 }
             }
             CallCommand::ShareScreen { source } => {

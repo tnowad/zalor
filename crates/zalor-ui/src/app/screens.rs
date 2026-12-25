@@ -89,6 +89,7 @@ impl UiApp {
             }
         }
         self.call_window(ui.ctx(), core);
+        self.call_tools(ui.ctx(), core);
         if self.dialog.is_some()
             && let Some(desktop) = &mut self.desktop
         {
