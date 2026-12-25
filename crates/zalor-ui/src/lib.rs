@@ -366,7 +366,7 @@ fn build_app(
     window_state: WindowState,
     prefs: UiPrefs,
     desktop: Option<Desktop>,
-    safe_mode: bool,
+    #[cfg_attr(target_arch = "wasm32", expect(unused_variables))] safe_mode: bool,
 ) -> UiApp {
     // Zalo's own icons, when the user has extracted them (`zalor icons extract`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -509,6 +509,7 @@ pub async fn launch_web(
                     window_state,
                     prefs,
                     None,
+                    false,
                 );
                 web_bridge::setup(&cc.egui_ctx);
                 Ok(Box::new(WebApp {

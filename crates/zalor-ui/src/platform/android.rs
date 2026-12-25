@@ -51,6 +51,7 @@ pub fn launch_android(
         ..Default::default()
     };
     let waker = waker.clone();
+    let safe_mode = options.safe_mode;
     eframe::run_native(
         &options.title,
         native,
@@ -65,6 +66,7 @@ pub fn launch_android(
                 crate::WindowState::default(),
                 prefs,
                 desktop,
+                safe_mode,
             );
             cc.egui_ctx
                 .options_mut(|o| o.input_options.max_click_duration = LONG_PRESS);
