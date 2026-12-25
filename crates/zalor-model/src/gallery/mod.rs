@@ -250,6 +250,8 @@ pub struct Gallery {
     /// Deleted chats: nothing up to this time comes back.
     dropped: HashMap<ConvId, i64>,
     revision: u64,
+    /// The changes that took something away.
+    removals: u64,
     /// The gallery was opened: the index follows changes.
     pub(crate) wanted: bool,
     pub(crate) loading: bool,
@@ -262,6 +264,12 @@ impl Gallery {
     /// Changes with every change of the items.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Changes when something left or was replaced: a list must follow at once, while new
+    /// arrivals can wait a moment.
+    pub fn removals(&self) -> u64 {
+        self.removals
     }
 
     /// The history is being read.
@@ -309,6 +317,7 @@ impl Gallery {
         let Some((ts, parts)) = self.by_msg.remove(&(conv.clone(), msg.clone())) else {
             return false;
         };
+        self.removals += 1;
         for part in 0..parts {
             self.items
                 .remove(&(Reverse(ts), conv.clone(), msg.clone(), part));

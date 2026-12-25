@@ -819,7 +819,7 @@ fn scrubber(page: &mut Gallery, ui: &mut Ui, layout: &Layout, strip: Rect, view_
         strip.y_range(),
         egui::Stroke::new(1.0, p.divider),
     );
-    ui.painter().rect_filled(bar, 3.0, p.primary_fill);
+    ui.painter().rect_filled(bar, radius::SMALL, p.primary_fill);
     focus_ring(ui, &response, bar.expand(3.0), radius::SMALL, p.primary);
     if (response.dragged() || response.has_focus() || response.hovered()) && !words.is_empty() {
         let galley = ui

@@ -13,6 +13,18 @@
   with the format bar it still indents).
 - An off switch is easier to see; the member count stays readable in narrow windows.
 
+### Gallery
+- A Gallery section lists the photos, videos, files, links and voice messages of every chat that
+  are on this device, by month, with filters by kind, chat, sender and date, a date scrubber and
+  four picture sizes (buttons, pinch, Ctrl+wheel).
+- Select several (Shift-click, drag, or press and hold and drag) to save, forward, delete for
+  you, or remove the downloaded files; deletions can be undone for five seconds.
+- "On this day" shows photos from the same date in earlier years. It can be switched off, chats
+  and people can be left out, and a daily notification is off unless switched on (desktop only).
+- "Find similar pictures" compares downloaded pictures and removes only what you confirm.
+- Forwarding or deleting an old message kept only in the history on this device may be refused
+  as "not loaded" until its chat is opened.
+
 ### Places
 - A received place is a card with its name, address and coordinates, and a dialog that copies
   them or opens a map when pressed (the phone's map app on Android; OpenStreetMap or Google Maps

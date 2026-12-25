@@ -207,7 +207,7 @@ fn tiles(
             0,
         ),
         (
-            Icon::Glyph(icons::IMAGE),
+            Icon::Glyph(icons::SQUARES_FOUR),
             t("gal.title"),
             Section::Gallery,
             0,
@@ -330,13 +330,22 @@ fn account_button(ui: &Ui, state: &State, salt: &str, center: Pos2, side: f32) -
     response.clicked()
 }
 
+/// Whether the bar of a window this wide leaves Cloud storage out.
+pub(crate) fn bar_folds_storage(width: f32, state: &State) -> bool {
+    let cells = if state.todo().is_enabled() { 8.0 } else { 7.0 };
+    width / cells < crate::tokens::size::TOUCH_TARGET
+}
+
 /// The rail as a bottom bar for narrow windows (the whole bar panel): account, Messages,
 /// Contacts, Starred, To-do, Cloud storage and Settings spread evenly.
 pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> {
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
-    let cell = rect.width() / if state.todo().is_enabled() { 8.0 } else { 7.0 };
+    let cells = if state.todo().is_enabled() { 8.0 } else { 7.0 };
+    // Where eight do not fit a finger each, Cloud storage is behind the gallery.
+    let fold = bar_folds_storage(rect.width(), state);
+    let cell = rect.width() / if fold { cells - 1.0 } else { cells };
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
     if state.account().is_some() {
@@ -367,7 +376,7 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
             0,
         ),
         (
-            Icon::Glyph(icons::IMAGE),
+            Icon::Glyph(icons::SQUARES_FOUR),
             t("gal.title"),
             Some(Section::Gallery),
             0,
@@ -389,7 +398,8 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     let todo_on = state.todo().is_enabled();
     let shown = tiles
         .into_iter()
-        .filter(|t| t.2 != Some(Section::Todo) || todo_on);
+        .filter(|t| t.2 != Some(Section::Todo) || todo_on)
+        .filter(|t| t.2 != Some(Section::Cloud) || !fold);
     // Seven cells on the narrowest phone are thinner than a tile.
     let width = TILE.x.min(cell);
     for (i, (icon, hint, target, unread)) in shown.enumerate() {

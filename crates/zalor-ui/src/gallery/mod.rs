@@ -28,6 +28,8 @@ use crate::{icons, theme, time_fmt};
 
 /// How long a deletion can be taken back.
 pub(crate) const UNDO_SECONDS: f64 = 5.0;
+/// From this many items, arrivals are listed at most once a second.
+const LONG: usize = 20_000;
 /// The most messages saved in one go.
 const MAX_SAVE: usize = 200;
 /// Below this width the filters are behind a button.
@@ -51,6 +53,7 @@ pub(crate) enum Action {
     CloseSimilar,
     View(Vec<ViewerItem>, usize),
     Video(String, String),
+    CloudStorage,
 }
 
 /// What the app knows that the page does not.
@@ -61,6 +64,8 @@ pub(crate) struct Cx {
     pub copies: bool,
     /// The app can show the "On this day" notification.
     pub notifications: bool,
+    /// The bottom bar has no room for Cloud storage: it is offered here.
+    pub cloud: bool,
 }
 
 /// A deletion that waits to be undone.
@@ -76,6 +81,7 @@ struct Pending {
 #[derive(Clone, PartialEq)]
 struct Built {
     revision: u64,
+    removals: u64,
     filter: Filter,
     chats: u64,
     pending: usize,
@@ -88,6 +94,9 @@ pub(crate) struct Gallery {
     filter: Filter,
     view: view::View,
     built: Option<Built>,
+    built_at: i64,
+    /// Arrivals wait to be listed.
+    late: bool,
     grid: grid::Grid,
     selection: BTreeSet<ItemKey>,
     selecting: bool,
@@ -174,6 +183,7 @@ impl Gallery {
         }
         let built = Built {
             revision: state.gallery().revision(),
+            removals: state.gallery().removals(),
             filter: self.filter.clone(),
             chats: hasher.finish(),
             pending: self.pending.as_ref().map_or(0, |p| p.hidden.len()),
@@ -184,6 +194,20 @@ impl Gallery {
         if !over && self.built.as_ref() == Some(&built) {
             return;
         }
+        // Listing a very long gallery takes a few frames' time: a burst of new messages is
+        // listed once a second. Anything that takes something away is not put off.
+        let only_more = self.built.as_ref().is_some_and(|old| {
+            Built {
+                revision: built.revision,
+                ..old.clone()
+            } == built
+        });
+        if !over && only_more && self.view.items.len() > LONG && now < self.built_at + 1_000 {
+            self.late = true;
+            return;
+        }
+        self.built_at = now;
+        self.late = false;
         let none = BTreeSet::new();
         let hidden = self.pending.as_ref().map_or(&none, |p| &p.hidden);
         let keep = |i: &GalleryItem| prefs.brings_up(i);
@@ -219,6 +243,10 @@ impl Gallery {
             let left = u64::try_from(e - cx.now).unwrap_or(0).min(60_000);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(left));
+        }
+        if self.late {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
         }
         let p = theme::palette(ui);
         egui::Frame::new().fill(p.page_bg).show(ui, |ui| {
@@ -336,6 +364,9 @@ impl Gallery {
             if cx.copies && Button::text(t("gal.similar")).show(ui).clicked() {
                 self.similar.open();
                 out.push(Action::FindSimilar);
+            }
+            if cx.cloud && Button::text(t("rail.storage")).show(ui).clicked() {
+                out.push(Action::CloudStorage);
             }
             if Button::text(t("gal.memories_options")).show(ui).clicked() {
                 self.dialog = Some(dialogs::Dialog::Memories);

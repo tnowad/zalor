@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, Timelike};
 use zalor_model::gallery::{GalleryItem, GalleryKind};
 use zalor_model::{ConvId, MsgId, State, Timestamp, UserId};
 
@@ -53,6 +53,34 @@ impl Filter {
                 When::Days(n) => item.ts.millis() >= now - i64::from(n) * 86_400_000,
                 When::Year(y) => year == Some(y),
             }
+    }
+}
+
+/// The date of each of many times, newest first: a local day is worked out once, as that is
+/// the slow part with a hundred thousand of them.
+#[derive(Default)]
+struct Dates {
+    clock: time_fmt::LocalClock,
+    /// The times from this local midnight to 23 hours later (every day is that long).
+    day: Option<(i64, NaiveDate)>,
+}
+
+impl Dates {
+    fn date(&mut self, ts: Timestamp) -> Option<NaiveDate> {
+        const SURE: i64 = 23 * 3_600_000;
+        if let Some((start, date)) = self.day
+            && (start..start + SURE).contains(&ts.millis())
+        {
+            return Some(date);
+        }
+        let at = self.clock.naive(ts)?;
+        let since = i64::from(at.time().num_seconds_from_midnight()) * 1_000;
+        // A day the clocks jump in is not remembered from its changed part.
+        self.day = Some((ts.millis() - since, at.date()));
+        if self.clock.date(Timestamp(ts.millis() - since)) != Some(at.date()) {
+            self.day = None;
+        }
+        Some(at.date())
     }
 }
 
@@ -107,7 +135,7 @@ pub(crate) fn build(
     memories_of: Option<&dyn Fn(&GalleryItem) -> bool>,
 ) -> View {
     let mut view = View::default();
-    let mut dates = time_fmt::LocalClock::default();
+    let mut dates = Dates::default();
     let today = time_fmt::local_date(Timestamp(now));
     for item in state.gallery_shown(now) {
         if !hidden.is_empty() && hidden.contains(&key(item)) {

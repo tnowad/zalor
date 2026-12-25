@@ -27,6 +27,8 @@ impl UiApp {
                 .desktop
                 .as_ref()
                 .is_some_and(|d| d.hooks.notifies_on_this_day()),
+            cloud: self.mode.single_pane()
+                && crate::rail::bar_folds_storage(ui.ctx().content_rect().width(), core.state()),
         };
         let mut prefs = GalleryPrefs::clone(&self.app_prefs.gallery);
         let actions = egui::CentralPanel::default()
@@ -126,6 +128,9 @@ impl UiApp {
                 core.dispatch_all(command);
             }
             Action::CloseSimilar => core.state_mut().forget_similar_pictures(),
+            Action::CloudStorage => {
+                self.leave(core, super::leave::Leave::Section(Section::Cloud));
+            }
             Action::View(items, at) => image_viewer::open(ctx, items, at),
             Action::Video(url, name) => {
                 #[cfg(not(target_arch = "wasm32"))]

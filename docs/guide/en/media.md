@@ -47,6 +47,22 @@ zalor warns before opening a kind of file that could be unsafe. Say no if you di
 Zalo's servers delete files after a while. **File is expired** means it cannot be fetched any
 more: ask the sender again. Save what you want to keep.
 
+## Gallery
+
+**Gallery** shows the photos, videos, files, links and voice messages of all your chats in one
+place, by month. It lists what is on this device. Narrow it by kind, chat, sender or date, drag
+the bar at the right to move through the months, and pinch or hold Ctrl while turning the wheel
+to change the picture size.
+
+To pick several, press **Select**, or drag across pictures with the mouse, or press and hold one
+and drag. Then **Save**, **Forward**, **Delete** (for you only) or **Remove from this device**
+(the downloaded files; the messages stay). A deletion can be taken back for a few seconds.
+
+**On this day** brings up photos from the same date in earlier years. Under **On this day…** you
+can switch it off, leave out a chat or a person, or ask to be told once a day with **Notify me**.
+
+**Find similar pictures** compares the downloaded pictures. Nothing is removed until you confirm.
+
 ## Free up space
 
 Open **Settings** > **Data & storage**.
