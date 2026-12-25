@@ -136,6 +136,12 @@ impl Default for FileJobs {
 }
 
 impl FileJobs {
+    /// Drops the save dialogs and jobs of the account that is leaving.
+    pub(crate) fn forget(&mut self) {
+        self.dialogs.clear();
+        self.pending.clear();
+    }
+
     /// "Save to Downloads": the download itself, or on a phone (where the app's downloads are
     /// private) a copy in the phone's Downloads folder.
     pub(crate) fn download_to_folder(

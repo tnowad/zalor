@@ -34,7 +34,7 @@ pub struct BackupRunner {
     settings: SharedSettings,
     waker: Waker,
     /// The account whose imported history is in the model. Held while history files change.
-    shown: Arc<Mutex<Option<String>>>,
+    shown: Arc<Mutex<Option<(String, u64)>>>,
     /// Run at each step of a job.
     #[cfg(test)]
     pub(super) on_step: Arc<Mutex<Option<StepHook>>>,
@@ -82,20 +82,27 @@ impl BackupRunner {
     }
 
     fn account(&self) -> Option<String> {
+        self.signed_in().map(|(uid, _)| uid)
+    }
+
+    /// The signed-in account and since which [`State::data_epoch`](zalor_model::State): its
+    /// data is read into the model again after another account had the window.
+    fn signed_in(&self) -> Option<(String, u64)> {
         let core = self.model.lock();
-        core.state()
-            .account()
-            .map(|a| a.user_id.as_str().to_owned())
+        let state = core.state();
+        let uid = state.account()?.user_id.as_str().to_owned();
+        Some((uid, state.data_epoch()))
     }
 
     /// Shows the imported history of the account that has signed in since the last call.
     pub fn follow_account(&self) {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let account = self.account();
-        if *shown == account {
+        let signed_in = self.signed_in();
+        if *shown == signed_in {
             return;
         }
-        shown.clone_from(&account);
+        shown.clone_from(&signed_in);
+        let account = signed_in.map(|(uid, _)| uid);
         // How the last job of another account ended is not this one's to read.
         self.update(|s| s.outcome = None);
         let (history, unowned) = match (&account, &self.dirs.data) {

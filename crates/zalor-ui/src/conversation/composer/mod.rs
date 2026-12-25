@@ -559,6 +559,16 @@ impl Composer {
 }
 
 impl Composer {
+    /// Saves the draft still waiting for a pause in typing: the account is about to change.
+    pub(crate) fn flush_draft(&mut self, core: &mut ModelCore) {
+        let Some(conv) = self.persist.current_conv() else {
+            return;
+        };
+        if let Some(command) = self.save_now(&conv, core.state_mut()) {
+            core.dispatch(command);
+        }
+    }
+
     /// Replies to `quote` from `conv`'s composer.
     pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
         self.drafts.entry(conv.clone()).or_default().quote = Some(quote);

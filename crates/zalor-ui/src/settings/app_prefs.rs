@@ -191,6 +191,8 @@ pub struct AppPrefs {
     pub lock_with_screen: bool,
     /// Lock after this many minutes without use; 0 is off.
     pub lock_after_idle: u16,
+    /// The user has read what adding a second account means and went on.
+    pub accounts_warned: bool,
     /// "Display Excel file contents": what pasting copied spreadsheet cells does.
     pub sheet_paste: SheetPaste,
     /// "Allow my online/busy status to be shown on taskbar" (the tray icon's dot).
@@ -300,6 +302,7 @@ impl Default for AppPrefs {
             pause_media_in_calls: true,
             lock_with_screen: true,
             lock_after_idle: 0,
+            accounts_warned: false,
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,

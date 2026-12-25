@@ -18,7 +18,7 @@ use crate::app_prefs::AppPrefs;
 use crate::backup_ui::{BackupRequest, BackupStatus};
 use crate::settings_ui::SettingsState;
 use crate::tokens::{radius, space, text};
-use crate::{avatar, brand, icons, input_mode, layout, modal, theme};
+use crate::{avatar, brand, icons, input_mode, layout, modal, switcher, theme};
 
 /// The open dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,8 @@ pub enum Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialogAction {
     Logout,
+    /// Switch to, add or remove an account.
+    Accounts(zalor_model::AccountsCommand),
     StartSync,
     CancelSync,
     DismissSync,
@@ -182,16 +184,18 @@ pub fn show(
 }
 
 /// The button picked on the expired-session prompt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expired {
     LogIn,
+    /// Go to another account; this one stays expired.
+    Switch(zalor_model::AccountsCommand),
     /// Asks for the usual confirmation first.
     LogOut,
 }
 
 /// The prompt that replaces everything else when the server ended the session
 /// ([`State::session_expired`]): not closable.
-pub fn session_expired(ctx: &Context) -> Option<Expired> {
+pub fn session_expired(ctx: &Context, state: &State) -> Option<Expired> {
     let (choice, _) = modal::show(
         ctx,
         "zalor-session-expired",
@@ -220,6 +224,10 @@ pub fn session_expired(ctx: &Context) -> Option<Expired> {
                     let log_out = Button::secondary(t("account.log_out")).full_width();
                     if log_out.show(ui).clicked() {
                         choice = Some(Expired::LogOut);
+                    }
+                    ui.add_space(space::M);
+                    if let Some(asked) = switcher::show(ui, state, switcher::Place::Plain) {
+                        choice = Some(Expired::Switch(asked));
                     }
                     choice
                 })
@@ -301,6 +309,10 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
             );
             field(ui, t("account.user_id"), account.user_id.as_str());
             profile_fields(ui, state, actions);
+            ui.add_space(space::M);
+            if let Some(asked) = switcher::show(ui, state, switcher::Place::Dialog) {
+                actions.push(DialogAction::Accounts(asked));
+            }
         });
 }
 
@@ -310,7 +322,12 @@ fn account_buttons(ui: &mut Ui, state: &State) -> Option<Choice> {
     state.account()?;
     let p = theme::palette(ui);
     let settings = format!("{} {}", icons::GEAR_SIX, t("rail.settings"));
-    let log_out = format!("{} {}", icons::SIGN_OUT, t("account.log_out"));
+    let words = if state.other_accounts().is_empty() {
+        "account.log_out"
+    } else {
+        "accounts.logout_this"
+    };
+    let log_out = format!("{} {}", icons::SIGN_OUT, t(words));
     ui.painter()
         .hline(ui.max_rect().x_range(), ui.cursor().min.y, (1.0, p.divider));
     ui.add_space(space::M);

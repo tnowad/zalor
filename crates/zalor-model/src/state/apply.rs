@@ -70,6 +70,12 @@ impl State {
                 self.terminated = None;
                 follow_ups.push(Command::LoadConversations);
             }
+            ClientEvent::Accounts(accounts) => self.other_accounts = accounts,
+            ClientEvent::AccountSwitched { next, cache } => {
+                self.switch_accounts(next, cache);
+                follow_ups.push(Command::Accounts(crate::AccountsCommand::Switched));
+            }
+            ClientEvent::AccountKept => self.switching = false,
             ClientEvent::LoggedOut { reason } => {
                 if let Some(account) = self.account().or(self.kept_account.as_ref()) {
                     self.signed_out = Some(account.user_id.clone());
@@ -348,7 +354,7 @@ impl State {
 
     /// Back to signed out, with nothing of the account left in the model (its files are not
     /// this function's business).
-    fn end_sign_in(&mut self, reason: Option<String>) {
+    pub(crate) fn end_sign_in(&mut self, reason: Option<String>) {
         self.clear_account_data();
         self.sync = None;
         self.call = None;
@@ -438,6 +444,21 @@ impl State {
         self.e2ee_listed = (false, false);
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
+        // Conversation ids repeat across accounts (a friend or a group of both).
+        self.auto_replies = crate::auto_reply::AutoReplies::default();
+        self.busy = crate::busy::BusyStats::default();
+        self.e2ee.clear();
+        self.e2ee_offer = None;
+        self.e2ee_notices.clear();
+        self.unencrypted.clear();
+        self.voice_texts.clear();
+        self.ongoing_calls.clear();
+        self.shown_apart.clear();
+        self.expired.clear();
+        self.keep_failed.clear();
+        self.e2ee_setup = crate::e2ee::E2eeSetup::default();
+        self.banks.clear();
+        self.quick = crate::quick::QuickManage::default();
         self.active = None;
         self.watched = None;
         self.opened_lately.clear();

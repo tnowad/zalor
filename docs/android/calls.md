@@ -90,7 +90,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 
 ## G. Account management
 
-- [ ] Several accounts: add and switch — ❌ — as parity — L — yes — str_add_account, SwitchAccountView — Left: large, not built
+- [x] Several accounts: add and switch — 🧪 — as parity — L — yes — str_add_account, SwitchAccountView — Built (docs/accounts.md): one account connected at a time; not tried against Zalo
 - [ ] Create a username (once, irreversible) — ❌ — 6-20 characters; zalor only searches by username — S — yes — str_create_username_*. Wire not traced — Needs user decision (irreversible); wire not traced
 - [ ] Change phone number (notify friends) — ❌ — OTP by SMS or call — L — adapted — str_change_phone*, `/api/register/allowChangePhoneNumber`, status cmd 515. FLAG account loss — Needs user decision (account loss)
 - [ ] Link / change / unlink email (OTP) — ❌ — M — yes — str_setting_email_*, str_email_otp_*. Wire not traced — Left: wire not traced

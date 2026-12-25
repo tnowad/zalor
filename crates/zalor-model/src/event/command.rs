@@ -22,6 +22,8 @@ pub enum Command {
     /// After [`ClientEvent::SessionExpired`](crate::ClientEvent::SessionExpired): forget the stored session (the chat cache stays
     /// until another account signs in) and show a login QR code.
     LogInAgain,
+    /// Switch between remembered accounts, add or remove one.
+    Accounts(crate::AccountsCommand),
     LoadConversations,
     /// Read the group list again if it was not read lately: something cached of a group is to
     /// be checked against it. Answered by [`ClientEvent::GroupsListed`](crate::ClientEvent::GroupsListed).
@@ -390,6 +392,7 @@ zalo_redact::redacted_debug!(
         Logout,
         DeleteImportedHistory,
         LogInAgain,
+        Accounts,
         LoadConversations,
         CheckGroups,
         LoadHistory,

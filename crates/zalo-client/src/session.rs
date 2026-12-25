@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 use crate::hosts::HostMap;
 use crate::http::StoredCookie;
+use crate::roster::Roster;
 use crate::seal::SealedSecrets;
 
 /// File name of the session inside the data directory.
@@ -415,6 +416,14 @@ impl<B: SecretBackend> SplitSessionStore<B> {
         self
     }
 
+    /// Whether `uid` is also remembered beside this file ([`crate::roster`]).
+    fn parked(&self, uid: &str) -> bool {
+        self.file
+            .path()
+            .parent()
+            .is_some_and(|root| Roster::new(root).contains(uid))
+    }
+
     fn account(uid: &str) -> String {
         format!("session:{uid}")
     }
@@ -554,8 +563,9 @@ impl<B: SecretBackend> SessionStore for SplitSessionStore<B> {
         }
         // Housekeeping once the new state is committed: the stale entry of the replaced
         // account, or of this one when the secrets now live in the file.
+        // A remembered account's file still refers to its entry.
         if let Some(old) = previous
-            && (old != session.uid || !in_keyring)
+            && ((old != session.uid && !self.parked(&old)) || (old == session.uid && !in_keyring))
         {
             let _ = self.backend.delete(&Self::account(&old));
         }
@@ -565,6 +575,7 @@ impl<B: SecretBackend> SessionStore for SplitSessionStore<B> {
     fn clear(&self) -> Result<()> {
         let _guard = lock();
         if let Some(f) = self.file.read().ok().flatten()
+            && !self.parked(&f.session.uid)
             && let Err(e) = self.backend.delete(&Self::account(&f.session.uid))
         {
             // Logging out must still take effect.
@@ -633,7 +644,40 @@ impl SecretBackend for KeyringBackend {
 /// The default store at the default path: keyring-backed (with a file fallback) when the
 /// `keyring` feature is on and [`keyring_enabled`], plain file otherwise.
 pub fn default_store() -> Result<Box<dyn SessionStore>> {
-    let file = FileSessionStore::at_default_path()?;
+    store_at(FileSessionStore::at_default_path()?)
+}
+
+/// The store of account `uid`: the default one when it is the active account, else its parked
+/// file ([`crate::roster`]), which stays where it is.
+pub fn store_for(uid: &str) -> Result<Box<dyn SessionStore>> {
+    let roster = Roster::new(data_dir()?);
+    match roster.path(uid) {
+        _ if roster.active_uid().as_deref() == Some(uid) => default_store(),
+        Some(path) if roster.contains(uid) => store_at(FileSessionStore::new(path)),
+        _ => Err(Error::Storage(
+            "that account is not remembered on this computer".into(),
+        )),
+    }
+}
+
+/// Removes the login of one remembered account, active or not.
+pub fn forget_account(uid: &str) -> Result<()> {
+    let _guard = lock();
+    let roster = Roster::new(data_dir()?);
+    if let Some(sealed) = SealedSecrets::installed()? {
+        return roster.forget(uid, Some(&sealed));
+    }
+    #[cfg(all(feature = "keyring", not(target_os = "android")))]
+    {
+        roster.forget(uid, Some(&KeyringBackend::default()))
+    }
+    #[cfg(any(not(feature = "keyring"), target_os = "android"))]
+    {
+        roster.forget(uid, None)
+    }
+}
+
+fn store_at(file: FileSessionStore) -> Result<Box<dyn SessionStore>> {
     // A phone's sealed storage, whatever the preference says.
     if let Some(sealed) = SealedSecrets::installed()? {
         return Ok(Box::new(SplitSessionStore::new(file, sealed)));

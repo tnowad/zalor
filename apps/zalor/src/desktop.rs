@@ -334,6 +334,12 @@ impl DesktopHooks for DesktopIntegration {
         self.speaker.status()
     }
 
+    fn forget_account(&mut self, uid: &str) {
+        if let Some(storage) = &self.storage {
+            storage.forget_account(uid);
+        }
+    }
+
     fn storage_status(&mut self) -> zalor_ui::StorageStatus {
         self.storage
             .as_ref()

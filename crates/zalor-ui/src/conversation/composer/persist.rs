@@ -213,6 +213,11 @@ impl Persist {
         }
     }
 
+    /// The conversation whose input is open.
+    pub(super) fn current_conv(&self) -> Option<ConvId> {
+        self.current.as_ref().map(|c| c.0.clone())
+    }
+
     /// Hands the model `conv`'s draft if it differs from what was handed over.
     fn flush(
         &mut self,

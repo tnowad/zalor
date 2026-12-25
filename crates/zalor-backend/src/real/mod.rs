@@ -307,8 +307,17 @@ struct Runner<P: Platform> {
     /// The account of the latest sign-in, kept when its session expires so that a sign-out
     /// still knows whose files to remove.
     account: Option<String>,
+    /// The signed-in account as the list of accounts shows it.
+    profile: Option<zalo_client::roster::Remembered>,
+    /// Other accounts are remembered ([`session::switch`]).
+    has_others: bool,
+    /// Closes the event sink of the current sign-in's tasks.
+    gate: Option<zalor_ui::EventGate>,
+    /// Another account took over and the model has not said so yet: what is asked for
+    /// meanwhile was meant for the one before ([`session::switch`]).
+    stale: bool,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 5], String)>,
+    ended: Vec<(String, files::Fence, [list_store::Writer; 5])>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,

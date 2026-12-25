@@ -283,13 +283,19 @@ fn main() -> ExitCode {
         // Before the client: its start removes what earlier sign-outs left, traces included.
         migrate_account_data(dirs.as_ref().map(|d| d.config.as_path()));
     }
-    let loaded = config_dir
+    let mut loaded = config_dir
         .as_deref()
         .map(settings::load)
         .unwrap_or_default();
     // Wrong tries of the app lock survive a restart.
     if !fake && let Some(dir) = &config_dir {
         zalor_ui::app_lock_ui::keep_tries_in(dir);
+    }
+    if let Some(dir) = config_dir.as_deref()
+        && !fake
+        && let Ok(data) = zalo_client::session::data_dir()
+    {
+        settings::forget_removed(dir, &data, &mut loaded);
     }
     zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
     let quiet_hours = loaded.app_prefs().notify.dnd;

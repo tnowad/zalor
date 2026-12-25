@@ -426,6 +426,35 @@ fn an_accounts_imported_history_is_shown_to_it_only() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// Switching leaves the model empty of it, also when the runner never saw the other account.
+#[test]
+fn imported_history_is_shown_again_after_switching_away_and_back() {
+    let root = temp("back-again");
+    let (runner, model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1"])])).unwrap();
+    runner.follow_account();
+    assert!(shows(&model, "1"));
+    for uid in ["other", "me"] {
+        model
+            .lock()
+            .state_mut()
+            .apply(ClientEvent::AccountSwitched {
+                next: Some(Account {
+                    user_id: UserId::new(uid),
+                    display_name: uid.into(),
+                    phone: None,
+                    avatar_url: None,
+                }),
+                cache: None,
+            });
+    }
+    assert!(!shows(&model, "1"));
+    runner.follow_account();
+    assert!(shows(&model, "1"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn an_old_history_that_identifies_its_account_goes_to_that_account() {
     let root = temp("identified");

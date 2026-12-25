@@ -7,6 +7,7 @@ use std::sync::Arc;
 use zalo_client::imei::DeviceId;
 use zalo_client::login::qr::QrOptions;
 use zalo_client::realtime::FileQueueStore;
+use zalo_client::roster::{Remembered, Roster};
 use zalo_client::session::default_store;
 use zalo_client::{CookieJar, ReqwestTransport, Session, Transport};
 use zalo_realtime::{
@@ -24,6 +25,18 @@ pub trait Platform: Send + Sync + 'static {
     fn load_session(&self) -> zalo_client::Result<Option<Session>>;
     fn save_session(&self, session: &Session) -> zalo_client::Result<()>;
     fn clear_session(&self) -> zalo_client::Result<()>;
+
+    /// The accounts remembered beside the active one (`zalo_client::roster`).
+    fn remembered(&self) -> Vec<Remembered>;
+    /// Keeps the active account among them, so that saving another session does not lose it;
+    /// `label` names it.
+    fn park_session(&self, label: &Remembered) -> zalo_client::Result<()>;
+    /// Makes a remembered account the active one, parking the one that was.
+    fn activate_session(&self, uid: &str) -> zalo_client::Result<()>;
+    /// The active account `uid` needs no copy among the remembered ones.
+    fn unpark_session(&self, uid: &str);
+    /// Removes the login of a remembered account, active or not.
+    fn forget_session(&self, uid: &str) -> zalo_client::Result<()>;
 
     /// The device identity for a new login (loaded, or created and saved).
     fn login_device(&self) -> zalo_client::Result<DeviceId>;
@@ -179,6 +192,10 @@ pub fn open_with_system(path: &Path) -> Result<(), String> {
     opened.map_err(|e| format!("cannot open the file: {e}"))
 }
 
+fn roster() -> zalo_client::Result<Roster> {
+    Ok(Roster::new(zalo_client::session::data_dir()?))
+}
+
 /// The real thing: the default session store (keyring when available), the device file, reqwest
 /// and tokio-tungstenite, and the queue cursors in a file next to the session.
 #[derive(Debug, Default, Clone, Copy)]
@@ -207,6 +224,28 @@ impl Platform for SystemPlatform {
 
     fn clear_session(&self) -> zalo_client::Result<()> {
         default_store()?.clear()
+    }
+
+    fn remembered(&self) -> Vec<Remembered> {
+        roster().map(|r| r.list()).unwrap_or_default()
+    }
+
+    fn park_session(&self, label: &Remembered) -> zalo_client::Result<()> {
+        roster()?.park(Some(label))
+    }
+
+    fn activate_session(&self, uid: &str) -> zalo_client::Result<()> {
+        roster()?.activate(uid)
+    }
+
+    fn unpark_session(&self, uid: &str) {
+        if let Err(e) = roster().and_then(|r| r.unpark(uid)) {
+            log::warn!("a copy of the session is left among the other accounts: {e}");
+        }
+    }
+
+    fn forget_session(&self, uid: &str) -> zalo_client::Result<()> {
+        zalo_client::session::forget_account(uid)
     }
 
     fn login_device(&self) -> zalo_client::Result<DeviceId> {
@@ -309,7 +348,7 @@ impl Platform for SystemPlatform {
     }
 
     fn cache_dir(&self) -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "", "zalor").map(|d| d.cache_dir().to_path_buf())
+        zalo_client::accounts::cache_dir()
     }
 
     fn forget_failed_urls(&self) {

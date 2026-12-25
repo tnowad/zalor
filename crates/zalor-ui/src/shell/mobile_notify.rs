@@ -74,6 +74,8 @@ pub struct StoredPrefs {
     pub look: crate::look::LookPrefs,
     /// Keys, contrast and motion.
     pub access: crate::app_prefs::AccessPrefs,
+    /// The warning before a second account was accepted.
+    pub accounts_warned: bool,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -96,6 +98,7 @@ impl StoredPrefs {
             files: prefs.files.clone(),
             look: prefs.look.clone(),
             access: prefs.access.clone(),
+            accounts_warned: prefs.accounts_warned,
             extra: serde_json::Map::new(),
         }
     }
@@ -112,6 +115,7 @@ impl StoredPrefs {
             files: self.files.clone(),
             look: self.look.clone(),
             access: self.access.clone(),
+            accounts_warned: self.accounts_warned,
             ..AppPrefs::default()
         }
     }

@@ -832,6 +832,22 @@ fn history_ask(data: &Path, account: &str) -> Option<HistoryAsk> {
     }
 }
 
+/// Removes everything of account `uid` but its login and keys.
+pub fn forget(dirs: &Dirs, uid: &str) -> io::Result<()> {
+    if !plain(uid) {
+        return Ok(());
+    }
+    // Not under a cache write that is still of that account.
+    let _files = crate::cache::files(&dirs.data);
+    let mut failure = None;
+    for path in account_paths(dirs, uid) {
+        if let Err(e) = remove_counted(&path) {
+            failure = Some(e);
+        }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
 // ---- the runner ------------------------------------------------------------------------------
 
 /// Runs storage jobs for the Settings page and reports their status.
@@ -867,6 +883,22 @@ impl StorageRunner {
     fn update(&self, f: impl FnOnce(&mut StorageStatus)) {
         f(&mut self.status.lock().unwrap_or_else(PoisonError::into_inner));
         self.waker.wake();
+    }
+
+    /// Removes, on its own thread, what an account removed from this device leaves besides what
+    /// signing out removes: everything but its login and keys ([`forget`]).
+    pub fn forget_account(&self, uid: &str) {
+        let (dirs, uid) = (self.dirs.clone(), uid.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name("zalor-forget".into())
+            .spawn(move || {
+                if let Err(e) = forget(&dirs, &uid) {
+                    log::warn!("cannot remove an account's files: {}", e.kind());
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot remove an account's files: {e}");
+        }
     }
 
     /// Starts `request` on its own thread. Ignored while another job runs.
@@ -1013,6 +1045,7 @@ impl StorageRunner {
         let gone = crate::cache::sign_outs(&dirs.data, account) != session;
         self.update(|s| {
             s.busy = false;
+            account.clone_into(&mut s.account);
             s.report = (!gone).then_some(report);
             s.outcome = outcome.filter(|_| !gone);
         });
@@ -1033,6 +1066,43 @@ mod tests {
             config: Some(root.path().join("config")),
             old_history: None,
         }
+    }
+
+    #[test]
+    fn forgetting_an_account_takes_all_of_its_files_and_no_other() {
+        let root = TempDir::new("zalor-forget");
+        let d = dirs(&root);
+        let of = |uid: &str| {
+            [
+                d.data.join(format!("imported-history/{uid}.json")),
+                d.data.join(format!("attachments/{uid}.json")),
+                d.data.join(format!("drafts/{uid}.json")),
+                d.data.join(format!("media/{uid}/ZaloDownloads/a.pdf")),
+                d.config
+                    .as_ref()
+                    .unwrap()
+                    .join(format!("accounts/{uid}.json")),
+            ]
+        };
+        let keys = d.data.join("e2ee/old.json");
+        for file in of("old").iter().chain(&of("me")).chain([&keys]) {
+            put(file, 1);
+        }
+        forget(&d, "old").unwrap();
+        for file in of("old") {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        for file in of("me").iter().chain([&keys]) {
+            assert!(file.exists(), "{}", file.display());
+        }
+    }
+
+    #[test]
+    fn the_names_shared_with_the_command_line_match() {
+        assert_eq!(
+            zalo_client::accounts::PREFS_DIR,
+            zalor_ui::account_prefs::DIR
+        );
     }
 
     fn put(path: &Path, len: usize) {

@@ -117,6 +117,7 @@ pub use message::translate;
 pub use message::urgency;
 pub use state::GALLERY_MAX_ACT;
 pub use state::limit_held_media;
+pub use state::{AccountsCommand, Leaving, RememberedAccount};
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};

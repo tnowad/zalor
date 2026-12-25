@@ -119,6 +119,8 @@ pub struct StorageStatus {
     pub busy: bool,
     /// The last scan. Kept until the next one finishes.
     pub report: Option<StorageReport>,
+    /// Whose data [`Self::report`] measures; empty before the first scan.
+    pub account: String,
     /// How the last clean-up ended, until the user starts another job.
     pub outcome: Option<StorageOutcome>,
 }

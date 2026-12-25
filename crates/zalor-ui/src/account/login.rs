@@ -3,6 +3,7 @@
 
 use crate::components::scroll::finger_scroll;
 use crate::i18n::{Lang, t, tf};
+use crate::switcher;
 use crate::tokens::{pad, radius, text};
 use std::time::Duration;
 
@@ -18,6 +19,8 @@ use crate::{brand, qr, theme};
 pub enum LoginAction {
     /// Request a (new) QR code.
     StartQr,
+    /// Go to an account remembered on this computer.
+    Account(zalor_model::AccountsCommand),
     /// "Sign in with phone number" and what its form asks.
     OpenPassword,
     Password(crate::password_ui::PasswordAction),
@@ -199,6 +202,20 @@ impl LoginScreen {
                             .size(crate::theme::scaled(text::CAPTION))
                             .color(p.text_secondary),
                     );
+                    if !state.other_accounts().is_empty() {
+                        ui.add_space(space::L);
+                        // As wide as the card, and off the window's edges like it.
+                        let width = (ui.available_width() - 2.0 * space::M).min(380.0);
+                        ui.allocate_ui(vec2(width, 0.0), |ui| {
+                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                if let Some(asked) =
+                                    switcher::show(ui, state, switcher::Place::Plain)
+                                {
+                                    action = Some(LoginAction::Account(asked));
+                                }
+                            });
+                        });
+                    }
                     ui.add_space(space::XXL);
                     if let Some(chosen) = language_links(ui) {
                         action = Some(chosen);

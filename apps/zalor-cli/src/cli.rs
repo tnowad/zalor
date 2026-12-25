@@ -25,6 +25,11 @@ pub const EXIT_HELP: &str = "Exit codes:
     after_help = EXIT_HELP
 )]
 pub struct Cli {
+    /// Run as this remembered account (see `zalor accounts`) instead of the active one, which
+    /// stays the active one. With `tail` or `sync` beside the running app, two accounts are
+    /// connected at once, both with this computer's one device ID
+    #[arg(long, global = true, value_name = "UID")]
+    pub account: Option<String>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -34,9 +39,11 @@ pub enum Command {
     /// Log in by scanning a QR code with the Zalo app, and save the session
     Login(LoginArgs),
     /// Delete the stored session (local only; the server session is not revoked)
-    Logout,
+    Logout(LogoutArgs),
     /// Show the stored session's account id and age (no network)
     Whoami,
+    /// List the accounts remembered on this computer (no network)
+    Accounts,
     /// Show your own profile (connects to Zalo)
     Me(OutputArgs),
     /// List your friends (connects to Zalo)
@@ -87,7 +94,23 @@ pub enum Command {
 }
 
 #[derive(Args)]
+pub struct LogoutArgs {
+    /// Also delete everything else of the account on this computer, as the app's "Remove from
+    /// this device" does (docs/accounts.md). Encrypted-chat keys and files you saved stay.
+    #[arg(long)]
+    pub remove: bool,
+}
+
+#[derive(Args)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub struct LoginArgs {
+    /// Keep the account that is signed in and add another (docs/accounts.md). Without it, and
+    /// with no other account remembered, the new login replaces the stored one. Asks first.
+    #[arg(long)]
+    pub add: bool,
+    /// Answer the question of `--add` with yes, for a script.
+    #[arg(long, requires = "add")]
+    pub yes: bool,
     /// `zpw_type` / `type` sent to Zalo (23 macOS, 24 Windows, 25 Linux, 30 web).
     /// Defaults to what Zalo PC sends on this OS.
     #[arg(long, value_name = "N")]

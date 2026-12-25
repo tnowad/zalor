@@ -305,11 +305,13 @@ impl Toaster for SystemToaster {
         self.forget_if_restarted();
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let ids: Vec<u32> = {
+            let mut ids: Vec<u32> = {
                 let mut shown = lock(&self.shown);
                 shown.by_conv.clear();
                 shown.by_id.drain().map(|(id, _)| id).collect()
             };
+            // The calls' name their callers too.
+            ids.extend(std::mem::take(&mut self.calls).into_values());
             if let Some(bus) = self.bus() {
                 for id in ids {
                     bus.close(id);

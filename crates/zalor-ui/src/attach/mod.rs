@@ -265,6 +265,18 @@ impl AttachUi {
         self.unowned.clone_from(&other.unowned);
     }
 
+    /// Drops every dialog, picker and capture still open for a chat: the next account may have
+    /// a chat of the same id, and must not be sent what was picked for the one before.
+    pub(crate) fn forget(&mut self) {
+        self.dialogs.clear();
+        self.shot = (None, Shot::Idle);
+        self.contacts = None;
+        self.docs = None;
+        self.bank = None;
+        self.editing = None;
+        self.notice = None;
+    }
+
     /// Takes the saved bank accounts of the account that is signed in now.
     pub fn set_account(&mut self, account: Option<&str>) {
         if self.account.as_deref() == account {

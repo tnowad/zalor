@@ -21,6 +21,7 @@ use zalo_client::api::{
 use zalo_client::http::{HttpRequest, HttpResponse};
 use zalo_client::imei::{DeviceId, zalo_pc_user_agent};
 use zalo_client::login::qr::QrOptions;
+use zalo_client::roster::Remembered;
 use zalo_client::sync2::{
     HistoryStore, IDENTITY_FILE, SyncResult, SyncedConversation, SyncedMessage,
 };
@@ -145,6 +146,9 @@ struct TestPlatform {
     connector: FakeConnector,
     queues: Arc<MemoryQueueStore>,
     sync_root: PathBuf,
+    /// The accounts remembered beside the stored session.
+    parked: Arc<Mutex<Parked>>,
+    gates: Arc<Gates>,
 }
 
 /// Put in a test's data directory to make the wait for a disappearing time short.
@@ -159,6 +163,38 @@ impl TestPlatform {
         }
     }
 }
+
+/// Holds the next call of its name until the test lets it go.
+#[derive(Default)]
+struct Gates {
+    save_session: Gate,
+    remembered: Gate,
+}
+
+#[derive(Default)]
+struct Gate(Mutex<Option<GateEnds>>);
+
+type GateEnds = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
+impl Gate {
+    /// The next call reports on the first end and waits for the second.
+    fn hold(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered, at_gate) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *self.0.lock().unwrap() = Some((entered, released));
+        (at_gate, release)
+    }
+
+    fn pass(&self) {
+        let gate = self.0.lock().unwrap().take();
+        if let Some((entered, released)) = gate {
+            let _ = entered.send(());
+            let _ = released.recv_timeout(WAIT);
+        }
+    }
+}
+
+type Parked = std::collections::BTreeMap<String, (Session, Remembered)>;
 
 impl Platform for TestPlatform {
     type Transport = Arc<ScriptedTransport>;
@@ -177,6 +213,7 @@ impl Platform for TestPlatform {
     }
 
     fn save_session(&self, session: &Session) -> zalo_client::Result<()> {
+        self.gates.save_session.pass();
         *self.store.lock().unwrap() = Some(session.clone());
         Ok(())
     }
@@ -185,6 +222,65 @@ impl Platform for TestPlatform {
         self.cleared
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *self.store.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn remembered(&self) -> Vec<Remembered> {
+        self.gates.remembered.pass();
+        let parked = self.parked.lock().unwrap();
+        parked.values().map(|(_, label)| label.clone()).collect()
+    }
+
+    fn park_session(&self, label: &Remembered) -> zalo_client::Result<()> {
+        if let Some(s) = self.store.lock().unwrap().clone() {
+            let label = label.clone();
+            self.parked
+                .lock()
+                .unwrap()
+                .insert(s.uid.clone(), (s, label));
+        }
+        Ok(())
+    }
+
+    fn activate_session(&self, uid: &str) -> zalo_client::Result<()> {
+        let current = self.store.lock().unwrap().clone();
+        if current.as_ref().is_some_and(|s| s.uid == uid) {
+            self.parked.lock().unwrap().remove(uid);
+            return Ok(());
+        }
+        let next = self.parked.lock().unwrap().remove(uid);
+        let Some((session, _)) = next else {
+            return Err(zalo_client::Error::Storage("not remembered".into()));
+        };
+        if let Some(s) = current {
+            let label = Remembered {
+                uid: s.uid.clone(),
+                name: String::new(),
+                avatar_url: None,
+            };
+            self.parked
+                .lock()
+                .unwrap()
+                .entry(s.uid.clone())
+                .or_insert((s, label));
+        }
+        *self.store.lock().unwrap() = Some(session);
+        Ok(())
+    }
+
+    fn unpark_session(&self, uid: &str) {
+        let active = self.store.lock().unwrap().as_ref().map(|s| s.uid.clone());
+        if active.as_deref() == Some(uid) {
+            self.parked.lock().unwrap().remove(uid);
+        }
+    }
+
+    fn forget_session(&self, uid: &str) -> zalo_client::Result<()> {
+        self.parked.lock().unwrap().remove(uid);
+        let mut store = self.store.lock().unwrap();
+        if store.as_ref().is_some_and(|s| s.uid == uid) {
+            *store = None;
+        }
         Ok(())
     }
 
@@ -297,6 +393,9 @@ struct Harness {
     http: Arc<ScriptedTransport>,
     server: FakeServer,
     store: Arc<Mutex<Option<Session>>>,
+    /// The other remembered accounts.
+    parked: Arc<Mutex<Parked>>,
+    gates: Arc<Gates>,
     cleared: Arc<std::sync::atomic::AtomicUsize>,
     rt: tokio::runtime::Runtime,
     /// The platform's data directory (sync key, synced history).
@@ -396,8 +495,12 @@ impl Harness {
         prepare(dir.path());
         let cleared = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let keyring = zalo_client::testing::MemorySecrets::default();
+        let parked: Arc<Mutex<Parked>> = Arc::default();
+        let gates: Arc<Gates> = Arc::default();
         let platform = TestPlatform {
             keyring: keyring.clone(),
+            parked: parked.clone(),
+            gates: gates.clone(),
             store: store.clone(),
             cleared: cleared.clone(),
             device: device.clone(),
@@ -418,6 +521,8 @@ impl Harness {
             http,
             server,
             store,
+            parked,
+            gates,
             cleared,
             rt: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -599,8 +704,8 @@ fn a_download_running_at_sign_out_writes_nothing() {
     let (mut h, _conn) = restored();
     let file = "https://file.test/held";
     let video = "https://video.test/held";
-    let release_file = h.http.hold_bytes(file);
-    let release_video = h.http.hold_bytes(video);
+    let mut release_file = h.http.hold_bytes(file);
+    let mut release_video = h.http.hold_bytes(video);
     h.http.serve_bytes(file, 200, b"old account".to_vec());
     h.http.serve_bytes(video, 200, b"old account".to_vec());
     let open = h.state.open_file(file, "a.pdf").expect("an open command");
@@ -616,10 +721,16 @@ fn a_download_running_at_sign_out_writes_nothing() {
     h.run_until("signed out", |s, _| {
         matches!(s.session(), ModelSession::SignedOut)
     });
-    let _ = release_file.send(());
-    let _ = release_video.send(());
-    // Long enough for a download that was not stopped to write what it has.
-    std::thread::sleep(Duration::from_millis(300));
+    // Stopped: each download is dropped while it still waits for its bytes, so it can write
+    // nothing. One left running would hold on and time this out.
+    h.rt.block_on(async {
+        tokio::time::timeout(WAIT, async {
+            release_file.closed().await;
+            release_video.closed().await;
+        })
+        .await
+        .expect("a download was not stopped");
+    });
     let root = h.dir.path();
     assert!(!root.join("media").join(UID).join("ZaloDownloads").exists());
     assert!(
@@ -675,6 +786,7 @@ fn old_partial_downloads_are_swept_at_sign_in() {
     }
 }
 
+mod accounts;
 mod all_at_once;
 mod blocked_meanwhile;
 mod catalog;

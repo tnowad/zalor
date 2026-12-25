@@ -51,10 +51,16 @@ fn run() -> anyhow::Result<()> {
     zalo_client::install_crypto_provider();
     let matches = Cli::command().get_matches();
     secret::warn_exposed(&matches);
-    match Cli::from_arg_matches(&matches)?.command {
+    let cli = Cli::from_arg_matches(&matches)?;
+    if cli.account.is_some() && matches!(cli.command, Command::Login(_)) {
+        anyhow::bail!("`login` signs in whoever scans the code: use `login --add`, not --account");
+    }
+    account::select(cli.account);
+    match cli.command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,
-        Command::Logout => account::logout()?,
+        Command::Logout(args) => account::logout(args.remove)?,
         Command::Whoami => account::whoami()?,
+        Command::Accounts => account::list()?,
         Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,
         Command::Friends(out) => runtime()?.block_on(chat::friends(&chat::Ctx::open()?, &out))?,
         Command::Contacts(args) => {

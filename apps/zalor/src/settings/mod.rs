@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 pub use store::save;
-pub use store::{AppDirs, SharedSettings, load};
+pub use store::{AppDirs, SharedSettings, forget_removed, load};
 
 pub(crate) const FILE_NAME: &str = "settings.json";
 
@@ -105,6 +105,8 @@ pub struct Settings {
     pub lock_with_screen: bool,
     /// Lock after this many minutes without use; 0 is off.
     pub lock_after_idle: u16,
+    /// The warning before a second account was accepted.
+    pub accounts_warned: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
     /// Friends' typing indicators are shown.
@@ -212,6 +214,7 @@ impl Settings {
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
             lock_after_idle: self.lock_after_idle,
+            accounts_warned: self.accounts_warned,
             sticker_suggest: self.sticker_suggest,
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
@@ -277,6 +280,7 @@ impl Settings {
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
         self.lock_after_idle = prefs.lock_after_idle;
+        self.accounts_warned = prefs.accounts_warned;
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.quick_reaction.clone_from(&prefs.quick_reaction);
@@ -385,6 +389,7 @@ impl Default for Settings {
             pause_media_in_calls: true,
             lock_with_screen: true,
             lock_after_idle: 0,
+            accounts_warned: false,
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,

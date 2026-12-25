@@ -10,16 +10,61 @@ use zalo_client::http::{HttpRequest, HttpResponse, Method, TransportError};
 use zalo_client::imei::{DeviceStatus, default_user_agent, host_name};
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOptions, QrOutcome};
 use zalo_client::login::trust::TrustStore;
+use zalo_client::roster::Roster;
 use zalo_client::session::{FileSessionStore, data_dir, default_store};
 use zalo_client::{
     ApiClient, ClientInfo, CookieJar, DeviceId, EncodedParams, HostMap, LoginCodecs, ParamCodec,
     Params, ReqwestTransport, SignedPlainCodec, Transport,
 };
 
+use std::io::{BufRead as _, IsTerminal as _};
+
 use crate::cli::LoginArgs;
 use crate::qr::{self, Shown};
 
+/// Said before a second account is added (the app's `accounts.warning`, in both languages).
+const ADD_WARNING: &str = "\
+Warning: zalor is not an official Zalo app. All accounts on this device show Zalo the same \
+device ID. Nobody has tested how Zalo treats that, and an account could be restricted.
+Lưu ý: zalor không phải ứng dụng chính thức của Zalo. Mọi tài khoản trên thiết bị này đều \
+gửi cho Zalo cùng một mã thiết bị. Chưa ai thử xem Zalo xử lý việc đó thế nào, và tài khoản \
+có thể bị hạn chế.
+`zalor --account <uid> tail` or `sync` beside the running app connects two accounts at once \
+with that one device ID.
+Chạy `zalor --account <uid> tail` hoặc `sync` khi ứng dụng đang mở sẽ kết nối hai tài khoản \
+cùng lúc với cùng mã thiết bị đó.";
+
+/// Whether the answer to the question of `login --add` is yes.
+fn yes(answer: &str) -> bool {
+    let answer = answer.trim().to_lowercase();
+    matches!(answer.as_str(), "y" | "yes" | "c" | "có")
+}
+
+/// Says what a second account means and goes on only when told to.
+fn confirm_add(told: bool, input: impl std::io::BufRead, terminal: bool) -> anyhow::Result<()> {
+    println!("{ADD_WARNING}");
+    if told {
+        return Ok(());
+    }
+    if !terminal {
+        bail!("`login --add` asks first: run it in a terminal, or add --yes");
+    }
+    println!("Add the account? / Thêm tài khoản? [y/N]");
+    let mut answer = String::new();
+    std::io::Read::take(input, 64).read_line(&mut answer)?;
+    if !yes(&answer) {
+        bail!("cancelled");
+    }
+    Ok(())
+}
+
 pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
+    // Before anything is asked of the server.
+    if args.add && !args.dry_run {
+        let stdin = std::io::stdin();
+        let terminal = stdin.is_terminal();
+        confirm_add(args.yes, stdin.lock(), terminal)?;
+    }
     let device = device(args)?;
     let mut info = ClientInfo::new(&device.imei, &device.computer_name);
     info.zpw_type = zpw_type(args);
@@ -41,7 +86,9 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
         FileSessionStore::at_default_path().ok()
     };
     let previous = previous.and_then(|store| store.stored_uid());
-    let opts = options(args, &device, trust_store, previous.clone());
+    // Adding is for another account: the stored one's trusted-device link is not for it.
+    let expected = previous.clone().filter(|_| !args.add);
+    let opts = options(args, &device, trust_store, expected);
     if args.dry_run {
         print!("{}", dry_run_report(info, &device.user_agent, opts).await?);
         return Ok(());
@@ -84,8 +131,16 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     if let Err(e) = data_dir().and_then(|root| note_accounts(&root, previous.as_deref(), &uid)) {
         eprintln!("warning: could not note the account: {e}");
     }
+    let add = args.add;
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let roster = Roster::new(data_dir()?);
+        // Kept with the others, when asked or when there are others already.
+        let keep = add || !roster.list().is_empty();
+        if keep {
+            roster.park(None)?;
+        }
         default_store()?.save(&session)?;
+        roster.unpark(&session.uid)?;
         Ok(())
     })
     .await
@@ -335,6 +390,8 @@ mod tests {
     )]
     fn a_stored_session_says_who_is_expected_and_both_accounts_are_noted() {
         let args = LoginArgs {
+            add: false,
+            yes: false,
             zpw_type: Some(25),
             user_agent: None,
             qr_payload: false,
@@ -409,5 +466,16 @@ mod tests {
         assert!(report.contains("\"computer_name\": \"box\""), "{report}");
         let signkeys = report.matches("signkey").count();
         assert_eq!(signkeys, 2, "{report}");
+    }
+
+    #[test]
+    fn a_second_account_is_added_only_when_told_to() {
+        assert!(confirm_add(false, &b"y\n"[..], true).is_ok());
+        assert!(confirm_add(false, "Có\n".as_bytes(), true).is_ok());
+        assert!(confirm_add(true, &b""[..], false).is_ok());
+        for answer in [&b""[..], b"\n", b"n\n", b"maybe\n"] {
+            assert!(confirm_add(false, answer, true).is_err());
+        }
+        assert!(confirm_add(false, &b"y\n"[..], false).is_err());
     }
 }

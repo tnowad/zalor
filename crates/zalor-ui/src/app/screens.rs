@@ -99,6 +99,14 @@ impl UiApp {
         {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
+            // Another account's scan lists its files and could delete them.
+            let account = core.state().account().map(|a| a.user_id.as_str());
+            if !self.storage_status.account.is_empty()
+                && account != Some(self.storage_status.account.as_str())
+            {
+                self.storage_status.report = None;
+                self.storage_status.outcome = None;
+            }
             if matches!(
                 self.storage_status.outcome,
                 Some(
@@ -122,6 +130,8 @@ impl UiApp {
         if !matches!(self.dialog, Some(Dialog::Settings(_))) {
             self.settings_page.moving = crate::move_ui::Page::default();
         }
+        self.remove_account_prompt(ui.ctx(), core);
+        self.add_account_prompt(ui.ctx(), core);
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -135,6 +145,8 @@ impl UiApp {
                 self.dialog = None;
                 #[cfg(not(target_arch = "wasm32"))]
                 self.export.open(None);
+            } else if let DialogAction::Accounts(command) = action {
+                self.account_command(core, command);
             } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
                     let account = core
@@ -255,9 +267,13 @@ impl UiApp {
             .account()
             .map(|a| a.user_id.as_str().to_owned());
         let time = ctx.input(|i| i.time);
+        let had_lock = user
+            .as_deref()
+            .is_some_and(|u| self.app_prefs.app_lock.get(u).is_some());
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         core.set_quiet_hours(self.app_prefs.notify.dnd);
+        self.after_lock_dialogs(core, user.as_deref(), had_lock);
         self.todo.dialogs(&ctx, core);
         self.pin_gate(&ctx, core);
         self.auto_reply.show(&ctx, core);

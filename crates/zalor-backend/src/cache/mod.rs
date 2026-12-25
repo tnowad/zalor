@@ -50,7 +50,7 @@ use std::time::{Duration, SystemTime};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConversationKind, MessageBody, MsgId, Snapshot, vanish,
+    CachedMessages, ClientEvent, ConversationKind, Leaving, MessageBody, MsgId, Snapshot, vanish,
 };
 use zalor_ui::SharedModel;
 
@@ -409,6 +409,16 @@ pub fn export(data_dir: &Path, uid: &str) -> Option<Vec<u8>> {
 /// written for this account.
 struct InTheWay;
 
+/// Before the cache of an account that is about to take over is read: its key, when it is sealed.
+/// Without it the read would take the folder for one it cannot use.
+pub(crate) fn fetch_key(
+    data_dir: &Path,
+    uid: &str,
+    keyring: Option<Arc<dyn zalo_client::session::SecretBackend>>,
+) {
+    sealed::fetch_key(data_dir, uid, keyring);
+}
+
 /// [`load`] for the account that is going to write: what cannot be understood is set aside.
 fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay> {
     let Some(folder) = path_for(data_dir, uid) else {
@@ -730,6 +740,8 @@ fn restore_with(
 /// What wakes the writer.
 enum Ask {
     Changed,
+    /// Another account takes over: this is what the one before had, written at once.
+    Leaving(Box<Leaving>),
     /// Write now, then answer.
     Flush(Sender<()>),
     Stop,
@@ -804,6 +816,10 @@ impl CacheSaver {
         // Before any event is applied: nothing is acknowledged that was not handed here.
         model.lock().state_mut().keep_save_marks();
         model.lock().state_mut().keep_history();
+        let leaving = ask.clone();
+        model.lock().state_mut().on_leave(Arc::new(move |parted| {
+            leaving.send(Ask::Leaving(Box::new(parted))).ok();
+        }));
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
@@ -823,12 +839,20 @@ impl CacheSaver {
                     let next = wait(&rx, pause, retry || writer.late);
                     // Before reading the model: a change from here on wakes it again.
                     pending.store(false, Ordering::SeqCst);
+                    // Before the look: were it the same account again, the model is newer.
+                    let next = match next {
+                        Next::Leaving(parted) => {
+                            writer.leave(&data_dir, *parted);
+                            Next::Write
+                        }
+                        next => next,
+                    };
                     // Looked at again after a while for as long as something waits for a key.
                     retry = !writer.tick(&model, &data_dir) || writer.awaits(&model, &data_dir);
                     #[cfg(test)]
                     counted.fetch_add(1, Ordering::SeqCst);
                     match next {
-                        Next::Write => {}
+                        Next::Write | Next::Leaving(_) => {}
                         Next::Answer(done) => drop(done.send(())),
                         Next::Stop => break,
                     }
@@ -865,6 +889,7 @@ impl Drop for CacheSaver {
 /// What the writer does once it has looked.
 enum Next {
     Write,
+    Leaving(Box<Leaving>),
     Answer(Sender<()>),
     Stop,
 }
@@ -875,12 +900,14 @@ fn wait(rx: &Receiver<Ask>, interval: Duration, retry: bool) -> Next {
     if !retry {
         match rx.recv() {
             Ok(Ask::Changed) => {}
+            Ok(Ask::Leaving(snapshot)) => return Next::Leaving(snapshot),
             Ok(Ask::Flush(done)) => return Next::Answer(done),
             Ok(Ask::Stop) | Err(_) => return Next::Stop,
         }
     }
     match rx.recv_timeout(interval) {
         Ok(Ask::Changed) | Err(RecvTimeoutError::Timeout) => Next::Write,
+        Ok(Ask::Leaving(snapshot)) => Next::Leaving(snapshot),
         Ok(Ask::Flush(done)) => Next::Answer(done),
         Ok(Ask::Stop) | Err(RecvTimeoutError::Disconnected) => Next::Stop,
     }

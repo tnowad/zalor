@@ -369,6 +369,11 @@ pub(crate) fn multi_in(ctx: &Context, conv: &str) -> bool {
     multi_get(ctx).is_some_and(|m| m.conv == conv)
 }
 
+/// Ends the selection: its messages are of the account that is leaving.
+pub(crate) fn forget(ctx: &Context) {
+    multi_set(ctx, None);
+}
+
 pub(crate) fn multi_active(ctx: &Context) -> bool {
     multi_get(ctx).is_some()
 }

@@ -303,6 +303,15 @@
   Names come first: the time in the chat list, the picture in a chat's header and the pinned
   messages above an open keyboard make room where they must.
 
+### Added
+
+- Several accounts: "Add account" in the account dialog keeps the current one; switch without
+  restarting, and remove accounts from the device. Only the active account receives messages and
+  notifications. The app lock covers all of them. CLI: `zalor accounts`, `--account <uid>`,
+  `zalor login --add` ([docs/accounts.md](docs/accounts.md)). Before the second account is added
+  the app and the CLI say once that Zalo sees the same device id for all of them. `zalor logout`
+  says what stays; `logout --remove` deletes it. `login --add` asks first (`--yes` for a script).
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

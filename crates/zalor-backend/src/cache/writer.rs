@@ -11,8 +11,8 @@ use zalor_model::organizer::Organizer;
 use zalor_model::organizer::arrange::Arrangement;
 use zalor_model::storage::HistoryKeep;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, MessageBody, Profile,
-    Rejected, Snapshot, State, UserId,
+    CachedMessages, ClientEvent, ConvId, HistoryOp, Leaving, MAX_CACHED_CONVERSATIONS, MessageBody,
+    Profile, Rejected, Snapshot, State, UserId,
 };
 use zalor_ui::SharedModel;
 
@@ -914,6 +914,13 @@ impl Writer {
         let Some(signed_in) = signed_in else {
             return true;
         };
+        if self
+            .at_start
+            .as_ref()
+            .is_some_and(|uid| *uid != signed_in.0)
+        {
+            self.forget_start();
+        }
         if self.account.as_ref() == Some(&signed_in) {
             return true;
         }
@@ -953,6 +960,86 @@ impl Writer {
         }
         self.marks.take(self.account.as_ref(), marks);
         Some(self.marks.on_disk())
+    }
+
+    /// Writes what an account had when another took over ([`State::on_leave`]), the way every
+    /// write goes: what was set aside stays. No mark is called for it, so the server delivers
+    /// again what was not on the disk before. Nothing of the account stays in this writer.
+    pub(super) fn leave(&mut self, data_dir: &Path, leaving: Leaving) {
+        let uid = leaving.snapshot.account.user_id.as_str().to_owned();
+        let read_back = self.account.as_ref().is_some_and(|a| a.0 == uid);
+        let mut rejected = leaving.rejected;
+        if read_back {
+            rejected.append(&mut self.rejected);
+        }
+        let mut unstored = std::mem::take(&mut self.history);
+        if unstored.owner.as_ref().is_none_or(|o| o.0 != uid) {
+            unstored.ops.clear();
+        }
+        unstored.ops.extend(leaving.history);
+        // Not the account this run started with any more: its sealed folders wait for its
+        // next sign-in.
+        self.forget_start();
+        self.account = None;
+        self.disk = None;
+        self.written = None;
+        self.durable = None;
+        self.rejected.clear();
+        self.marks.clear();
+        let Some(folder) = path_for(data_dir, &uid) else {
+            return;
+        };
+        let files = super::files(data_dir);
+        if files.signed_out(&folder) {
+            return;
+        }
+        // What was removed from the photo texts since the last write.
+        if let Some(gone) = &leaving.photo_gone {
+            super::photo_text::note(data_dir, &uid, gone);
+        }
+        // Signed in a moment ago, its folder not read into the model yet: the model has less
+        // than the folder, which stays as it is.
+        let partial = !read_back && folder.exists();
+        let account = (uid, 0);
+        let Some(mut disk) = Disk::open(data_dir, &account) else {
+            return;
+        };
+        let history = History::open(data_dir, &account.0);
+        let mut dropped = 0;
+        let written = disk
+            .set_aside_rejected(&mut rejected, &mut dropped)
+            .and_then(|()| {
+                let mut state = State::new();
+                state.apply(ClientEvent::Restored(Box::new(leaving.snapshot)));
+                // What the restore itself could not apply.
+                disk.set_aside_rejected(&mut state.take_rejected(), &mut dropped)?;
+                let head = state.cache_head().filter(|_| !partial);
+                let Some(head) = head else {
+                    // The history still hears of what was recalled and deleted.
+                    return history
+                        .as_ref()
+                        .map_or(Ok(()), |history| unstored.write(history, &mut || Ok(())));
+                };
+                let mut look = disk.look(&state, head);
+                look.expired = leaving.expired;
+                disk.write_locked(files, look, |pause| {
+                    history
+                        .as_ref()
+                        .map_or(Ok(()), |history| unstored.write(history, pause))
+                })
+                .0
+            });
+        crate::real::scrub::removed(data_dir, &account.0, &std::mem::take(&mut unstored.scrub));
+        if let Err(e) = written {
+            log::warn!("cannot save the chat cache: {}", e.kind());
+        }
+    }
+
+    /// The account the run started with is not looked after any more.
+    fn forget_start(&mut self) {
+        self.at_start = None;
+        self.late = false;
+        self.joining.clear();
     }
 
     /// Brings the files up to date and calls the marks of what they hold. `false` when that

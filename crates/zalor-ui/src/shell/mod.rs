@@ -183,6 +183,10 @@ pub(crate) fn apply_conversation_request(
         return Applied::Refused;
     }
     let mut core = model.lock();
+    if core.state().switching_accounts() {
+        log::info!("the account is being changed; ignoring a notification button");
+        return Applied::Refused;
+    }
     let commands = match request {
         ShellRequest::MarkRead(conv) => core.state_mut().mark_conversation_read(conv),
         ShellRequest::Reply { conv, text } => {
@@ -503,6 +507,10 @@ pub trait DesktopHooks {
     /// The user asked for a storage job (Settings, Data & storage). Must not block: run it on a
     /// thread and report through [`Self::storage_status`].
     fn storage_request(&mut self, _request: crate::StorageRequest) {}
+
+    /// Account `uid` was removed from this device: delete what the app keeps for it (imported
+    /// history, saved bank accounts, preferences). Must not block.
+    fn forget_account(&mut self, _uid: &str) {}
 
     /// How the storage job and the last scan are doing.
     fn storage_status(&mut self) -> crate::StorageStatus {

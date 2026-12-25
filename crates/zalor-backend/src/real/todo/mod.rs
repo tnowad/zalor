@@ -424,9 +424,12 @@ pub(super) fn start<T: Transport + 'static, P: super::Platform>(
             // Nor after `zalor logout`, which the runner may not have seen yet.
             fence.write(|| {
                 if crate::real::files::sign_out::noted(&*platform, &session.uid) {
-                    Ok(())
-                } else {
-                    platform.save_session(&session)
+                    return Ok(());
+                }
+                // Not over another account's login (`zalor login --add` while this runs).
+                match platform.load_session() {
+                    Ok(Some(stored)) if stored.uid != session.uid => Ok(()),
+                    _ => platform.save_session(&session),
                 }
             })
         })

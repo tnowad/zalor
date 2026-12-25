@@ -331,7 +331,21 @@ fn the_discard_recording_question_fits_a_finger() {
 #[test]
 fn the_expired_session_prompt_and_its_question_fit_a_finger() {
     fits_a_finger("expired session", |ui| {
-        crate::dialogs::session_expired(ui.ctx());
+        crate::dialogs::session_expired(ui.ctx(), &zalor_model::State::new());
+    });
+    let mut several = zalor_model::State::new();
+    several.apply(ClientEvent::Accounts(vec![
+        zalor_model::RememberedAccount {
+            user_id: UserId::new("two"),
+            display_name: "A second account with a rather long name".into(),
+            avatar_url: None,
+        },
+    ]));
+    fits_a_finger("expired session with other accounts", |ui| {
+        crate::dialogs::session_expired(ui.ctx(), &several);
+    });
+    fits_a_finger("accounts", |ui| {
+        crate::switcher::show(ui, &several, crate::switcher::Place::Dialog);
     });
     fits_a_finger("log out question", |ui| {
         crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm", 3, &mut false);

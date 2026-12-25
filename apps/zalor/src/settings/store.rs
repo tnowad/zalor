@@ -23,10 +23,7 @@ impl AppDirs {
     /// cache dir elsewhere.
     pub fn locate() -> Option<Self> {
         let project = directories::ProjectDirs::from("io.github", "tnowad", "zalor");
-        let config = std::env::var_os("ZALOR_CONFIG_DIR")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| project.as_ref().map(|p| p.config_dir().to_owned()))?;
+        let config = zalo_client::accounts::config_dir()?;
         let runtime = project
             .as_ref()
             .and_then(|p| p.runtime_dir().map(Path::to_owned))
@@ -55,6 +52,26 @@ pub fn load(dir: &Path) -> Settings {
     }
     (settings.accounts, settings.unowned) = zalor_ui::account_prefs::load(dir);
     settings
+}
+
+/// Drops the passcode and sync note of the accounts `zalor logout --remove` removed.
+pub fn forget_removed(dir: &Path, data: &Path, settings: &mut Settings) {
+    let removed = zalo_client::accounts::take_removed(data);
+    if removed.is_empty() {
+        return;
+    }
+    let roster = zalo_client::roster::Roster::new(data);
+    for uid in removed {
+        // Signed in again since: what is there is the new sign-in's.
+        if roster.active_uid().as_ref() == Some(&uid) || roster.contains(&uid) {
+            continue;
+        }
+        settings.app_lock.remove(&uid);
+        settings.sync_handled.remove(&uid);
+    }
+    if let Err(e) = save(dir, settings) {
+        log::warn!("cannot save settings: {}", e.kind());
+    }
 }
 
 /// Writes the accounts' preferences and the app lock that changed and `dir/settings.json`, each
@@ -199,6 +216,7 @@ mod tests {
             pause_media_in_calls: false,
             lock_with_screen: false,
             lock_after_idle: 15,
+            accounts_warned: true,
             sticker_suggest: false,
             show_typing: false,
             double_click_reply: false,
@@ -560,6 +578,24 @@ mod tests {
 
     fn migrate(dir: &Path, known: &[&str]) {
         zalor_ui::account_prefs::migrate(dir, &dir.join(FILE_NAME), &accounts(known)).unwrap();
+    }
+
+    #[test]
+    fn an_account_the_command_line_removed_loses_its_passcode_entry() {
+        let dir = temp_dir("removed");
+        let data = dir.join("data");
+        let mut settings = Settings::default();
+        let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [9; 16], 10);
+        for uid in ["1", "2"] {
+            settings.app_lock.set(uid, entry.clone());
+            settings.sync_handled.insert(uid.to_owned());
+        }
+        zalo_client::accounts::note_removed(&data, "2").unwrap();
+        forget_removed(&dir, &data, &mut settings);
+        let saved = load(&dir);
+        assert!(saved.app_lock.get("1").is_some() && saved.app_lock.get("2").is_none());
+        assert_eq!(saved.sync_handled, accounts(&["1"]));
+        assert!(zalo_client::accounts::take_removed(&data).is_empty());
     }
 
     /// Only the mutes move by themselves: an account that signed out of an earlier version may

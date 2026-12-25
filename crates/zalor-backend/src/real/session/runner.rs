@@ -22,6 +22,10 @@ impl<P: Platform> Runner<P> {
             expired_rx,
             session_gen: 0,
             account: None,
+            profile: None,
+            has_others: false,
+            gate: None,
+            stale: false,
             ended: Vec::new(),
             live: None,
             receipts_task: None,
@@ -60,7 +64,7 @@ impl<P: Platform> Runner<P> {
         if let Some(live) = &self.live
             && !live
                 .outbox
-                .observe(&event, &self.events, &live.fence, &live.attachments)
+                .observe(&event, &live.events, &live.fence, &live.attachments)
         {
             return;
         }
@@ -135,7 +139,7 @@ impl<P: Platform> Runner<P> {
                 live.writing_writer.clone(),
             ];
             self.ended
-                .push((live.fence.clone(), writers, live.uid.clone()));
+                .push((live.uid.clone(), live.fence.clone(), writers));
         }
     }
 
@@ -166,7 +170,7 @@ impl<P: Platform> Runner<P> {
     pub(in crate::real) fn tell_outbox(&self) {
         if let Some(live) = &self.live {
             let online = self.connection == ConnectionState::Online;
-            if live.outbox.set_online(online, &self.events, &live.fence) {
+            if live.outbox.set_online(online, &live.events, &live.fence) {
                 if !online {
                     live.vanish.forget();
                 } else if live.vanish.was_forgotten() {
@@ -196,19 +200,23 @@ impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn log_in_again(&mut self) {
         let fence = self.live.as_ref().map(|l| l.fence.clone());
         self.end_session();
+        // With several accounts, this one stays on the list to come back to.
+        self.park_if_several().await;
         let p = self.platform.clone();
+        let account = self.account.clone();
         let cleared = blocking(move || {
             // A session being saved must not come back after this.
             if let Some(fence) = fence {
                 fence.wait();
             }
-            p.clear_session()
+            clear_login(&*p, account.as_deref())
         });
         if let Err(e) = cleared.await {
             self.emit(ClientEvent::Error {
                 message: zalor_ui::i18n::tf("err.session_remove", &[("e", &e.clone())]),
             });
         }
+        self.announce_accounts().await;
         self.start_qr();
     }
 
@@ -254,11 +262,11 @@ impl<P: Platform> Runner<P> {
         let live = self.live.as_ref().map(|l| &l.fence);
         // Another account's earlier sign-in is not signed out: it says nothing more, but its
         // copies and its queue go on.
-        let gone = |owner: &str| uid.as_deref().is_none_or(|uid| uid == owner);
+        let gone = |owner: &str| gone_owner(uid.as_deref(), owner);
         if let Some(fence) = live {
             fence.mute();
         }
-        for (fence, _, owner) in &self.ended {
+        for (owner, fence, _) in &self.ended {
             if gone(owner) {
                 fence.mute();
             } else {
@@ -277,13 +285,14 @@ impl<P: Platform> Runner<P> {
         }
         // A login that finished just now must not sign in after this.
         while self.logged_in_rx.try_recv().is_ok() {}
+        self.profile = None;
         let (ended, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ended)
             .into_iter()
-            .partition(|(.., owner)| uid.as_deref().is_none_or(|uid| uid == owner));
-        let theirs: Vec<_> = others.iter().map(|e| e.0.clone()).collect();
+            .partition(|(owner, ..)| gone_owner(uid.as_deref(), owner));
+        let theirs: Vec<_> = others.iter().map(|e| e.1.clone()).collect();
         self.ended = others;
         // The copies stop now that the fences are muted; their folders are removed below.
-        for (fence, ..) in &ended {
+        for (_, fence, _) in &ended {
             fence.copied().await;
         }
         let p = self.platform.clone();
@@ -291,7 +300,7 @@ impl<P: Platform> Runner<P> {
         let forgotten = blocking(move || {
             // What is being written finishes first, then goes with the rest; a background save
             // still to run must not bring a file back.
-            for (fence, writers, _) in &ended {
+            for (_, fence, writers) in &ended {
                 fence.wait();
                 for writer in writers {
                     writer.close();
@@ -304,9 +313,11 @@ impl<P: Platform> Runner<P> {
             // start finishes.
             if let Some(uid) = &account {
                 sign_out::owe(&*p, uid);
+                // Its copy among the remembered accounts, if there is one.
+                p.unpark_session(uid);
             }
             if clear_session {
-                p.clear_session()
+                clear_login(&*p, account.as_deref())
             } else {
                 Ok(())
             }
@@ -323,12 +334,30 @@ impl<P: Platform> Runner<P> {
         self.emit(ClientEvent::LoggedOut {
             reason: Some(LOGGED_OUT.into()),
         });
+        self.announce_accounts().await;
         let p = self.platform.clone();
         let removed = tokio::task::spawn_blocking(move || sign_out::run(&*p, uid.as_deref()));
         if let Err(e) = removed.await {
             log::warn!("removing the account's files failed: {e}");
         }
     }
+}
+
+/// Whether a sign-in of `owner` ends with the sign-out of `uid` (of everything when unknown).
+fn gone_owner(uid: Option<&str>, owner: &str) -> bool {
+    uid.is_none_or(|uid| uid == owner)
+}
+
+/// Forgets the stored login of the account that is ending. Another process (`zalor login
+/// --add`) may have made another account the stored one meanwhile: that one stays.
+fn clear_login<P: Platform>(platform: &P, account: Option<&str>) -> zalo_client::Result<()> {
+    if let Some(uid) = account
+        && let Ok(Some(stored)) = platform.load_session()
+        && stored.uid != uid
+    {
+        return platform.forget_session(uid);
+    }
+    platform.clear_session()
 }
 
 pub(in crate::real) async fn next_realtime(

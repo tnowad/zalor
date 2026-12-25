@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::seal::{is_unopenable, peek_private};
+use crate::seal::{ASIDE_SUFFIXES, is_unopenable, peek_private};
 use crate::session::{
     FileSessionStore, SESSION_FILE, SIGNED_OUT_DIR, is_account_id, write_private_with,
 };
@@ -92,6 +92,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("queues", Holds::Data, true, false),
     dir("recent-search", Holds::Data, true, false),
     dir("search-index", Holds::Cache, true, false),
+    // The logins of the remembered accounts.
+    dir(crate::roster::SESSIONS_DIR, Holds::Keys, false, false),
     dir("settings-cache", Holds::Data, true, false),
     dir(SIGNED_OUT_DIR, Holds::Keys, false, false),
     dir("sticker-store", Holds::Cache, true, false),
@@ -117,6 +119,96 @@ pub fn account_entries(folder: &Path, uid: &str) -> Vec<PathBuf> {
                 .is_some_and(|n| n.split('.').next() == Some(uid))
         })
         .map(|e| e.path())
+        .collect()
+}
+
+/// Folder of the config directory with each account's preferences.
+pub const PREFS_DIR: &str = "accounts";
+
+/// Folder of the data directory with the notes of accounts the command line removed, whose
+/// entries in the app's settings the app still has to drop.
+pub const REMOVED_DIR: &str = "removed";
+
+/// The app's config directory: `ZALOR_CONFIG_DIR`, else the system's.
+pub fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("ZALOR_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            directories::ProjectDirs::from("io.github", "tnowad", "zalor")
+                .map(|p| p.config_dir().to_owned())
+        })
+}
+
+/// The app's cache directory.
+pub fn cache_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "zalor").map(|p| p.cache_dir().to_owned())
+}
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// The chat cache of `uid` below `data`: its folder, its stub and what stands beside them.
+pub fn chat_cache_paths(data: &Path, uid: &str) -> Vec<PathBuf> {
+    if !is_account_id(uid) {
+        return Vec::new();
+    }
+    let folder = data.join("chat-cache").join(uid);
+    let single = beside(&folder, ".json");
+    let mut paths = vec![beside(&single, ".tmp")];
+    paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&single, suffix)));
+    paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
+    paths.push(beside(&folder, ".new"));
+    paths.push(beside(&folder, ".old"));
+    // The folder before the stub: a folder without its stub is removed at the next start.
+    paths.push(folder);
+    paths.push(single);
+    paths
+}
+
+/// Everything `uid` has on disk besides its login and keys: what "Remove from this device"
+/// deletes. By [`PER_ACCOUNT`], so that a new folder is not missed.
+pub fn account_files(data: &Path, config: Option<&Path>, uid: &str) -> Vec<PathBuf> {
+    // The chat cache first: its folder goes before the stub.
+    let mut paths = chat_cache_paths(data, uid);
+    let folders = PER_ACCOUNT
+        .iter()
+        .filter(|d| d.holds != Holds::Keys)
+        .map(|d| data.join(d.name))
+        .chain(config.map(|c| c.join(PREFS_DIR)));
+    for folder in folders {
+        for path in account_entries(&folder, uid) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+/// Notes below `data` that the app's settings still name `uid`.
+pub fn note_removed(data: &Path, uid: &str) -> Result<()> {
+    if !is_account_id(uid) {
+        return Ok(());
+    }
+    write_private_with(&data.join(REMOVED_DIR).join(uid), b"", false)
+}
+
+/// The accounts [noted](note_removed) since the last call, and forgets the notes.
+pub fn take_removed(data: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(data.join(REMOVED_DIR)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let uid = e.file_name().into_string().ok()?;
+            fs::remove_file(e.path()).ok()?;
+            is_account_id(&uid).then_some(uid)
+        })
         .collect()
 }
 

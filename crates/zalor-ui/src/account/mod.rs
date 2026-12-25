@@ -12,3 +12,4 @@ pub(crate) mod ownerless;
 pub(crate) mod password_ui;
 pub(crate) mod profile_media_ui;
 pub mod restored_lock;
+pub(crate) mod switcher;

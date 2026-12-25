@@ -79,6 +79,10 @@ pub trait NoticeSink: Send {
     /// How many queued messages need the user after a batch: failed, unconfirmed or held. A
     /// count alone: nothing of the messages or their chats.
     fn unsent(&mut self, _count: usize, _status: &ShellStatus) {}
+
+    /// Another account is taking over: what was shown for the one before is withdrawn, as its
+    /// conversation ids can name the next one's chats.
+    fn account_changed(&mut self) {}
 }
 
 /// What should be heard about the call: a ringtone while one rings us, a ringback tone while
@@ -153,6 +157,8 @@ pub struct ModelCore {
     applied: u64,
     /// The unread figures of the status, for the revision they were counted at.
     unread_cache: std::cell::RefCell<Option<UnreadCache>>,
+    /// An applied event changed accounts since the model thread last looked.
+    account_changed: bool,
 }
 
 /// The revision the unread total and conversations were counted at, and both.
@@ -326,9 +332,18 @@ impl ModelCore {
         self.applied += 1;
         if matches!(
             event,
-            ClientEvent::LoggedOut { .. } | ClientEvent::QrReady { .. }
+            ClientEvent::LoggedOut { .. }
+                | ClientEvent::QrReady { .. }
+                | ClientEvent::AccountSwitched { .. }
         ) {
             self.alarms.signed_out();
+        }
+        if matches!(event, ClientEvent::AccountSwitched { .. }) {
+            self.account_changed = true;
+            self.call_notices.clear();
+            // Conversation ids repeat across accounts.
+            self.watched = None;
+            self.arrivals.1 = None;
         }
         let pending = match &event {
             // A panic here costs the notification, not the message.
@@ -789,6 +804,20 @@ impl ModelCore {
         sent
     }
 
+    /// [`Self::apply`] in a batch: notices of an account that another takes over from are
+    /// dropped.
+    fn apply_noting(&mut self, event: ClientEvent, notices: &mut Vec<MessageNotice>) {
+        if matches!(event, ClientEvent::AccountSwitched { .. }) {
+            notices.clear();
+        }
+        notices.extend(self.apply_caught(event));
+    }
+
+    /// Whether an account change was applied since the last call.
+    pub fn take_account_changed(&mut self) -> bool {
+        std::mem::take(&mut self.account_changed)
+    }
+
     /// [`Self::apply`] for the queue of events: a panic costs that event, not the model. The
     /// model is locked and stays usable, and a message that panics is undone and set aside by
     /// the state itself ([`State::take_rejected`]).
@@ -817,7 +846,7 @@ impl ModelCore {
         let mut arrived = Vec::new();
         if let Some(event) = first {
             pump.applied += 1;
-            arrived.extend(self.apply_caught(event));
+            self.apply_noting(event, &mut arrived);
         }
         // Also bounded in time: a burst of heavy events (history pages during a sync) must not
         // hold the lock the UI draws under for longer than a frame's slice.
@@ -827,7 +856,7 @@ impl ModelCore {
             match events.try_recv() {
                 Ok(event) => {
                     pump.applied += 1;
-                    arrived.extend(self.apply_caught(event));
+                    self.apply_noting(event, &mut arrived);
                 }
                 Err(TryRecvError::Empty) => {
                     drained = true;
@@ -881,6 +910,7 @@ impl SharedModel {
             went_to_background: false,
             in_view: true,
             call_notices: Vec::new(),
+            account_changed: false,
             video: options.video.clone(),
             watched: None,
             arrivals: (0, None),
@@ -1049,7 +1079,7 @@ impl ModelThread {
                             return;
                         }
                     };
-                    let (pump, calls, status, now_tone, gone, unsent) = {
+                    let (pump, calls, status, now_tone, gone, unsent, changed) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(first, &events, &mut batch);
                         core.trim_if_due(crate::time_fmt::now().millis());
@@ -1061,6 +1091,7 @@ impl ModelThread {
                         core.reschedule();
                         let now_tone = CallTone::of(core.state());
                         let gone = core.state_mut().take_withdrawn();
+                        let changed = core.take_account_changed();
                         (
                             pump,
                             core.take_call_notices(),
@@ -1068,10 +1099,14 @@ impl ModelThread {
                             now_tone,
                             gone,
                             core.state().outbox_stuck(),
+                            changed,
                         )
                     };
                     if let Some(sink) = &notices {
                         let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                        if changed {
+                            sink.account_changed();
+                        }
                         for (notice, status) in batch.drain(..) {
                             sink.message_arrived(notice.tidied(), &status);
                         }

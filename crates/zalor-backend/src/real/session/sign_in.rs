@@ -77,9 +77,11 @@ impl<P: Platform> Runner<P> {
                     .await
                     .unwrap_or_else(|_| DeviceId::for_session(None, &session));
                 self.sign_in(session, device, true).await;
+                self.announce_accounts().await;
             }
             Ok(None) => {
                 self.emit(ClientEvent::SessionUnavailable { reason: None });
+                self.announce_accounts().await;
                 self.start_qr();
             }
             Err(e) => {
@@ -87,6 +89,7 @@ impl<P: Platform> Runner<P> {
                 self.emit(ClientEvent::SessionUnavailable {
                     reason: Some(t(phrases::SESSION_UNREADABLE).into()),
                 });
+                self.announce_accounts().await;
                 self.start_qr();
             }
         }
@@ -155,13 +158,13 @@ impl<P: Platform> Runner<P> {
         // Another account than before: what still runs of the earlier sign-ins says and
         // sends nothing into this one.
         if self.account.as_ref().is_some_and(|a| *a != session.uid) {
-            for (fence, ..) in &self.ended {
+            for (_, fence, _) in &self.ended {
                 fence.silence();
             }
         }
         // This account's queue is read below: not while an earlier sign-in of it still copies
         // a file into it.
-        for (fence, _, uid) in &self.ended {
+        for (uid, fence, _) in &self.ended {
             if *uid == session.uid {
                 fence.copied().await;
             }
@@ -236,6 +239,14 @@ impl<P: Platform> Runner<P> {
             }
         };
         let account = map::account(&session.uid, me.as_ref());
+        self.remember_sign_in(&account).await;
+        // Its own sink: what this sign-in reports after another account took over is dropped.
+        let (events, gate) = self.events.gated();
+        self.gate = Some(gate);
+        let p = self.platform.clone();
+        let uid = session.uid.clone();
+        // Signed in again: a removal still owed to an earlier sign-out is off.
+        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
         let (receipts, receipts_rx) = mpsc::unbounded_channel();
         let p = self.platform.clone();
         let sync_root = match blocking(move || p.sync_root()).await {
@@ -289,8 +300,8 @@ impl<P: Platform> Runner<P> {
             let earlier: Vec<_> = self
                 .ended
                 .iter()
-                .filter(|(.., owner)| *owner == session.uid)
-                .map(|(_, w, _)| w[3].clone())
+                .filter(|(owner, ..)| *owner == session.uid)
+                .map(|(.., w)| w[3].clone())
                 .collect();
             tokio::task::spawn_blocking(move || {
                 earlier
@@ -325,7 +336,7 @@ impl<P: Platform> Runner<P> {
             task_setting: Mutex::new(session.task_setting.clone()),
             api,
             codec,
-            events: self.events.clone(),
+            events,
             names: Mutex::new(Names::new()),
             phone_found: Mutex::default(),
             list_cache: Mutex::new(list_cache),
@@ -369,6 +380,7 @@ impl<P: Platform> Runner<P> {
                 message: t("err.signed_out_note").to_owned(),
             });
         }
+        self.announce_accounts().await;
         // Before any chat data: no chat is shown until the hidden ones are known.
         self.emit(ClientEvent::List(zalor_model::ListEvent::HiddenPending));
         self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
@@ -381,7 +393,7 @@ impl<P: Platform> Runner<P> {
             if let Some(fetch) = late_key {
                 recover_late(fetch, live);
             }
-            live.outbox.show(&self.events, &live.fence);
+            live.outbox.show(&live.events, &live.fence);
             // Only the process that has the account's queue plans and sends: never twice.
             if live.sync_root.is_none() || live.outbox.owns_account() {
                 let data = match live.sync_root.clone() {
@@ -505,7 +517,7 @@ impl<P: Platform> Runner<P> {
         let (tx, rx) = mpsc::unbounded_channel();
         let driver = call::CallDriver::new(
             live.imei.clone(),
-            self.events.clone(),
+            live.events.clone(),
             |id| map::conv_id(ThreadKind::User, id),
             call::CpalIo,
         )

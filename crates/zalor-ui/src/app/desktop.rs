@@ -309,7 +309,9 @@ impl UiApp {
     /// chats are known: within [`OPEN_WAIT_MS`] of the account being there, and not if the user
     /// has opened something else in the meantime.
     pub(super) fn open_held(&mut self, core: &mut ModelCore) {
-        if !matches!(core.state().session(), Session::SignedIn(_)) {
+        if !matches!(core.state().session(), Session::SignedIn(_))
+            || core.state().switching_accounts()
+        {
             return;
         }
         let Some(mut held) = self.held_open.take() else {
@@ -342,6 +344,10 @@ impl UiApp {
             .state()
             .account()
             .map(|a| a.user_id.as_str().to_owned());
+        // On a sign-in screen that offers other accounts: whoever is picked there is asked.
+        if user.is_none() && !self.app_prefs.app_lock.is_empty() {
+            self.lock_due = true;
+        }
         if let Some(user) = user
             && self.lock.lock_now(&user, &self.app_prefs.app_lock)
         {
