@@ -25,8 +25,14 @@ public final class PlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         VoiceControls controls = VoiceControls.background();
         String action = intent == null ? null : intent.getAction();
-        if (controls != null && action != null) {
-            controls.press(action);
+        if (action != null) {
+            // A button. With nothing left to press on, a start from behind another app must not
+            // go on to ask for the foreground: Android 12 refuses it.
+            if (controls != null) {
+                controls.press(action);
+            } else {
+                stopSelf();
+            }
             return START_NOT_STICKY;
         }
         // A service started for the foreground has to get there, even to leave at once.
