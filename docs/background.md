@@ -50,6 +50,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/e2ee/mod.rs` | 4 | Key refreshes and lookups; the key store stays at sign-out by design | Key store, requests, events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/e2ee/off.rs` | 1 | Turning encryption off | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/e2ee/sessions.rs` | 1 | Prekey actions | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
+| `crates/zalor-backend/src/real/e2ee/shared.rs` | 1 | Waits for another process to let the key store go | Sends what was held | The send is refused by the muted sign-in | Ends with the process | Same |
 | `crates/zalor-backend/src/real/e2ee/setup.rs` | 1 | Encryption setup | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/live.rs` | 4 | Name lookups, list cache write (writer closed at sign-out) | List cache, requests, events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 
@@ -57,7 +58,7 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
-| `crates/zalor-backend/src/real/session/commands.rs` | 20 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
+| `crates/zalor-backend/src/real/session/commands.rs` | 21 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
 | `crates/zalor-backend/src/real/session/sign_in.rs` | 20 | Start-up cleanups, store loads, login flows, the sign-in's long tasks (receipts, key store watch, sync, calls) | Session, account files, events | Login and long tasks aborted or their channel closed (`end_session`); a finished login still queued is dropped | Same | Same |
 | `crates/zalor-backend/src/real/session/runner.rs` | 3 | Looks for `zalor logout` every 5 s; removes the files, and the imported messages when asked | Removes | Is the sign-out | A removal cut short is finished at the next start (`signed-out/`) | Per uid |
 | `crates/zalor-backend/src/real/session/events.rs` | 1 | Pins after an event | Events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
@@ -186,6 +187,7 @@ the row, or update it, after thinking through the three columns.
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
 | `crates/zalo-realtime/src/client.rs` | 1 | The connection driver | Events; queue cursors under the fence | `shutdown` | Same | New client per sign-in |
+| `crates/zalor-ui/src/ocr/mod.rs` | 2 | Looks for a text recognition engine; reads one picture | Words of one picture, to who asked | A late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/engine.rs` | 1 | Text recognition by the system's engine, with a time limit | Words of one picture, to who asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/tesseract.rs` | 2 | Feeds and reads the `tesseract` program | Same | Cancelled: the program is killed | Ends with the process | Same |
 | `crates/zalor-audio/src/remote.rs` | 1 | Carries a voice message on while no frame is drawn | Sound | Ends when the playback stops | Ends with the process | Same |

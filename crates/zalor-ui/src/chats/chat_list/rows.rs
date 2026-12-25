@@ -55,6 +55,7 @@ pub(super) fn label_filter(
     filters: Filters,
     tab_row: Rect,
     open: bool,
+    tabs_end: f32,
 ) -> (Option<FilterPick>, f32) {
     let p = theme::palette(ui);
     let mut picked = None;
@@ -88,9 +89,23 @@ pub(super) fn label_filter(
         p.primary
     };
     job.append(&title, 0.0, format(theme::regular(text::BODY), color));
-    let galley = elided(ui, job, room.max(20.0));
-    let width = galley.size().x + space::M + caret.size().x;
+    let mut galley = elided(ui, job, room.max(20.0));
+    // Where the tabs would be cut off, "Labels" is left to the caret; a chosen filter is
+    // shortened instead.
+    let beside_tabs = right - tabs_end - space::M - space::M - caret.size().x;
+    let mut gap = space::M;
+    if tabs_end > 0.0 && galley.size().x > beside_tabs {
+        let mut job = LayoutJob::default();
+        if filters.is_empty() {
+            gap = 0.0;
+        } else {
+            job.append(&title, 0.0, format(theme::regular(text::BODY), color));
+        }
+        galley = elided(ui, job, beside_tabs.max(20.0));
+    }
     let height = input_mode::target(ui.ctx(), 24.0);
+    // Still wide enough for a finger with the caret alone.
+    let width = (galley.size().x + gap + caret.size().x).max(height);
     let area = Rect::from_min_size(
         Pos2::new(right - width, centre_y - height / 2.0),
         vec2(width, height),
@@ -101,13 +116,16 @@ pub(super) fn label_filter(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
     focus_ring(ui, &response, area, radius::SMALL, p.primary);
     ui.painter().galley(
-        Pos2::new(area.min.x, centre_y - galley.size().y / 2.0),
+        Pos2::new(
+            right - galley.size().x - gap - caret.size().x,
+            centre_y - galley.size().y / 2.0,
+        ),
         galley.clone(),
         Color32::PLACEHOLDER,
     );
     ui.painter().galley(
         Pos2::new(
-            area.min.x + galley.size().x + space::M,
+            right - caret.size().x,
             centre_y - caret.size().y / 2.0 + 1.0,
         ),
         caret,

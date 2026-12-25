@@ -90,6 +90,8 @@ pub struct ChatList {
     /// The tab (or side-list entry) chosen, and the one drawn last (to bring it into view).
     view: Slot,
     shown_view: Slot,
+    /// Where "Focused" and "Other" ended in the last pass; 0 while folders are scrolled.
+    tabs_end: f32,
     counts: view::Counts,
     /// Showing the conversations behind the "Strangers" or "Media Box" line.
     folder: Option<Folder>,
