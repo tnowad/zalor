@@ -225,12 +225,13 @@ impl ApiCall for SendGroupMention {
     const EXTRA_QUERY: &'static [(&'static str, &'static str)] = &[NRETRY];
     type Response = SendResult;
 
-    fn params(&self, _: &ClientInfo) -> Option<Params> {
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
         let mut p = Params::new()
             .with("grid", self.grid.as_str())
             .with("message", self.message.as_str())
             .with("clientId", self.client_id)
             .with("mentionInfo", mention_info_json(&self.extras.mentions))
+            .with("language", info.language.as_str())
             .with("visibility", 0)
             .with("ttl", 0);
         if let Some(tp) = self.extras.text_properties() {
@@ -409,12 +410,13 @@ impl ApiCall for SendGroupQuote {
     const EXTRA_QUERY: &'static [(&'static str, &'static str)] = &[NRETRY];
     type Response = SendResult;
 
-    fn params(&self, _: &ClientInfo) -> Option<Params> {
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
         let q = &self.quote;
         let mut p = Params::new()
             .with("grid", self.grid.as_str())
             .with("message", self.message.as_str())
             .with("clientId", self.client_id)
+            .with("language", info.language.as_str())
             .with("qmsgOwner", q.owner.as_str())
             .with("qmsgId", q.msg_id.as_str())
             .with("qmsgCliId", q.cli_msg_id.as_str())

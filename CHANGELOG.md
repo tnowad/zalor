@@ -37,6 +37,11 @@
 - Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
   button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
   call-problem button that were too small for a finger.
+### Requests to Zalo, compared with Zalo PC
+- Receipts after a long absence go 50 messages at a time with a short pause, and group and
+  profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
+- Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
+- `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
