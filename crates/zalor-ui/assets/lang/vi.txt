@@ -3366,3 +3366,6 @@ calltools.output_unwatched = Trên máy này zalor không biết khi nào tai ng
 call.rejoin = Vào lại cuộc gọi
 call.call_everyone = Gọi lại cả nhóm
 calltools.silent = Đã lâu không nhận được gì. Có thể mọi người đang tắt mic, hoặc đã mất kết nối.
+group_call.pin = Giữ trên màn hình
+group_call.unpin = Bỏ giữ trên màn hình
+group_call.others = Còn {n} người

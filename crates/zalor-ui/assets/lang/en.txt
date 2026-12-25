@@ -3366,3 +3366,6 @@ calltools.output_unwatched = On this system zalor cannot tell when headphones ar
 call.rejoin = Rejoin call
 call.call_everyone = Call everyone again
 calltools.silent = Nothing has arrived for a while. Everybody may be muted, or the connection is lost.
+group_call.pin = Keep on screen
+group_call.unpin = Stop keeping on screen
+group_call.others = {n} more

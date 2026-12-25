@@ -12,8 +12,9 @@
 
 mod stage;
 use crate::calls::pop_out::{self, PopOut};
+use crate::calls::seats::{self, Seats};
 use crate::components::button::Button;
-use crate::components::{dialog, menu_body};
+use crate::components::{dialog, menu, menu_body};
 use crate::tokens::{overlay, status};
 use crate::tokens::{pad, radius, space, text};
 use stage::{Control, Tex, control_button, inline, overflow_menu, platform_switch};
@@ -90,6 +91,8 @@ pub struct VideoView {
     /// The group tiles' widths as last drawn, and whether they are still to be told.
     tile_widths: Vec<(u32, u32)>,
     widths_changed: bool,
+    /// Who has a tile in a big group call.
+    seats: Seats,
     /// Lists what can be shared ([`screen_sources`]; tests put their own).
     pub sources: fn() -> Vec<ScreenSource>,
 }
@@ -113,6 +116,7 @@ impl Default for VideoView {
             shared: None,
             tile_widths: Vec::new(),
             widths_changed: false,
+            seats: Seats::default(),
             sources: screen_sources,
         }
     }
@@ -283,6 +287,7 @@ impl VideoView {
             self.alt_view = false;
             self.focus = None;
             self.picker = None;
+            self.seats.clear();
         }
         let Some(call) = staged else {
             if self.fullscreen {
@@ -302,6 +307,11 @@ impl VideoView {
             .update(ctx, "zalor-video-local", feed, VideoSource::Local);
         if !call.camera_on && !call.sharing {
             self.local.handle = None;
+        }
+        // With the stage put away, no member's picture is on screen.
+        if call.group.is_some() && self.minimized && !self.popped && !self.tile_widths.is_empty() {
+            self.tile_widths.clear();
+            self.widths_changed = true;
         }
         if let Some(g) = &call.group {
             if let Some(m) = g.tiles().find(|m| m.speaking && m.uid != 0) {
@@ -452,23 +462,46 @@ impl VideoView {
         now: Timestamp,
     ) -> Option<CallAction> {
         let mut action = None;
-        let mut members: Vec<&CallMember> = g.tiles().collect();
+        let everyone: Vec<&CallMember> = g.tiles().collect();
+        let room = if self.alt_view {
+            // The big tile and a strip of small ones.
+            seats::capacity(vec2(area.width(), 0.0), GAP).clamp(3, 7)
+        } else {
+            seats::capacity(area.size(), GAP)
+        };
+        // Ours takes one; where somebody is left out, so does the tile that names them.
+        let room = if everyone.len() < room {
+            room - 1
+        } else {
+            room.saturating_sub(2).max(1)
+        };
+        let mut members = self.seats.arrange(&everyone, room, self.focus);
+        let hidden: Vec<&CallMember> = everyone
+            .iter()
+            .copied()
+            .filter(|m| {
+                !members
+                    .iter()
+                    .any(|s| seats::seat_of(s) == seats::seat_of(m))
+            })
+            .collect();
+        let tiles = members.len() + 1 + usize::from(!hidden.is_empty());
         let rects = if self.alt_view && !members.is_empty() {
             // The speaker goes first after us, and takes the big tile.
             if let Some(i) = members.iter().position(|m| Some(m.uid) == self.focus) {
                 members.swap(0, i);
             }
-            speaker_layout(area, members.len() + 1)
+            speaker_layout(area, tiles)
         } else {
-            grid_layout(area, members.len() + 1)
+            grid_layout(area, tiles)
         };
         // The pictures asked for follow the tiles' sizes, in steps so that resizing a window
         // does not ask at every pixel.
         let ppp = ui.ctx().pixels_per_point();
-        let widths: Vec<(u32, u32)> = members
+        let mut widths: Vec<(u32, u32)> = members
             .iter()
             .zip(rects.iter().skip(1))
-            .filter(|(m, _)| m.uid != 0)
+            .filter(|(m, _)| m.uid != 0 && m.camera_on)
             .map(|(m, r)| {
                 #[expect(
                     clippy::cast_possible_truncation,
@@ -479,6 +512,9 @@ impl VideoView {
                 (m.uid, px.div_ceil(160) * 160)
             })
             .collect();
+        if let Some(i) = widths.iter().position(|w| Some(w.0) == self.focus) {
+            widths[..=i].rotate_right(1);
+        }
         if widths != self.tile_widths {
             self.tile_widths = widths;
             self.widths_changed = true;
@@ -489,6 +525,7 @@ impl VideoView {
                 continue;
             }
             let silenced = g.silenced.contains(&m.uid);
+            let pinned = self.seats.pinned.as_ref() == Some(&seats::seat_of(m));
             let tile = ui.interact(
                 *rect,
                 ui.scope_id().with(("member", m.uid)),
@@ -497,6 +534,16 @@ impl VideoView {
             crate::components::named(&tile, || member_words(m, silenced));
             tile.context_menu(|ui| {
                 menu_body(ui, |ui| {
+                    let pin = if pinned {
+                        t("group_call.unpin")
+                    } else {
+                        t("group_call.pin")
+                    };
+                    let icon = if pinned { icons::X } else { icons::PUSH_PIN };
+                    if menu::entry(ui, icon, pin).clicked() {
+                        self.seats.pinned = (!pinned).then(|| seats::seat_of(m));
+                        ui.close();
+                    }
                     let label = if silenced {
                         t("group_call.unsilence")
                     } else {
@@ -514,7 +561,7 @@ impl VideoView {
         }
         let painter = ui.painter().clone();
         let me = model.account();
-        for (i, rect) in rects.iter().enumerate() {
+        for (i, rect) in rects.iter().take(members.len() + 1).enumerate() {
             painter.rect_filled(*rect, radius::CARD, overlay::TILE);
             let (name, tex, muted, speaking, state, user, url) = if i == 0 {
                 (
@@ -642,6 +689,11 @@ impl VideoView {
                 action = Some(CallAction::RingAgain(user.clone()));
             }
         }
+        if !hidden.is_empty()
+            && let Some(rect) = rects.last()
+        {
+            self.others(ui, *rect, &hidden);
+        }
         // The state line on top: the group and how long, in the room beside the buttons.
         let mut job = egui::text::LayoutJob::simple_singleline(
             format!("{} · {}", g.title, call_bar::status_text(call, now)),
@@ -653,6 +705,43 @@ impl VideoView {
         let at = line.center() - title.size() / 2.0;
         painter.galley(at, title, overlay::FG_DIM);
         action
+    }
+
+    /// The tile of those without one: how many, and on a press their names. Choosing one pins
+    /// them, which gives them a tile.
+    fn others(&mut self, ui: &mut Ui, rect: Rect, hidden: &[&CallMember]) {
+        ui.painter().rect_filled(rect, radius::CARD, overlay::TILE);
+        let muted = hidden.iter().filter(|m| m.muted).count();
+        let mut words = tf("group_call.others", &[("n", &hidden.len().to_string())]);
+        if muted > 0 {
+            words = format!("{words}\n{} {muted}", icons::MICROPHONE_SLASH);
+        }
+        let more = ui.put(rect, call_bar::filled(&words, overlay::TILE));
+        egui::Popup::menu(&more).show(|ui| {
+            menu_body(ui, |ui| {
+                let list = egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for m in hidden {
+                            let name = if m.name.is_empty() {
+                                t("group_call.member").to_owned()
+                            } else {
+                                m.name.clone()
+                            };
+                            let icon = if m.muted {
+                                icons::MICROPHONE_SLASH
+                            } else {
+                                icons::USER
+                            };
+                            if menu::entry(ui, icon, &name).clicked() {
+                                self.seats.pinned = Some(seats::seat_of(m));
+                                ui.close();
+                            }
+                        }
+                    });
+                finger_scroll(ui, &list);
+            });
+        });
     }
 
     /// The view switch's label and whether there is a snapshot button, for a call that has

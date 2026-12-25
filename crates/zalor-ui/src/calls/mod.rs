@@ -8,6 +8,7 @@ pub(crate) mod device_test;
 pub(crate) mod group_call_add;
 pub(crate) mod history;
 pub(crate) mod pop_out;
+pub(crate) mod seats;
 pub(crate) mod video_view;
 
 use std::sync::OnceLock;
