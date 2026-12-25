@@ -292,7 +292,11 @@ impl Toaster for SystemToaster {
             .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()));
         #[cfg(windows)]
         windows_app_id(&mut n);
-        if let Err(e) = n.show() {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let posted = self.post(&mut n, 0, &[]);
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let posted = n.show();
+        if let Err(e) = posted {
             log::debug!("cannot show the update notification: {e}");
         }
     }
