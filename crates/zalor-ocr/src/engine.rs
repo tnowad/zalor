@@ -55,6 +55,52 @@ impl Cancel {
     }
 }
 
+/// Runs that were given up and have not ended. More than these and no new one starts.
+#[cfg(any(test, target_os = "macos", windows))]
+const MOST_STUCK: usize = 2;
+
+/// Runs `work`, which cannot be interrupted, on a thread of its own, and stops waiting for it
+/// at `deadline` or when `cancel` says so.
+#[cfg(any(test, target_os = "macos", windows))]
+pub(crate) fn run_apart(
+    cancel: &Cancel,
+    deadline: Instant,
+    work: impl FnOnce() -> Result<Page, Error> + Send + 'static,
+) -> Result<Page, Error> {
+    static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if RUNNING.fetch_add(1, Ordering::SeqCst) > MOST_STUCK {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        return Err(Error::Engine(
+            "the system's recognition does not answer".into(),
+        ));
+    }
+    let (send, done) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("zalor-ocr".into())
+        .spawn(move || {
+            let result = work();
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
+            drop(send.send(result));
+        })
+        .map_err(|_| {
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
+            Error::Engine("no thread to read on".into())
+        })?;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        match done.recv_timeout(Duration::from_millis(20)) {
+            Ok(result) => return result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Error::TimedOut),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Error::Engine("the recognition stopped".into()));
+            }
+        }
+    }
+}
+
 /// How large a picture and how long a run may be.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -210,6 +256,24 @@ mod tests {
     fn run(w: u32, h: u32, cancel: &Cancel) -> Error {
         let rgba = vec![0; w as usize * h as usize * 4];
         recognise(&Echo, &rgba, w, h, &Limits::default(), cancel).unwrap_err()
+    }
+
+    #[test]
+    fn a_recognition_that_hangs_is_given_up() {
+        let go = Cancel::default();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let soon = Instant::now() + Duration::from_millis(50);
+        let got = run_apart(&go, soon, move || {
+            drop(held.recv());
+            Ok(Page::default())
+        });
+        assert_eq!(got, Err(Error::TimedOut));
+        drop(release);
+        let later = Instant::now() + Duration::from_secs(20);
+        assert_eq!(
+            run_apart(&go, later, || Ok(Page::default())),
+            Ok(Page::default())
+        );
     }
 
     #[test]

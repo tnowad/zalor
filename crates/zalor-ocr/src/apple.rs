@@ -11,7 +11,7 @@ use objc2_vision::{
     VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
 
-use crate::engine::{Cancel, Engine, Error, Info, Picture};
+use crate::engine::{Cancel, Engine, Error, Info, Picture, run_apart};
 use crate::page::{Line, Page, Rect, Word};
 
 const MAX_LINES: usize = 5_000;
@@ -56,15 +56,25 @@ impl Engine for Vision {
         }
     }
 
-    // A running request is not interrupted: cancel and the deadline are looked at around it.
+    // A running request is not interrupted: it is left behind at the deadline.
     fn read(&self, picture: &Picture, cancel: &Cancel, deadline: Instant) -> Result<Page, Error> {
+        let picture = Picture {
+            grey: picture.grey.clone(),
+        };
+        let languages = self.languages.clone();
+        run_apart(cancel, deadline, move || Self { languages }.run(&picture))
+    }
+}
+
+impl Vision {
+    fn run(&self, picture: &Picture) -> Result<Page, Error> {
         let (width, height) = picture.grey.dimensions();
         let mut png = Vec::new();
         picture
             .grey
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
             .map_err(|_| Error::BadPicture)?;
-        let page = autoreleasepool(|_| {
+        autoreleasepool(|_| {
             let request = VNRecognizeTextRequest::new();
             request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
             request.setUsesLanguageCorrection(true);
@@ -126,13 +136,6 @@ impl Engine for Vision {
                 }
             }
             Ok(page)
-        });
-        if cancel.is_cancelled() {
-            Err(Error::Cancelled)
-        } else if Instant::now() > deadline {
-            Err(Error::TimedOut)
-        } else {
-            page
-        }
+        })
     }
 }

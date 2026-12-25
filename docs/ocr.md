@@ -76,5 +76,5 @@ the message's ids, sender and time in `<data>/ocr-index/<uid>.json` (0600, at mo
   the history's age limit, and by sign-out. Turning the setting off erases the file.
 - Photos of disappearing messages and of chats with block sharing are never taken; a chat that
   turns block sharing on loses its entries. Hidden chats do not show in results.
-- The history's size limit does not shorten this list (its own limit does).
+- The history's size limit does not shorten this list (its own limit does): words of a message the size limit dropped from the history can still be found.
 - Photos opened before the setting was turned on are read the next time they are opened.

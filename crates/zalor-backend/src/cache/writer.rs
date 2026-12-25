@@ -822,6 +822,11 @@ impl Writer {
         if let Some(done) = self.unchanged(model) {
             return done;
         }
+        // Photo search turned off: whoever is signed in, or nobody.
+        let erase = model.lock().state_mut().take_photo_erase();
+        if erase && !super::photo_text::erase(data_dir) {
+            model.lock().state_mut().photo_erase_failed();
+        }
         if !self.read_back(model, data_dir) {
             self.marks.report(model, true);
             return false;
