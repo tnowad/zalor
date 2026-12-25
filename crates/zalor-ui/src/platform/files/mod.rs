@@ -360,13 +360,14 @@ fn save_as(from: &Path, to: &Path, fresh: bool) -> Result<(), String> {
     if from == to {
         return Ok(());
     }
-    if fresh && std::fs::rename(from, to).is_ok() {
-        return Ok(());
+    if !(fresh && std::fs::rename(from, to).is_ok()) {
+        std::fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        if fresh {
+            let _ = std::fs::remove_file(from);
+        }
     }
-    std::fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
-    if fresh {
-        let _ = std::fs::remove_file(from);
-    }
+    // Not left to the copy: the download may be from before files were marked.
+    zalor_model::origin::mark_received(to);
     Ok(())
 }
 
@@ -460,6 +461,7 @@ mod tests {
         jobs.poll(&ctx, &mut state);
         assert_eq!(std::fs::read(&dest).unwrap(), b"data");
         assert!(!src.exists(), "a fresh download is moved, not left behind");
+        assert!(zalor_model::origin::probe::marked(&dest));
         assert!(state.info().is_some_and(|i| i.contains("chosen.bin")));
         assert!(jobs.pending.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
@@ -487,6 +489,7 @@ mod tests {
         jobs.poll(&ctx, &mut state);
         assert_eq!(std::fs::read(&dest).unwrap(), b"data");
         assert!(src.exists(), "the earlier download is kept");
+        assert!(zalor_model::origin::probe::marked(&dest));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

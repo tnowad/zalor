@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use zalor_model::origin::mark_received;
 use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{AesMode, CompressionMethod, ZipWriter};
 
@@ -22,6 +23,8 @@ pub(crate) enum Sink {
         file: Option<BufWriter<File>>,
         /// The files written, under [`partial`] names until the export is finished.
         files: Vec<PathBuf>,
+        /// Those of `files` that hold what somebody sent.
+        received: Vec<PathBuf>,
         /// The folders made below `root`, outermost first.
         dirs: Vec<PathBuf>,
     },
@@ -31,6 +34,9 @@ pub(crate) enum Sink {
         password: Option<String>,
         /// `None` once the file is finished.
         writer: Option<Box<Zip>>,
+        /// It holds what somebody sent. The system passes a zip's mark on to what is taken
+        /// out of it.
+        received: bool,
     },
 }
 
@@ -95,6 +101,7 @@ impl Sink {
                     made,
                     file: None,
                     files: Vec::new(),
+                    received: Vec::new(),
                     dirs: Vec::new(),
                 })
             }
@@ -111,9 +118,25 @@ impl Sink {
                     part,
                     password: password.clone().filter(|p| !p.is_empty()),
                     writer,
+                    received: false,
                 })
             }
         }
+    }
+
+    /// [`Sink::start`] for a picture, video or file of the chat, which is marked as from the
+    /// internet ([`mark_received`]).
+    pub(crate) fn start_received(&mut self, name: &str) -> io::Result<()> {
+        self.start(name, true)?;
+        match self {
+            Self::Folder {
+                root,
+                received: list,
+                ..
+            } => list.push(root.join(name)),
+            Self::Zip { received, .. } => *received = true,
+        }
+        Ok(())
     }
 
     /// Begins the file `name` (`/` between folders). `packed` is data that does not compress.
@@ -170,7 +193,12 @@ impl Sink {
 
     pub(crate) fn finish(&mut self) -> io::Result<()> {
         match self {
-            Self::Folder { file, files, .. } => {
+            Self::Folder {
+                file,
+                files,
+                received,
+                ..
+            } => {
                 if let Some(mut file) = file.take() {
                     file.flush()?;
                 }
@@ -178,16 +206,27 @@ impl Sink {
                 for path in files.iter().rev() {
                     fs::rename(partial(path, ".part"), path)?;
                 }
+                for path in received {
+                    mark_received(path);
+                }
                 Ok(())
             }
             Self::Zip {
-                path, part, writer, ..
+                path,
+                part,
+                writer,
+                received,
+                ..
             } => {
                 let done = writer.take().ok_or_else(closed)?;
                 let mut file = done.finish().map_err(io::Error::other)?.into_inner();
                 file.flush()?;
                 file.get_ref().sync_all()?;
-                fs::rename(part, path)
+                fs::rename(part, &*path)?;
+                if *received {
+                    mark_received(path);
+                }
+                Ok(())
             }
         }
     }
@@ -201,6 +240,7 @@ impl Sink {
                 file,
                 files,
                 dirs,
+                ..
             } => {
                 drop(file);
                 // Only what this export wrote: something else may have been put there since.
