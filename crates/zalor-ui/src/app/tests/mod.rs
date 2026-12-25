@@ -364,6 +364,44 @@ fn expired_session_prompt_confirmed_sends_logout() {
     assert!(!rig.app.expired_logout);
 }
 
+/// Every sign-out asks, says what stays, and takes the imported messages only when ticked.
+#[test]
+fn signing_out_keeps_the_imported_messages_unless_ticked() {
+    use crate::i18n::t;
+    for tick in [false, true] {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut rig = Rig::new();
+        rig.signed_in();
+        while rig.commands.try_recv().is_ok() {}
+        rig.app.dialog = Some(Dialog::Account);
+        let mut time = 0.0;
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
+        let log_out = format!("{} {}", crate::icons::SIGN_OUT, t("account.log_out"));
+        click(&ctx, &mut rig, &mut time, &log_out);
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
+        assert!(
+            rig.commands.try_iter().all(|c| c != Command::Logout),
+            "asked"
+        );
+        if tick {
+            click(&ctx, &mut rig, &mut time, t("applock.logout_imported"));
+        }
+        click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+        let sent: Vec<Command> = rig
+            .commands
+            .try_iter()
+            .filter(|c| matches!(c, Command::Logout | Command::DeleteImportedHistory))
+            .collect();
+        let mut wanted = vec![Command::Logout];
+        if tick {
+            wanted.insert(0, Command::DeleteImportedHistory);
+        }
+        assert_eq!(sent, wanted, "{tick}");
+    }
+}
+
 /// Draws the chat list and a long conversation, then scrolls the log to the top.
 #[test]
 fn message_log_pages_on_scroll_to_top() {

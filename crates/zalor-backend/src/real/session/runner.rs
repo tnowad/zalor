@@ -196,6 +196,19 @@ impl<P: Platform> Runner<P> {
         self.start_qr();
     }
 
+    /// [`Command::DeleteImportedHistory`].
+    pub(in crate::real) async fn delete_imported_history(&mut self) {
+        let live = self.live.as_ref().map(|l| l.uid.clone());
+        let Some(uid) = self.account.clone().or(live) else {
+            return;
+        };
+        let p = self.platform.clone();
+        let removed = tokio::task::spawn_blocking(move || sign_out::delete_imported(&*p, &uid));
+        if let Err(e) = removed.await {
+            log::warn!("removing the imported messages failed: {e}");
+        }
+    }
+
     /// [`Command::Logout`], also when the session has expired: removes what the account left on
     /// this computer ([`sign_out`] has the list).
     pub(in crate::real) async fn logout(&mut self) {

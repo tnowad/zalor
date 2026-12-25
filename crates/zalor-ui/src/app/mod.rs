@@ -238,7 +238,9 @@ pub struct UiApp {
     /// The expired-session prompt is asking whether to log out.
     expired_logout: bool,
     /// Log out was asked for while messages wait to be sent.
-    unsent_logout: bool,
+    asking_logout: bool,
+    /// The box of the sign-out question: the imported messages go too.
+    logout_imported: bool,
     lifecycle: Lifecycle,
     /// Hands focus to the window with an activation token (Wayland).
     activator: Box<dyn crate::activation::Activator>,
@@ -389,7 +391,8 @@ impl UiApp {
             storage_status: crate::StorageStatus::default(),
             desktop_info: crate::desktop_prefs::DesktopInfo::default(),
             expired_logout: false,
-            unsent_logout: false,
+            asking_logout: false,
+            logout_imported: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
             notices: crate::diagnostics::welcome::Notices::new(crate::diagnostics::dir()),
@@ -870,7 +873,7 @@ impl UiApp {
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
-        self.unsent_logout_prompt(ui.ctx(), &mut core);
+        self.logout_prompt(ui.ctx(), &mut core);
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
@@ -985,18 +988,19 @@ impl UiApp {
         }
     }
 
-    /// Signing out deletes what waits to be sent, so it is asked about first.
-    fn unsent_logout_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
-        if !self.unsent_logout {
+    /// Signing out removes the account's files, so it is asked about first.
+    fn logout_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if !self.asking_logout {
             return;
         }
         let unsent = core.state().outbox().len();
-        match crate::app_lock_ui::confirm_logout(ctx, "zalor-unsent-logout-confirm", unsent) {
+        let imported = &mut self.logout_imported;
+        match crate::app_lock_ui::confirm_logout(ctx, "zalor-logout-confirm", unsent, imported) {
             Some(crate::components::dialog::Choice::Confirm) => {
-                self.unsent_logout = false;
-                core.dispatch(Command::Logout);
+                self.asking_logout = false;
+                actions::sign_out(core, self.logout_imported);
             }
-            Some(crate::components::dialog::Choice::Cancel) => self.unsent_logout = false,
+            Some(crate::components::dialog::Choice::Cancel) => self.asking_logout = false,
             None => {}
         }
     }
@@ -1014,16 +1018,20 @@ impl UiApp {
                     core.dispatch(command);
                 }
             }
-            Some(dialogs::Expired::LogOut) => self.expired_logout = true,
+            Some(dialogs::Expired::LogOut) => {
+                self.expired_logout = true;
+                self.logout_imported = false;
+            }
             None => {}
         }
         if self.expired_logout {
             let unsent = core.state().outbox().len();
             let id = "zalor-expired-logout-confirm";
-            match crate::app_lock_ui::confirm_logout(ctx, id, unsent) {
+            let imported = &mut self.logout_imported;
+            match crate::app_lock_ui::confirm_logout(ctx, id, unsent, imported) {
                 Some(crate::components::dialog::Choice::Confirm) => {
                     self.expired_logout = false;
-                    core.dispatch(Command::Logout);
+                    actions::sign_out(core, self.logout_imported);
                 }
                 Some(crate::components::dialog::Choice::Cancel) => self.expired_logout = false,
                 None => {}

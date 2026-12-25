@@ -138,6 +138,16 @@ fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
     }
 }
 
+/// Removes what was imported of `uid`'s history, when asked for at sign-out.
+pub(in crate::real) fn delete_imported<P: Platform>(platform: &P, uid: &str) {
+    let Ok(root) = platform.sync_root() else {
+        return;
+    };
+    for path in account_entries(&root.join("imported-history"), uid) {
+        remove_below(&root, &path);
+    }
+}
+
 /// Every file of account `uid` under the data folder `root` (not the login, not the keys).
 fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     // The chat cache first: its folder goes before the stub.

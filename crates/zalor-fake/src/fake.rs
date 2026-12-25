@@ -233,6 +233,8 @@ impl Backend for FakeBackend {
                     login = Some(rt::spawn(login_flow(shared.clone())));
                 }
                 Command::CancelQrLogin => abort(&mut login),
+                // Nothing is imported into the demo.
+                Command::DeleteImportedHistory => {}
                 Command::Password(c) => crate::password::command(&shared, c),
                 Command::Logout => {
                     abort(&mut pinger);

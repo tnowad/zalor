@@ -16,6 +16,9 @@ pub enum Command {
     StartQrLogin,
     CancelQrLogin,
     Logout,
+    /// Removes what the user imported of the signed-in account's history. Signing out keeps it
+    /// (it may not be had again) unless this was asked for first; no answer.
+    DeleteImportedHistory,
     /// After [`ClientEvent::SessionExpired`](crate::ClientEvent::SessionExpired): forget the stored session (the chat cache stays
     /// until another account signs in) and show a login QR code.
     LogInAgain,
@@ -353,6 +356,7 @@ zalo_redact::redacted_debug!(
         StartQrLogin,
         CancelQrLogin,
         Logout,
+        DeleteImportedHistory,
         LogInAgain,
         LoadConversations,
         LoadHistory,

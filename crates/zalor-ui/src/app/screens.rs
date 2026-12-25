@@ -147,8 +147,9 @@ impl UiApp {
                         self.storage_status.outcome = None;
                     }
                 }
-            } else if action == DialogAction::Logout && !core.state().outbox().is_empty() {
-                self.unsent_logout = true;
+            } else if action == DialogAction::Logout {
+                self.asking_logout = true;
+                self.logout_imported = false;
             } else {
                 Self::dialog_action(core, &action);
             }

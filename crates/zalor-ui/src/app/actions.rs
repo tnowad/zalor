@@ -6,6 +6,14 @@ use crate::calls::pop_out::PopOut;
 use crate::shell::ShellRequest;
 use crate::tokens::pad;
 
+/// Signs out, first removing the imported messages when that was asked for.
+pub(super) fn sign_out(core: &mut ModelCore, imported: bool) {
+    if imported {
+        core.dispatch(Command::DeleteImportedHistory);
+    }
+    core.dispatch(Command::Logout);
+}
+
 impl UiApp {
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
     /// nothing of the account is drawn then (`_closeActivityWhenLock`).
@@ -61,7 +69,7 @@ impl UiApp {
             }
             self.call_action(core, action);
         }
-        if let Some(crate::app_lock_ui::LockAction::Logout) =
+        if let Some(crate::app_lock_ui::LockAction::Logout { imported }) =
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
             if let Some(user) = &user {
@@ -70,7 +78,7 @@ impl UiApp {
                 }
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
-            core.dispatch(Command::Logout);
+            sign_out(core, imported);
         }
     }
 
