@@ -449,7 +449,11 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
     let dir = h.dir.path().join("media").join(UID).join("ZaloDownloads");
     let deadline = Instant::now() + WAIT;
     // The file first, then its line in the index: opening it before that would fetch it again.
-    let index = h.dir.path().join("download-index").join(format!("{UID}.json"));
+    let index = h
+        .dir
+        .path()
+        .join("download-index")
+        .join(format!("{UID}.json"));
     let indexed = || fs::read_to_string(&index).is_ok_and(|text| text.contains("auto.pdf"));
     while !dir.join("auto.pdf").exists() || !indexed() {
         assert!(
