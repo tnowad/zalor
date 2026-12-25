@@ -642,9 +642,10 @@ impl Outbox {
         &self,
         conv: &ConvId,
         why: &str,
+        attachments: &Attachments,
         events: &EventSink,
         fence: &Fence,
-    ) -> Vec<(u64, bool)> {
+    ) -> (Vec<(u64, bool)>, Vec<LocalId>) {
         let mut inner = self.lock();
         let mut changed = false;
         let mut sending = Vec::new();
@@ -671,6 +672,10 @@ impl Outbox {
                 Saved::Unconfirmed | Saved::Failed(_) => {}
             }
         }
+        // All at once and before the queue is let go of or written: nothing of these starts.
+        let uploads = sending.iter().filter(|(_, upload)| *upload);
+        let uploads: Vec<_> = uploads.map(|&(id, _)| LocalId(id)).collect();
+        let late = attachments.cancel_all(&uploads);
         if changed {
             let written = self.save_now(&inner);
             announce(&inner, events, fence);
@@ -678,7 +683,7 @@ impl Outbox {
                 not_saved(events, fence);
             }
         }
-        sending
+        (sending, late)
     }
 
     /// [`Self::stop_chat`], with what is on its way: an upload whose sending request is not
@@ -691,10 +696,11 @@ impl Outbox {
         events: &EventSink,
         fence: &Fence,
     ) {
-        for (id, upload) in self.stop_chat(conv, why, events, fence) {
+        let (sending, late) = self.stop_chat(conv, why, attachments, events, fence);
+        for (id, upload) in sending {
             let local_id = LocalId(id);
             // A file whose sending request is not made yet is stopped for certain.
-            if !upload || attachments.cancel(local_id) {
+            if !upload || late.contains(&local_id) {
                 let event = ClientEvent::OutboxRemoved {
                     local_id,
                     removed: false,
