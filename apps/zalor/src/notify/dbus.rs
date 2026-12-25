@@ -1,5 +1,7 @@
 //! D-Bus pieces notify-rust does not cover, kept off the UI thread.
 //!
+//! - [`Bus::notify`]: `Notify` itself. Servers send a notification's signals only to the
+//!   connection that asked for it, so it is sent on the one that listens.
 //! - [`capabilities`]: what the notification server supports (`GetCapabilities`), so the
 //!   notifier only asks for actions, an inline reply field or a sound where they exist.
 //! - [`Bus::close`]: `CloseNotification`, to take a notification away once its conversation is
@@ -172,6 +174,40 @@ mod imp {
                     None
                 }
             }
+        }
+
+        /// Shows `n`, replacing notification `replaces` (0: a new one), and returns its id.
+        /// Its clicks and replies come back to this connection. `custom` repeats the hints
+        /// `n` was given as [`notify_rust::Hint::Custom`], which cannot be read back from it.
+        pub fn notify(
+            &self,
+            n: &notify_rust::Notification,
+            replaces: u32,
+            custom: &[(&str, String)],
+        ) -> Result<u32, String> {
+            let mut hints: HashMap<&str, Value<'_>> = n.hints.iter().map(Into::into).collect();
+            for (key, value) in custom {
+                hints.insert(key, Value::from(value.as_str()));
+            }
+            self.0
+                .call_method(
+                    Some(NOTIFICATIONS),
+                    NOTIFICATIONS_PATH,
+                    Some(NOTIFICATIONS),
+                    "Notify",
+                    &(
+                        &n.appname,
+                        replaces,
+                        &n.icon,
+                        &n.summary,
+                        &n.body,
+                        &n.actions,
+                        hints,
+                        i32::from(n.timeout),
+                    ),
+                )
+                .and_then(|reply| reply.body().deserialize())
+                .map_err(|e| e.to_string())
         }
 
         /// Closes notification `id`. A notification already gone is not an error.
@@ -501,6 +537,14 @@ mod imp {
     impl Bus {
         pub fn session() -> Option<Self> {
             None
+        }
+        pub fn notify(
+            &self,
+            _n: &notify_rust::Notification,
+            _replaces: u32,
+            _custom: &[(&str, String)],
+        ) -> Result<u32, String> {
+            Err("no D-Bus here".into())
         }
         pub fn close(&self, _id: u32) {}
         pub fn listen_replies(&self, _on_reply: impl Fn(u32, String) + Send + 'static) {}

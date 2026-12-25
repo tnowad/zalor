@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(all(unix, not(target_os = "macos")))]
-#[cfg(all(unix, not(target_os = "macos")))]
 use std::time::Duration;
 
 use zalor_model::ConvId;
@@ -46,7 +45,12 @@ impl Shown {
         if let Some(old) = self.by_conv.insert(conv.clone(), id) {
             self.by_id.remove(&old);
         }
-        self.by_id.insert(id, conv);
+        // A server that was restarted counts its ids from the start again.
+        if let Some(other) = self.by_id.insert(id, conv.clone())
+            && other != conv
+        {
+            self.by_conv.remove(&other);
+        }
     }
 
     /// Forgets notification `id` (closed by anyone).
@@ -89,27 +93,23 @@ fn tell_reply_refused() {
     }
 }
 
-/// A notification whose clicks are awaited. Its handle keeps the connection it was sent on
-/// open: some servers take a notification away when its sender goes.
+/// What waits for the clicks of each notification, by id.
 #[cfg(all(unix, not(target_os = "macos")))]
-struct Waiter {
-    _handle: notify_rust::NotificationHandle,
-    on_action: Box<dyn FnMut(&str) + Send>,
-}
+type OnAction = Box<dyn FnMut(&str) + Send>;
 
 #[cfg(all(unix, not(target_os = "macos")))]
-type Waiting = Arc<Mutex<HashMap<u32, Waiter>>>;
+type Waiting = Arc<Mutex<HashMap<u32, OnAction>>>;
 
 /// Hands `action` to whoever waits for notification `id`, until the server closes it.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn dispatch(waiting: &Waiting, id: u32, action: &str) {
-    let Some(mut waiter) = lock(waiting).remove(&id) else {
+    let Some(mut on_action) = lock(waiting).remove(&id) else {
         return;
     };
     // Run without the lock: it may wait for the activation token.
-    (waiter.on_action)(action);
+    on_action(action);
     if action != crate::notify::dbus::CLOSED {
-        lock(waiting).entry(id).or_insert(waiter);
+        lock(waiting).entry(id).or_insert(on_action);
     }
 }
 
@@ -325,6 +325,9 @@ impl Toaster for SystemToaster {
         n.appname("zalor").summary(&summary).body(&body);
         #[cfg(windows)]
         windows_app_id(&mut n);
+        // The notification this one replaces, and the hints `Bus::notify` cannot read back.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let (mut replaces, mut custom) = (0, Vec::new());
         #[cfg(any(windows, target_os = "macos"))]
         match options.sound {
             SoundChoice::Chime => {
@@ -360,37 +363,36 @@ impl Toaster for SystemToaster {
             n.action("default", t("notify.open"));
             if let Some(conv) = toast.conv() {
                 // Servers that coalesce by this key (mako, notify-osd) replace in place too.
-                n.hint(notify_rust::Hint::Custom(
-                    "x-canonical-private-synchronous".into(),
-                    conv.as_str().to_owned(),
-                ));
+                custom.push(("x-canonical-private-synchronous", conv.as_str().to_owned()));
                 if !toast.is_request() && !toast.is_private() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }
                     if caps.inline_reply {
                         let name = toast.reply_target().unwrap_or_default();
-                        n.action(ACTION_REPLY, t("notify.reply"))
-                            .hint(notify_rust::Hint::Custom(
-                                "x-kde-reply-placeholder-text".into(),
-                                tf("notify.reply_placeholder", &[("name", name)]),
-                            ));
+                        n.action(ACTION_REPLY, t("notify.reply"));
+                        custom.push((
+                            "x-kde-reply-placeholder-text",
+                            tf("notify.reply_placeholder", &[("name", name)]),
+                        ));
                     }
                 }
                 if let Some(id) = lock(&self.shown).by_conv.get(conv) {
-                    n.id(*id);
+                    replaces = *id;
                 }
             }
         }
-        match n.show() {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let posted = self.post(&mut n, replaces, &custom);
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let posted = n.show();
+        match posted {
             Ok(handle) => {
                 self.warned = false;
                 log::debug!("notification shown for {:?}", toast.conv());
                 #[cfg(all(unix, not(target_os = "macos")))]
                 {
                     self.watch(toast.conv().cloned(), handle);
-                    // Starts listening for inline replies before the first one can arrive.
-                    let _ = self.bus();
                 }
                 #[cfg(not(all(unix, not(target_os = "macos"))))]
                 drop(handle);
@@ -414,15 +416,15 @@ impl Toaster for SystemToaster {
         #[cfg(windows)]
         windows_app_id(&mut n);
         #[cfg(all(unix, not(target_os = "macos")))]
+        let replaces;
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             n.icon("call-start")
                 .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()))
                 .hint(notify_rust::Hint::Category("im".into()));
             match notice {
                 CallNotice::Incoming { call_id, .. } => {
-                    if let Some(id) = self.calls.get(call_id) {
-                        n.id(*id);
-                    }
+                    replaces = self.calls.get(call_id).copied().unwrap_or(0);
                     n.urgency(notify_rust::Urgency::Critical)
                         .hint(notify_rust::Hint::Resident(true))
                         .timeout(notify_rust::Timeout::Never)
@@ -435,7 +437,8 @@ impl Toaster for SystemToaster {
                     let Some(id) = self.calls.remove(call_id) else {
                         return;
                     };
-                    n.id(id).timeout(notify_rust::Timeout::Milliseconds(5_000));
+                    replaces = id;
+                    n.timeout(notify_rust::Timeout::Milliseconds(5_000));
                 }
             }
         }
@@ -443,13 +446,17 @@ impl Toaster for SystemToaster {
         if matches!(notice, CallNotice::Over { .. }) {
             return;
         }
-        match n.show() {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let posted = self.post(&mut n, replaces, &[]);
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let posted = n.show();
+        match posted {
             Ok(handle) => {
                 log::debug!("call notification shown: {notice:?}");
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if let CallNotice::Incoming { call_id, conv, .. } = notice {
-                    // A replaced notification keeps its id and the thread waiting on it.
-                    if self.calls.insert(*call_id, handle.id()).is_none() {
+                    // A replaced notification normally keeps its id.
+                    if self.calls.insert(*call_id, handle) != Some(handle) {
                         self.watch_call(*call_id, conv.clone(), handle);
                     }
                 }
@@ -491,10 +498,9 @@ const ACTION_REPLY: &str = "inline-reply";
 #[cfg(all(unix, not(target_os = "macos")))]
 impl SystemToaster {
     /// Waits for Accept, Decline or a click on a call notification.
-    fn watch_call(&mut self, call_id: u32, conv: ConvId, handle: notify_rust::NotificationHandle) {
+    fn watch_call(&mut self, call_id: u32, conv: ConvId, id: u32) {
         let shell = self.shell.clone();
         let tokens = Arc::clone(&self.tokens);
-        let id = handle.id();
         let on_action = move |action: &str| {
             let request = match action {
                 "accept" => zalor_ui::ShellRequest::AnswerCall { call_id },
@@ -508,29 +514,30 @@ impl SystemToaster {
             };
             shell.send_activated(token, request);
         };
-        self.wait(handle, Box::new(on_action));
+        lock(&self.waiting).insert(id, Box::new(on_action));
     }
 
-    fn wait(
+    /// Sends `n` on the connection that listens for its clicks, and returns its id.
+    fn post(
         &mut self,
-        handle: notify_rust::NotificationHandle,
-        on_action: Box<dyn FnMut(&str) + Send>,
-    ) {
-        // Starts the listeners.
-        let _ = self.bus();
-        let id = handle.id();
-        let waiter = Waiter {
-            _handle: handle,
-            on_action,
-        };
-        lock(&self.waiting).insert(id, waiter);
+        n: &mut notify_rust::Notification,
+        replaces: u32,
+        custom: &[(&str, String)],
+    ) -> Result<u32, String> {
+        if let Some(bus) = self.bus() {
+            return bus.notify(n, replaces, custom);
+        }
+        // Without it (not Linux, no session bus) there are no clicks to hear.
+        if replaces != 0 {
+            n.id(replaces);
+        }
+        n.show().map(|h| h.id()).map_err(|e| e.to_string())
     }
 
     /// Waits for a click or button. A replaced notification keeps its id, so what already
     /// waits for that id covers the new content too; when the notification is closed it is
     /// forgotten, so the next one for the conversation gets a new waiter.
-    fn watch(&mut self, conv: Option<ConvId>, handle: notify_rust::NotificationHandle) {
-        let id = handle.id();
+    fn watch(&mut self, conv: Option<ConvId>, id: u32) {
         if let Some(conv) = &conv {
             let mut shown = lock(&self.shown);
             if shown.by_conv.get(conv) == Some(&id) {
@@ -562,9 +569,13 @@ impl SystemToaster {
             .flatten();
             shell.send_activated(token, request);
         };
-        self.wait(handle, Box::new(on_action));
+        lock(&self.waiting).insert(id, Box::new(on_action));
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "toaster_bus_tests.rs"]
+mod bus_tests;
 
 #[cfg(test)]
 mod tests {
