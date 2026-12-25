@@ -175,10 +175,13 @@ pub(super) fn paint_bubble_text(
         }
         Visual::File { size } => {
             let card = Rect::from_min_size(body_pos, vec2(size.x, FILE_CARD_HEIGHT));
-            actions.extend(crate::voice_text_ui::paint(ui, state, m, card, size.y));
+            actions.extend(crate::voice_text_ui::paint(
+                ui, state, conv, m, card, size.y,
+            ));
             actions.extend(paint_file_card(
                 ui,
                 state,
+                conv,
                 m,
                 card,
                 response,

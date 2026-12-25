@@ -2,7 +2,7 @@
 
 ## Khóa zalor bằng mã
 
-1. Mở **Cài đặt** > **Cài đặt chung**, rồi **Khóa màn hình Zalo**.
+1. Mở **Cài đặt** > **Cài đặt chung**, rồi **Khóa ứng dụng**.
 2. Nhập mã gồm 4 ký tự, nhập lại, rồi bấm **Tạo mã khóa**.
 3. Khóa bất cứ lúc nào bằng Ctrl+L (trên máy Mac là Cmd+L).
 
@@ -25,6 +25,8 @@ Khóa chỉ che zalor trên màn hình, không mã hóa các file trong ổ đĩ
 Trong **Cài đặt** > **Thông báo**, tắt **Hiển thị nội dung tin nhắn**. Dùng **Không làm phiền**
 cho giờ nghỉ.
 
+<!-- fix/hostile-input adds two sentences here: pictures from other sites wait for a press, and the switch for it. -->
+
 ## Ai liên lạc được với bạn
 
 Mở **Cài đặt** > **Quyền riêng tư** để chỉnh **Hiển thị trạng thái truy cập**,
@@ -36,6 +38,6 @@ Muốn chặn ai, mở trang cá nhân của họ và chọn **Chặn tin nhắn
 
 ## Thông tin đăng nhập
 
-Khi **Lưu đăng nhập trong kho khóa của hệ thống** đang bật (**Cài đặt** > **Cài đặt chung**),
+Khi **Lưu đăng nhập trong kho mật khẩu của máy** đang bật (**Cài đặt** > **Cài đặt chung**),
 thông tin đăng nhập nằm trong kho mật khẩu của hệ điều hành. Nếu không có kho, nó nằm trong một
 file riêng tư.

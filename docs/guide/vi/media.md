@@ -16,6 +16,12 @@ Khi cửa sổ nhỏ, một số nút nằm trong **Thêm**.
 2. Muốn nghe lại trước, bấm **Dừng và nghe lại trước khi gửi**.
 3. Bấm **Gửi tin nhắn thoại**, hoặc **Hủy bản ghi**.
 
+## Video tự phát
+
+Chỉ khi bạn bật **Tự động phát video** (**Cài đặt** > **Cài đặt chung**). Video phát không có
+tiếng, và chỉ video đã có trên thiết bị; khi bật **Cả video** trong mục **Tự động tải trước** thì
+video nhỏ cũng được tải về.
+
 ## Mở và lưu
 
 Bấm vào ảnh hoặc video để xem lớn. Trong trình xem, bạn có thể **Lưu về máy**, **Chia sẻ**,

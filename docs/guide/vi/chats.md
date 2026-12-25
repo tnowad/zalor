@@ -19,6 +19,32 @@ tắt **Nhấn Enter để gửi** trong **Cài đặt**.
 - **Định dạng văn bản** để in đậm, in nghiêng hoặc tô màu chữ.
 - Trong nhóm, gõ @ để nhắc tên ai đó.
 
+## Khi mất mạng
+
+Những gì bạn viết hoặc đính kèm khi không có mạng được giữ trên thiết bị này và gửi theo thứ tự
+khi có mạng lại, kể cả sau khi mở lại zalor. Dòng phía trên ô nhập cho biết tình hình. Bấm
+**Xem** ở đó để mở **Tin nhắn chưa gửi**, nơi bạn có thể **Gửi lại**, **Sửa**, xóa hoặc
+**Tạm dừng gửi**.
+
+zalor hỏi lại thay vì đoán: khi tin đã chờ quá một giờ, khi tin có thể đã gửi rồi, và khi không
+kiểm tra được cuộc trò chuyện đang đặt thời gian tự xóa nào. Trường hợp cuối, chọn gửi với thời
+gian zalor đưa ra, hoặc **Gửi, không tự xóa**.
+
+Phần này chưa được thử với Zalo thật.
+
+## Tin nhắn cũ
+
+zalor giữ trên thiết bị những tin đã thấy, nên bạn cuộn lên, tìm kiếm và nhảy tới tin cũ được;
+nút **Đến ngày** nằm cạnh bộ lọc tìm kiếm. Những giới hạn:
+
+- Chỉ có những gì thiết bị này đã nhận hoặc đồng bộ. Đăng nhập mới thì chưa có lịch sử trên điện
+  thoại.
+- Tin 2 người cũ hơn chỉ còn trên điện thoại. Trong nhóm, **Tải tin nhắn còn thiếu** hỏi máy chủ
+  Zalo, có thể máy chủ không còn. Nút này chưa được thử với Zalo thật.
+- Tin đã thu hồi, đã xóa và đã tự xóa sẽ bị bỏ đi.
+- Giữ tất cả, trừ khi bạn chọn ít hơn ở **Cài đặt** > **Dữ liệu và lưu trữ** >
+  **Giới hạn lịch sử tin nhắn**. **Áp dụng giới hạn** không hoàn tác được.
+
 ## Làm việc với một tin nhắn
 
 Bấm chuột phải vào tin. Trên màn hình cảm ứng, nhấn giữ tin, hoặc vuốt tin vào giữa để trả lời.
@@ -38,8 +64,8 @@ Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm �
 ## Làm việc với cả cuộc trò chuyện
 
 Bấm chuột phải vào cuộc trò chuyện trong danh sách (trên điện thoại thì nhấn giữ):
-**Ghim hội thoại**, **Đánh dấu chưa đọc**, **Tắt thông báo**, **Phân loại**,
-**Ẩn trò chuyện**, **Xóa hội thoại**. Xóa chỉ xóa tin ở phía bạn.
+**Ghim trò chuyện**, **Đánh dấu chưa đọc**, **Tắt thông báo**, **Phân loại**,
+**Ẩn trò chuyện**, **Xóa trò chuyện**. Xóa chỉ xóa tin ở phía bạn.
 
 Khi **Hoàn tác xóa trò chuyện** đang bật (**Cài đặt** > **Cài đặt chung**), bạn có 5 giây để bấm
 **Hoàn tác**.
@@ -47,4 +73,4 @@ Khi **Hoàn tác xóa trò chuyện** đang bật (**Cài đặt** > **Cài đ�
 ## Chỉnh cho dễ dùng
 
 Trong **Cài đặt** > **Cài đặt chung** bạn đổi được **Chủ đề**, **Ngôn ngữ**,
-**Cỡ chữ trong hội thoại** và **Hình nền cho tất cả trò chuyện**.
+**Cỡ chữ trong trò chuyện** và **Hình nền cho tất cả trò chuyện**.

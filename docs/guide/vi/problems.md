@@ -27,12 +27,15 @@ làm việc này.
 
 ## Báo lỗi
 
-Phiên bản này chưa có nút báo lỗi. Trên Linux, mở zalor từ cửa sổ lệnh và giữ lại những gì nó in
-ra:
+1. Mở **Cài đặt** > **Trợ giúp** > **Chẩn đoán**. **Tự kiểm tra** cho biết những gì hoạt động
+   trên thiết bị này.
+2. Nếu làm lỗi xảy ra lại được, hãy bật **Nhật ký chi tiết** trước.
+3. Bấm **Tạo báo cáo**, đọc lại, rồi **Lưu báo cáo** hoặc **Sao chép**.
+4. Tạo một issue tại <https://github.com/tnowad/zalor/issues>. Ghi rõ bạn đã làm gì, mong đợi gì,
+   chuyện gì xảy ra, và đính kèm báo cáo.
 
-`zalor-desktop 2> zalor.log`
+Báo cáo không chứa nội dung tin nhắn, tên, số điện thoại hay tên file, trừ những gì bạn tự ghi
+trong phần ghi chú. zalor không bao giờ tự gửi: bạn là người gửi. Đừng đăng file đăng nhập hay
+file sao lưu.
 
-Sau đó tạo một issue tại <https://github.com/tnowad/zalor/issues>. Ghi rõ bạn đã làm gì, mong
-đợi gì, chuyện gì xảy ra, hệ điều hành và phiên bản zalor (**Cài đặt** > **Giới thiệu**). zalor cố
-không ghi tin nhắn, tên và mật khẩu vào file log, nhưng hãy đọc lại trước khi gửi. Đừng bao giờ
-đăng file đăng nhập hay file sao lưu.
+Sau khi zalor bị tắt đột ngột, lần mở tiếp theo có nút **Xem** để xem chuyện gì đã xảy ra.

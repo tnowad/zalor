@@ -41,6 +41,11 @@ QR code (or phone number and password): chats, groups, photos, files, voice mess
 encrypted chats, hidden chats and an app lock, in Vietnamese and English. It also has a command
 line tool ([docs/cli.md](docs/cli.md)).
 
+In the source but not in the nightly 0.1.1-nightly.20261224.2: setting up encrypted chats with a
+button (also on Android; the nightly needs `ZALOR_E2EE=register`, on a computer only), sending
+that waits while you are offline, message history on the device, chat export and problem reports
+([changelog](CHANGELOG.md#unreleased)).
+
 It is **not** made, approved or supported by Zalo or VNG, and it is not a finished replacement for
 their apps.
 
@@ -57,6 +62,8 @@ reactions, recall, sending photos and files, calls (none yet), encrypted chats, 
 changes. Formats were taken from the official clients, so things can fail or behave differently.
 The Android app has not been run on a real phone. Details:
 [api-verification.md](docs/re/api-verification.md) and [live-checks.md](docs/live-checks.md).
+
+<!-- fix/hostile-input adds two sentences to the list above: pictures from other sites wait for a press, and the switch for it. -->
 
 ## Install
 
