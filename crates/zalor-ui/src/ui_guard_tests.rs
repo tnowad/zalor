@@ -2,6 +2,7 @@
 //! `components/` that uses one of egui's controls with a shared replacement fails here, unless
 //! it is listed below with the reason. [`values`] does the same for sizes and colours.
 
+mod keys;
 mod values;
 
 use std::fmt::Write as _;
