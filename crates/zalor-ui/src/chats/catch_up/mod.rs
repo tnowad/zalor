@@ -88,16 +88,16 @@ impl CatchUpPage {
             mutes.clone(),
         );
         let time = ctx.input(|i| i.time);
-        let stale = self.lines.as_ref().is_none_or(|l| l.0 != made);
+        let outdated = self.lines.as_ref().is_none_or(|l| l.0 != made);
         let wait = self.made_at + 1.0 - time;
-        if stale && wait > 0.0 && self.lines.as_ref().is_some_and(|l| l.1.len() > LONG) {
+        if outdated && wait > 0.0 && self.lines.as_ref().is_some_and(|l| l.1.len() > LONG) {
             // What was marked or hidden meanwhile is left out when the lines are drawn.
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.min(1.0)));
-        } else if stale {
+        } else if outdated {
             self.made_at = time;
-            let muted = muted_at(mutes, now);
-            let items = state.catch_up(now, utc_offset_s(), &muted);
-            let waiting = state.waiting(now, &muted);
+            let quiet = muted_at(mutes, now);
+            let items = state.catch_up(now, utc_offset_s(), &quiet);
+            let waiting = state.waiting(now, &quiet);
             self.lines = Some((made, items, waiting));
         }
     }

@@ -173,7 +173,7 @@ fn summary(ctx: &Context, state: &State, digest: &AwayDigest) -> (Option<u64>, b
                         }
                     }
                 }
-            })
+            });
         });
         finger_scroll(ui, &scroll);
         picked

@@ -40,10 +40,10 @@ fn at(date: NaiveDate, minute: u16) -> Option<Timestamp> {
 /// When the next summary is to be given (in the past when today's is overdue).
 pub(crate) fn next(state: &State) -> Option<Timestamp> {
     state.account()?;
-    let data = state.catch_up_data();
-    let minute = data.summary_minute?;
+    let kept = state.catch_up_data();
+    let minute = kept.summary_minute?;
     let today = Local::now().date_naive();
-    let date = if data.summary_day >= day_number(today) {
+    let date = if kept.summary_day >= day_number(today) {
         today.succ_opt()?
     } else {
         today
@@ -74,9 +74,9 @@ pub(crate) fn due(state: &mut State, mutes: &MuteList, now: Timestamp) -> Option
     if at_minute < minute {
         return None;
     }
-    let muted = |conv: &ConvId| mutes.is_muted(conv.as_str(), now.millis());
+    let quiet = |conv: &ConvId| mutes.is_muted(conv.as_str(), now.millis());
     let offset = Local::now().offset().local_minus_utc();
-    let summary = state.take_daily_summary(day, now, offset, &muted)?;
+    let summary = state.take_daily_summary(day, now, offset, &quiet)?;
     let title = t("catchup.title").to_owned();
     Some(MessageNotice {
         conv: ConvId::new(CATCH_UP_NOTICE),

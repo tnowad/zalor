@@ -116,12 +116,12 @@ impl CatchUpData {
             let mine = self.marks.entry(key).or_insert(at);
             *mine = (*mine).max(at);
         }
-        if !self.suggestions_off {
+        if self.suggestions_off {
+            self.used.clear();
+        } else {
             for (conv, used) in cached.used {
                 self.used.entry(conv).or_insert(used);
             }
-        } else {
-            self.used.clear();
         }
     }
 }

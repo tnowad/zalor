@@ -335,6 +335,7 @@ impl UiApp {
         )
     }
 
+    #[expect(clippy::too_many_lines, reason = "one field per screen")]
     pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
         Self {
             model,
