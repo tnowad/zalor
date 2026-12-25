@@ -21,7 +21,8 @@ use egui::{
 };
 use zalor_model::search::SearchJob;
 use zalor_model::{
-    ChatTab, Command, ConnectionState, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
+    ChatTab, Command, ConnectionState, ConvId, Conversation, ListEntry, MsgId, SendState, State,
+    Timestamp,
 };
 
 use zalor_model::organizer::arrange::{ChatKind, Slot};
@@ -414,7 +415,10 @@ impl ChatList {
                 crate::components::loading::show(ui, Some(t("words.chats_loading")));
                 return None;
             } else if offline {
-                (t("words.chats_offline"), Some(t("words.chats_offline_next")))
+                (
+                    t("words.chats_offline"),
+                    Some(t("words.chats_offline_next")),
+                )
             } else {
                 (
                     t("chats.no_conversations"),

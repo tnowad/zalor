@@ -142,7 +142,9 @@ fn every_path_to_a_setting_leads_there() {
                     let at = PAGES.iter().find(|(_, key)| t(key) == path[1]);
                     let ok = at.is_some_and(|(page, _)| {
                         path[2..].iter().all(|label| {
-                            ENTRIES.iter().any(|(key, on)| on == page && t(key) == label)
+                            ENTRIES
+                                .iter()
+                                .any(|(key, on)| on == page && t(key) == label)
                         })
                     });
                     if !ok {

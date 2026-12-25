@@ -222,7 +222,12 @@ fn the_storage_page_shows_the_parts_and_sends_deleting_to_privacy() {
         assert!(painted(&shapes, "Media messages"), "{:?}", texts(&shapes));
         h.scroll_to_end();
         let shapes = h.settle();
-        for text in ["Temporary files", "System data", "Other account(s)", "5.0 KB"] {
+        for text in [
+            "Temporary files",
+            "System data",
+            "Other account(s)",
+            "5.0 KB",
+        ] {
             assert!(painted(&shapes, text), "{text}: {:?}", texts(&shapes));
         }
         assert!(storage_jobs(&h).is_empty(), "a report is there: no scan");

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Words and first steps
+- Texts in both languages were gone through: one word for one thing
+  ([docs/glossary.md](docs/glossary.md)), shorter and plainer lines, no technical words; a test
+  keeps them out.
+- Settings > Help > "What can zalor do?" lists the features, searched in either language, and
+  opens them.
+- A tip over the chat list and one over the messages, each shown once. An empty chat list now says
+  when the chats are still loading or there is no connection.
+- The warning before the first sign-in is shorter and plainer.
+- File sizes and month names follow the language ("3,19 MB" in Vietnamese, "December 2026").
+- The guide has pages for contacts, to-dos and extras, and for finding your way; a test checks
+  every path to a setting that it gives.
+
 ### Calls (tested on a made-up network, never on a live call)
 - Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
   encoder follows the loss, and a call now survives 90 seconds without audio.

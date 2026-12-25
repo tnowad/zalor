@@ -7,7 +7,9 @@ use crate::i18n::{Lang, keys, t_dyn, with_lang};
 const FORBIDDEN: [(Lang, &[&str]); 2] = [
     (
         Lang::En,
-        &["backend", "token", "fence", "cache", "payload", "log in", "log out"],
+        &[
+            "backend", "token", "fence", "cache", "payload", "log in", "log out",
+        ],
     ),
     (
         Lang::Vi,
@@ -55,7 +57,11 @@ fn no_forbidden_word_is_on_screen() {
         });
     }
     wrong.sort();
-    assert!(wrong.is_empty(), "see docs/glossary.md:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "see docs/glossary.md:\n{}",
+        wrong.join("\n")
+    );
 }
 
 #[test]

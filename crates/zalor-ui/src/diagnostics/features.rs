@@ -1,19 +1,19 @@
 //! Help's "What can zalor do?": the features by what somebody wants to do, searched in either
 //! language, each opened by its button.
 
-use egui::{Id, RichText, Ui};
+use egui::{Id, Ui};
 use zalor_model::search::Query;
 
 use crate::components::button::Button;
 use crate::components::note;
+use crate::components::section::card;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::dialogs::Page;
 use crate::i18n::{Lang, t, with_lang};
 use crate::palette::Pick;
 use crate::rail::Section;
 use crate::shortcuts::Action;
-use crate::theme;
-use crate::tokens::{space, text};
+use crate::tokens::space;
 
 /// What it is (the button), where it is and what it does, and where the button goes.
 pub(crate) const FEATURES: &[(&str, &str, Pick)] = &[
@@ -130,12 +130,10 @@ fn found(raw: &str) -> Vec<&'static (&'static str, &'static str, Pick)> {
 }
 
 pub(crate) fn show(ui: &mut Ui, query: &mut String) {
-    let p = theme::palette(ui);
-    ui.label(
-        RichText::new(t("words.features"))
-            .font(theme::semibold(text::HEADLINE))
-            .color(p.text),
-    );
+    card(ui, t("words.features"), |ui| list(ui, query));
+}
+
+fn list(ui: &mut Ui, query: &mut String) {
     TextField::new("zalor-features-search", query)
         .hint(t("words.features_search"))
         .style(FieldStyle::Filled)

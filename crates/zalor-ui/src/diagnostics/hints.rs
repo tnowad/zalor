@@ -3,12 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Align, Id, Layout, Ui};
+use egui::{Id, Ui};
 
 use super::{read_in, save_in};
 use crate::components::icon_button::IconButton;
 use crate::components::note;
 use crate::i18n::t;
+use crate::tokens::{pad, size};
 use crate::{icons, input_mode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,15 +79,22 @@ pub(crate) fn show(ui: &mut Ui, hint: Hint) {
         ui.ctx().data_mut(|d| d.insert_temp(id(hint), open));
     }
     let words = hint.words(input_mode::is_touch(ui.ctx()));
-    let closed = ui
-        .with_layout(Layout::right_to_left(Align::Min), |ui| {
-            let closed = IconButton::new(icons::X, t("common.dismiss"))
-                .show(ui)
-                .clicked();
-            ui.with_layout(Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
-                note::muted(ui, words);
-            });
-            closed
+    let closed = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(pad::M, pad::XS))
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                // The words wrap in what the button leaves them.
+                let button = input_mode::target(ui.ctx(), size::ICON_LARGE);
+                let width = ui.available_width() - button - ui.spacing().item_spacing.x;
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    note::muted(ui, words);
+                });
+                IconButton::new(icons::X, t("common.dismiss"))
+                    .show(ui)
+                    .clicked()
+            })
+            .inner
         })
         .inner;
     if closed {

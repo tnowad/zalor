@@ -11,8 +11,6 @@ pub(crate) mod dialog_size_tests;
 #[cfg(test)]
 mod guide_tests;
 #[cfg(test)]
-mod words_tests;
-#[cfg(test)]
 pub(crate) mod hidden_filter_tests;
 #[cfg(test)]
 pub(crate) mod hostile_tests;
@@ -45,3 +43,5 @@ pub(crate) mod transfer_tests;
 pub(crate) mod video_player_tests;
 #[cfg(test)]
 pub(crate) mod video_tests;
+#[cfg(test)]
+mod words_tests;
