@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Privacy
+- With notification previews off, a snoozed message's notification no longer shows its words.
+
 ### Calls (tested on a made-up network, never on a live call)
 - Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
   encoder follows the loss, and a call now survives 90 seconds without audio.
