@@ -1,11 +1,15 @@
 //! A block or a removal that happens while something is on its way through zalor stops it.
 
 use zalo_client::api::contacts::ListBlocked;
+use zalo_client::api::group_admin::{GetLinkGroupInfo, JoinGroupLink};
 use zalo_client::api::message_actions::{ForwardGroups, ForwardUsers};
-use zalor_model::outbox::{OutboxCommand, OutboxState};
-use zalor_model::{AttachCommand, ContactsEvent, LocalId, MediaSource, OutgoingItem};
 
-use super::outbox::{acks, item, offline, online, say, sent, states};
+use zalor_model::outbox::{OutboxCommand, OutboxState};
+use zalor_model::{
+    AdminCommand, AdminEvent, AttachCommand, ContactsEvent, LocalId, MediaSource, OutgoingItem,
+};
+
+use super::outbox::{acks, item, offline, online, say, sent, states, wait_until};
 use super::*;
 use crate::real::stores::outbox_store::{self as store, Saved};
 
@@ -155,7 +159,8 @@ fn with_a_block_list_that_cannot_be_read_a_message_waits_and_asks() {
 #[test]
 fn a_photo_still_being_shrunk_is_not_uploaded_after_a_block() {
     let (release, held) = tokio::sync::oneshot::channel();
-    *crate::real::outbox::CAPTION_GATE.lock().unwrap() = Some(("đang thu nhỏ.png", held));
+    let gate = ("đang thu nhỏ.png", held);
+    crate::real::outbox::CAPTION_GATE.lock().unwrap().push(gate);
     let mut h = offline(|_| {}, |_| {});
     let conn = online(&mut h);
     let mut png = std::io::Cursor::new(Vec::new());
@@ -175,7 +180,14 @@ fn a_photo_still_being_shrunk_is_not_uploaded_after_a_block() {
         }],
         hd: false,
     }));
-    h.run_until("being sent", |s, _| states(s) == [OutboxState::Sending]);
+    // At the gate: the picture is shrunk, nothing of it is uploaded yet.
+    wait_until("shrunk", || {
+        crate::real::outbox::CAPTION_GATE
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| *name != "đang thu nhỏ.png")
+    });
     let before = h.http.requests().len();
     block_u3_elsewhere(&h, &conn);
     heard_block(&mut h);
@@ -188,4 +200,69 @@ fn a_photo_still_being_shrunk_is_not_uploaded_after_a_block() {
         "{}",
         after.len()
     );
+}
+
+/// Out of g1 by an event, with a message of it waiting.
+fn removed_from_g1() -> (Harness, ServerConn) {
+    let items = [item("g:g1", 4, "trước đó", Saved::Held)];
+    let mut h = offline(|root| store::save_ok(root, UID, &items), acks);
+    let conn = online(&mut h);
+    let removed = json!({"groupId": "g1", "updateMembers": [{"id": UID}]});
+    control(&conn, "group", "remove_member", &removed);
+    h.run_until("stopped", |s, _| {
+        states(s) == [OutboxState::Failed("outbox.reason_left".into())]
+    });
+    (h, conn)
+}
+
+/// Writing to g1 again goes, and what was stopped before stays.
+fn goes_again(h: &mut Harness) {
+    say(h, &g1(), "trở lại");
+    h.requests_to(&url::<SendGroupText>(), 1);
+    h.run_until("sent", |s, _| s.outbox().len() == 1);
+    assert_eq!(sent(h), ["trở lại"]);
+    assert!(matches!(states(&h.state)[0], OutboxState::Failed(_)));
+}
+
+#[test]
+fn joining_again_by_link_opens_the_group_without_the_join_event() {
+    let (mut h, _conn) = removed_from_g1();
+    h.http.route(&url::<GetLinkGroupInfo>(), |_| {
+        Ok(reply(ok(&json!({"groupId": "g1", "name": "Nhóm"}))))
+    });
+    h.http
+        .route(&url::<JoinGroupLink>(), |_| Ok(reply(ok(&json!({})))));
+    let link = "https://zalo.me/g/abcxyz123".to_owned();
+    h.send(Command::GroupAdmin(AdminCommand::PreviewLink {
+        link: link.clone(),
+    }));
+    h.run_until("previewed", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::GroupAdmin(AdminEvent::LinkPreviewed(_))))
+    });
+    h.send(Command::GroupAdmin(AdminCommand::JoinLink { link }));
+    h.run_until("joined", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::GroupAdmin(AdminEvent::Joined { .. })))
+    });
+    goes_again(&mut h);
+}
+
+#[test]
+fn joining_by_a_link_not_looked_at_reads_the_group_list_again() {
+    let (mut h, _conn) = removed_from_g1();
+    h.http.route(&url::<GetGroupList>(), |_| {
+        Ok(reply(ok(
+            &json!({"version": "2", "gridVerMap": {"g1": "3"}}),
+        )))
+    });
+    h.http
+        .route(&url::<JoinGroupLink>(), |_| Ok(reply(ok(&json!({})))));
+    let link = "https://zalo.me/g/abcxyz123".to_owned();
+    h.send(Command::GroupAdmin(AdminCommand::JoinLink { link }));
+    h.run_until("joined", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::GroupAdmin(AdminEvent::Joined { .. })))
+    });
+    goes_again(&mut h);
 }

@@ -100,6 +100,25 @@ impl Own {
         None
     }
 
+    /// The alarm for its time `at`: a repeat is a time of day, wherever the device is; a
+    /// one-off is a moment.
+    pub fn alarm(&self, at: i64, zone: Zone<'_>) -> Alarm {
+        if self.every == Every::Once {
+            return Alarm::moment(at);
+        }
+        let time = self
+            .at
+            .saturating_add(i64::from(self.offset) * 1000)
+            .rem_euclid(DAY_MS);
+        // The time of day as set, also where summer time skipped it that day.
+        let landed = to_local(at, zone).ms;
+        let off = (time - landed + DAY_MS / 2).rem_euclid(DAY_MS) - DAY_MS / 2;
+        Alarm {
+            at,
+            local: Some(landed + off),
+        }
+    }
+
     /// The next time that is still to be said.
     pub fn pending(&self, zone: Zone<'_>) -> Option<i64> {
         if self.done {
@@ -203,6 +222,34 @@ fn next_lunar(every: Every, start: Local, from: i64) -> Option<Local> {
         let t = at(civil::day_number(date));
         (t.ms >= from).then_some(t)
     })
+}
+
+/// A time for the system's alarms. The system moves a clock time itself when the time zone
+/// changes while zalor is closed; a moment stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Alarm {
+    pub at: i64,
+    /// The local date and time meant, as [`civil::Local::ms`]; `None` for a moment.
+    pub local: Option<i64>,
+}
+
+impl Alarm {
+    pub fn moment(at: i64) -> Self {
+        Self { at, local: None }
+    }
+
+    /// The clock time `at` falls on in `zone`.
+    pub fn wall(at: i64, zone: Zone<'_>) -> Self {
+        Self {
+            at,
+            local: Some(to_local(at, zone).ms),
+        }
+    }
+
+    /// The instant in `zone`.
+    pub fn resolve(self, zone: Zone<'_>) -> i64 {
+        self.local.map_or(self.at, |ms| to_utc(Local { ms }, zone))
+    }
 }
 
 /// A chat's reminder or a poll's end, as last seen on this device.

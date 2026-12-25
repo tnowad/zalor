@@ -21,9 +21,10 @@ impl Outbox {
         conv: &ConvId,
         why: &str,
         until: i64,
+        attachments: &Attachments,
         events: &EventSink,
         fence: &Fence,
-    ) -> Vec<(u64, bool)> {
+    ) -> (Vec<(u64, bool)>, Vec<LocalId>) {
         let (conv_name, why_name) = (conv.as_str().to_owned(), why.to_owned());
         let note = Stop::Chat {
             conv: conv_name,
@@ -60,11 +61,15 @@ impl Outbox {
                 frozen.push(key);
             }
         }
+        // All at once and before the queue is let go of: nothing of these starts.
+        let uploads = sending.iter().filter(|(_, upload)| *upload);
+        let uploads: Vec<_> = uploads.map(|&(id, _)| LocalId(id)).collect();
+        let late = attachments.cancel_all(&uploads);
         if !frozen.is_empty() {
             self.take_back_write(&mut inner, Vec::new(), frozen, Vec::new(), events, fence);
             announce(&inner, events, fence);
         }
-        sending
+        (sending, late)
     }
 
     /// [`Self::stop_chat`], with what is on its way: an upload whose sending request is not
@@ -78,10 +83,11 @@ impl Outbox {
         events: &EventSink,
         fence: &Fence,
     ) {
-        for (id, upload) in self.stop_chat(conv, why, until, events, fence) {
+        let (sending, late) = self.stop_chat(conv, why, until, attachments, events, fence);
+        for (id, upload) in sending {
             let local_id = LocalId(id);
             // A file whose sending request is not made yet is stopped for certain.
-            if !upload || attachments.cancel(local_id) {
+            if !upload || late.contains(&local_id) {
                 let event = ClientEvent::OutboxRemoved {
                     local_id,
                     removed: false,

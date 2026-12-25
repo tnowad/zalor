@@ -53,6 +53,8 @@ finish-args:
   # keyring crate cannot use, and sign-ins already kept in the keyring can only be moved out while
   # this permission is still here: dropping it now would sign everybody out.
   - --talk-name=org.freedesktop.secrets
+  # Where the bundled Tesseract (below) looks for its languages.
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
   prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
@@ -61,6 +63,67 @@ build-options:
     CARGO_HOME: /run/build/zalor/cargo
     CARGO_NET_OFFLINE: 'true'
 modules:
+  # "Copy text" from photos (docs/ocr.md): Tesseract with Vietnamese and English, which zalor
+  # runs as a program. About 11 MB installed. Leptonica is BSD-2-Clause, Tesseract and its
+  # tessdata_fast models Apache-2.0. Only the reader of raw grey pixels is needed, so no
+  # picture libraries are linked.
+  - name: leptonica
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_SHARED_LIBS=ON
+      - -DSW_BUILD=OFF
+      - -DENABLE_ZLIB=OFF
+      - -DENABLE_PNG=OFF
+      - -DENABLE_GIF=OFF
+      - -DENABLE_JPEG=OFF
+      - -DENABLE_TIFF=OFF
+      - -DENABLE_WEBP=OFF
+      - -DENABLE_OPENJPEG=OFF
+    license-files:
+      - leptonica-license.txt
+    cleanup:
+      - /include
+      - /lib/cmake
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
+        sha256: 3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205
+  - name: tesseract
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_SHARED_LIBS=ON
+      - -DSW_BUILD=OFF
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DDISABLE_TIFF=ON
+      - -DDISABLE_ARCHIVE=ON
+      - -DDISABLE_CURL=ON
+      - -DGRAPHICS_DISABLED=ON
+      - -DENABLE_NATIVE=OFF
+      - -DDISABLED_LEGACY_ENGINE=ON
+    cleanup:
+      - /include
+      - /lib/cmake
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.1.tar.gz
+        sha256: a7a3f2a7420cb6a6a94d80c24163e183cf1d2f1bed2df3bbc397c81808a57237
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/tessdata vie.traineddata eng.traineddata
+    sources:
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/vie.traineddata
+        sha256: 79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
   - name: zalor
     buildsystem: simple
     build-commands:

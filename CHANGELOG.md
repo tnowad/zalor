@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Agenda
+- Android: with zalor closed, the system's alarms still remind, without saying of what; they
+  are set again after a restart of the phone, a change of its clock or time zone (a repeat
+  keeps its time of day, a one-off its moment), and removed at sign-out. On a computer zalor
+  has to be running, and the agenda says so.
+- Reminders and polls seen in a group you are no longer in go when zalor next reads the group
+  list.
+
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
@@ -11,6 +19,18 @@
   that "Save to Downloads" keeps the file; before, the file was thrown away when zalor quit.
 - After a restart of the notification service, a new message no longer replaces the notification
   of a ringing call.
+
+### Move to another device
+
+- Move to another device: Settings, Sync & backup copies chats, settings and downloaded files to
+  a phone or another computer of the same account straight over the local network, with a QR
+  code and a number to compare. No cloud. On Android the document scanner can now use the camera.
+
+### Consistency
+- Every menu and section of the main window is checked too. On the narrowest phones the account
+  button no longer lies over Messages, and screen readers name the poll's due date.
+- A reaction without an emoji of its own is drawn as a picture also before Zalo's pictures are
+  loaded, not as its letters.
 
 ## 0.1.1-nightly.20261225.2
 ## Unreleased
@@ -446,6 +466,8 @@
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
   are told and the message stays, unsent. Quitting waits for it, and after an end that left it in
   doubt the next start holds what waits and asks, instead of sending.
+- Blocking a person, leaving a group, deleting a chat or signing out while several files are
+  being sent no longer lets the next file start uploading.
 - With the computer's clock set back, new messages no longer take the id of one still in the
   queue (which was then dropped without a word).
 - A long menu is no longer cut off in a window that has room for it, and a chat's menu is

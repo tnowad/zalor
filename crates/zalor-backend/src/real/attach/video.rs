@@ -84,6 +84,7 @@ pub(super) async fn send_one<T: Transport + 'static>(
     cover_ms: u32,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
+    super::not_cancelled(cancel)?;
     let dest = dest(conv).ok_or("unknown conversation")?;
     // A folder is zipped, its pictures and videos cleaned one by one.
     let folder = matches!(&item.source, MediaSource::Path(p) if p.is_dir());

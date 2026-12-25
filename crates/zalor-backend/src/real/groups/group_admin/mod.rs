@@ -517,6 +517,7 @@ async fn preview<T: Transport + 'static>(live: &Live<T>, text: &str) -> Result<(
         .api
         .call_api(&GetLinkGroupInfo { link: link.clone() }, &live.codec)
         .await?;
+    live.outbox.knows_link(&link, info.group_id.as_str());
     live.emit(ClientEvent::GroupAdmin(AdminEvent::LinkPreviewed(
         LinkPreview {
             link,
@@ -529,7 +530,7 @@ async fn preview<T: Transport + 'static>(live: &Live<T>, text: &str) -> Result<(
     Ok(())
 }
 
-async fn join<T: Transport + 'static>(live: &Live<T>, text: &str) -> Result<(), Failure> {
+async fn join<T: Transport + 'static>(live: &Arc<Live<T>>, text: &str) -> Result<(), Failure> {
     let link = zalor_model::group_admin::parse_group_link(text)
         .ok_or_else(|| Failure(t("gadmin.err_link").to_owned()))?;
     let outcome = match live
@@ -544,6 +545,9 @@ async fn join<T: Transport + 'static>(live: &Live<T>, text: &str) -> Result<(), 
             _ => return Err(e.into()),
         },
     };
+    if outcome == JoinOutcome::Joined && live.outbox.joined(&link) {
+        super::group_cache::check_versions(live).await;
+    }
     live.emit(ClientEvent::GroupAdmin(AdminEvent::Joined {
         link,
         outcome,

@@ -3,8 +3,9 @@
 //! what was on its way through zalor when it happened (a forward to several chats, a file
 //! still being shrunk) stops too.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{MutexGuard, PoisonError};
+use std::time::Instant;
 
 use zalo_realtime::ThreadKind;
 use zalor_model::{AdminEvent, ClientEvent, ContactsEvent, ConvId};
@@ -30,7 +31,10 @@ enum List {
 #[derive(Default)]
 pub(super) struct Reach {
     blocked: HashSet<String>,
-    left: HashSet<String>,
+    /// Groups left or taken out of, and when that was heard.
+    left: HashMap<String, Instant>,
+    /// The groups behind the invitation links looked at.
+    links: HashMap<String, ConvId>,
     list: List,
 }
 
@@ -49,7 +53,7 @@ impl Outbox {
     /// Why nothing may go to `conv` now.
     pub(in crate::real) fn may_send(&self, conv: &ConvId) -> Result<(), &'static str> {
         let reach = self.reach();
-        if reach.left.contains(conv.as_str()) {
+        if reach.left.contains_key(conv.as_str()) {
             return Err(LEFT);
         }
         match person(conv) {
@@ -76,6 +80,46 @@ impl Outbox {
         reach.left.remove(conv);
         if reach.list == List::Unread {
             reach.list = List::Known;
+        }
+    }
+
+    /// The groups the server lists the account in, asked for at `asked`: what was heard of
+    /// leaving one of them before that is over. What was stopped then stays stopped.
+    pub(in crate::real) fn member_of<'a>(
+        &self,
+        groups: impl IntoIterator<Item = &'a str>,
+        asked: Instant,
+    ) {
+        let mut reach = self.reach();
+        for id in groups {
+            let conv = map::conv_id(ThreadKind::Group, id);
+            if reach.left.get(conv.as_str()).is_some_and(|&at| at < asked) {
+                reach.left.remove(conv.as_str());
+            }
+        }
+    }
+
+    /// Whether some group is taken as left.
+    pub(in crate::real) fn has_left(&self) -> bool {
+        !self.reach().left.is_empty()
+    }
+
+    /// The group an invitation link leads to.
+    pub(in crate::real) fn knows_link(&self, link: &str, group: &str) {
+        let conv = map::conv_id(ThreadKind::Group, group);
+        self.reach().links.insert(link.to_owned(), conv);
+    }
+
+    /// The server let the account in by `link`. Returns whether some group may still be taken
+    /// as left and only a fresh list can say.
+    pub(in crate::real) fn joined(&self, link: &str) -> bool {
+        let mut reach = self.reach();
+        match reach.links.get(link).cloned() {
+            Some(conv) => {
+                reach.left.remove(conv.as_str());
+                false
+            }
+            None => !reach.left.is_empty(),
         }
     }
 
@@ -107,13 +151,13 @@ impl Outbox {
                 }
             }
             ClientEvent::GroupAdmin(AdminEvent::Left { conv } | AdminEvent::Disbanded { conv }) => {
-                reach.left.insert(conv.to_string());
+                reach.left.insert(conv.to_string(), Instant::now());
                 return vec![(conv.clone(), LEFT)];
             }
             ClientEvent::GroupAdmin(AdminEvent::MembersRemoved { conv, users, .. })
                 if users.iter().any(|u| u.as_str() == self.uid) =>
             {
-                reach.left.insert(conv.to_string());
+                reach.left.insert(conv.to_string(), Instant::now());
                 return vec![(conv.clone(), LEFT)];
             }
             ClientEvent::GroupAdmin(AdminEvent::MembersJoined { conv, users, .. })

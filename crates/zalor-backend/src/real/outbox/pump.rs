@@ -758,22 +758,17 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
 /// Keeps the caption `text` between its write and the send, for a test to act there.
 #[cfg(test)]
 pub(in crate::real) static CAPTION_GATE: std::sync::Mutex<
-    Option<(&'static str, tokio::sync::oneshot::Receiver<()>)>,
-> = std::sync::Mutex::new(None);
+    Vec<(&'static str, tokio::sync::oneshot::Receiver<()>)>,
+> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
 pub(in crate::real) async fn wait_at_gate(text: &str) {
     let held = {
-        let mut gate = CAPTION_GATE
+        let mut gates = CAPTION_GATE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match gate.take() {
-            Some((wanted, held)) if wanted == text => Some(held),
-            other => {
-                *gate = other;
-                None
-            }
-        }
+        let at = gates.iter().position(|(wanted, _)| *wanted == text);
+        at.map(|at| gates.swap_remove(at).1)
     };
     if let Some(held) = held {
         let _ = held.await;
@@ -895,6 +890,8 @@ async fn deliver<T: Transport + 'static>(
         // so that what certainly never left goes by itself after the next login.
         if !live.fence.is_expired() {
             // Signed out: nothing more of it leaves (the files of a batch still to go).
+            #[cfg(test)]
+            crate::real::attach::slow_cancel::before_drop(&ids).await;
             task.abort();
             return;
         }

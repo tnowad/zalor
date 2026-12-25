@@ -569,4 +569,43 @@ mod tests {
         click_rename(&mut catalogs, &mut core);
         assert!(matches!(catalogs.form, Some(Form::Name { .. })));
     }
+
+    #[test]
+    fn the_menu_of_a_catalog_fits() {
+        let menus = crate::menu_check::menus_fit("catalog", 1, || {
+            let (model, commands) = crate::responsive_tests::signed_in_model();
+            model.lock().state_mut().apply(ClientEvent::Catalog(
+                zalor_model::CatalogEvent::Listed(Some(vec![zalor_model::Catalog {
+                    id: "1".into(),
+                    name: "Winter clothes".into(),
+                }])),
+            ));
+            // Products are only taken for a catalog that was asked about.
+            let _asked = model.lock().state_mut().request_catalog_products("1");
+            model.lock().state_mut().apply(ClientEvent::Catalog(
+                zalor_model::CatalogEvent::Products {
+                    catalog: "1".into(),
+                    items: Some(vec![zalor_model::Product {
+                        id: "p".into(),
+                        name: "Hat".into(),
+                        price: "12500".into(),
+                        currency: "VND".into(),
+                        description: String::new(),
+                        photos: Vec::new(),
+                        create_time: 0,
+                    }]),
+                },
+            ));
+            let mut catalogs = CatalogUi {
+                open: true,
+                selected: Some("1".into()),
+                ..CatalogUi::default()
+            };
+            move |ui: &mut egui::Ui| {
+                let _kept = &commands;
+                catalogs.show(ui.ctx(), &mut model.lock());
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Duplicate");
+    }
 }

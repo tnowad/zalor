@@ -1,5 +1,5 @@
 use crate::planner::civil::{Local, to_utc};
-use crate::planner::{Every, MAX_OWN, Own, ics};
+use crate::planner::{Alarm, Every, MAX_OWN, Own, ics};
 use crate::*;
 use contacts::Date;
 
@@ -431,6 +431,10 @@ fn a_polls_end_is_said_once() {
     assert!(take(&mut s, now() + DAY).is_empty());
 }
 
+fn at(alarms: &[Alarm]) -> Vec<i64> {
+    alarms.iter().map(|a| a.at).collect()
+}
+
 #[test]
 fn alarms_are_the_times_still_to_come_of_what_is_not_done() {
     let mut s = state();
@@ -446,7 +450,7 @@ fn alarms_are_the_times_still_to_come_of_what_is_not_done() {
         .unwrap();
     let times = s.upcoming_alarms(t, &VN, 3, &|_, _| false);
     let first = now() + 2 * HOUR;
-    assert_eq!(times, [first + DAY, first + 2 * DAY, first + 3 * DAY]);
+    assert_eq!(at(&times), [first + DAY, first + 2 * DAY, first + 3 * DAY]);
     s.apply(ClientEvent::LoggedOut { reason: None });
     assert!(s.upcoming_alarms(t, &VN, 3, &|_, _| false).is_empty());
 }
@@ -460,7 +464,7 @@ fn a_due_alarm_stays_until_it_is_said_and_every_snooze_has_one() {
         s.snooze_chat(&ConvId::new(conv), Timestamp(at));
     }
     let later = Timestamp(now() + 2 * HOUR);
-    let all = |s: &State| s.upcoming_alarms(later, &VN, 9, &|_, _| false);
+    let all = |s: &State| at(&s.upcoming_alarms(later, &VN, 9, &|_, _| false));
     assert_eq!(all(&s), [now() + HOUR, now() + 5 * HOUR]);
     take(&mut s, now() + 2 * HOUR);
     s.take_due_snoozes(later);
@@ -473,9 +477,120 @@ fn muted_and_hidden_chats_set_no_alarm_for_what_they_would_not_show() {
     let t = Timestamp(now());
     s.apply(reminder("a", "r", now() + HOUR, group_tools::Repeat::None));
     s.planner_stamp(t);
-    let alarms = |s: &State, muted: bool| s.upcoming_alarms(t, &VN, 9, &move |_, _| muted);
+    let alarms = |s: &State, muted: bool| at(&s.upcoming_alarms(t, &VN, 9, &move |_, _| muted));
     assert_eq!(alarms(&s, false), [now() + HOUR]);
     assert!(alarms(&s, true).is_empty());
     let _ = s.hide_conversation(&ConvId::new("a"), true);
     assert!(alarms(&s, false).is_empty());
+}
+
+/// Central Europe in 2027: summer time from 28 March 01:00 to 31 October 01:00 (UTC).
+fn berlin(ms: i64) -> i32 {
+    let summer = (ms_of(2027, 3, 28, 1, 0)..ms_of(2027, 10, 31, 1, 0)).contains(&ms);
+    if summer { 7200 } else { 3600 }
+}
+
+fn ms_of(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> i64 {
+    Local::new(Date::new(year, month, day), hour, minute).ms
+}
+
+#[test]
+fn a_repeats_alarm_is_a_time_of_day_and_a_one_offs_a_moment_over_summer_time() {
+    let mut s = state();
+    // 27 March 09:00 in Berlin, the day before the clocks go forward.
+    let first = ms_of(2027, 3, 27, 8, 0);
+    let t = Timestamp(first - DAY);
+    let daily = Own {
+        every: Every::Daily,
+        offset: 3600,
+        ..own("a", first)
+    };
+    s.add_reminder(daily, t).unwrap();
+    s.add_reminder(own("b", first + 12 * HOUR), t).unwrap();
+    let alarms = s.upcoming_alarms(t, &berlin, 3, &|_, _| false);
+    let nine = |day| Some(ms_of(2027, 3, day, 9, 0));
+    assert_eq!(
+        alarms,
+        [
+            Alarm {
+                at: first,
+                local: nine(27)
+            },
+            Alarm::moment(first + 12 * HOUR),
+            Alarm {
+                at: ms_of(2027, 3, 28, 7, 0),
+                local: nine(28)
+            },
+        ]
+    );
+    // Flown to Vietnam: nine o'clock there, the moment as it was.
+    let moved: Vec<i64> = alarms.iter().map(|a| a.resolve(&VN)).collect();
+    assert_eq!(
+        moved,
+        [
+            ms_of(2027, 3, 27, 2, 0),
+            first + 12 * HOUR,
+            ms_of(2027, 3, 28, 2, 0)
+        ]
+    );
+    // And back again.
+    assert!(alarms.iter().all(|a| a.resolve(&berlin) == a.at));
+}
+
+#[test]
+fn a_time_the_clocks_skip_is_still_meant_as_it_was_set() {
+    // 02:30 does not happen in Berlin on 28 March.
+    let first = ms_of(2027, 3, 27, 1, 30);
+    let daily = Own {
+        every: Every::Daily,
+        offset: 3600,
+        ..own("a", first)
+    };
+    let skipped = daily.next_after(first, &berlin).unwrap();
+    let alarm = daily.alarm(skipped, &berlin);
+    assert_eq!(alarm.local, Some(ms_of(2027, 3, 28, 2, 30)));
+    assert_eq!(alarm.resolve(&VN), ms_of(2027, 3, 27, 19, 30));
+    // In autumn 02:30 comes twice; one alarm, at one of them.
+    let autumn = daily
+        .next_after(ms_of(2027, 10, 30, 12, 0), &berlin)
+        .unwrap();
+    let alarm = daily.alarm(autumn, &berlin);
+    assert_eq!(alarm.local, Some(ms_of(2027, 10, 31, 2, 30)));
+    assert_eq!(alarm.resolve(&berlin), autumn);
+}
+
+#[test]
+fn what_is_cached_of_a_group_the_account_has_left_goes_with_the_next_fresh_list() {
+    let mut s = state();
+    let t = Timestamp(now());
+    for conv in ["g:kept", "g:gone", "u:an"] {
+        s.apply(reminder(conv, "r", now() + HOUR, group_tools::Repeat::None));
+    }
+    s.planner_stamp(t);
+    let listed = |fresh| ClientEvent::GroupsListed {
+        groups: vec![ConvId::new("g:kept")],
+        fresh,
+    };
+    // The list kept on the device proves nothing: it is read again.
+    assert_eq!(s.apply(listed(false)), [Command::CheckGroups]);
+    assert_eq!(s.upcoming_alarms(t, &VN, 9, &|_, _| false).len(), 1);
+    assert_eq!(s.planner().seen.len(), 3);
+    s.apply(listed(true));
+    let left: Vec<&str> = s.planner().seen.iter().map(|x| x.conv.as_str()).collect();
+    assert_eq!(left, ["g:kept", "u:an"]);
+    // Read once in a run: a later load asks no more.
+    assert!(s.apply(listed(false)).is_empty());
+    // A cache that is read after the list was.
+    let mut old = state();
+    old.apply(reminder(
+        "g:gone",
+        "r",
+        now() + HOUR,
+        group_tools::Repeat::None,
+    ));
+    s.restore_organizer(old.organizer().clone());
+    assert!(s.planner().seen.iter().all(|x| x.conv.as_str() != "g:gone"));
+    // Nothing of a group cached: nothing to ask.
+    let mut none = state();
+    assert!(none.apply(listed(false)).is_empty());
 }

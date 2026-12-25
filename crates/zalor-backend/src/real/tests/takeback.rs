@@ -430,6 +430,113 @@ fn blocking_a_person_stops_the_uploads_to_them() {
     assert_eq!(h.http.requests_to(&upload_url()).len(), 1);
 }
 
+/// Two files of one batch to `conv`, the first upload held. Whoever cancels the first is
+/// then held up: what else it cancels has to be marked by then.
+#[test]
+fn what_stops_a_batch_stops_all_of_it_before_its_next_file_starts() {
+    use crate::real::attach::slow_cancel;
+    for (first, how) in [(71, "block"), (73, "leave"), (75, "delete")] {
+        slow_cancel::IDS.lock().unwrap().push(LocalId(first));
+        let mut h = offline(|_| {}, |_| {});
+        let _conn = online(&mut h);
+        let group = how == "leave";
+        let (conv, url) = if group {
+            (g1(), upload_url_group())
+        } else {
+            (u3(), upload_url())
+        };
+        let release = h.http.hold(&url);
+        h.send(Command::Attach(AttachCommand::SendFiles {
+            conv: conv.clone(),
+            items: vec![file(first), file(first + 1)],
+        }));
+        h.requests_to(&url, 1);
+        h.run_until("on its way", |s, _| states(s) == [OutboxState::Sending]);
+        match how {
+            "block" => h.send(block_u3()),
+            "leave" => leave_g1(&mut h),
+            _ => h.send(Command::List(zalor_model::ListCommand::Delete {
+                conv,
+                ticket: 1,
+                last: None,
+            })),
+        }
+        h.run_until("both stopped", |s, _| s.outbox().is_empty());
+        drop(release);
+        assert_eq!(h.http.requests_to(&url).len(), 1, "{how}");
+    }
+}
+
+#[test]
+fn an_upload_that_fails_after_its_cancel_is_cancelled() {
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    // It answers from inside the call, so that the call ends before the cancel is looked at.
+    h.http.route(&upload_url(), move |_| {
+        let _ = held.lock().unwrap().recv();
+        Err(TransportError::Timeout)
+    });
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![file(81)],
+    }));
+    h.requests_to(&upload_url(), 1);
+    h.send(Command::Attach(AttachCommand::Cancel {
+        local_id: LocalId(81),
+    }));
+    // Commands run in turn: the cancel is done once this one is answered.
+    h.send(Command::Outbox(OutboxCommand::Delete {
+        local_id: LocalId(999),
+    }));
+    h.run_until("cancel taken", |_, seen| {
+        refused_too_late(seen, LocalId(999))
+    });
+    release.send(()).unwrap();
+    h.run_until("ended", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SendFailed { .. }))
+    });
+    let reasons: Vec<&str> = h
+        .seen
+        .iter()
+        .filter_map(|e| match e {
+            ClientEvent::SendFailed { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasons, ["cancelled"]);
+    h.run_until("gone", |s, _| s.outbox().is_empty());
+}
+
+#[test]
+fn signing_out_stops_an_upload_itself() {
+    crate::real::attach::slow_cancel::LATE_DROP
+        .lock()
+        .unwrap()
+        .push(91);
+    let mut h = offline(|_| {}, |_| {});
+    let _conn = online(&mut h);
+    let mut release = h.http.hold(&upload_url());
+    h.send(Command::Attach(AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![file(91), file(92)],
+    }));
+    h.requests_to(&upload_url(), 1);
+    h.send(Command::Logout);
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
+    });
+    h.rt.block_on(async {
+        tokio::time::timeout(WAIT, release.closed())
+            .await
+            .expect("the upload is still awaited");
+    });
+    assert_eq!(h.http.requests_to(&upload_url()).len(), 1);
+}
+
 #[test]
 fn leaving_a_group_stops_the_uploads_to_it() {
     let mut h = offline(|_| {}, |_| {});

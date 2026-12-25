@@ -8,7 +8,7 @@ use crate::event::Command;
 use crate::group_tools::{Reminder, ReminderResponse, ToolEvent};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::planner::civil::{Zone, date_of, day_number, to_local};
-use crate::planner::{Every, MAX_OWN, Own, Seen, clean_title, ics, is_skipped, skip};
+use crate::planner::{Alarm, Every, MAX_OWN, Own, Seen, clean_title, ics, is_skipped, skip};
 use crate::todo::{TaskDraft, TodoCommand, TodoStatus};
 
 /// What an agenda line stands for.
@@ -383,6 +383,37 @@ impl State {
         }
     }
 
+    /// The groups the account is in, as the service has just listed them: what is cached of
+    /// the reminders and polls of any other group goes, also when the cache comes later.
+    pub(in crate::state) fn planner_groups(&mut self, groups: Vec<ConvId>) {
+        self.groups_listed = Some(groups.into_iter().collect());
+        self.planner_prune_groups();
+    }
+
+    pub(in crate::state) fn planner_prune_groups(&mut self) {
+        let Some(listed) = &self.groups_listed else {
+            return;
+        };
+        let gone = |c: &ConvId| c.as_str().starts_with("g:") && !listed.contains(c);
+        let left: Vec<ConvId> = self
+            .planner()
+            .seen
+            .iter()
+            .filter(|s| gone(&s.conv))
+            .map(|s| s.conv.clone())
+            .collect();
+        for conv in left {
+            self.planner_left(&conv);
+        }
+    }
+
+    /// Whether something is cached of a group's reminders or polls: worth asking whether the
+    /// account is still in it.
+    pub(in crate::state) fn planner_has_groups(&self) -> bool {
+        let group = |s: &Seen| s.conv.as_str().starts_with("g:");
+        self.planner().seen.iter().any(group)
+    }
+
     /// When the next reminder is to be said (in the past when one is overdue).
     pub fn next_planner_reminder(&self, zone: Zone<'_>) -> Option<Timestamp> {
         self.account()?;
@@ -480,7 +511,7 @@ impl State {
         zone: Zone<'_>,
         most: usize,
         silent: &dyn Fn(&ConvId, i64) -> bool,
-    ) -> Vec<i64> {
+    ) -> Vec<Alarm> {
         /// Times to come of one repeat, so that it goes on although zalor is not opened.
         const EACH: usize = 8;
         if self.account().is_none() {
@@ -488,12 +519,13 @@ impl State {
         }
         let now = now.millis();
         let p = self.planner();
-        let mut out: Vec<i64> = Vec::new();
+        let mut out: Vec<Alarm> = Vec::new();
         for o in p.own.iter().filter(|o| !o.done) {
             let next = |a| o.next_after(a, zone);
-            out.extend(o.pending(zone).filter(|at| *at <= now));
             let from = now.max(o.told) + 1;
-            out.extend(Self::times(from, i64::MAX, EACH, &o.skipped, next));
+            let times = o.pending(zone).filter(|at| *at <= now).into_iter();
+            let times = times.chain(Self::times(from, i64::MAX, EACH, &o.skipped, next));
+            out.extend(times.map(|at| o.alarm(at, zone)));
         }
         let told_in = |conv: &ConvId, at: i64| {
             !self.hidden_withheld() && !self.is_hidden(conv) && !silent(conv, at)
@@ -505,14 +537,19 @@ impl State {
             let times = due
                 .into_iter()
                 .chain(Self::times(from, i64::MAX, EACH, &s.skipped, next));
-            out.extend(times.filter(|at| told_in(&s.conv, *at)));
+            let times = times.filter(|at| told_in(&s.conv, *at));
+            out.extend(times.map(Alarm::moment));
         }
         let tasks = self.task_alarms(now);
-        out.extend(tasks.filter(|(c, at)| !silent(c, *at)).map(|(_, at)| at));
+        out.extend(
+            tasks
+                .filter(|(c, at)| !silent(c, *at))
+                .map(|(_, at)| Alarm::moment(at)),
+        );
         // A snooze was asked for: it gets past a mute.
         if !self.hidden_withheld() {
             let snoozes = self.snooze_alarms().filter(|(c, _)| !self.is_hidden(c));
-            out.extend(snoozes.map(|(_, at)| at));
+            out.extend(snoozes.map(|(_, at)| Alarm::moment(at)));
         }
         out.sort_unstable();
         out.dedup();

@@ -153,16 +153,26 @@ impl Pace {
 /// "Other" tab and strangers.
 pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
-    let prior = live.list_cache().clone();
+    let mut prior = live.list_cache().clone();
+    // A group taken as left: the server is asked, not the kept list.
+    if live.outbox.has_left() {
+        prior.groups_listed_ms = 0;
+    }
     let hidden = |keys: Option<&_>, raw: &serde_json::Value| {
         chat_list::report_hidden(&live, keys, raw);
         if keys.is_none() {
             chat_list::retry_hidden(&live);
         }
     };
+    let asked = std::time::Instant::now();
     let fetched = fetch_chat_list_reporting(&live.api, &live.codec, &prior, now, hidden).await;
     let list = match fetched {
         Ok((list, cache)) => {
+            // Only a list the server just gave says where the account is.
+            if cache.groups_listed_ms == now {
+                live.outbox
+                    .member_of(cache.group_ids.keys().map(String::as_str), asked);
+            }
             *live.list_cache() = cache;
             live.save_list_cache();
             list
@@ -243,6 +253,10 @@ pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Ar
     );
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
+    ));
+    live.emit(group_cache::listed(
+        &list.group_ids,
+        !list.group_list.is_null(),
     ));
     chat_list::after_load(&live);
     group_avatars::spawn(&live, &list.groups);

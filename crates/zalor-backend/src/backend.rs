@@ -79,8 +79,10 @@ fn wait_out(
     let deadline = Instant::now() + timeout;
     let longest = deadline + Duration::from_secs(20);
     loop {
+        // The thread first: once it has ended it starts no write, so none is missed after.
+        let ended = handle.is_finished();
         let writing = writing();
-        if handle.is_finished() && !writing {
+        if ended && !writing {
             return true;
         }
         let now = Instant::now();
@@ -110,5 +112,29 @@ mod tests {
         };
         assert!(wait_out(&handle, Duration::ZERO, writing));
         assert_eq!(looks.get(), 4, "waited until the write ended");
+    }
+
+    /// A write begun, and the thread ended, just after the look at the writes: forced by doing
+    /// both inside the first look.
+    #[test]
+    fn a_write_begun_as_the_thread_ends_is_waited_for() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let handle = thread::spawn(move || {
+            let _ = wait.recv();
+        });
+        let looks = Cell::new(0);
+        let writing = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                go.send(()).unwrap();
+                while !handle.is_finished() {
+                    thread::yield_now();
+                }
+                return false;
+            }
+            looks.get() < 4
+        };
+        assert!(wait_out(&handle, Duration::from_secs(10), writing));
+        assert_eq!(looks.get(), 4);
     }
 }

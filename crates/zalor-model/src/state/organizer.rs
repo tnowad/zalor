@@ -115,6 +115,7 @@ impl State {
     /// Takes the organizer of a cache, keeping what changed since start-up.
     pub(super) fn restore_organizer(&mut self, organizer: Organizer) {
         self.organizer.merge_cached(organizer);
+        self.planner_prune_groups();
     }
 }
 

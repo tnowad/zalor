@@ -201,3 +201,18 @@ fn a_file_that_is_not_a_picture_says_so() {
     std::fs::remove_file(path).unwrap();
     frame(&ctx, &mut d);
 }
+
+/// The scanner with two pages, for a look at the "Copy text" button.
+#[test]
+fn snapshot_scanner() {
+    crate::ocr::tests::snapshot_dark("scanner", true, |ctx| {
+        let mut d = ScanDialog::default();
+        for _ in 0..2 {
+            d.shot = Some(Box::new(Shot::new(photo(300, 400, TILTED))));
+            add(ctx, &mut d);
+        }
+        Box::new(move |ui| {
+            let _ = d.show(ui.ctx());
+        })
+    });
+}
