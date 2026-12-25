@@ -198,18 +198,30 @@ async fn forward_one<T: Transport + 'static>(
     let mut sent = Vec::new();
     let mut failed = Vec::new();
     let mut targets = targets;
-    targets.retain(|t| match super::e2ee::trust::held(live, t) {
-        Some(why) => {
-            failed.push((t.clone(), why.to_owned()));
-            false
+    targets.retain(|t| {
+        match live
+            .outbox
+            .may_send(t)
+            .err()
+            .or_else(|| super::e2ee::trust::held(live, t))
+        {
+            Some(why) => {
+                failed.push((t.clone(), why.to_owned()));
+                false
+            }
+            None => true,
         }
-        None => true,
     });
     let timed = timed_targets(live, targets, noted, &mut failed).await;
     let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = timed
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
+        // The sends before this one took a while: it may be closed by now.
+        if let Err(why) = live.outbox.may_send(&target) {
+            failed.push((target, why.to_owned()));
+            continue;
+        }
         match send_again(live, &target, &source, text.as_deref(), drop_caption).await {
             Ok(()) => sent.push((target, String::new())),
             Err(reason) => failed.push((target, reason)),

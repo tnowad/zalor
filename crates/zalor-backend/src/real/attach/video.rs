@@ -232,6 +232,7 @@ async fn upload_video<T: Transport + 'static>(
         data,
         chunk_size: CHUNK_SIZE,
     };
+    super::super::e2ee::attach::reachable(live, dest)?;
     let uploaded = zalo_client::api::upload::upload(
         &live.api,
         &live.codec,
@@ -265,6 +266,7 @@ async fn upload_poster<T: Transport + 'static>(
         data: jpeg.into(),
         chunk_size: CHUNK_SIZE,
     };
+    super::super::e2ee::attach::reachable(live, dest)?;
     let uploaded = zalo_client::api::upload::upload(
         &live.api,
         &live.codec,

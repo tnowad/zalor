@@ -332,6 +332,12 @@ fn report<T: Transport + 'static>(
             return;
         }
         Err(reason) => {
+            // A cancelled one is that, whatever else would have stopped it too.
+            let reason = if live.attachments.asked(local_id) && !live.attachments.is_out(local_id) {
+                "cancelled".to_owned()
+            } else {
+                reason
+            };
             // Failed before anything was asked, or turned away: nothing of it arrives.
             if !live.outbox.gave_up(local_id.0, &reason) {
                 live.attachments.not_out(local_id);
@@ -412,6 +418,8 @@ pub(in crate::real) async fn send_photos<T: Transport + 'static>(
             }
             Err(e) => Err(e),
         };
+        #[cfg(test)]
+        crate::real::outbox::wait_at_gate(&item.source.name()).await;
         prepared.push((token, result));
     }
     let album_len = prepared
@@ -490,6 +498,7 @@ async fn send_one_photo<T: Transport + 'static>(
         data: data.into(),
         chunk_size: CHUNK_SIZE,
     };
+    super::e2ee::attach::reachable(live, dest)?;
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -659,6 +668,7 @@ async fn send_voice_encrypted<T: Transport + 'static>(
         data: data.into(),
         chunk_size: CHUNK_SIZE,
     };
+    super::e2ee::attach::reachable(live, dest)?;
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -841,6 +851,7 @@ async fn send_one_file<T: Transport + 'static>(
         data,
         chunk_size: CHUNK_SIZE,
     };
+    super::e2ee::attach::reachable(live, &dest)?;
     let uploaded = upload::upload(
         &live.api,
         &live.codec,

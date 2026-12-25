@@ -518,6 +518,10 @@ fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Arc<Outbox>) -> St
             }
             continue;
         }
+        if item.state == Saved::Waiting && outbox.is_reading_blocks(&ConvId::new(&*conv)) {
+            blocked.push(conv);
+            continue;
+        }
         match item.state {
             Saved::Held | Saved::Sending => {
                 blocked.push(conv);
@@ -757,7 +761,7 @@ pub(in crate::real) static CAPTION_GATE: std::sync::Mutex<
 > = std::sync::Mutex::new(None);
 
 #[cfg(test)]
-async fn wait_at_gate(text: &str) {
+pub(in crate::real) async fn wait_at_gate(text: &str) {
     let held = {
         let mut gate = CAPTION_GATE
             .lock()
@@ -983,6 +987,9 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
         }
     };
     // The chat may have changed while the message waited.
+    if let Err(why) = live.outbox.may_send(&conv) {
+        return fail(why);
+    }
     if let Some(why) = e2ee::trust::held(&live, &conv) {
         return fail(why);
     }

@@ -18,6 +18,7 @@ pub(super) mod classify;
 mod copies;
 mod others;
 mod pump;
+mod reach;
 mod rows;
 mod stop;
 mod take_back;
@@ -34,14 +35,15 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zalo_client::Transport;
 use zalor_model::outbox::OutboxCommand;
-use zalor_model::{AdminEvent, ClientEvent, ConvId, LocalId};
+use zalor_model::{ClientEvent, ConvId, LocalId};
 use zalor_ui::EventSink;
 
 use classify::{Kind, Noted, Outcome};
 use others::Stop;
 #[cfg(test)]
-pub(super) use pump::CAPTION_GATE;
+pub(super) use pump::{CAPTION_GATE, wait_at_gate};
 pub(super) use pump::{intercept, send_caption, start};
+pub(in crate::real) use reach::ASK;
 pub(crate) use take_back::taking_back;
 use take_back::{TakeBack, write};
 
@@ -196,6 +198,7 @@ pub(super) struct Outbox {
     /// The data folder, also while another process has the queue.
     shared: Option<PathBuf>,
     uid: String,
+    reach: Mutex<reach::Reach>,
     limits: Limits,
     /// The last write of the queue failed: nothing is sent on the strength of it.
     unwritten: Arc<AtomicBool>,
@@ -268,6 +271,7 @@ impl Outbox {
             root,
             shared,
             uid: uid.to_owned(),
+            reach: Mutex::default(),
             limits,
             unwritten: Arc::default(),
             doubt: Arc::default(),
@@ -374,6 +378,9 @@ impl Outbox {
         fence: &Fence,
         attachments: &Attachments,
     ) -> bool {
+        for (conv, why) in self.heard(event) {
+            self.stop_and_say(&conv, why, i64::MAX, attachments, events, fence);
+        }
         match event {
             ClientEvent::SendAcked { local_id, .. } => self.arrived(&[local_id.0], events, fence),
             ClientEvent::MessageReceived { message, .. } if message.sender.as_str() == self.uid => {
@@ -394,14 +401,6 @@ impl Outbox {
             ClientEvent::SendFailed {
                 local_id, reason, ..
             } => return self.failed(local_id.0, reason, events, fence),
-            ClientEvent::GroupAdmin(AdminEvent::Left { conv } | AdminEvent::Disbanded { conv }) => {
-                self.stop_and_say(conv, LEFT, i64::MAX, attachments, events, fence);
-            }
-            ClientEvent::GroupAdmin(AdminEvent::MembersRemoved { conv, users, .. })
-                if users.iter().any(|u| u.as_str() == self.uid) =>
-            {
-                self.stop_and_say(conv, LEFT, i64::MAX, attachments, events, fence);
-            }
             ClientEvent::MessageRecalled { conv, msg } => self.recalled(conv, msg, events, fence),
             _ => {}
         }
@@ -576,6 +575,8 @@ impl Outbox {
                     .check
                     .insert(key, Instant::now() + self.limits.check_after);
             }
+            // Not known whether it may go: it waits for the user's word.
+            Outcome::Refused(reason) if reason == ASK => item.state = Saved::Held,
             Outcome::Refused(reason) => {
                 if reason == STATE_UNKNOWN {
                     self.held_back.notify_one();
@@ -657,6 +658,19 @@ impl Outbox {
             OutboxCommand::Retry { .. } | OutboxCommand::SendHeld
         ) {
             self.try_now.notify_one();
+        }
+        match command {
+            OutboxCommand::Retry { local_id } | OutboxCommand::SendWithTime { local_id, .. } => {
+                if let Some(at) = inner.find(local_id.0) {
+                    self.user_asks(&inner.items[at].conv);
+                }
+            }
+            OutboxCommand::SendHeld => {
+                for item in inner.items.iter().filter(|i| i.state == Saved::Held) {
+                    self.user_asks(&item.conv);
+                }
+            }
+            _ => {}
         }
         match command {
             OutboxCommand::SendWithTime { local_id, ttl_ms } => match inner.find(local_id.0) {

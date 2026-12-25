@@ -252,6 +252,8 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     client_id: i64,
     text: &str,
 ) -> Result<MsgId, String> {
+    let to = crate::real::map::conv_id(zalo_realtime::ThreadKind::Group, group);
+    live.outbox.may_send(&to).map_err(str::to_owned)?;
     let mut build = |enc: &mut Enc<'_>| outgoing::group_text(enc, text, None, group, client_id);
     let id = send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await?;
     super::sent::text(live, &dest(group), &id, client_id, text);

@@ -2496,6 +2496,7 @@ outbox.reason_full = too many messages are waiting
 outbox.reason_file_gone = the file was moved or changed
 outbox.reason_left = you are no longer in this group
 outbox.reason_chat_deleted = this chat was deleted
+outbox.reason_ask_blocked = Not sure whether this person is blocked. Send it anyway?
 outbox.reason_blocked = you blocked this person
 outbox.reason_quote_recalled = the message it replied to was recalled; sending again leaves the quote out
 outbox.pause = Pause sending
