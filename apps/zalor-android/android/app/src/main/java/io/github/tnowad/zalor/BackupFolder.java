@@ -137,7 +137,8 @@ public final class BackupFolder {
         }
     }
 
-    public void write(String tree, String name, byte[] bytes) throws IOException {
+    /** False where there is no room for the file. */
+    public boolean write(String tree, String name, byte[] bytes) throws IOException {
         Uri folder = Uri.parse(tree);
         ContentResolver resolver = context.getContentResolver();
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(
@@ -152,7 +153,14 @@ public final class BackupFolder {
                 throw new IOException("no stream");
             }
             out.write(bytes);
+        } catch (IOException e) {
+            String why = String.valueOf(e.getMessage());
+            if (why.contains("ENOSPC") || why.contains("EDQUOT")) {
+                return false;
+            }
+            throw e;
         }
+        return true;
     }
 
     /** Throws where the provider cannot rename: Rust then marks the file as finished. */

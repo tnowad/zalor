@@ -250,6 +250,16 @@
   drag, key storage and drawing speed on a phone (four of them on a computer), without an
   account and without contacting Zalo, and give a report to copy or save.
 
+### Backups
+
+- Each automatic backup is read back, and Settings says when the last one was checked and how
+  many messages it holds.
+- "Look into this backup" shows its chats, dates and counts before anything changes, and brings
+  back only the chats you tick.
+- Old backups are thinned out (daily for a week, weekly for a month, then monthly), never the
+  last checked one, and none before you say so. This replaces "Backups to keep".
+- No room, a folder that is not there and a missing password are said, with what to do.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

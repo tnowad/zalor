@@ -25,8 +25,14 @@ On a computer and on Android, open **Settings** > **Sync & backup** and find
 2. Press **Set password**. If you forget it, the backups cannot be opened.
 3. Turn on **Back up automatically**.
 
-Use **Test restore** now and then. **Restore** brings back the chats and drafts of the newest good
-backup and keeps what is newer on the device. Backups are made only while zalor is running.
+After each backup zalor reads it back and shows when the last one was checked and how many messages
+it holds. **Look into this backup** lists its chats with their dates and counts and changes nothing;
+tick some and press **Restore chosen chats** to get only those back. **Restore** brings back the chats
+and drafts of the newest good backup. Both keep what is newer on the device.
+
+Old backups can be thinned out: one a day for a week, then one a week for a month, then one a month.
+zalor removes none until you say so. When there is no room, the folder is not there or the password
+is missing, the page says what to do. Backups are made only while zalor is running.
 The message history is in them only if you turn on **Include message history**.
 
 ## Save a backup by hand (computer)

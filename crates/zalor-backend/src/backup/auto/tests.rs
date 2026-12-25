@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -20,6 +21,8 @@ struct TestHost {
     no_secrets: AtomicBool,
     /// The folder cannot rename.
     no_rename: AtomicBool,
+    /// There is no room for a file.
+    full: AtomicBool,
     /// Run when the job asks for the secret store.
     on_secrets: Mutex<Option<Box<dyn FnMut() + Send>>>,
     /// Run when the job gives a file its name.
@@ -42,6 +45,9 @@ impl Host for Arc<TestHost> {
         Ok(bytes)
     }
     fn write(&self, folder: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         if let Some(run) = self.on_write.lock().unwrap().as_mut() {
             run();
         }
@@ -114,6 +120,14 @@ impl Rig {
             account: Box::new(move || signed_in.lock().unwrap().clone()),
             restore: Box::new(move |_, _, drafts| given.lock().unwrap().extend(drafts)),
             wake: Box::new(|| {}),
+            shown: Box::new(|convs| {
+                Some(
+                    convs
+                        .into_iter()
+                        .filter(|c| c.as_str() != "u:secret")
+                        .collect(),
+                )
+            }),
         };
         let dirs = Dirs {
             data: Some(data),
@@ -144,7 +158,7 @@ impl Rig {
         }
     }
 
-    fn set_up(&self, keep: u8) {
+    fn set_up(&self) {
         self.backups.request(Request::Folder {
             path: self.folder.to_str().unwrap().to_owned(),
             name: "out".into(),
@@ -154,7 +168,6 @@ impl Rig {
         self.settle(|v| v.has_passphrase);
         self.backups.request(Request::Schedule(Schedule {
             enabled: true,
-            keep,
             ..Schedule::default()
         }));
     }
@@ -244,8 +257,8 @@ fn only_this_accounts_whole_backups_are_counted() {
 fn backups_are_checked_pruned_tested_and_sealed() {
     let rig = Rig::new("round");
     fs::write(rig.folder.join("holiday.jpg"), b"mine").unwrap();
-    rig.set_up(3);
-    for _ in 0..5 {
+    rig.set_up();
+    for _ in 0..3 {
         assert_eq!(rig.run(Request::Now), Outcome::Saved);
     }
     let files = rig.files();
@@ -282,7 +295,7 @@ fn backups_are_checked_pruned_tested_and_sealed() {
 #[test]
 fn a_backup_that_does_not_read_back_is_removed() {
     let rig = Rig::new("corrupt");
-    rig.set_up(3);
+    rig.set_up();
     rig.host.corrupt.store(true, Ordering::SeqCst);
     assert_eq!(rig.run(Request::Now), Outcome::Verify);
     assert!(rig.files().is_empty());
@@ -291,7 +304,7 @@ fn a_backup_that_does_not_read_back_is_removed() {
 #[test]
 fn a_due_backup_waits_for_its_conditions_and_reports_a_failure_once() {
     let rig = Rig::new("conditions");
-    rig.set_up(3);
+    rig.set_up();
     rig.host.metered.store(true, Ordering::SeqCst);
     let now = chrono::Utc::now().timestamp_millis();
     rig.backups.check(now);
@@ -317,7 +330,7 @@ fn remove_files(data: &Path) {
 #[test]
 fn nothing_is_shown_or_written_after_a_sign_out() {
     let rig = Rig::new("signout");
-    rig.set_up(3);
+    rig.set_up();
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     let data = rig.root.join("data");
     let setup = data.join("auto-backup/42.json");
@@ -353,7 +366,7 @@ fn a_backup_overtaken_by_a_sign_out_leaves_nothing() {
     for told in [true, false] {
         for while_writing in [false, true] {
             let rig = Rig::new(&format!("overtaken-{told}-{while_writing}"));
-            rig.set_up(1);
+            rig.set_up();
             assert_eq!(rig.run(Request::Now), Outcome::Saved);
             let before = rig.files();
             let hook = sign_out_hook(&rig, told);
@@ -381,7 +394,7 @@ fn a_backup_overtaken_by_a_sign_out_leaves_nothing() {
 #[test]
 fn signing_in_again_at_once_starts_fresh() {
     let rig = Rig::new("again");
-    rig.set_up(1);
+    rig.set_up();
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     let before = rig.files();
     let data = rig.root.join("data");
@@ -405,7 +418,7 @@ fn signing_in_again_at_once_starts_fresh() {
     assert!(view.folder.is_none() && !view.has_passphrase);
     *rig.host.on_write.lock().unwrap() = None;
     fs::write(data.join("drafts/42.json"), drafts_file()).unwrap();
-    rig.set_up(3);
+    rig.set_up();
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
 }
 
@@ -413,7 +426,7 @@ fn signing_in_again_at_once_starts_fresh() {
 #[test]
 fn the_next_account_gets_nothing_of_an_overtaken_backup() {
     let rig = Rig::new("next");
-    rig.set_up(1);
+    rig.set_up();
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     let before = rig.files();
     let mut hook = sign_out_hook(&rig, false);
@@ -437,7 +450,7 @@ fn the_next_account_gets_nothing_of_an_overtaken_backup() {
 #[test]
 fn a_passphrase_set_as_the_account_signs_out_is_not_kept() {
     let rig = Rig::new("signout-passphrase");
-    rig.set_up(3);
+    rig.set_up();
     key::forget(&rig.host.secrets, "42").unwrap();
     *rig.host.on_secrets.lock().unwrap() = Some(sign_out_hook(&rig, false));
     rig.backups
@@ -450,7 +463,7 @@ fn a_passphrase_set_as_the_account_signs_out_is_not_kept() {
 #[test]
 fn the_new_backup_stays_when_older_names_sort_after_it() {
     let rig = Rig::new("clock");
-    rig.set_up(3);
+    rig.set_up();
     let future: Vec<String> = (1..=3)
         .map(|day| format!("{}2999010{day}-000000000.zalorbak", name_prefix("42")))
         .collect();
@@ -459,7 +472,7 @@ fn the_new_backup_stays_when_older_names_sort_after_it() {
     }
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     let files = rig.files();
-    assert_eq!(files.len(), 3, "{files:?}");
+    assert_eq!(files.len(), 4, "{files:?}");
     assert!(files.iter().any(|f| !future.contains(f)), "{files:?}");
 }
 
@@ -476,7 +489,7 @@ fn test_request() -> Request {
 #[test]
 fn the_key_is_in_the_secret_store_and_not_in_the_file() {
     let rig = Rig::new("sealed-key");
-    rig.set_up(3);
+    rig.set_up();
     assert!(!rig.host.secrets.is_empty());
     let file = setup_file(&rig);
     assert!(
@@ -517,7 +530,7 @@ fn an_earlier_builds_plain_key_is_moved_out_of_every_setup() {
 fn without_a_secret_store_the_passphrase_is_asked_again_after_a_restart() {
     let rig = Rig::new("no-store");
     rig.host.no_secrets.store(true, Ordering::SeqCst);
-    rig.set_up(3);
+    rig.set_up();
     assert!(!rig.backups.view().unwrap().kept);
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     assert!(!setup_file(&rig).contains("\"kept\":true"));
@@ -539,7 +552,7 @@ fn without_a_secret_store_the_passphrase_is_asked_again_after_a_restart() {
 #[test]
 fn a_stored_key_that_is_gone_asks_for_the_passphrase() {
     let rig = Rig::new("lost-key");
-    rig.set_up(3);
+    rig.set_up();
     key::forget(&rig.host.secrets, "42").unwrap();
     assert_eq!(rig.run(Request::Now), Outcome::NeedPassphrase);
     assert!(!rig.backups.view().unwrap().has_passphrase);
@@ -549,7 +562,7 @@ fn a_stored_key_that_is_gone_asks_for_the_passphrase() {
 #[test]
 fn an_interrupted_backup_does_not_count() {
     let rig = Rig::new("interrupted");
-    rig.set_up(3);
+    rig.set_up();
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     let whole = rig.files();
     let partial = format!("{}29990101-000000000.zalorbak.part", name_prefix("42"));
@@ -572,19 +585,25 @@ fn an_interrupted_backup_does_not_count() {
 fn a_folder_that_cannot_rename_gets_a_marker() {
     let rig = Rig::new("marker");
     rig.host.no_rename.store(true, Ordering::SeqCst);
-    rig.set_up(3);
-    for _ in 0..5 {
+    rig.set_up();
+    rig.backups.request(Request::Thin(true));
+    rig.settle(|v| v.thinning == Some(true));
+    for _ in 0..3 {
         assert_eq!(rig.run(Request::Now), Outcome::Saved);
     }
     let files = rig.files();
-    assert_eq!(files.len(), 6, "three backups and their markers: {files:?}");
+    assert_eq!(
+        files.len(),
+        2,
+        "one backup of the day and its marker: {files:?}"
+    );
     assert_eq!(rig.run(test_request()), Outcome::Tested);
 }
 
 #[test]
 fn test_and_restore_fall_back_to_the_next_older_good_backup() {
     let rig = Rig::new("fallback");
-    rig.set_up(3);
+    rig.set_up();
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     let good = rig.files()[0].clone();
     let good_at = finished(&[good], "42")[0].at;
@@ -663,7 +682,7 @@ fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
         }])
         .unwrap();
     rig.backups.follow_account();
-    rig.set_up(3);
+    rig.set_up();
     let held = |rig: &Rig| {
         let name = rig.files().pop().unwrap();
         let bytes = fs::read(rig.folder.join(name)).unwrap();
@@ -676,11 +695,12 @@ fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
     rig.backups.request(Request::Schedule(Schedule {
         enabled: true,
         history: true,
-        keep: 3,
         ..Schedule::default()
     }));
     assert_eq!(rig.run(Request::Now), Outcome::Saved);
     assert!(held(&rig));
+    let checked = rig.backups.view().unwrap().checked.unwrap();
+    assert_eq!(checked.messages, Some(1));
     fs::remove_dir_all(data.join("message-history")).ok();
     let kept = crate::cache::history::path_for(&data, "42").unwrap();
     fs::remove_dir_all(kept).unwrap();
@@ -690,6 +710,18 @@ fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
     );
     let back = crate::cache::history::History::open(&data, "42").unwrap();
     assert_eq!(back.convs().unwrap().0, [ConvId::new("u:1")]);
+    // The same, picked chat by chat: nothing of a chat that is not picked.
+    for (picked, expected) in [(vec![], 0), (vec!["u:1".to_owned()], 1)] {
+        let kept = crate::cache::history::path_for(&data, "42").unwrap();
+        fs::remove_dir_all(kept).ok();
+        assert_eq!(rig.run(test_request()), Outcome::Tested);
+        let look = rig.backups.view().unwrap().look.unwrap();
+        assert_eq!((look.chats.len(), look.chats[0].messages), (1, 1));
+        assert_eq!(rig.run(Request::RestoreChats(picked)), Outcome::Restored);
+        let back = crate::cache::history::History::open(&data, "42");
+        let convs = back.and_then(|h| h.convs().ok()).map(|c| c.0).unwrap_or_default();
+        assert_eq!(convs.len(), expected);
+    }
 }
 
 /// Quitting while a backup is written leaves its temporary files: they go at the next start,
@@ -766,7 +798,7 @@ fn a_request_before_the_new_sign_in_was_looked_at_is_not_lost() {
 #[test]
 fn a_backup_named_as_the_account_signs_out_goes_again() {
     let rig = Rig::new("named-signout");
-    rig.set_up(3);
+    rig.set_up();
     rig.settle(|v| v.schedule.enabled);
     let data = rig.root.join("data");
     *rig.host.on_rename.lock().unwrap() = Some(Box::new(move || {
@@ -775,4 +807,125 @@ fn a_backup_named_as_the_account_signs_out_goes_again() {
     rig.backups.request(Request::Now);
     rig.settle(|_| true);
     assert_eq!(rig.files(), Vec::<String>::new());
+}
+
+#[test]
+fn thinning_keeps_one_a_day_a_week_a_month_and_the_checked_one() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    // Friday 25 December 2026, noon.
+    let now = 1_798_200_000_000;
+    // Two a day for 100 days, newest first.
+    let found: Vec<files::Found> = (0..200)
+        .map(|i| files::Found {
+            file: i.to_string(),
+            at: now - i * DAY / 2,
+        })
+        .collect();
+    let gone: HashSet<&str> = files::surplus(&found, now, &["199"])
+        .iter()
+        .map(|f| f.file.as_str())
+        .collect();
+    let left: Vec<i64> = found
+        .iter()
+        .filter(|f| !gone.contains(f.file.as_str()))
+        .map(|f| (now - f.at) / DAY)
+        .collect();
+    let within = |from, to| left.iter().filter(|a| (from..to).contains(*a)).count();
+    assert!((7..=8).contains(&within(0, 7)), "{left:?}");
+    assert!((3..=5).contains(&within(7, 31)), "{left:?}");
+    assert!((3..=4).contains(&within(31, 99)), "{left:?}");
+    // The one that is kept whatever its age.
+    assert!(!gone.contains("199") && left.contains(&99));
+    assert_eq!(left[0], 0, "the newest stays");
+    // Thinned once, nothing more goes at the same moment.
+    let again: Vec<files::Found> = found
+        .iter()
+        .filter(|f| !gone.contains(f.file.as_str()))
+        .cloned()
+        .collect();
+    assert!(files::surplus(&again, now, &["199"]).is_empty());
+}
+
+#[test]
+fn nothing_is_removed_until_the_user_has_said_so() {
+    let rig = Rig::new("thin");
+    rig.set_up();
+    for _ in 0..3 {
+        assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    }
+    // Two may be of the day before, around midnight.
+    let view = rig.backups.view().unwrap();
+    assert_eq!(view.thinning, None);
+    assert!(view.to_remove >= 1);
+    assert_eq!(rig.files().len(), 3);
+    rig.backups.request(Request::Thin(true));
+    rig.settle(|v| v.to_remove == 0);
+    assert!(rig.files().len() < 3);
+    rig.backups.request(Request::Thin(false));
+    rig.settle(|v| v.thinning == Some(false));
+    let before = rig.files().len();
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    assert_eq!(rig.files().len(), before + 1);
+    assert_eq!(rig.backups.view().unwrap().to_remove, 0);
+}
+
+/// A chat cache of account 42 with a chat and a hidden one.
+fn write_cache(rig: &Rig) {
+    use zalor_model::{Account, Conversation, ConversationKind, UserId};
+    let mut state = zalor_model::State::default();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("42"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    let chats = ["u:1", "u:2", "u:secret"].map(|id| {
+        let peer = UserId::new(id);
+        Conversation::new(ConvId::new(id), ConversationKind::Direct { peer }, id)
+    });
+    state.apply(ClientEvent::ConversationsLoaded(chats.into()));
+    let folder = crate::cache::path_for(&rig.root.join("data"), "42").unwrap();
+    crate::cache::save(&folder, &state.snapshot(10).unwrap()).unwrap();
+}
+
+#[test]
+fn a_backup_is_looked_into_and_only_the_chosen_chats_come_back() {
+    let rig = Rig::new("look");
+    write_cache(&rig);
+    rig.set_up();
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let view = rig.backups.view().unwrap();
+    assert_eq!(view.checked.unwrap().messages, Some(0));
+    assert_eq!(rig.run(test_request()), Outcome::Tested);
+    let look = rig.backups.view().unwrap().look.unwrap();
+    let mut listed: Vec<&str> = look.chats.iter().map(|c| c.conv.as_str()).collect();
+    listed.sort_unstable();
+    assert_eq!(listed, ["u:1", "u:2"], "nothing of the hidden chat");
+    assert!(look.chats.iter().any(|c| c.conv == "u:1" && c.draft));
+    assert!(rig.restored.lock().unwrap().is_empty(), "nothing changed");
+    // A chat that was not listed cannot be asked for.
+    let picked = vec!["u:2".to_owned(), "u:secret".to_owned()];
+    assert_eq!(rig.run(Request::RestoreChats(picked)), Outcome::Restored);
+    assert!(
+        rig.restored.lock().unwrap().is_empty(),
+        "u:1's draft stays out"
+    );
+    assert!(rig.backups.view().unwrap().look.is_none());
+}
+
+#[test]
+fn no_room_and_a_folder_that_went_are_said_once() {
+    let rig = Rig::new("room");
+    rig.set_up();
+    rig.host.full.store(true, Ordering::SeqCst);
+    assert_eq!(rig.run(Request::Now), Outcome::NoRoom);
+    rig.host.full.store(false, Ordering::SeqCst);
+    fs::remove_dir_all(&rig.folder).unwrap();
+    assert_eq!(rig.run(Request::Now), Outcome::Folder);
+    let now = chrono::Utc::now().timestamp_millis() + 2 * RETRY_MS;
+    rig.backups.check(now);
+    rig.settle(|v| !v.busy);
+    rig.backups.check(now + 2 * RETRY_MS);
+    rig.settle(|v| !v.busy);
+    assert!(rig.host.failures.load(Ordering::SeqCst) <= 1);
 }

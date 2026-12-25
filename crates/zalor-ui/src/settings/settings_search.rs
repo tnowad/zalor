@@ -169,6 +169,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("backup.with_history", Page::Sync),
     ("autobackup.title", Page::Sync),
     ("autobackup.enabled", Page::Sync),
+    ("autobackup.thin", Page::Sync),
     ("autobackup.wifi_only", Page::Sync),
     ("autobackup.charging_only", Page::Sync),
     ("settings.page_help", Page::Help),

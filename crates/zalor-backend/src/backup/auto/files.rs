@@ -5,9 +5,10 @@
 //! Where the folder cannot rename (some providers of Android's picker), an empty `….part.ok`
 //! beside it marks it as finished instead.
 
+use std::collections::HashSet;
 use std::io;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike as _, NaiveDateTime, Utc};
 
 use super::Host;
 
@@ -119,6 +120,8 @@ fn leftovers(names: &[String], uid: &str, now: i64) -> Vec<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unwritten {
     Folder,
+    /// No room for it.
+    Room,
     Verify,
 }
 
@@ -136,7 +139,14 @@ pub(super) fn write(
     let failed = |e: io::Error| {
         log::warn!("cannot write the backup: {}", e.kind());
         let _ = host.remove(folder, &temp);
-        Unwritten::Folder
+        // What the desktop's write goes through.
+        let _ = host.remove(folder, &format!("{temp}.tmp"));
+        match e.kind() {
+            io::ErrorKind::StorageFull
+            | io::ErrorKind::QuotaExceeded
+            | io::ErrorKind::FileTooLarge => Unwritten::Room,
+            _ => Unwritten::Folder,
+        }
     };
     host.write(folder, &temp, bytes).map_err(failed)?;
     // The restore test: what is in the folder opens and holds what was put in.
@@ -167,28 +177,68 @@ pub(super) fn discard(host: &dyn Host, folder: &str, file: &str) {
     }
 }
 
-/// Removes `uid`'s backups beyond the `keep` newest, and old leftovers. `new`, the one just
-/// written, counts among those kept and is never removed, even where a clock that was wrong left
-/// names that sort after it.
-pub(super) fn prune(host: &dyn Host, folder: &str, uid: &str, new: &str, keep: usize, now: i64) {
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// What of `found` (newest first) thinning takes away at `now`: one a day stays for a week,
+/// then one a week up to a month, then one a month. `keep` stays whatever its age.
+pub(super) fn surplus<'a>(found: &'a [Found], now: i64, keep: &[&str]) -> Vec<&'a Found> {
+    let mut taken = HashSet::new();
+    found
+        .iter()
+        .filter(|f| {
+            let age = now.saturating_sub(f.at);
+            let day = f.at.div_euclid(DAY_MS);
+            let slot = if age < 7 * DAY_MS {
+                (0, day)
+            } else if age < 31 * DAY_MS {
+                // Weeks from a Monday.
+                (1, (day + 3).div_euclid(7))
+            } else {
+                let month = DateTime::from_timestamp_millis(f.at)
+                    .map_or(0, |d| i64::from(d.year()) * 12 + i64::from(d.month0()));
+                (2, month)
+            };
+            // The first of its slot is its newest.
+            !taken.insert(slot) && !keep.contains(&f.file.as_str())
+        })
+        .collect()
+}
+
+/// Removes old leftovers, and with `thin` the surplus of `uid`'s backups ([`surplus`]); without
+/// it, how many that would be. `keep`: the files that stay whatever their age.
+pub(super) fn prune(
+    host: &dyn Host,
+    folder: &str,
+    uid: &str,
+    keep: &[&str],
+    now: i64,
+    thin: bool,
+) -> u32 {
     let names = match host.list(folder) {
         Ok(names) => names,
         Err(e) => {
             log::warn!("old backups are not removed: {}", e.kind());
-            return;
+            return 0;
         }
     };
     let mut gone = leftovers(&names, uid, now);
-    let older = finished(&names, uid).into_iter().filter(|f| f.file != new);
-    for old in older.skip(keep.saturating_sub(1)) {
-        if old.file.ends_with(PART) {
-            gone.push(format!("{}{OK}", old.file));
+    let found = finished(&names, uid);
+    let old = surplus(&found, now, keep);
+    let mut waiting = 0;
+    if thin {
+        for old in old {
+            if old.file.ends_with(PART) {
+                gone.push(format!("{}{OK}", old.file));
+            }
+            gone.push(old.file.clone());
         }
-        gone.push(old.file);
+    } else {
+        waiting = u32::try_from(old.len()).unwrap_or(u32::MAX);
     }
     for file in gone {
         if let Err(e) = host.remove(folder, &file) {
             log::warn!("an old backup is not removed: {}", e.kind());
         }
     }
+    waiting
 }

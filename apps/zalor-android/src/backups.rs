@@ -97,22 +97,25 @@ impl Host for Folder {
     }
 
     fn write(&self, folder: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.call(|env, object| {
+        let fitted = self.call(|env, object| {
             let folder = env.new_string(folder)?;
             let name = env.new_string(name)?;
             let bytes = env.byte_array_from_slice(bytes)?;
             env.call_method(
                 object,
                 jni_str!("write"),
-                jni_sig!((java.lang.String, java.lang.String, [jbyte]) -> void),
+                jni_sig!((java.lang.String, java.lang.String, [jbyte]) -> jboolean),
                 &[
                     JValue::Object(&folder),
                     JValue::Object(&name),
                     JValue::Object(&bytes),
                 ],
-            )?;
-            Ok(())
-        })
+            )?
+            .z()
+        })?;
+        fitted
+            .then_some(())
+            .ok_or_else(|| io::ErrorKind::StorageFull.into())
     }
 
     fn remove(&self, folder: &str, name: &str) -> io::Result<()> {

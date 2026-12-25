@@ -4,6 +4,7 @@
 //! [`set_auto_backup`]; where none is installed (the web build, the fake backend) the card is not
 //! shown.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -50,8 +51,7 @@ impl Every {
     }
 }
 
-/// The numbers of backups that can be kept.
-pub const KEEP: [u8; 4] = [3, 5, 10, 30];
+mod look;
 
 /// When a backup is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -65,8 +65,6 @@ pub struct Schedule {
     pub charging_only: bool,
     /// Also the message history kept on this device.
     pub history: bool,
-    /// How many of zalor's automatic backups stay in the folder.
-    pub keep: u8,
 }
 
 impl Default for Schedule {
@@ -77,7 +75,6 @@ impl Default for Schedule {
             wifi_only: true,
             charging_only: false,
             history: false,
-            keep: 5,
         }
     }
 }
@@ -94,6 +91,8 @@ pub enum Outcome {
     Restored,
     /// The folder cannot be written or read.
     Folder,
+    /// There is no room for the backup where the folder is.
+    NoRoom,
     /// What was written does not read back as it was.
     Verify,
     /// There is nothing to read the chats from, or they cannot be read.
@@ -116,6 +115,7 @@ impl Outcome {
             Self::Tested => t("autobackup.tested"),
             Self::Restored => t("autobackup.restored"),
             Self::Folder => t("autobackup.err_folder"),
+            Self::NoRoom => t("autobackup.err_room"),
             Self::Verify => t("autobackup.err_verify"),
             Self::Data => t("autobackup.err_data"),
             Self::NoBackup => t("autobackup.err_none"),
@@ -132,6 +132,43 @@ pub enum Waiting {
     Charging,
 }
 
+/// The last backup that was saved and read back whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Checked {
+    /// When, in milliseconds.
+    pub at: i64,
+    /// The messages in it, those of hidden chats apart; `None` while it is not known which
+    /// chats are hidden.
+    pub messages: Option<u64>,
+}
+
+/// What the backup being looked into holds. Nothing of hidden chats is here.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Look {
+    /// When it was made, in milliseconds.
+    pub at: i64,
+    /// The newest first.
+    pub chats: Vec<LookChat>,
+    /// It is not known which chats are hidden, so none is listed.
+    pub withheld: bool,
+}
+
+zalo_redact::redacted_debug!(struct Look { at, withheld });
+
+/// One chat of a [`Look`].
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LookChat {
+    pub conv: String,
+    /// Empty when the backup does not say.
+    pub name: String,
+    pub messages: u64,
+    pub draft: bool,
+    /// The times of the oldest and newest message, in milliseconds.
+    pub span: Option<(i64, i64)>,
+}
+
+zalo_redact::redacted_debug!(struct LookChat { messages, draft });
+
 /// The backup a "Test" or "Restore" used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Used {
@@ -145,6 +182,13 @@ pub struct Used {
 #[derive(Clone, Debug, Default, PartialEq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub struct View {
+    pub checked: Option<Checked>,
+    /// The backup being looked into.
+    pub look: Option<Arc<Look>>,
+    /// Whether old backups are thinned out; `None` until the user said.
+    pub thinning: Option<bool>,
+    /// How many old backups thinning would remove, while the user has not said.
+    pub to_remove: u32,
     pub schedule: Schedule,
     /// The chosen folder's name, for people.
     pub folder: Option<String>,
@@ -179,8 +223,14 @@ pub enum Request {
     },
     Passphrase(Password),
     Now,
-    /// Open the newest good backup with this passphrase and change nothing.
+    /// Open the newest good backup with this passphrase, change nothing and show what it
+    /// holds ([`View::look`]).
     Test(Password),
+    /// Bring back these chats of the backup being looked into.
+    RestoreChats(Vec<String>),
+    CloseLook,
+    /// Whether old backups are thinned out.
+    Thin(bool),
     /// Bring back the chats and drafts of the newest good backup.
     Restore(Password),
 }
@@ -220,6 +270,8 @@ struct Page {
     /// Asking for the passphrase to test (false) or restore (true).
     asking: Option<bool>,
     typed: String,
+    /// The chats ticked in the backup being looked into.
+    picked: BTreeSet<String>,
     folder_dialog: Option<Arc<Mutex<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>>>,
 }
 
@@ -272,7 +324,12 @@ fn body(ui: &mut Ui, view: &View, page: &mut Page, requests: &mut Vec<Request>) 
         ui.add_space(space::S);
         schedule_rows(ui, view, requests);
         status(ui, view);
+        thinning(ui, view, requests);
         actions(ui, view, page, requests);
+        match &view.look {
+            Some(found) => look::show(ui, view, found, &mut page.picked, requests),
+            None => page.picked.clear(),
+        }
     });
 }
 
@@ -401,13 +458,6 @@ fn schedule_rows(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
         &every,
         &mut schedule.every,
     );
-    ui.label(t("autobackup.keep"));
-    let keep: Vec<(u8, String)> = KEEP.iter().map(|&n| (n, n.to_string())).collect();
-    Dropdown::new("zalor-autobackup-keep", t("autobackup.keep")).show(
-        ui,
-        &keep,
-        &mut schedule.keep,
-    );
     if view.knows_wifi {
         switch::setting(
             ui,
@@ -454,6 +504,65 @@ fn date_time(at: i64) -> String {
         .unwrap_or_default()
 }
 
+/// `1234567` as `1,234,567`, with the language's separator.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(t("number.group"));
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn checked_line(checked: Checked, today: chrono::NaiveDate) -> String {
+    let at = zalor_model::Timestamp(checked.at);
+    let day = crate::time_fmt::local_date(at)
+        .map(|d| crate::time_fmt::day_label(d, today))
+        .unwrap_or_default();
+    let when = format!("{day}, {}", crate::time_fmt::clock(at));
+    match checked.messages {
+        Some(n) => {
+            let n = grouped(n);
+            tf("autobackup.checked", &[("when", &when), ("n", &n)])
+        }
+        None => tf("autobackup.checked_uncounted", &[("when", &when)]),
+    }
+}
+
+/// The question before the first old backup goes, and the choice afterwards.
+fn thinning(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
+    if let Some(mut on) = view.thinning {
+        switch::setting(
+            ui,
+            &mut on,
+            t("autobackup.thin"),
+            Some(t("autobackup.thin_rule")),
+            !view.busy,
+        );
+        if Some(on) != view.thinning {
+            requests.push(Request::Thin(on));
+        }
+    } else if view.to_remove > 0 {
+        let n = view.to_remove.to_string();
+        ui.label(tf("autobackup.thin_ask", &[("n", &n)]));
+        hint(ui, t("autobackup.thin_rule"));
+        ui.horizontal_wrapped(|ui| {
+            for (label, on) in [("autobackup.thin_yes", true), ("autobackup.thin_no", false)] {
+                if Button::secondary(t(label))
+                    .enabled(!view.busy)
+                    .show(ui)
+                    .clicked()
+                {
+                    requests.push(Request::Thin(on));
+                }
+            }
+        });
+    }
+}
+
 fn status(ui: &mut Ui, view: &View) {
     let p = theme::palette(ui);
     if view.busy {
@@ -467,6 +576,9 @@ fn status(ui: &mut Ui, view: &View) {
             &[("when", &when), ("result", result.label())],
         );
         ui.colored_label(if result.failed() { p.error } else { p.text }, line);
+    }
+    if let Some(checked) = view.checked {
+        ui.label(checked_line(checked, chrono::Local::now().date_naive()));
     }
     if view.history_cut {
         hint(ui, t("backup.done_exported_recent"));
@@ -557,6 +669,23 @@ fn actions(ui: &mut Ui, view: &View, page: &mut Page, requests: &mut Vec<Request
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_check_says_when_and_how_many_messages() {
+        let now = crate::time_fmt::now();
+        let today = crate::time_fmt::local_date(now).unwrap();
+        crate::i18n::with_lang(crate::i18n::Lang::En, || {
+            let line = checked_line(
+                Checked {
+                    at: now.millis(),
+                    messages: Some(12_340),
+                },
+                today,
+            );
+            assert!(line.contains("Today, "), "{line}");
+            assert!(line.ends_with("12,340 messages."), "{line}");
+        });
+    }
+
     /// The card fits a narrow phone in every state, and asks for nothing by being drawn.
     #[test]
     fn the_card_fits_a_narrow_window_and_asks_nothing_by_itself() {
@@ -568,6 +697,22 @@ mod tests {
             folder: Some("content-tree-with-a-rather-long-name/Documents/Backups".into()),
             has_passphrase: true,
             last: Some((Outcome::Verify, 1_700_000_000_000)),
+            checked: Some(Checked {
+                at: 1_700_000_000_000,
+                messages: Some(12_340),
+            }),
+            to_remove: 12,
+            look: Some(Arc::new(Look {
+                at: 1_700_000_000_000,
+                chats: vec![LookChat {
+                    conv: "u:1".into(),
+                    name: "a-very-long-name-of-a-chat-that-does-not-end-anywhere-soon".into(),
+                    messages: 1_234_567,
+                    draft: true,
+                    span: Some((1_600_000_000_000, 1_700_000_000_000)),
+                }],
+                withheld: false,
+            })),
             waiting: Some(Waiting::Wifi),
             knows_wifi: true,
             knows_charging: true,
