@@ -569,9 +569,19 @@ fn outcomes_are_worded_in_the_current_language() {
             BackupOutcome::Imported {
                 messages: 401,
                 conversations: 2,
+                cut: false,
             },
             "Imported 401 messages in 2 conversations.",
             "Đã nhập 401 tin nhắn trong 2 cuộc trò chuyện.",
+        ),
+        (
+            BackupOutcome::Imported {
+                messages: 1,
+                conversations: 1,
+                cut: true,
+            },
+            "Imported 1 messages in 1 conversations.\nThe backup holds more than zalor reads from one table (5,000,000 rows): the rest were left out.",
+            "Đã nhập 1 tin nhắn trong 1 cuộc trò chuyện.\nBản sao lưu nhiều hơn mức zalor đọc từ một bảng (5.000.000 dòng): phần còn lại bị bỏ qua.",
         ),
         (
             BackupOutcome::Exported,

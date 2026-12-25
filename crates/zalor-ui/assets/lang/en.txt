@@ -650,6 +650,7 @@ backup.step_restore = Restoring…
 backup.done_imported = Imported {messages} messages in {conversations} conversations.
 backup.with_history = Include message history
 backup.with_history_hint = The file gets much larger. A password is recommended.
+backup.import_cut = The backup holds more than zalor reads from one table (5,000,000 rows): the rest were left out.
 backup.done_exported_recent = Exported. The message history was too large: only the newest messages are in the file.
 backup.done_exported = Backup saved.
 backup.done_deleted = Deleted.

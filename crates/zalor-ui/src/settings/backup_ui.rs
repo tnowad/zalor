@@ -59,6 +59,8 @@ pub enum BackupOutcome {
     Imported {
         messages: usize,
         conversations: usize,
+        /// A table of the backup was too long to be read whole.
+        cut: bool,
     },
     /// The archive was written.
     Exported,
