@@ -247,6 +247,9 @@ Limits to know before you rely on it:
   message redraws 20 times a second instead of every frame.
 
 ### Reliability
+- A Zalo address that sends a download on to another site is not followed by itself: it now says
+  where it leads and loads when you press. A very long site name is shortened at its front, so
+  that the end that says whose it is stays.
 - A very small picture file that claims to be enormous can no longer crash zalor. Received
   GIFs could: a 35-byte one closed the app, and again each time its chat was opened. A picture
   too large to show is now a warning tile with its size.

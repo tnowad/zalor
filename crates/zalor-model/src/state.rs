@@ -198,6 +198,8 @@ pub struct State {
     cancelled: HashSet<String>,
     /// Videos fetched for the in-app player.
     videos: HashMap<String, VideoLoad>,
+    /// Zalo addresses that send a download on to another host, not followed unasked.
+    moved: HashMap<String, String>,
     /// A one-off message for the user (a file was saved).
     info: Option<String>,
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,

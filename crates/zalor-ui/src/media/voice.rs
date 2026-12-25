@@ -427,9 +427,14 @@ pub fn after_frame(
     use zalor_model::Media;
     with_deck(ctx, |deck| {
         let (wanted, taken) = deck.drain_requests();
+        // A second press on one that leads off Zalo follows it.
         let mut commands: Vec<_> = wanted
             .iter()
-            .filter_map(|url| state.request_media(url))
+            .flat_map(|url| {
+                let mut commands = state.follow_redirect(url);
+                commands.extend(state.request_media(url));
+                commands
+            })
             .collect();
         for url in deck
             .entries

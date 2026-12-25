@@ -2955,6 +2955,8 @@ a11y.reply_until = Auto reply until
 a11y.label_name = Label name
 
 settings.accessibility = Accessibility
+media.moved = Zalo sends this on to another site.
+media.load_from = Load from {host}
 widget.load_from = Load card from {host}
 widget.picture_from = Picture from {host}, press to load
 widget.load_failed = Could not load from {host}. Try again
