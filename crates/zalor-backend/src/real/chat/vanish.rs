@@ -363,15 +363,15 @@ mod tests {
 
     #[test]
     fn a_message_with_a_ttl_is_announced_once_in_front_of_its_event() {
-        NOTED.lock().unwrap().clear();
+        // Ids of its own, and nothing cleared: other tests of this process use the notes too.
         let m = GroupMsg {
-            msg_id: NumStr::from("55"),
+            msg_id: NumStr::from("990055"),
             ttl: 3_600_000,
             ..GroupMsg::default()
         };
         // Mapping a message notes its ttl (the one without a ttl notes nothing).
         let plain = GroupMsg {
-            msg_id: NumStr::from("56"),
+            msg_id: NumStr::from("990056"),
             ..GroupMsg::default()
         };
         map::incoming(&plain, "me");
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(
             announce(&event),
             Some(ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(
-                MsgId::new("55"),
+                MsgId::new("990055"),
                 3_600_000
             )])))
         );
