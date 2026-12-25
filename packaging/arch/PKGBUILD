@@ -6,7 +6,7 @@
 
 pkgname=zalor
 # The version in Cargo.toml; its tag is v$_version. Arch allows no "-" in pkgver.
-_version=0.1.1-nightly.20261225.1
+_version=0.1.1-nightly.20261225.2
 pkgver=${_version//-/}
 pkgrel=1
 pkgdesc='Unofficial native Zalo client (desktop app and CLI)'

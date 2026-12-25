@@ -1348,4 +1348,6 @@ mod a11y_walk_round4_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
 #[cfg(test)]
+mod paste_tests;
+#[cfg(test)]
 mod tests;
