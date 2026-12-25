@@ -293,6 +293,10 @@
 - Names, keywords and the spelling check treat both Unicode forms alike, and files are sent with
   their names composed (NFC).
 
+### Touch
+
+- Two fingers never press a button, a chat row swipes left to its menu, folders are sorted by dragging, the chat list's edge and every slider are finger sized, long press is as quick on touchscreen laptops and in the browser as on a phone, and "Lock now" and "Select all" no longer need a keyboard.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy

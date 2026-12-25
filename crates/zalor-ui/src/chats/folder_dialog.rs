@@ -190,7 +190,11 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
         let (name, icon) = slot_name(state, *slot);
         let side = input_mode::target(ui.ctx(), size::CONTROL);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icon).size(size::ICON).color(p.text_secondary));
+            let wide = ui.available_width() > ICON_FROM;
+            grip(ui, *slot, &name, side, act);
+            if wide {
+                ui.label(RichText::new(icon).size(size::ICON).color(p.text_secondary));
+            }
             let buttons = if matches!(slot, Slot::Folder(_)) {
                 4.0
             } else {
@@ -259,6 +263,55 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
             .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
+}
+
+/// The row width from which its icon is shown beside the grip.
+const ICON_FROM: f32 = 340.0;
+
+/// What a finger or the mouse drags to move `slot`, one place for each row's height it goes.
+/// Only the grip takes the drag, so the list still scrolls from anywhere else.
+fn grip(ui: &mut Ui, slot: Slot, name: &str, side: f32, act: &mut Option<Act>) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(side * 0.6, side), egui::Sense::hover());
+    // The id is the slot's, so the drag goes on after the row has moved.
+    let id = Id::unique(("zalor-folder-grip", slot_key(slot)));
+    let response = ui.interact(
+        rect.expand2(egui::vec2(side * 0.2, 0.0)),
+        id,
+        egui::Sense::drag(),
+    );
+    let hint = tf("folders.drag", &[("name", name)]);
+    crate::components::named(&response, || hint.clone());
+    let pulled = id.with("pulled");
+    if response.dragged() {
+        let step = side + ui.spacing().item_spacing.y;
+        let mut y = ui.data(|d| d.get_temp::<f32>(pulled)).unwrap_or(0.0);
+        y += response.drag_delta().y;
+        if y.abs() > step / 2.0 {
+            *act = Some(Act::Move(slot, y > 0.0));
+            y -= step.copysign(y);
+        }
+        ui.data_mut(|d| d.insert_temp(pulled, y));
+    } else {
+        ui.data_mut(|d| d.remove::<f32>(pulled));
+    }
+    let p = theme::palette(ui);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icons::DOTS_SIX_VERTICAL,
+        egui::FontId::proportional(size::ICON),
+        p.text_secondary,
+    );
+    response.on_hover_cursor(egui::CursorIcon::Grab);
+}
+
+fn slot_key(slot: Slot) -> (u8, u32) {
+    match slot {
+        Slot::Focused => (0, 0),
+        Slot::Other => (1, 0),
+        Slot::MediaBox => (2, 0),
+        Slot::Folder(id) => (3, id),
+    }
 }
 
 /// Draws the editor.

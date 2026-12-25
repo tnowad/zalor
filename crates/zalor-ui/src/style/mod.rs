@@ -18,5 +18,6 @@ pub(crate) mod system_font;
 pub(crate) mod texture;
 pub mod theme;
 pub(crate) mod tokens;
+pub(crate) mod touch_guard;
 pub(crate) mod widgets;
 pub mod zalo_icons;

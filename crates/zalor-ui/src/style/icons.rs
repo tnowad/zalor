@@ -5,6 +5,7 @@
 //! Names and code points match <https://phosphoricons.com> and the egui-phosphor crate. Add new
 //! icons here and to `ALL` (test-only); a test checks that the font has every one.
 
+pub const DOTS_SIX_VERTICAL: &str = "\u{EAE2}";
 pub const CHAT_CIRCLE: &str = "\u{E168}";
 pub const CHAT_CIRCLE_DOTS: &str = "\u{E16C}";
 pub const CHAT_CIRCLE_TEXT: &str = "\u{E16E}";
@@ -97,6 +98,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("SPEAKER_X", SPEAKER_X),
     ("ARROWS_OUT_SIMPLE", ARROWS_OUT_SIMPLE),
     ("ARROWS_IN_SIMPLE", ARROWS_IN_SIMPLE),
+    ("DOTS_SIX_VERTICAL", DOTS_SIX_VERTICAL),
     ("CHAT_CIRCLE_DOTS", CHAT_CIRCLE_DOTS),
     ("CHAT_CIRCLE_TEXT", CHAT_CIRCLE_TEXT),
     ("TAG_SIMPLE", TAG_SIMPLE),

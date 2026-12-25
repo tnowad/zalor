@@ -43,6 +43,8 @@ pub(crate) mod snapshot_tests;
 #[cfg(test)]
 pub(crate) mod support;
 #[cfg(test)]
+mod touch_flows;
+#[cfg(test)]
 pub(crate) mod transfer_tests;
 #[cfg(test)]
 pub(crate) mod video_player_tests;

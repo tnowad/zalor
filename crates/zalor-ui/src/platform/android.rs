@@ -23,10 +23,6 @@ use crate::{
 /// report the insets (before Android 11): it may follow the layout by a moment.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// How long a finger rests before it counts as a right-click, in seconds (egui's own long
-/// touch, which every context menu answers to; its default is 0.8).
-const LONG_PRESS: f64 = 0.5;
-
 /// How often a resting finger is looked at again: nothing else repaints while it is still.
 const TOUCH_POLL: Duration = Duration::from_millis(50);
 
@@ -68,8 +64,6 @@ pub fn launch_android(
                 desktop,
                 safe_mode,
             );
-            cc.egui_ctx
-                .options_mut(|o| o.input_options.max_click_duration = LONG_PRESS);
             if let Some(platform) = crate::platform::get() {
                 cc.egui_ctx
                     .add_plugin(crate::platform::RouteOutput(platform));

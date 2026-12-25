@@ -146,7 +146,8 @@ use stickers::{
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
 use style::{
-    brand, covered, focus_keys, front, input_mode, layout, modal, swipe, texture, tokens, widgets,
+    brand, covered, focus_keys, front, input_mode, layout, modal, swipe, texture, tokens,
+    touch_guard, widgets,
 };
 #[cfg(test)]
 use ui_tests::{

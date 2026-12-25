@@ -53,6 +53,8 @@ pub fn install(ctx: &Context) {
         return;
     }
     ctx.on_begin_pass("zalor-input-mode", Arc::new(|ui| update(ui.ctx())));
+    crate::touch_guard::install(ctx);
+    crate::touch_guard::style(ctx, mode(ctx));
 }
 
 fn update(ctx: &Context) {
@@ -74,11 +76,14 @@ fn update(ctx: &Context) {
     let viewport = ctx.viewport_id();
     if touched {
         (tracked.pending, tracked.from) = (InputMode::Touch, viewport);
+        // At once, not when the mode changes: this press may be the long one.
+        crate::touch_guard::long_press(ctx, true);
     } else if pointed && !finger_down {
         (tracked.pending, tracked.from) = (InputMode::Mouse, viewport);
     }
     if !finger_down && !pressed && tracked.from == viewport && tracked.mode != tracked.pending {
         tracked.mode = tracked.pending;
+        crate::touch_guard::style(ctx, tracked.mode);
         ctx.request_repaint();
     }
     ctx.data_mut(|d| d.insert_temp(key(), tracked));
@@ -113,6 +118,7 @@ pub fn set(ctx: &Context, mode: InputMode) {
         from: ViewportId::ROOT,
     };
     ctx.data_mut(|d| d.insert_temp(key(), tracked));
+    crate::touch_guard::style(ctx, mode);
 }
 
 /// The side of an interactive target that is `compact` points with a mouse: at least

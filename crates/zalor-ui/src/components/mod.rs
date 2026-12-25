@@ -17,6 +17,7 @@ pub mod loading;
 pub mod menu;
 pub mod note;
 pub mod radio;
+pub(crate) mod row_swipe;
 pub mod scroll;
 pub mod section;
 pub mod switch;
