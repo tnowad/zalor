@@ -9,9 +9,10 @@ use std::time::Duration;
 use jni::objects::{JClass, JValue};
 use jni::{EnvUnowned, jni_sig, jni_str};
 use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
-use zalor_ui::{AndroidApp, Offered};
+use zalor_ui::{AndroidApp, Offered, SharedModel};
 
 static APP: OnceLock<AndroidApp> = OnceLock::new();
+static MODEL: OnceLock<SharedModel> = OnceLock::new();
 /// What plays without frames.
 static ALONE: Mutex<Option<Offered>> = Mutex::new(None);
 /// Which thread is the one that watches it.
@@ -19,6 +20,21 @@ static WATCH: AtomicU64 = AtomicU64::new(0);
 
 /// How often the notification is told how far the message is.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// The model is what says whether a message is still there while no frame is drawn.
+pub(crate) fn watch_model(model: SharedModel) {
+    let _ = MODEL.set(model);
+}
+
+fn may_sound(on: &Offered) -> bool {
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    !crate::notify::in_call()
+        && MODEL
+            .get()
+            .is_some_and(|model| on.may_sound(model.lock().state(), now))
+}
 
 fn alone() -> Option<Offered> {
     ALONE.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -81,14 +97,25 @@ extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeControl<'loca
         return;
     };
     match control {
-        // Nothing starts to sound behind the lock or into a call.
-        MediaControl::Play if !on.locked && !crate::notify::in_call() => {
-            on.audio.play();
-        }
         MediaControl::Pause => on.audio.pause(),
-        MediaControl::SeekTo(ms) if !on.locked => on.audio.seek_ms(ms),
         MediaControl::Stop => on.audio.stop(),
+        // Looked at again: the message may be gone since.
+        _ if !may_sound(&on) => on.audio.stop(),
+        MediaControl::Play => on.audio.play(),
+        MediaControl::SeekTo(ms) => on.audio.seek_ms(ms),
         _ => {}
+    }
+    watch_again();
+}
+
+/// Starts looking anew: the notification is told what became of the press.
+fn watch_again() {
+    let mine = WATCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let spawned = std::thread::Builder::new()
+        .name("zalor-voice-alone".into())
+        .spawn(move || watch(mine));
+    if spawned.is_err() {
+        log::warn!("cannot follow the voice message");
     }
 }
 
@@ -99,28 +126,24 @@ extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeBackground<'l
     _class: JClass<'local>,
     on: bool,
 ) -> bool {
-    let mine = WATCH.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut slot = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(before) = slot.take() {
-        before.audio.keep(false);
+    WATCH.fetch_add(1, Ordering::SeqCst);
+    let offered = zalor_ui::offered().filter(|o| on && o.audio.is_playing() && may_sound(o));
+    let goes_on = offered.is_some();
+    *ALONE.lock().unwrap_or_else(PoisonError::into_inner) = offered;
+    if goes_on {
+        zalor_ui::left_alone();
+        watch_again();
     }
-    if !on || crate::notify::in_call() {
-        return false;
-    }
-    let Some(offered) = zalor_ui::offered().filter(|o| o.audio.is_playing()) else {
-        return false;
-    };
-    offered.audio.keep(true);
-    zalor_ui::left_alone();
-    *slot = Some(offered);
-    std::thread::Builder::new()
-        .name("zalor-voice-alone".into())
-        .spawn(move || watch(mine))
-        .is_ok()
+    goes_on
 }
 
-/// Tells the notification how far the message is, until it ends or the frames are back.
+/// How long it goes on looking at a paused message.
+const PAUSED: Duration = Duration::from_secs(2);
+
+/// Tells the notification how far the message is, until it ends, has been paused for a moment
+/// or the frames are back.
 fn watch(mine: u64) {
+    let mut heard = std::time::Instant::now();
     while WATCH.load(Ordering::SeqCst) == mine {
         std::thread::sleep(LOOK);
         let (Some(on), Some(app)) = (alone(), APP.get()) else {
@@ -131,11 +154,15 @@ fn watch(mine: u64) {
         }
         let playing = on.audio.is_playing();
         let position_ms = on.audio.position_ms();
-        // A call has the sound; a message at its end is back at its start.
-        if crate::notify::in_call() || (!playing && position_ms == 0) {
-            on.audio.pause();
+        // A message at its end is back at its start. A call, a recall, signing out: it ends.
+        if !may_sound(&on) || (!playing && position_ms == 0) {
+            on.audio.stop();
             tell(app, None);
             return;
+        }
+        on.audio.revive();
+        if playing {
+            heard = std::time::Instant::now();
         }
         tell(
             app,
@@ -150,5 +177,8 @@ fn watch(mine: u64) {
                 can_seek: true,
             }),
         );
+        if heard.elapsed() >= PAUSED {
+            return;
+        }
     }
 }

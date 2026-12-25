@@ -128,9 +128,26 @@ final class VoiceControls {
             nativeControl(PAUSE, 0);
             return false;
         }
-        takeFocus();
+        listenForNoise();
         waitWhilePaused();
         return true;
+    }
+
+    /**
+     * The service is in the foreground: only now does Android 15 grant audio focus. Without it
+     * the message would play over a call or another app, so it pauses.
+     */
+    void inForeground() {
+        if (background == this && playing && !askFocus()) {
+            nativeControl(PAUSE, 0);
+        }
+    }
+
+    /** The system's or the headset's Play. */
+    private void play() {
+        if (background != this || askFocus()) {
+            nativeControl(PLAY, 0);
+        }
     }
 
     /** The activity draws again: its player has the message back. */
@@ -161,7 +178,7 @@ final class VoiceControls {
     /** A button of the notification. */
     void press(String action) {
         if (ACTION_PLAY.equals(action)) {
-            nativeControl(PLAY, 0);
+            play();
         } else if (ACTION_PAUSE.equals(action)) {
             nativeControl(PAUSE, 0);
         } else if (ACTION_STOP.equals(action)) {
@@ -210,19 +227,26 @@ final class VoiceControls {
                 at.getString(words), press).build();
     }
 
-    private void takeFocus() {
-        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
-                .setOnAudioFocusChangeListener(change -> {
-                    if (change < 0) {
-                        nativeControl(PAUSE, 0);
-                    }
-                }, main)
-                .build();
-        context.getSystemService(AudioManager.class).requestAudioFocus(focus);
+    private boolean askFocus() {
+        AudioManager audio = context.getSystemService(AudioManager.class);
+        if (focus == null) {
+            focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    // A call, another player: whatever takes it, the message waits.
+                    .setOnAudioFocusChangeListener(change -> {
+                        if (change < 0) {
+                            nativeControl(PAUSE, 0);
+                        }
+                    }, main)
+                    .build();
+        }
+        return audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private void listenForNoise() {
         noisy = new BroadcastReceiver() {
             @Override
             public void onReceive(Context from, Intent intent) {
@@ -253,7 +277,7 @@ final class VoiceControls {
         session.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
-                nativeControl(PLAY, 0);
+                play();
             }
 
             @Override

@@ -46,6 +46,8 @@ public final class PlaybackService extends Service {
         running = this;
         if (controls == null) {
             stop();
+        } else {
+            controls.inForeground();
         }
         return START_NOT_STICKY;
     }
