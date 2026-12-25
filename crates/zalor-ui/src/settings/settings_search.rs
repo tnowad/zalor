@@ -120,6 +120,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("leaves.voice", Page::Privacy),
     ("leaves.pictures", Page::Privacy),
     ("leaves.calls", Page::Privacy),
+    ("leaves.move", Page::Privacy),
     ("leaves.update", Page::Privacy),
     ("leaves.browser", Page::Privacy),
     ("leaves.reports", Page::Privacy),
