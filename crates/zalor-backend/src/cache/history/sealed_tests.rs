@@ -191,6 +191,13 @@ fn what_was_written_without_the_key_is_taken_in_later() {
                 conv: conv(),
                 msg: id(2),
             },
+            HistoryOp::React {
+                conv: conv(),
+                msg: id(3),
+                user: UserId::new("an"),
+                icon: Some("/-heart".into()),
+                action: None,
+            },
             HistoryOp::DropChat {
                 conv: other.clone(),
                 up_to: Timestamp(100),
@@ -202,8 +209,10 @@ fn what_was_written_without_the_key_is_taken_in_later() {
     let history = open(d.path());
     let got = history.page(&conv(), None, 100, NOW).unwrap().messages;
     let ids: Vec<_> = got.iter().map(|m| m.server_id.clone()).collect();
-    // A recall written without the key leaves no shell: gone either way.
-    assert_eq!(ids, [id(3), id(5)]);
+    // The recall and the reaction waited for the key; the removal left nothing.
+    assert_eq!(ids, [id(1), id(3), id(5)]);
+    assert!(got[0].body == MessageBody::Recalled);
+    assert!(got[1].reactions != Reactions::default());
     assert!(
         history
             .page(&other, None, 100, NOW)

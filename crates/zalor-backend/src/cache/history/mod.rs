@@ -36,7 +36,9 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::storage::HistoryKeep;
-use zalor_model::{ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Reactions, vanish};
+use zalor_model::{
+    ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Reactions, UserId, vanish,
+};
 
 use super::Pause;
 use super::store::{self, private_dir, read_file, remove_path, sync_dir, write_file};
@@ -206,6 +208,8 @@ struct Conv {
     segments: Vec<Seg>,
     /// `meta` has to be written.
     changed: bool,
+    /// Written beside sealed files that cannot be read now.
+    beside: bool,
 }
 
 /// The account's history folder; `None` for a uid that is not a plain id.
@@ -360,6 +364,7 @@ impl Conv {
             meta,
             segments,
             changed,
+            beside: false,
         }))
     }
 
@@ -835,7 +840,11 @@ impl History {
     fn open_absorbed(&self, dir: PathBuf, conv: Option<&ConvId>) -> io::Result<Option<Conv>> {
         // Never over what cannot be read: what is new goes to plain files beside it.
         if self.unreadable(&dir) {
-            return Conv::read(dir, conv, &Codec::default());
+            let open = Conv::read(dir, conv, &Codec::default())?;
+            return Ok(open.map(|mut open| {
+                open.beside = true;
+                open
+            }));
         }
         if self.has_plain(&dir)
             && let Err(e) = self.absorb(&dir)
@@ -847,7 +856,21 @@ impl History {
                 return Conv::read(dir, conv, &Codec::default());
             }
         }
-        Conv::read(dir, conv, &self.codec)
+        let late = read_late(&dir);
+        let Some(mut open) = Conv::read(dir, conv, &self.codec)? else {
+            return Ok(None);
+        };
+        // What was recalled or reacted to while the message could not be read.
+        if let Some(late) = late
+            && let Some(conv) = conv
+        {
+            for op in late {
+                open.apply(&op.into_op(conv))?;
+            }
+            open.write()?;
+            fs::remove_file(open.dir.join(LATE))?;
+        }
+        Ok(Some(open))
     }
 
     fn absorb(&self, dir: &Path) -> io::Result<()> {
@@ -896,6 +919,7 @@ impl History {
             meta: plain.meta.clone(),
             segments,
             changed: true,
+            beside: false,
         };
         sync_dir(dir)?;
         step()?;
@@ -1025,7 +1049,7 @@ impl History {
         if !store::is_real_dir(&dir) {
             return Ok(None);
         }
-        if self.unreadable(&dir) || self.has_plain(&dir) {
+        if self.unreadable(&dir) || self.has_plain(&dir) || dir.join(LATE).exists() {
             let _lock = self.lock()?;
             return self.open_absorbed(dir, Some(conv));
         }
@@ -1135,13 +1159,23 @@ impl History {
                     continue;
                 };
                 let mut removes = false;
+                let mut late = Vec::new();
                 for op in &by_conv[conv] {
-                    open.apply(op)?;
+                    match Late::of(op) {
+                        // Of a message that may be in the sealed files: taken in later.
+                        Some((msg, kept)) if open.beside && open.find(msg)?.is_none() => {
+                            late.push(kept);
+                        }
+                        _ => open.apply(op)?,
+                    }
                     removes |= match op {
                         HistoryOp::Put { message, .. } => message.body == MessageBody::Recalled,
                         HistoryOp::React { .. } | HistoryOp::LiveEnd { .. } => false,
                         _ => true,
                     };
+                }
+                if !late.is_empty() {
+                    keep_late(&open.dir, late)?;
                 }
                 added += open.segments.iter().map(Seg::unwritten).sum::<u64>();
                 touched.push((open, removes));
@@ -1640,6 +1674,77 @@ pub(crate) fn locked() -> io::Error {
 /// Whether `body` shows a live location that is over.
 fn ended(body: &MessageBody) -> bool {
     matches!(body, MessageBody::Location(p) if p.live.as_ref().is_some_and(|l| l.ended_at.is_some()))
+}
+
+/// A recall or reaction for a message that could not be read when it came.
+#[derive(Serialize, Deserialize)]
+enum Late {
+    Recall {
+        msg: MsgId,
+    },
+    React {
+        msg: MsgId,
+        user: UserId,
+        icon: Option<String>,
+        action: Option<String>,
+    },
+}
+
+/// Where a conversation keeps them, until its sealed files can be read.
+const LATE: &str = "late.json";
+
+impl Late {
+    fn of(op: &HistoryOp) -> Option<(&MsgId, Self)> {
+        match op {
+            HistoryOp::Recall { msg, .. } => Some((msg, Self::Recall { msg: msg.clone() })),
+            HistoryOp::React {
+                msg,
+                user,
+                icon,
+                action,
+                ..
+            } => Some((
+                msg,
+                Self::React {
+                    msg: msg.clone(),
+                    user: user.clone(),
+                    icon: icon.clone(),
+                    action: action.clone(),
+                },
+            )),
+            _ => None,
+        }
+    }
+
+    fn into_op(self, conv: &ConvId) -> HistoryOp {
+        let conv = conv.clone();
+        match self {
+            Self::Recall { msg } => HistoryOp::Recall { conv, msg },
+            Self::React {
+                msg,
+                user,
+                icon,
+                action,
+            } => HistoryOp::React {
+                conv,
+                msg,
+                user,
+                icon,
+                action,
+            },
+        }
+    }
+}
+
+fn read_late(dir: &Path) -> Option<Vec<Late>> {
+    serde_json::from_slice(&read_file(&dir.join(LATE)).ok()?).ok()
+}
+
+fn keep_late(dir: &Path, more: Vec<Late>) -> io::Result<()> {
+    let mut all = read_late(dir).unwrap_or_default();
+    all.extend(more);
+    private_dir(dir)?;
+    write_file(&dir.join(LATE), &serde_json::to_vec(&all)?)
 }
 
 fn conv_of(op: &HistoryOp) -> &ConvId {
