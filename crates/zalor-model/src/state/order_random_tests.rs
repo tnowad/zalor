@@ -51,7 +51,17 @@ fn full_sort(s: &State) -> Vec<&str> {
             .get(&c.id)
             .map(|l| l.bumped)
             .unwrap_or_default();
-        let time = c.last_activity.max(s.drafts.sort_time(&c.id)).max(reacted);
+        let woke = s
+            .arrangement
+            .woken
+            .get(&c.id)
+            .map(|w| w.at)
+            .unwrap_or_default();
+        let time = c
+            .last_activity
+            .max(s.drafts.sort_time(&c.id))
+            .max(reacted)
+            .max(woke);
         (Reverse(c.pin_ts), Reverse(time), &c.id)
     });
     all.into_iter().map(|c| c.id.as_str()).collect()
@@ -139,7 +149,7 @@ fn row(r: &mut Rng) -> Conversation {
     c
 }
 
-const KINDS: usize = 30;
+const KINDS: usize = 32;
 
 /// One random change. `tickets` are the list actions waiting for an answer, `saved` a cache
 /// written earlier.
@@ -321,6 +331,10 @@ fn step(
             s.apply(ClientEvent::Vanish(VanishEvent::MessageTtls(ids)));
         }
         28 => drop(s.sweep_vanished(r.time().millis())),
+        29 => {
+            s.snooze_chat(&conv, now);
+        }
+        30 => drop(s.take_due_snoozes(r.time())),
         _ => {
             s.apply(ClientEvent::UnreadCleared { conv });
         }

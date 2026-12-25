@@ -310,7 +310,7 @@ impl State {
         self.conversations.insert(id.clone(), c);
         self.contacts.drafts.insert(id.clone());
         self.windows.entry(id.clone()).or_default().requested = true;
-        self.resort();
+        self.reposition(&id);
         id
     }
 

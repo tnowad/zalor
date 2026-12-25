@@ -5,6 +5,7 @@ mod arrange;
 pub use arrange::DueSnooze;
 mod calls;
 mod chat;
+mod chat_order;
 mod composer;
 mod conversations;
 mod group;
@@ -152,6 +153,8 @@ pub struct State {
     connection_reported: bool,
     conversations: HashMap<ConvId, Conversation>,
     order: Vec<ConvId>,
+    /// What each chat of `order` was placed by ([`chat_order`]).
+    sort_keys: HashMap<ConvId, chat_order::SortKey>,
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
     profiles: HashMap<UserId, Profile>,
     active: Option<ConvId>,
