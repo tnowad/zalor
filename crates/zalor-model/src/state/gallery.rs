@@ -55,12 +55,9 @@ impl State {
     /// Looks for similar pictures, unless a search runs already.
     pub fn find_similar_pictures(&mut self) -> Option<Command> {
         self.account()?;
-        if self.gallery.searching {
-            return None;
-        }
-        self.gallery.searching = true;
-        self.gallery.forget_similar();
-        Some(Command::Gallery(GalleryCommand::FindSimilar))
+        self.gallery
+            .start_similar()
+            .then_some(Command::Gallery(GalleryCommand::FindSimilar))
     }
 
     pub fn forget_similar_pictures(&mut self) {
@@ -96,7 +93,7 @@ impl State {
     pub fn gallery_delete_for_me(&mut self, picks: &[(ConvId, MsgId)]) -> Option<Command> {
         self.account()?;
         let picks = self.gallery_picks(picks, |_, _| true);
-        (!picks.is_empty()).then(|| Command::Gallery(GalleryCommand::DeleteForMe { picks }))
+        (!picks.is_empty()).then_some(Command::Gallery(GalleryCommand::DeleteForMe { picks }))
     }
 
     /// `picks` by chat, oldest first, each message once.

@@ -7,7 +7,7 @@ mod prefs;
 mod similar_ui;
 mod view;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
 use egui::{Context, Key, Modifiers, RichText, Ui};
@@ -90,6 +90,7 @@ struct Built {
 }
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "separate states of one page")]
 pub(crate) struct Gallery {
     filter: Filter,
     view: view::View,
@@ -406,7 +407,7 @@ impl Gallery {
                 &kinds,
                 &mut self.filter.kind,
             ) {
-                self.grid.to_top();
+                self.grid.scroll_to_top();
             }
             let mut chats = vec![(None, t("gal.all_chats").to_owned())];
             chats.extend(
@@ -419,7 +420,7 @@ impl Gallery {
                 &chats,
                 &mut self.filter.chat,
             ) {
-                self.grid.to_top();
+                self.grid.scroll_to_top();
             }
             let mut senders = vec![(None, t("gal.all_senders").to_owned())];
             senders.extend(
@@ -431,7 +432,7 @@ impl Gallery {
                 .width(width)
                 .show(ui, &senders, &mut self.filter.sender)
             {
-                self.grid.to_top();
+                self.grid.scroll_to_top();
             }
             let mut dates = vec![
                 (When::Any, t("gal.any_time").to_owned()),
@@ -451,7 +452,7 @@ impl Gallery {
                 &dates,
                 &mut self.filter.when,
             ) {
-                self.grid.to_top();
+                self.grid.scroll_to_top();
             }
         });
     }
@@ -552,12 +553,12 @@ impl Gallery {
 
     /// Every item of the messages `picks`, to take out of sight while their deletion waits.
     fn parts_of(&self, picks: &[(ConvId, MsgId)]) -> BTreeSet<ItemKey> {
-        let wanted: HashMap<(&ConvId, &MsgId), ()> =
-            picks.iter().map(|(c, m)| ((c, m), ())).collect();
+        let wanted: std::collections::HashSet<(&ConvId, &MsgId)> =
+            picks.iter().map(|(c, m)| (c, m)).collect();
         self.view
             .items
             .iter()
-            .filter(|i| wanted.contains_key(&(&i.conv, &i.msg)))
+            .filter(|i| wanted.contains(&(&i.conv, &i.msg)))
             .map(|i| view::key(i))
             .collect()
     }

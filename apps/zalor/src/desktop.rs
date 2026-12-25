@@ -297,7 +297,7 @@ impl DesktopHooks for DesktopIntegration {
     }
 
     fn on_this_day(&mut self, _count: usize) {
-        crate::notify::toaster::on_this_day();
+        crate::notify::on_this_day();
     }
 
     fn storage_request(&mut self, request: zalor_ui::StorageRequest) {

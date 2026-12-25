@@ -100,6 +100,64 @@ impl Review {
                 }
             }
         }
+        self.head(ui, &groups, out);
+        if state.gallery().searching_similar() {
+            crate::components::loading::show(ui, Some(t("gal.similar_searching")));
+            return;
+        }
+        if groups.is_empty() {
+            EmptyState::new(t("gal.similar_none"))
+                .detail(t("gal.similar_none_detail"))
+                .show(ui);
+            return;
+        }
+        let scrolled = ScrollArea::vertical()
+            .id_salt("gallery-similar")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let frame = egui::Frame::new().inner_margin(pad::M);
+                frame.show(ui, |ui| {
+                    let gap = ui.spacing().item_spacing.x;
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a few columns"
+                    )]
+                    let columns = ((ui.available_width() + gap) / (CELL + gap)).max(1.0) as usize;
+                    for (at, (exact, pictures)) in groups.iter().take(self.shown).enumerate() {
+                        ui.add_space(space::M);
+                        ui.label(
+                            RichText::new(t(if *exact { "gal.same" } else { "gal.alike" }))
+                                .font(theme::semibold(text::BODY))
+                                .color(p.text),
+                        );
+                        for row in pictures.chunks(columns) {
+                            ui.horizontal_top(|ui| {
+                                for picture in row {
+                                    let from = from.get(picture.url.as_str());
+                                    self.picture(ui, at, picture, pictures, from);
+                                }
+                            });
+                        }
+                    }
+                    if groups.len() > self.shown
+                        && Button::secondary(t("gal.more")).show(ui).clicked()
+                    {
+                        self.shown += PAGE;
+                    }
+                });
+            });
+        finger_scroll(ui, &scrolled);
+    }
+
+    /// The title, what this is, and the button that removes the ticked ones.
+    fn head(
+        &mut self,
+        ui: &mut Ui,
+        groups: &[(bool, Vec<&SimilarPicture>)],
+        out: &mut Vec<Action>,
+    ) {
+        let p = theme::palette(ui);
         let chosen: Vec<&SimilarPicture> = groups
             .iter()
             .flat_map(|(_, g)| g.iter())
@@ -142,48 +200,6 @@ impl Review {
         if remove {
             out.push(Action::RemoveCopies(urls));
         }
-        if state.gallery().searching_similar() {
-            crate::components::loading::show(ui, Some(t("gal.similar_searching")));
-            return;
-        }
-        if groups.is_empty() {
-            EmptyState::new(t("gal.similar_none"))
-                .detail(t("gal.similar_none_detail"))
-                .show(ui);
-            return;
-        }
-        let scrolled = ScrollArea::vertical()
-            .id_salt("gallery-similar")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                let frame = egui::Frame::new().inner_margin(pad::M);
-                frame.show(ui, |ui| {
-                    let gap = ui.spacing().item_spacing.x;
-                    let columns = ((ui.available_width() + gap) / (CELL + gap)).max(1.0) as usize;
-                    for (at, (exact, pictures)) in groups.iter().take(self.shown).enumerate() {
-                        ui.add_space(space::M);
-                        ui.label(
-                            RichText::new(t(if *exact { "gal.same" } else { "gal.alike" }))
-                                .font(theme::semibold(text::BODY))
-                                .color(p.text),
-                        );
-                        for row in pictures.chunks(columns) {
-                            ui.horizontal_top(|ui| {
-                                for picture in row {
-                                    let from = from.get(picture.url.as_str());
-                                    self.picture(ui, at, picture, pictures, from);
-                                }
-                            });
-                        }
-                    }
-                    if groups.len() > self.shown
-                        && Button::secondary(t("gal.more")).show(ui).clicked()
-                    {
-                        self.shown += PAGE;
-                    }
-                });
-            });
-        finger_scroll(ui, &scrolled);
     }
 
     fn picture(

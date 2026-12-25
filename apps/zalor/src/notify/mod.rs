@@ -30,6 +30,7 @@ use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, Shel
 
 pub use coalesce::{CoalesceLimits, Coalescer};
 pub use rules::{Clock, notice_allowed, should_notify, silenced_by_system, tone_allowed};
+pub(crate) use toaster::on_this_day;
 pub use toaster::{DESKTOP_ENTRY, SystemToaster};
 
 use rules::call_allowed;

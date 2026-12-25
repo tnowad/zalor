@@ -38,7 +38,63 @@ impl Dialog {
     }
 }
 
+/// The forward dialog's search, chosen chats and note.
+type Form<'a> = (&'a mut String, &'a mut Vec<String>, &'a mut String);
+
 impl Gallery {
+    /// The chats to forward to and a note; true while it stays open.
+    fn forward(
+        &mut self,
+        ctx: &Context,
+        state: &State,
+        picks: &[(ConvId, MsgId)],
+        mut form: Form<'_>,
+        out: &mut Vec<Action>,
+    ) -> bool {
+        let (send, closed) = modal::show_form(
+            ctx,
+            "zalor-gallery-forward",
+            t("chat.forward_title"),
+            420.0,
+            true,
+            &mut form,
+            |ui, (search, targets, note)| {
+                ui.add_space(space::L);
+                picker::search_field(ui, search, t("chat.forward_search"));
+                ui.add_space(space::S);
+                let rows = crate::forward_dialog::candidates(state, search);
+                picker::list(ui, state, &rows, targets, "zalor-gallery-forward", 300.0);
+                ui.separator();
+                crate::components::dialog::body(ui, |ui| {
+                    TextField::new("zalor-gallery-note", note)
+                        .hint(t("chat.forward_note"))
+                        .show(ui);
+                });
+            },
+            |ui, (_, targets, note)| {
+                let n = tf("newgroup.selected", &[("n", &targets.len().to_string())]);
+                let sent = Footer::new(t("chat.forward"))
+                    .without_cancel()
+                    .note(&n)
+                    .enabled(!targets.is_empty())
+                    .show(ui)
+                    == Some(Choice::Confirm);
+                sent.then(|| (targets.clone(), note.clone()))
+            },
+        );
+        if let Some((targets, note)) = send {
+            out.push(Action::Forward {
+                picks: picks.to_vec(),
+                targets: targets.iter().map(ConvId::new).collect(),
+                note,
+            });
+            self.stop_selecting();
+            false
+        } else {
+            !closed
+        }
+    }
+
     pub(super) fn dialogs(
         &mut self,
         ctx: &Context,
@@ -56,50 +112,7 @@ impl Gallery {
                 search,
                 targets,
                 note,
-            } => {
-                let (send, closed) = modal::show_form(
-                    ctx,
-                    "zalor-gallery-forward",
-                    t("chat.forward_title"),
-                    420.0,
-                    true,
-                    &mut (search, targets, note),
-                    |ui, (search, targets, note)| {
-                        ui.add_space(space::L);
-                        picker::search_field(ui, search, t("chat.forward_search"));
-                        ui.add_space(space::S);
-                        let rows = crate::forward_dialog::candidates(state, search);
-                        picker::list(ui, state, &rows, targets, "zalor-gallery-forward", 300.0);
-                        ui.separator();
-                        crate::components::dialog::body(ui, |ui| {
-                            TextField::new("zalor-gallery-note", note)
-                                .hint(t("chat.forward_note"))
-                                .show(ui);
-                        });
-                    },
-                    |ui, (_, targets, note)| {
-                        let n = tf("newgroup.selected", &[("n", &targets.len().to_string())]);
-                        let sent = Footer::new(t("chat.forward"))
-                            .without_cancel()
-                            .note(&n)
-                            .enabled(!targets.is_empty())
-                            .show(ui)
-                            == Some(Choice::Confirm);
-                        sent.then(|| (targets.clone(), note.clone()))
-                    },
-                );
-                if let Some((targets, note)) = send {
-                    out.push(Action::Forward {
-                        picks: picks.clone(),
-                        targets: targets.iter().map(ConvId::new).collect(),
-                        note,
-                    });
-                    self.stop_selecting();
-                    false
-                } else {
-                    !closed
-                }
-            }
+            } => self.forward(ctx, state, picks, (search, targets, note), out),
             Dialog::Delete(picks) => {
                 let words = tf("gal.delete_ask", &[("n", &picks.len().to_string())]);
                 let (choice, ()) = ConfirmDialog::new(

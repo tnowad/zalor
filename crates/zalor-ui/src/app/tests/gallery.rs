@@ -389,7 +389,7 @@ fn tiles(s: &Screen) -> Vec<egui::Pos2> {
         .collect();
     // The lowest row is the grid's: above it is "On this day".
     let lowest = at.iter().map(|p| p.y).fold(0.0, f32::max);
-    at.retain(|p| p.y == lowest);
+    at.retain(|p| (p.y - lowest).abs() < 1.0);
     at.sort_by(|a, b| a.x.total_cmp(&b.x));
     at
 }

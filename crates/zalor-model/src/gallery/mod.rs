@@ -239,6 +239,15 @@ zalo_redact::redacted_debug!(struct SimilarGroup { exact });
 /// Newest first.
 type Key = (Reverse<i64>, ConvId, MsgId, u8);
 
+/// The search for similar pictures.
+#[derive(Clone, Default)]
+enum Search {
+    #[default]
+    Unasked,
+    Running,
+    Done(Arc<(Vec<SimilarGroup>, usize)>),
+}
+
 /// The index; lives in [`crate::State`].
 #[derive(Clone, Default)]
 pub struct Gallery {
@@ -256,8 +265,7 @@ pub struct Gallery {
     pub(crate) wanted: bool,
     pub(crate) loading: bool,
     pub(crate) truncated: bool,
-    similar: Option<Arc<(Vec<SimilarGroup>, usize)>>,
-    pub(crate) searching: bool,
+    similar: Search,
 }
 
 impl Gallery {
@@ -297,20 +305,32 @@ impl Gallery {
 
     /// The last search for similar pictures.
     pub fn similar(&self) -> Option<&(Vec<SimilarGroup>, usize)> {
-        self.similar.as_deref()
+        match &self.similar {
+            Search::Done(found) => Some(found),
+            _ => None,
+        }
     }
 
     pub fn searching_similar(&self) -> bool {
-        self.searching
+        matches!(self.similar, Search::Running)
     }
 
     pub(crate) fn set_similar(&mut self, groups: Vec<SimilarGroup>, looked: usize) {
-        self.searching = false;
-        self.similar = Some(Arc::new((groups, looked)));
+        self.similar = Search::Done(Arc::new((groups, looked)));
     }
 
+    /// Drops the last answer; a search under way stays one.
     pub fn forget_similar(&mut self) {
-        self.similar = None;
+        if let Search::Done(_) = self.similar {
+            self.similar = Search::Unasked;
+        }
+    }
+
+    /// False while a search runs already.
+    pub(crate) fn start_similar(&mut self) -> bool {
+        let start = !self.searching_similar();
+        self.similar = Search::Running;
+        start
     }
 
     fn take_out(&mut self, conv: &ConvId, msg: &MsgId) -> bool {

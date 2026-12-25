@@ -265,6 +265,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         mutes: _,
         mutes_synced: _,
         chat_backdrops: _,
+        gallery: _,
         extra: _,
     } = restored;
     let mut new = Settings {

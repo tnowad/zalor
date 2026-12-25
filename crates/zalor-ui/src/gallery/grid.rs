@@ -72,7 +72,7 @@ impl Grid {
         self.anchor = None;
     }
 
-    pub fn to_top(&mut self) {
+    pub fn scroll_to_top(&mut self) {
         self.jump = Some(0.0);
     }
 
@@ -166,31 +166,7 @@ pub(super) fn show(
         ui.set_height(layout.height);
         let origin = ui.min_rect().min;
         gestures(page, ui, &layout, origin);
-        let mut wanted = 0;
-        for row in layout.rows.iter().skip(layout.row_at(seen.min.y)) {
-            if row.top >= seen.max.y {
-                break;
-            }
-            let rect = Rect::from_min_size(origin + vec2(0.0, row.top), vec2(width, row.height));
-            match &row.kind {
-                RowKind::Memories => memory_strip(page, ui, state, rect, out),
-                RowKind::Heading(m) => heading(ui, &page.view.months[*m], rect),
-                RowKind::Items(items) => {
-                    for (col, at) in items.clone().enumerate() {
-                        #[expect(clippy::cast_precision_loss, reason = "a few columns")]
-                        let cell = if list {
-                            rect
-                        } else {
-                            Rect::from_min_size(
-                                rect.min + vec2(col as f32 * layout.cell, 0.0),
-                                Vec2::splat(layout.cell),
-                            )
-                        };
-                        tile(page, ui, state, cx, at, cell, list, &mut wanted, out);
-                    }
-                }
-            }
-        }
+        rows(page, ui, state, cx, &layout, seen, out);
     });
     finger_scroll(&child, &scrolled);
     page.grid.offset = scrolled.state.clamped_offset().y;
@@ -198,6 +174,45 @@ pub(super) fn show(
     scrubber(page, ui, &layout, strip, scrolled.inner_rect.height());
     page.grid.layout = layout;
     ui.advance_cursor_after_rect(area);
+}
+
+/// Draws the rows in view.
+fn rows(
+    page: &mut Gallery,
+    ui: &mut Ui,
+    state: &State,
+    cx: Cx,
+    layout: &view::Layout,
+    seen: Rect,
+    out: &mut Vec<Action>,
+) {
+    let list = page.filter.is_list();
+    let (origin, width) = (ui.min_rect().min, ui.max_rect().width());
+    let mut wanted = 0;
+    for row in layout.rows.iter().skip(layout.row_at(seen.min.y)) {
+        if row.top >= seen.max.y {
+            break;
+        }
+        let rect = Rect::from_min_size(origin + vec2(0.0, row.top), vec2(width, row.height));
+        match &row.kind {
+            RowKind::Memories => memory_strip(page, ui, state, rect, out),
+            RowKind::Heading(m) => heading(ui, &page.view.months[*m], rect),
+            RowKind::Items(items) => {
+                for (col, at) in items.clone().enumerate() {
+                    #[expect(clippy::cast_precision_loss, reason = "a few columns")]
+                    let cell = if list {
+                        rect
+                    } else {
+                        Rect::from_min_size(
+                            rect.min + vec2(col as f32 * layout.cell, 0.0),
+                            Vec2::splat(layout.cell),
+                        )
+                    };
+                    tile(page, ui, state, cx, at, cell, list, &mut wanted, out);
+                }
+            }
+        }
+    }
 }
 
 /// Pinch, or Ctrl and the wheel.
@@ -325,7 +340,7 @@ fn month_name(month: &view::Month) -> String {
         "gal.m10", "gal.m11", "gal.m12",
     ];
     let key = KEYS
-        .get(month.month.saturating_sub(1) as usize)
+        .get(month.number.saturating_sub(1) as usize)
         .copied()
         .unwrap_or("gal.m1");
     tf(
@@ -346,7 +361,7 @@ fn heading(ui: &mut Ui, month: &view::Month, rect: Rect) {
     );
     crate::components::say(
         ui,
-        Id::unique(("gallery-month", month.year, month.month)),
+        Id::unique(("gallery-month", month.year, month.number)),
         rect,
         || words.clone(),
     );
@@ -424,6 +439,124 @@ fn lines(
     ui.painter().layout_job(job)
 }
 
+/// A file, link or voice message as a line.
+fn list_row(
+    ui: &mut Ui,
+    state: &State,
+    item: &GalleryItem,
+    rect: Rect,
+    lit: bool,
+    on: bool,
+    wanted: &mut usize,
+) {
+    let p = theme::palette(ui);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if lit {
+        let fill = if on { p.row_selected } else { p.row_hover };
+        painter.rect_filled(rect, radius::CONTROL, fill);
+    }
+    let icon = Rect::from_min_size(rect.min + vec2(space::L, 7.0), Vec2::splat(40.0));
+    painter.rect_filled(icon, radius::CONTROL, p.input_bg);
+    if !picture(ui, state, item, icon, wanted) {
+        painter.text(
+            icon.center(),
+            Align2::CENTER_CENTER,
+            glyph(item.kind),
+            FontId::proportional(size::ICON_LARGE),
+            p.text_secondary,
+        );
+    }
+    let left = icon.max.x + space::M;
+    let width = (rect.max.x - left - 40.0).max(20.0);
+    let title = if item.name.trim().is_empty() {
+        t(kind_key(item.kind))
+    } else {
+        item.name.trim()
+    };
+    let title = lines(ui, title, text::BODY, p.text, width, 1);
+    painter.galley(pos2(left, rect.min.y + 8.0), title, p.text);
+    let detail = format!(
+        "{} · {} · {}",
+        sender_name(state, &item.sender),
+        chat_name(state, &item.conv),
+        date_text(item.ts)
+    );
+    let detail = lines(ui, &detail, text::CAPTION, p.text_secondary, width, 1);
+    painter.galley(pos2(left, rect.min.y + 30.0), detail, p.text_secondary);
+}
+
+/// A tile of the picture grid.
+fn square(ui: &mut Ui, state: &State, item: &GalleryItem, rect: Rect, wanted: &mut usize) {
+    let p = theme::palette(ui);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    painter.rect_filled(rect, radius::SMALL, p.input_bg);
+    let shown = picture(ui, state, item, rect, wanted);
+    if !shown {
+        painter.text(
+            rect.center() - vec2(0.0, 8.0),
+            Align2::CENTER_CENTER,
+            glyph(item.kind),
+            FontId::proportional(size::ICON_LARGE),
+            p.text_secondary,
+        );
+        if !item.name.trim().is_empty() {
+            let words = lines(
+                ui,
+                item.name.trim(),
+                text::CAPTION,
+                p.text_secondary,
+                rect.width() - space::M,
+                2,
+            );
+            let at = pos2(rect.min.x + space::S, rect.center().y + 8.0);
+            painter.galley(at, words, p.text_secondary);
+        }
+    }
+    if item.kind == GalleryKind::Video && shown {
+        painter.circle_filled(rect.center(), 16.0, overlay::SHADE);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            icons::PLAY,
+            FontId::proportional(size::ICON),
+            overlay::FG,
+        );
+    }
+}
+
+/// The tick circle of a tile while selecting.
+fn mark(ui: &Ui, rect: Rect, list: bool, on: bool) {
+    let p = theme::palette(ui);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let center = if list {
+        pos2(rect.max.x - 20.0, rect.center().y)
+    } else {
+        pos2(rect.max.x - 14.0, rect.min.y + 14.0)
+    };
+    let fill = if on {
+        p.primary_fill
+    } else {
+        overlay::CONTROL_BG
+    };
+    painter.circle_filled(center, 10.0, fill);
+    painter.circle_stroke(center, 10.0, (1.5, overlay::FG));
+    if on {
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            icons::CHECK,
+            FontId::proportional(size::ICON_SMALL),
+            p.on_primary,
+        );
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(radius::SMALL),
+            egui::Stroke::new(2.0, p.primary),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 #[expect(clippy::too_many_arguments, reason = "one tile of the grid")]
 fn tile(
     page: &mut Gallery,
@@ -452,103 +585,13 @@ fn tile(
             WidgetInfo::labeled(Role::Button, true, &name)
         }
     });
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     if list {
-        if response.hovered() || on {
-            let fill = if on { p.row_selected } else { p.row_hover };
-            painter.rect_filled(rect, radius::CONTROL, fill);
-        }
-        let icon = Rect::from_min_size(rect.min + vec2(space::L, 7.0), Vec2::splat(40.0));
-        painter.rect_filled(icon, radius::CONTROL, p.input_bg);
-        if !picture(ui, state, &item, icon, wanted) {
-            painter.text(
-                icon.center(),
-                Align2::CENTER_CENTER,
-                glyph(item.kind),
-                FontId::proportional(size::ICON_LARGE),
-                p.text_secondary,
-            );
-        }
-        let left = icon.max.x + space::M;
-        let width = (rect.max.x - left - 40.0).max(20.0);
-        let title = if item.name.trim().is_empty() {
-            t(kind_key(item.kind))
-        } else {
-            item.name.trim()
-        };
-        let title = lines(ui, title, text::BODY, p.text, width, 1);
-        painter.galley(pos2(left, rect.min.y + 8.0), title, p.text);
-        let detail = format!(
-            "{} · {} · {}",
-            sender_name(state, &item.sender),
-            chat_name(state, &item.conv),
-            date_text(item.ts)
-        );
-        let detail = lines(ui, &detail, text::CAPTION, p.text_secondary, width, 1);
-        painter.galley(pos2(left, rect.min.y + 30.0), detail, p.text_secondary);
+        list_row(ui, state, &item, rect, on || response.hovered(), on, wanted);
     } else {
-        painter.rect_filled(rect, radius::SMALL, p.input_bg);
-        let shown = picture(ui, state, &item, rect, wanted);
-        if !shown {
-            painter.text(
-                rect.center() - vec2(0.0, 8.0),
-                Align2::CENTER_CENTER,
-                glyph(item.kind),
-                FontId::proportional(size::ICON_LARGE),
-                p.text_secondary,
-            );
-            if !item.name.trim().is_empty() {
-                let words = lines(
-                    ui,
-                    item.name.trim(),
-                    text::CAPTION,
-                    p.text_secondary,
-                    rect.width() - space::M,
-                    2,
-                );
-                let at = pos2(rect.min.x + space::S, rect.center().y + 8.0);
-                painter.galley(at, words, p.text_secondary);
-            }
-        }
-        if item.kind == GalleryKind::Video && shown {
-            painter.circle_filled(rect.center(), 16.0, overlay::SHADE);
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                icons::PLAY,
-                FontId::proportional(size::ICON),
-                overlay::FG,
-            );
-        }
+        square(ui, state, &item, rect, wanted);
     }
     if page.selecting {
-        let center = if list {
-            pos2(rect.max.x - 20.0, rect.center().y)
-        } else {
-            pos2(rect.max.x - 14.0, rect.min.y + 14.0)
-        };
-        let fill = if on {
-            p.primary_fill
-        } else {
-            overlay::CONTROL_BG
-        };
-        painter.circle_filled(center, 10.0, fill);
-        painter.circle_stroke(center, 10.0, (1.5, overlay::FG));
-        if on {
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                icons::CHECK,
-                FontId::proportional(size::ICON_SMALL),
-                p.on_primary,
-            );
-            painter.rect_stroke(
-                rect,
-                CornerRadius::same(radius::SMALL),
-                egui::Stroke::new(2.0, p.primary),
-                egui::StrokeKind::Inside,
-            );
-        }
+        mark(ui, rect, list, on);
     }
     focus_ring(ui, &response, rect, radius::SMALL, p.primary);
     if response.gained_focus() {

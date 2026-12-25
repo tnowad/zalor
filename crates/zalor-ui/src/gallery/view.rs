@@ -1,7 +1,7 @@
 //! What the gallery lists and where: the filters, the month headings, the row layout that only
 //! draws what is in view, and "On this day". Plain functions, tested without a window.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -88,7 +88,7 @@ impl Dates {
 pub(crate) struct Month {
     pub year: i32,
     /// 1 to 12.
-    pub month: u32,
+    pub number: u32,
     pub items: Range<usize>,
 }
 
@@ -171,10 +171,10 @@ pub(crate) fn build(
         let (year, month) = date.map_or((0, 0), |d| (d.year(), d.month()));
         let at = view.items.len();
         match view.months.last_mut() {
-            Some(m) if m.year == year && m.month == month => m.items.end = at + 1,
+            Some(m) if m.year == year && m.number == month => m.items.end = at + 1,
             _ => view.months.push(Month {
                 year,
-                month,
+                number: month,
                 items: at..at + 1,
             }),
         }
@@ -339,9 +339,9 @@ pub(crate) fn by_name<K: Clone + Ord>(
     keys: &BTreeSet<K>,
     name: impl Fn(&K) -> String,
 ) -> Vec<(K, String)> {
-    let named: BTreeMap<(String, K), ()> =
-        keys.iter().map(|k| ((name(k), k.clone()), ())).collect();
-    named.into_keys().map(|(n, k)| (k, n)).collect()
+    let named: std::collections::BTreeSet<(String, K)> =
+        keys.iter().map(|k| (name(k), k.clone())).collect();
+    named.into_iter().map(|(n, k)| (k, n)).collect()
 }
 
 #[cfg(test)]
@@ -351,7 +351,7 @@ mod tests {
     fn month(items: Range<usize>) -> Month {
         Month {
             year: 2026,
-            month: 1,
+            number: 1,
             items,
         }
     }
