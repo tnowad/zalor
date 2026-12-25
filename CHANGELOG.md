@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Android on a small phone (not tried on a real phone)
+- A library a fifth smaller, with nothing taken out.
+- With little memory (under about 3.5 GB) picture, animation and voice caches are smaller.
+- Nothing is redrawn while nothing happens, on Android 8 to 10 too; without a network zalor
+  retries far less often; a battery or data saver keeps GIFs and stickers still.
+- After Android ended zalor in the background you come back to the same chat and place, with
+  what you had typed. Something shared to zalor is not shared again from the recent apps.
+- The diagnostics page shows how long the start took and how often the app was woken.
+- A finger can drag selected text by its handle, and a picture after resting on it.
+
 ### Android, more like an Android app (not tried on a real phone)
 - TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
   for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.

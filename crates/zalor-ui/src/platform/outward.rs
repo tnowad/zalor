@@ -30,15 +30,55 @@ fn pressed_on(ui: &Ui, rect: Rect, from: egui::Pos2) -> bool {
 /// Whether a mouse drag that began in `rect` has just got going: true once for each press.
 /// A finger's drag scrolls, and is never taken.
 pub(crate) fn drag_started(ui: &Ui, rect: Rect) -> bool {
-    let touch = crate::input_mode::is_touch(ui.ctx());
+    !crate::input_mode::is_touch(ui.ctx()) && pulled(ui, rect)
+}
+
+/// [`drag_started`] on a handle that is there for dragging: a finger takes it too.
+pub(crate) fn pulled(ui: &Ui, rect: Rect) -> bool {
     let press = ui.input(|i| {
         let from = i.pointer.press_origin()?;
-        let going = !touch && i.pointer.primary_down() && i.pointer.is_decidedly_dragging();
+        let going = i.pointer.primary_down() && i.pointer.is_decidedly_dragging();
         going.then(|| Some((from, i.pointer.press_start_time()?)))?
     });
     let Some((_, press)) = press.filter(|(from, _)| pressed_on(ui, rect, *from)) else {
         return false;
     };
+    once(ui, press)
+}
+
+/// How long a finger rests on a picture before moving it takes it out of the app.
+const RESTED: f64 = 0.6;
+
+/// Whether a finger that rested in `rect` for a moment has just started to move: true once for
+/// each press. One that moves at once pans, turns the page or closes, as ever.
+pub(crate) fn held_drag(ui: &Ui, rect: Rect) -> bool {
+    if !crate::input_mode::is_touch(ui.ctx()) {
+        return false;
+    }
+    let Some((from, press, at, now, one)) = ui.input(|i| {
+        let down = i.pointer.primary_down();
+        let from = i.pointer.press_origin().filter(|_| down)?;
+        let press = i.pointer.press_start_time()?;
+        let at = i.pointer.latest_pos()?;
+        Some((from, press, at, i.time, i.multi_touch().is_none()))
+    }) else {
+        return false;
+    };
+    // When this press first moved.
+    let id = egui::Id::unique("zalor-held-drag");
+    let moved: Option<(f64, f64)> = ui.data(|d| d.get_temp(id));
+    if moved.is_some_and(|(of, _)| of.to_bits() == press.to_bits()) {
+        return false;
+    }
+    if at.distance(from) <= 6.0 {
+        return false;
+    }
+    ui.data_mut(|d| d.insert_temp(id, (press, now)));
+    one && now - press >= RESTED && pressed_on(ui, rect, from) && once(ui, press)
+}
+
+/// True the first time it is asked about the press that began at `press`.
+fn once(ui: &Ui, press: f64) -> bool {
     let id = egui::Id::unique("zalor-drag-out");
     let before = ui.data_mut(|d| {
         let before = d.get_temp::<f64>(id);
@@ -140,5 +180,46 @@ mod tests {
         };
         assert!(!dragged_under(menu, true), "under a menu");
         assert!(!dragged_under(|_| {}, false), "behind the lock or disabled");
+    }
+
+    /// A finger on a picture: down, `rest` seconds still, then moved.
+    fn finger_takes(rest: f64) -> bool {
+        let ctx = egui::Context::default();
+        crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+        let picture = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 300.0));
+        let at = pos2(150.0, 150.0);
+        let press = Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        let frames = [
+            (0.0, vec![Event::PointerMoved(at)]),
+            (0.1, vec![press]),
+            (0.1 + rest, vec![]),
+            (0.15 + rest, vec![Event::PointerMoved(at + vec2(30.0, 0.0))]),
+            (0.2 + rest, vec![Event::PointerMoved(at + vec2(60.0, 0.0))]),
+        ];
+        let mut taken = 0;
+        for (time, events) in frames {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(picture),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                taken += u8::from(held_drag(ui, picture));
+            });
+            out.textures_delta.clear();
+        }
+        taken == 1
+    }
+
+    #[test]
+    fn a_finger_takes_a_picture_only_after_resting_on_it() {
+        assert!(finger_takes(0.8));
+        assert!(!finger_takes(0.1), "a swipe stays a swipe");
     }
 }
