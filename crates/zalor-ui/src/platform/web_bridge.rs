@@ -39,6 +39,7 @@ pub enum FromPage {
 }
 
 /// To the page.
+#[derive(Clone, Copy)]
 pub enum ToPage<'a> {
     /// The accessibility tree as JSON, when it changed.
     Tree(&'a str),
