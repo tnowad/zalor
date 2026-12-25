@@ -54,16 +54,37 @@ fn setup(core: &mut ModelCore) {
         chat("g1", GROUP),
         chat("an-secret", "Bí mật"),
     ]));
-    say(core, "an", "a1", "an", 7_200_000, "Chiều nay họp lúc ba giờ được không");
+    say(
+        core,
+        "an",
+        "a1",
+        "an",
+        7_200_000,
+        "Chiều nay họp lúc ba giờ được không",
+    );
     for n in 0..12_i64 {
         let text = if n == 3 {
             "xem https://zalor.test/tai-lieu nhé".to_owned()
         } else {
             format!("Tin nhắn số {n}")
         };
-        say(core, "g1", &format!("g{n}"), "an", 36_000_000 - n * 1000, &text);
+        say(
+            core,
+            "g1",
+            &format!("g{n}"),
+            "an",
+            36_000_000 - n * 1000,
+            &text,
+        );
     }
-    say(core, "an-secret", "s1", "an-secret", 1000, "Đừng cho ai biết?");
+    say(
+        core,
+        "an-secret",
+        "s1",
+        "an-secret",
+        1000,
+        "Đừng cho ai biết?",
+    );
     core.apply(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
         "an-secret",
     )])));
@@ -84,10 +105,8 @@ fn open(size: [usize; 2]) -> Shell {
 
 fn save(shell: &Shell, name: &str) {
     if let Ok(dir) = std::env::var("ZALOR_SNAPSHOT_DIR") {
-        let path = std::path::Path::new(&dir).join(format!(
-            "{name}-{}x{}.png",
-            shell.size[0], shell.size[1]
-        ));
+        let path = std::path::Path::new(&dir)
+            .join(format!("{name}-{}x{}.png", shell.size[0], shell.size[1]));
         shell.canvas().save(&path);
     }
 }
@@ -95,7 +114,12 @@ fn save(shell: &Shell, name: &str) {
 fn marked_unread(commands: &[Command]) -> usize {
     commands
         .iter()
-        .filter(|c| matches!(c, Command::List(ListCommand::MarkUnread { unread: false, .. })))
+        .filter(|c| {
+            matches!(
+                c,
+                Command::List(ListCommand::MarkUnread { unread: false, .. })
+            )
+        })
         .count()
 }
 
@@ -131,7 +155,11 @@ fn mark_all_can_be_undone_and_tells_the_server_only_after_that() {
     shell.idle(10.0);
     let commands = shell.commands();
     assert_eq!(marked_unread(&commands), 2, "{commands:?}");
-    assert!(!commands.iter().any(|c| matches!(c, Command::MarkRead { .. })));
+    assert!(
+        !commands
+            .iter()
+            .any(|c| matches!(c, Command::MarkRead { .. }))
+    );
 }
 
 #[test]
@@ -171,10 +199,12 @@ fn a_forward_suggests_by_own_use_and_never_a_hidden_chat() {
     {
         let mut core = shell.model.lock();
         let now = crate::time_fmt::now();
-        assert!(crate::forward_dialog::candidates(core.state(), "")[0].detail.is_empty());
-        let _ = core
-            .state_mut()
-            .send_text(&ConvId::new("g1"), "hi", now);
+        assert!(
+            crate::forward_dialog::candidates(core.state(), "")[0]
+                .detail
+                .is_empty()
+        );
+        let _ = core.state_mut().send_text(&ConvId::new("g1"), "hi", now);
         let rows = crate::forward_dialog::candidates(core.state(), "");
         assert_eq!(rows[0].key, "g1");
         assert!(rows[0].detail.starts_with(t("catchup.suggested")));
@@ -198,4 +228,19 @@ fn a_locked_app_shows_nothing_of_the_page_or_the_bar() {
     for hidden in [t("catchup.tab_new"), "Trần Văn An", GROUP] {
         assert!(shell.text_at(hidden).is_none(), "{hidden}");
     }
+}
+
+#[test]
+fn escape_leaves_the_page_and_the_visit_is_noted() {
+    let mut shell = open([1280, 800]);
+    shell.frame(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    shell.frames(10);
+    assert!(shell.text_at(t("catchup.tab_new")).is_none());
+    assert!(shell.model.lock().state().catch_up_data().visited > 0);
 }

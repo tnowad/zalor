@@ -32,13 +32,7 @@ pub(crate) struct AwayBar {
 }
 
 /// One jump of the bar.
-fn jump(
-    ui: &mut Ui,
-    label: &'static str,
-    rows: &[u64],
-    pressed: &mut usize,
-    to: &mut Option<u64>,
-) {
+fn jump(ui: &mut Ui, label: &'static str, rows: &[u64], pressed: &mut usize, to: &mut Option<u64>) {
     if rows.is_empty() {
         return;
     }
@@ -131,9 +125,8 @@ impl AwayBar {
                         *to = Some(digest.first);
                     }
                     let [mentions, replies, polls, files] = &mut self.pressed;
-                    let rows = |list: &[(u64, String)]| -> Vec<u64> {
-                        list.iter().map(|l| l.0).collect()
-                    };
+                    let rows =
+                        |list: &[(u64, String)]| -> Vec<u64> { list.iter().map(|l| l.0).collect() };
                     jump(ui, "catchup.away_mentions", &digest.mentions, mentions, to);
                     jump(ui, "catchup.away_replies", &digest.replies, replies, to);
                     jump(ui, "catchup.away_polls", &digest.polls, polls, to);
@@ -157,29 +150,31 @@ fn summary(ctx: &Context, state: &State, digest: &AwayDigest) -> (Option<u64>, b
     let (picked, closed) = modal::show(ctx, "zalor-away-summary", &title, 360.0, true, |ui| {
         let mut picked = None;
         let height = (ui.ctx().content_rect().height() - 160.0).max(80.0);
-        let scroll = ScrollArea::vertical().max_height(height).show(ui, |ui| dialog::body(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = space::XS;
-            section::title(ui, t("catchup.away_writers"));
-            for (user, n) in &digest.writers {
-                ui.label(format!("{} · {n}", state.display_name(user)));
-            }
-            for (title, list) in [
-                ("catchup.away_files", &digest.files),
-                ("catchup.away_links", &digest.links),
-            ] {
-                if list.is_empty() {
-                    continue;
+        let scroll = ScrollArea::vertical().max_height(height).show(ui, |ui| {
+            dialog::body(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = space::XS;
+                section::title(ui, t("catchup.away_writers"));
+                for (user, n) in &digest.writers {
+                    ui.label(format!("{} · {n}", state.display_name(user)));
                 }
-                section::title(ui, &tf(title, &[("n", &list.len().to_string())]));
-                for (uid, name) in list {
-                    // Shown, not opened: the press goes to the message.
-                    let name: String = name.chars().take(60).collect();
-                    if Button::text(&name).show(ui).clicked() {
-                        picked = Some(*uid);
+                for (title, list) in [
+                    ("catchup.away_files", &digest.files),
+                    ("catchup.away_links", &digest.links),
+                ] {
+                    if list.is_empty() {
+                        continue;
+                    }
+                    section::title(ui, &tf(title, &[("n", &list.len().to_string())]));
+                    for (uid, name) in list {
+                        // Shown, not opened: the press goes to the message.
+                        let name: String = name.chars().take(60).collect();
+                        if Button::text(&name).show(ui).clicked() {
+                            picked = Some(*uid);
+                        }
                     }
                 }
-            }
-        }));
+            })
+        });
         finger_scroll(ui, &scroll);
         picked
     });

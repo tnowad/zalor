@@ -2,10 +2,10 @@
 
 use egui::{Id, Ui};
 
+use crate::app_prefs::{format_minute, parse_minute};
 use crate::components::button::Button;
 use crate::components::switch::Switch;
 use crate::components::text_field::TextField;
-use crate::app_prefs::{format_minute, parse_minute};
 use crate::i18n::t;
 use crate::model::ModelCore;
 

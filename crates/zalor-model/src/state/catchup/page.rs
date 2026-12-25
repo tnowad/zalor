@@ -254,8 +254,7 @@ impl State {
         let start = items.len();
         // By name even in a muted chat; "@All" only where the chat is not muted.
         let mention = new.iter().rev().find(|m| {
-            mention_kind(&m.body, me)
-                .is_some_and(|k| k == NoticeKind::Me || !chat.muted)
+            mention_kind(&m.body, me).is_some_and(|k| k == NoticeKind::Me || !chat.muted)
         });
         if let Some(m) = mention {
             items.push(chat.line(CatchUpWhy::Mention, Some(m)));
@@ -433,7 +432,13 @@ impl State {
                     && r.my_response != crate::group_tools::ReminderResponse::Declined
                 {
                     let key = format!("r:{}", r.id);
-                    push(CatchUpWhy::Reminder, key, at.millis(), Some(&r.creator), &r.title);
+                    push(
+                        CatchUpWhy::Reminder,
+                        key,
+                        at.millis(),
+                        Some(&r.creator),
+                        &r.title,
+                    );
                 }
             }
             for p in &board.polls {

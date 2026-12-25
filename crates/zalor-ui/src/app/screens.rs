@@ -224,7 +224,7 @@ impl UiApp {
         crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
         crate::snooze::show(&ctx, core);
         self.chat_list.settle_held(&ctx, core);
-        self.catch_up.drive(&ctx, core);
+        self.catch_up.drive(&ctx, core, self.catch_up_open);
         if core.mutes != *self.app_prefs.mutes {
             core.mutes = (*self.app_prefs.mutes).clone();
         }
@@ -354,10 +354,7 @@ impl UiApp {
     fn catch_up_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         use crate::catch_up::CatchUpAction;
         match self.catch_up.show(ui, core, &self.app_prefs.mutes) {
-            Some(CatchUpAction::Back) => {
-                self.catch_up_open = false;
-                core.state_mut().visited_catch_up(time_fmt::now());
-            }
+            Some(CatchUpAction::Back) => self.catch_up_open = false,
             Some(CatchUpAction::Open(conv, msg)) => {
                 self.leave(core, Leave::chat(conv, msg, None));
             }

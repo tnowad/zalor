@@ -136,7 +136,12 @@ fn what_matters_comes_first_and_says_why() {
     assert_eq!((group.count, group.tally.links), (2, 1));
     let summary = s.catch_up_summary(Timestamp(NOW), 0, &nobody);
     assert_eq!(
-        (summary.mentions, summary.questions, summary.calls, summary.chats),
+        (
+            summary.mentions,
+            summary.questions,
+            summary.calls,
+            summary.chats
+        ),
         (2, 1, 1, 5)
     );
 }
@@ -160,7 +165,10 @@ fn a_muted_chat_tells_only_of_what_is_for_the_account() {
 fn hidden_archived_and_snoozed_chats_are_in_none_of_it() {
     let mut s = busy();
     s.count_use(&id("anna"), Timestamp(NOW));
-    s.apply(ClientEvent::List(ListEvent::HiddenSet(vec![id("anna"), id("g1")])));
+    s.apply(ClientEvent::List(ListEvent::HiddenSet(vec![
+        id("anna"),
+        id("g1"),
+    ])));
     s.set_archived(&id("g2"), true);
     s.snooze_chat(&id("g3"), Timestamp(NOW + DAY_MS));
     assert_eq!(page(&s, &nobody), [line(CatchUpWhy::MissedCall, "bao")]);
@@ -223,7 +231,13 @@ fn open_questions_in_both_directions_until_answered_or_dismissed() {
 #[test]
 fn questions_are_told_by_how_they_end() {
     use catch_up_rules::is_question;
-    for yes in ["đi không", "Xong chưa.", "really? 😀", "a\nb？", "ăn gì nhỉ"] {
+    for yes in [
+        "đi không",
+        "Xong chưa.",
+        "really? 😀",
+        "a\nb？",
+        "ăn gì nhỉ",
+    ] {
         assert!(is_question(yes), "{yes}");
     }
     for no in ["ko", "không", "done", "https://a.test/?", "không đâu", ""] {
@@ -234,11 +248,17 @@ fn questions_are_told_by_how_they_end() {
 #[test]
 fn a_disappeared_message_leaves_nothing_behind() {
     let mut s = state(&["anna"]);
-    say(&mut s, "anna", "1", "anna", NOW - HOUR_MS * 2, text("bí mật?"));
-    s.apply(ClientEvent::Vanish(vanish::VanishEvent::MessageTtls(vec![(
-        MsgId::new("1"),
-        HOUR_MS,
-    )])));
+    say(
+        &mut s,
+        "anna",
+        "1",
+        "anna",
+        NOW - HOUR_MS * 2,
+        text("bí mật?"),
+    );
+    s.apply(ClientEvent::Vanish(vanish::VanishEvent::MessageTtls(vec![
+        (MsgId::new("1"), HOUR_MS),
+    ])));
     s.sweep_vanished(NOW);
     assert!(
         s.catch_up(Timestamp(NOW), 0, &nobody)
@@ -255,7 +275,10 @@ fn signing_out_forgets_the_marks_and_the_counting() {
     s.mark_catch_up("c:g1", NOW);
     s.set_send_seen_on_catch_up(true);
     s.apply(ClientEvent::LoggedOut { reason: None });
-    assert_eq!(*s.catch_up_data(), organizer::catchup::CatchUpData::default());
+    assert_eq!(
+        *s.catch_up_data(),
+        organizer::catchup::CatchUpData::default()
+    );
     assert!(page(&s, &nobody).is_empty());
     assert!(s.suggested_chats(Timestamp(NOW), 5).is_empty());
     assert_eq!(s.take_daily_summary(1, Timestamp(NOW), 0, &nobody), None);
@@ -267,7 +290,10 @@ fn the_daily_summary_is_given_once_a_day() {
     let first = s.take_daily_summary(10, Timestamp(NOW), 0, &nobody);
     assert_eq!(first.map(|x| x.chats), Some(5));
     assert_eq!(s.take_daily_summary(10, Timestamp(NOW), 0, &nobody), None);
-    assert!(s.take_daily_summary(11, Timestamp(NOW), 0, &nobody).is_some());
+    assert!(
+        s.take_daily_summary(11, Timestamp(NOW), 0, &nobody)
+            .is_some()
+    );
 }
 
 #[test]
@@ -277,7 +303,10 @@ fn chats_are_suggested_by_own_use_and_can_be_forgotten() {
         s.send_text(&id("bao"), "x", Timestamp(NOW + n));
     }
     s.send_text(&id("anna"), "x", Timestamp(NOW));
-    assert_eq!(s.suggested_chats(Timestamp(NOW), 5), [id("bao"), id("anna")]);
+    assert_eq!(
+        s.suggested_chats(Timestamp(NOW), 5),
+        [id("bao"), id("anna")]
+    );
     // A month later one new message outweighs three old ones.
     let later = NOW + 40 * DAY_MS;
     s.send_text(&id("anna"), "x", Timestamp(later));
@@ -299,7 +328,14 @@ fn the_digest_tells_who_wrote_and_what_there_is_to_jump_to() {
         has_older: false,
     });
     say(&mut s, "g1", "1", "x", NOW - HOUR_MS * 9, mentions_me());
-    say(&mut s, "g1", "2", "y", NOW - HOUR_MS, text("xem http://a.test/1 nhé"));
+    say(
+        &mut s,
+        "g1",
+        "2",
+        "y",
+        NOW - HOUR_MS,
+        text("xem http://a.test/1 nhé"),
+    );
     let file = MessageBody::Attachment(Attachment {
         kind: AttachmentKind::File,
         name: "a.pdf".into(),
@@ -324,7 +360,14 @@ fn perf_five_thousand_chats() {
     for (n, name) in names.iter().enumerate() {
         for m in 0..20 {
             let ts = NOW - HOUR_MS + i64::try_from(n * 20 + m).unwrap();
-            say(&mut s, name, &format!("{n}-{m}"), "x", ts, text("tin nhắn?"));
+            say(
+                &mut s,
+                name,
+                &format!("{n}-{m}"),
+                "x",
+                ts,
+                text("tin nhắn?"),
+            );
         }
     }
     let start = Instant::now();
@@ -332,6 +375,9 @@ fn perf_five_thousand_chats() {
     let page_time = start.elapsed();
     let start = Instant::now();
     let _ = s.waiting(Timestamp(NOW), &nobody);
-    println!("{lines} lines in {page_time:?}, waiting in {:?}", start.elapsed());
+    println!(
+        "{lines} lines in {page_time:?}, waiting in {:?}",
+        start.elapsed()
+    );
     assert_eq!(lines, 5000);
 }

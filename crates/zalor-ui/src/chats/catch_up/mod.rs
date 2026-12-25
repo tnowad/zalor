@@ -60,6 +60,8 @@ pub(crate) struct CatchUpPage {
     pub(crate) tab: Tab,
     shown: usize,
     held: Vec<Held>,
+    /// The page was on screen in the last frame.
+    open: bool,
     lines: Option<(Made, Vec<CatchUpItem>, WaitingList)>,
     /// When the lines were last made, on the window's clock.
     made_at: f64,
@@ -286,8 +288,12 @@ impl CatchUpPage {
         }
     }
 
-    /// Reads the chats whose "Undo" time is over; call every frame.
-    pub(crate) fn drive(&mut self, ctx: &Context, core: &mut ModelCore) {
+    /// Reads the chats whose "Undo" time is over, and notes a visit once the page is left, by
+    /// whatever way; call every frame with whether the page is open.
+    pub(crate) fn drive(&mut self, ctx: &Context, core: &mut ModelCore, open: bool) {
+        if std::mem::replace(&mut self.open, open) && !open {
+            core.state_mut().visited_catch_up(time_fmt::now());
+        }
         if self.held.is_empty() {
             return;
         }

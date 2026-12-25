@@ -6,8 +6,22 @@ use crate::ids::UserId;
 
 /// Words a Vietnamese question often ends with, also without a question mark.
 const VIETNAMESE_ENDS: &[&str] = &[
-    "chưa", "không", "ko", "hông", "hả", "hả bạn", "nhỉ", "chăng", "được ko", "được không",
-    "sao vậy", "thế nào", "khi nào", "bao giờ", "ở đâu", "bao nhiêu",
+    "chưa",
+    "không",
+    "ko",
+    "hông",
+    "hả",
+    "hả bạn",
+    "nhỉ",
+    "chăng",
+    "được ko",
+    "được không",
+    "sao vậy",
+    "thế nào",
+    "khi nào",
+    "bao giờ",
+    "ở đâu",
+    "bao nhiêu",
 ];
 
 /// Whether `text` reads as a question. Only the end of the last line is looked at.

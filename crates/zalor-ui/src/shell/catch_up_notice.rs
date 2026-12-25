@@ -141,7 +141,10 @@ mod tests {
         s.set_daily_summary(Some(0), day - 1);
         assert!(next(&s).is_some_and(|at| at <= now));
         let notice = due(&mut s, &mutes, now).expect("due since midnight");
-        let all = format!("{} {} {}", notice.conv_name, notice.sender_name, notice.preview);
+        let all = format!(
+            "{} {} {}",
+            notice.conv_name, notice.sender_name, notice.preview
+        );
         assert!(!all.contains("bí mật") && !all.contains("Lan"), "{all}");
         assert!(due(&mut s, &mutes, now).is_none());
         assert!(next(&s).is_some_and(|at| at > now));

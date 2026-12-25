@@ -127,7 +127,8 @@ impl UiApp {
         add(self.video.takes_window(state.call()), Layer::CallStage);
         // The list is in the left column, which a wide window may have folded away.
         let folded = self.prefs.sidebar_collapsed && !self.mode.single_pane();
-        let list = self.section == Section::Messages && !self.noti_open && !self.catch_up_open && !folded;
+        let list =
+            self.section == Section::Messages && !self.noti_open && !self.catch_up_open && !folded;
         let searching = list && self.chat_list.search_open();
         let selecting = list && self.chat_list.selecting();
         let conversation = in_messages && state.active().is_some();

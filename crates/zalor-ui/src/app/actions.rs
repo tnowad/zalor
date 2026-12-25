@@ -662,6 +662,8 @@ impl UiApp {
                 }
             }
             Action::FocusSearch => {
+                // The search field is under the page.
+                self.catch_up_open = false;
                 if self.mode.single_pane() {
                     // The list is the pane that has the search field.
                     core.state_mut().close_conversation();

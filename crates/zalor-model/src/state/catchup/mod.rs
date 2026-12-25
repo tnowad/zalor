@@ -96,9 +96,7 @@ impl State {
 
     /// The page was left.
     pub fn visited_catch_up(&mut self, now: Timestamp) {
-        self.organize(|o| {
-            std::mem::replace(&mut o.catchup.visited, now.millis()) != now.millis()
-        });
+        self.organize(|o| std::mem::replace(&mut o.catchup.visited, now.millis()) != now.millis());
     }
 
     /// Takes the daily summary of the local day `day`, once: `None` when it was given already or
