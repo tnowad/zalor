@@ -140,9 +140,7 @@ pub(super) async fn send_one<T: Transport + 'static>(
     }));
     super::super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
-    if cancel.is_cancelled() {
-        return Err("cancelled".into());
-    }
+    live.attachments.commit(item.local_id, cancel)?;
     let send = SendVideo {
         dest,
         video_url,
@@ -193,9 +191,7 @@ async fn send_encrypted<T: Transport + 'static>(
         cancel,
     )
     .await?;
-    if cancel.is_cancelled() {
-        return Err("cancelled".into());
-    }
+    live.attachments.commit(item.local_id, cancel)?;
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
         conv: conv.clone(),
         local_id: item.local_id,

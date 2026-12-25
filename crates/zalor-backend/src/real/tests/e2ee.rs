@@ -28,7 +28,7 @@ pub(super) fn restored_over(
 }
 
 /// [`restored_over`], where signing in first waits about `wait` for the key store.
-fn restored_after(
+pub(super) fn restored_after(
     store: Option<&E2eeStore>,
     more: impl FnOnce(&std::path::Path),
     wait: Duration,
@@ -240,7 +240,7 @@ fn nothing_encrypted_is_sent_while_the_key_store_cannot_be_written() {
     assert!(h.http.requests_to(&url::<SendText>()).is_empty());
 }
 
-fn send_now(h: &mut Harness, conv: &ConvId, text: &str) -> zalor_model::LocalId {
+pub(super) fn send_now(h: &mut Harness, conv: &ConvId, text: &str) -> zalor_model::LocalId {
     let command = h
         .state
         .send_text(conv, text, Timestamp(1_800_000_000_000))
@@ -252,7 +252,7 @@ fn send_now(h: &mut Harness, conv: &ConvId, text: &str) -> zalor_model::LocalId 
     local_id
 }
 
-fn refused(h: &mut Harness, conv: &ConvId, id: zalor_model::LocalId) -> String {
+pub(super) fn refused(h: &mut Harness, conv: &ConvId, id: zalor_model::LocalId) -> String {
     h.run_until("the refusal", |s, _| {
         s.messages(conv)
             .and_then(|w| w.by_local_id(id))

@@ -123,23 +123,31 @@ impl Inner {
     }
 }
 
-/// What waits is sent only when the user says so.
+/// What waits is sent only when the user says so: also what waits for the key store, which
+/// would otherwise go when that opens.
+///
+/// No wildcard here or in [`Outbox::stop_chat`]: a new state from which a message goes by
+/// itself has to be named in both.
 fn hold_waiting(inner: &mut Inner) {
     for item in &mut inner.items {
         match item.state {
             Saved::Waiting | Saved::AskTime(_) => item.state = Saved::Held,
-            Saved::Sending if item.or_else.is_none() => item.or_else = Some(Saved::Held),
-            _ => {}
+            Saved::Sending => {
+                item.or_else.get_or_insert(Saved::Held);
+            }
+            Saved::Failed(ref why) if why == STATE_UNKNOWN => item.state = Saved::Held,
+            Saved::Held | Saved::Unconfirmed | Saved::Failed(_) => {}
         }
     }
 }
 
-/// Tells the model the queue. Called with the lock held, so that what it is told never goes
-/// back in time; `fence` keeps a signed-out account quiet.
+/// Whether `item` waits for the key store, and goes by itself once that opens.
 fn waits_for_store(item: &Item) -> bool {
     matches!(&item.state, Saved::Failed(why) if why == STATE_UNKNOWN)
 }
 
+/// Tells the model the queue. Called with the lock held, so that what it is told never goes
+/// back in time; `fence` keeps a signed-out account quiet.
 fn announce(inner: &Inner, events: &EventSink, fence: &Fence) {
     let entries = inner.items.iter().map(rows::entry).collect();
     fence.send(|| super::emit_to(events, ClientEvent::Outbox(entries)));
@@ -466,7 +474,12 @@ impl Outbox {
     pub(super) fn release_holds<T: Transport + 'static>(&self, live: &Live<T>) {
         let mut inner = self.lock();
         let mut changed = false;
+        let mut released = HashSet::new();
         for at in 0..inner.items.len() {
+            // What queued up behind one of them had to wait too, and goes in the same turn.
+            if inner.items[at].state == Saved::Waiting && released.contains(&inner.items[at].conv) {
+                inner.items[at].backlog = true;
+            }
             if !waits_for_store(&inner.items[at]) {
                 continue;
             }
@@ -476,6 +489,7 @@ impl Outbox {
             item.encrypted |= encrypted;
             item.state = Saved::Waiting;
             item.backlog = true;
+            released.insert(item.conv.clone());
             if let Some(&key) = item.ids.first() {
                 inner.tries.remove(&key);
             }
@@ -562,6 +576,11 @@ impl Outbox {
                     item.or_else = Some(Saved::Failed(why.to_owned()));
                     let upload = !item.payload.files().is_empty();
                     sending.extend(item.ids.iter().map(|&id| (id, upload)));
+                    changed = true;
+                }
+                // It would go when the key store opens.
+                Saved::Failed(ref reason) if reason == STATE_UNKNOWN => {
+                    item.state = Saved::Failed(why.to_owned());
                     changed = true;
                 }
                 Saved::Unconfirmed | Saved::Failed(_) => {}

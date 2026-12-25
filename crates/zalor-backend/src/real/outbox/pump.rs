@@ -185,11 +185,9 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
                 .stop_chat(conv, CHAT_DELETED, &live.events, &live.fence);
             // The chat is gone from view: what is already being sent does not stay unsaid.
             for (id, upload) in sending {
-                if upload {
-                    // Files not yet asked of the server stay here; one that still goes is
-                    // told of when it arrives.
-                    live.attachments.cancel(LocalId(id));
-                } else {
+                // A file whose sending request is not made yet is stopped for certain.
+                let out = !upload || live.attachments.cancel(LocalId(id));
+                if out {
                     live.emit(ClientEvent::OutboxRemoved {
                         local_id: LocalId(id),
                         removed: false,
