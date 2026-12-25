@@ -15,6 +15,7 @@
 //! The "Assign task" dialog follows the editor's checks: content, an assignee and a due time not
 //! in the past (`onConfirm`, `generateError`).
 
+mod agenda;
 mod calendar;
 
 use calendar::DueFilter;
@@ -102,9 +103,19 @@ struct Editor {
 
 zalo_redact::redacted_debug!(struct Editor { conv, asked, seeded });
 
+/// The two sides of the section.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Tasks,
+    Agenda,
+}
+
 /// The board's own state.
 #[derive(Debug)]
 pub struct TodoUi {
+    view: View,
+    agenda: agenda::AgendaUi,
     tab: Tab,
     section: Section,
     selected: Option<String>,
@@ -121,6 +132,8 @@ pub struct TodoUi {
 impl Default for TodoUi {
     fn default() -> Self {
         Self {
+            view: View::default(),
+            agenda: agenda::AgendaUi::default(),
             tab: Tab::Received,
             section: Section::Doing,
             selected: None,
@@ -351,12 +364,27 @@ impl TodoUi {
         let now = time_fmt::now().millis();
         let mut open = None;
         ui.add_space(space::XXS);
+        let in_agenda = self.view == View::Agenda;
         section::header(ui, t("todo.title"), |ui| {
-            if Button::primary(t("todo.assign")).show(ui).clicked() {
-                let conv = core.state().active().cloned();
-                self.open_editor(conv);
+            let label = if in_agenda {
+                t("agenda.new")
+            } else {
+                t("todo.assign")
+            };
+            if Button::primary(label).show(ui).clicked() {
+                if in_agenda {
+                    self.agenda.new_reminder();
+                } else {
+                    let conv = core.state().active().cloned();
+                    self.open_editor(conv);
+                }
             }
         });
+        let views = [
+            (View::Tasks, t("agenda.tasks_view")),
+            (View::Agenda, t("agenda.view")),
+        ];
+        tabs::show(ui, "todo-view", &views, &mut self.view);
         if let Some((text, until)) = &self.flash {
             if ui.input(|i| i.time) < *until {
                 ui.label(RichText::new(text).small().color(p.primary));
@@ -367,6 +395,17 @@ impl TodoUi {
             }
         }
         ui.add_space(space::S);
+        if self.view == View::Agenda {
+            let scrolled = ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| self.agenda.show(ui, core));
+            finger_scroll(ui, &scrolled);
+            let asked = scrolled.inner;
+            if let Some(task) = asked.task.and_then(|id| core.state().todo().task(&id).cloned()) {
+                self.open_edit(task);
+            }
+            return asked.open;
+        }
         // A short window (a phone held sideways) has no room for rows under fixed controls:
         // there everything below the title scrolls together.
         if ui.available_height() < SHORT_PANE {
@@ -728,6 +767,7 @@ impl TodoUi {
         self.take_notice(ctx, core);
         self.delete_dialog(ctx, core);
         self.editor_dialog(ctx, core);
+        self.agenda.dialogs(ctx, core);
     }
 
     fn delete_dialog(&mut self, ctx: &Context, core: &mut ModelCore) {

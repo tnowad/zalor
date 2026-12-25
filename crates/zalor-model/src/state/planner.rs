@@ -8,7 +8,7 @@ use crate::event::Command;
 use crate::group_tools::{Reminder, ReminderResponse, ToolEvent};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::planner::civil::{Zone, date_of, day_number, to_local};
-use crate::planner::{Every, MAX_OWN, Own, Seen, clean_title};
+use crate::planner::{Every, MAX_OWN, Own, Seen, clean_title, ics};
 use crate::todo::{TaskDraft, TodoCommand, TodoStatus};
 
 /// What an agenda line stands for.
@@ -556,7 +556,7 @@ impl State {
                 continue;
             }
             let date = date_of(day_number(first) + i64::from(entry.days));
-            let at = crate::planner::ics::morning_of(date, zone);
+            let at = ics::morning_of(date, zone);
             let what = AgendaRef::Birthday(entry.user.clone());
             out.push(AgendaItem {
                 all_day: true,
@@ -565,6 +565,47 @@ impl State {
         }
         out.sort_by(|a, b| (a.at, &a.title).cmp(&(b.at, &b.title)));
         out
+    }
+
+    /// The calendar file events of everything to come: the account's own reminders, tasks with
+    /// a due time, the chats' reminders and, once a year, the birthdays.
+    pub fn calendar_events(&self, now: i64, zone: Zone<'_>) -> Vec<ics::Event> {
+        const YEAR: i64 = 366 * 86_400_000;
+        let mut seen = std::collections::HashSet::new();
+        self.agenda(now, now + YEAR, now, zone)
+            .into_iter()
+            .filter(|i| !i.done && !matches!(i.what, AgendaRef::Snooze { .. }))
+            // A repeat is written once, with its rule.
+            .filter(|i| seen.insert(i.what.clone()))
+            .filter_map(|i| self.calendar_event(&i))
+            .collect()
+    }
+
+    /// One agenda line as a calendar event.
+    pub fn calendar_event(&self, item: &AgendaItem) -> Option<ics::Event> {
+        let (uid, at, every) = match &item.what {
+            AgendaRef::Own(id) => {
+                let own = self.own_reminder(*id)?;
+                let at = if own.every == Every::Once {
+                    own.at
+                } else {
+                    item.at
+                };
+                (format!("own-{id}"), at, own.every)
+            }
+            AgendaRef::Task(id) => (format!("task-{id}"), item.at, Every::Once),
+            AgendaRef::Chat { id, .. } => (format!("reminder-{id}"), item.at, Every::Once),
+            AgendaRef::Poll { id, .. } => (format!("poll-{id}"), item.at, Every::Once),
+            AgendaRef::Birthday(user) => (format!("birthday-{user}"), item.at, Every::Yearly),
+            AgendaRef::Snooze { .. } => return None,
+        };
+        Some(ics::Event {
+            uid,
+            title: item.title.clone(),
+            at,
+            all_day: item.all_day,
+            every,
+        })
     }
 
     /// Marks an agenda line's time `at` done: a task is completed (and said so to Zalo), a
