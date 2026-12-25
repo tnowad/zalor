@@ -19,6 +19,7 @@ mod copies;
 mod pump;
 mod rows;
 
+use crate::lock_order::{self, Rank, Ranked};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
@@ -226,13 +227,10 @@ impl Outbox {
         self.held.is_some()
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        #[cfg(debug_assertions)]
-        assert!(
-            !super::e2ee::shared::held_here(),
-            "lock order: the queue is taken before the key store, never while it is held"
-        );
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> Ranked<MutexGuard<'_, Inner>> {
+        lock_order::ranked(Rank::Queue, || {
+            self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     /// Whether what was last written of the queue is on disk, and may still be written.

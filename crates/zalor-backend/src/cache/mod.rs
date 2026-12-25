@@ -28,6 +28,7 @@ mod store;
 mod tests;
 mod writer;
 
+use crate::lock_order;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -160,6 +161,8 @@ pub(crate) type Pause<'a> = &'a mut dyn FnMut() -> io::Result<()>;
 pub(crate) struct Files {
     lock: &'static Lock,
     held: MutexGuard<'static, Held>,
+    /// After `held`: let go after it.
+    order: lock_order::Held,
 }
 
 impl Files {
@@ -192,9 +195,9 @@ impl Files {
     /// Lets whoever is waiting go first, between two steps of a long write. Returns the lock
     /// again, and whether nothing was removed meanwhile.
     fn yield_to_others(self) -> (Self, bool) {
-        let Self { lock, held } = self;
+        let Self { lock, held, order } = self;
         if lock.waiting.load(Ordering::SeqCst) == 0 {
-            return (Self { lock, held }, true);
+            return (Self { lock, held, order }, true);
         }
         let removals = held.removals;
         drop(held);
@@ -204,17 +207,18 @@ impl Files {
         }
         let held = lock.lock();
         let same = held.removals == removals;
-        (Self { lock, held }, same)
+        (Self { lock, held, order }, same)
     }
 }
 
 /// Never taken with the model locked.
 pub(crate) fn files(data_dir: &Path) -> Files {
     let lock = lock_of(data_dir);
+    let order = lock_order::enter(lock_order::Rank::Files);
     lock.waiting.fetch_add(1, Ordering::SeqCst);
     let held = lock.lock();
     lock.waiting.fetch_sub(1, Ordering::SeqCst);
-    Files { lock, held }
+    Files { lock, held, order }
 }
 
 /// [`files`] for the removal of a signed-out account: nothing of it is written from now on,

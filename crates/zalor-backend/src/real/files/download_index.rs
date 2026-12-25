@@ -12,6 +12,7 @@
 //! zalor counts from the download. A file saved to the user's own downloads folder never expires
 //! and is never deleted (the original does not touch a user-chosen folder either).
 
+use crate::lock_order::{self, Rank, Ranked};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -206,8 +207,10 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
 /// meanwhile (and the two do not write the same temporary file).
 static CHANGING: Mutex<()> = Mutex::new(());
 
-pub(in crate::real) fn changing() -> MutexGuard<'static, ()> {
-    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+pub(in crate::real) fn changing() -> Ranked<MutexGuard<'static, ()>> {
+    lock_order::ranked(Rank::Downloads, || {
+        CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+    })
 }
 
 /// Loads the index, lets `change` edit it and saves it if it did, as one step: every change goes
