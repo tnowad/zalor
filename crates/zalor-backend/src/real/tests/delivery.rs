@@ -427,6 +427,30 @@ fn an_encrypted_message_to_a_store_that_is_not_open_is_never_acknowledged() {
     assert_eq!(disk.queues.last_id(MSG), None);
 }
 
+/// A sender key or a session init that arrives then is not read either: the queue's position
+/// must not move past it.
+#[test]
+fn a_session_item_to_a_store_that_is_not_open_holds_the_cursor() {
+    let disk = Disk {
+        e2ee: Some(encrypted_message().0),
+        unlockable: true,
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    let extra = json!({"tId": "g1", "type": 2, "data": "x"});
+    assert!(conn.push(
+        561,
+        0,
+        &super::e2ee::session_push(561, "5", "u2", 0, &extra)
+    ));
+    push_messages(&conn, &[text("71", "một")], "900");
+    for mark in &received(&mut h, "71") {
+        mark.0.on_disk();
+        mark.0.saved();
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
+}
+
 #[test]
 fn signing_out_removes_the_kept_plaintexts() {
     let (mine, message, envelope) = encrypted_message();
