@@ -70,20 +70,6 @@ fn shown(url: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::shown;
-
-    #[test]
-    fn a_long_address_keeps_its_domain() {
-        assert_eq!(shown("https://example.com/a"), "https://example.com/a");
-        let long = format!("https://zalo.me@evil.example.net/{}", "a".repeat(80));
-        assert_eq!(shown(&long), "evil.example.net/\u{2026}");
-        let host = format!("https://{}.evil.net/x", "zalo.me.".repeat(12));
-        assert!(shown(&host).ends_with(".evil.net/\u{2026}"));
-    }
-}
-
 fn run(ctx: &Context, action: &Action) {
     match action {
         Action::Open(url) => ctx.open_url(OpenUrl::new_tab(url)),
@@ -108,4 +94,18 @@ pub(super) fn show(ui: &mut Ui, actions: &[(String, Action)]) -> bool {
         }
     });
     left
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown;
+
+    #[test]
+    fn a_long_address_keeps_its_domain() {
+        assert_eq!(shown("https://example.com/a"), "https://example.com/a");
+        let long = format!("https://zalo.me@evil.example.net/{}", "a".repeat(80));
+        assert_eq!(shown(&long), "evil.example.net/\u{2026}");
+        let host = format!("https://{}.evil.net/x", "zalo.me.".repeat(12));
+        assert!(shown(&host).ends_with(".evil.net/\u{2026}"));
+    }
 }
