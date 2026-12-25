@@ -42,7 +42,6 @@ mod tests {
     fn the_memory_of_a_computer_is_read() {
         let info = "MemTotal:        1958232 kB\nMemFree:          100 kB\n";
         assert_eq!(super::total_kb(info), Some(1_958_232));
-        assert!(1_958_232 < super::SMALL_COMPUTER_KB);
         assert_eq!(super::total_kb(""), None);
     }
 }

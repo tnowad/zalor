@@ -150,7 +150,7 @@ impl Slow {
             if let Command::FetchMedia { url } = command {
                 core.apply(ClientEvent::MediaLoaded {
                     url,
-                    bytes: self.jpeg.clone().into(),
+                    bytes: self.jpeg.clone(),
                 });
             }
         }
