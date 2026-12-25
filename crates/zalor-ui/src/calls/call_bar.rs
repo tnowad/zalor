@@ -18,7 +18,7 @@ use zalor_model::{
 use crate::{avatar, icons, input_mode, modal, theme};
 
 /// What the user asked for in the call bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CallAction {
     /// The system's page about this app, to allow what it was refused.
     AppSettings,
@@ -61,6 +61,32 @@ pub enum CallAction {
     /// Send a picture of the peer's video to the chat.
     Snapshot,
 }
+
+// Without whom a member action names.
+zalo_redact::redacted_debug!(
+    enum CallAction {
+        AppSettings,
+        Answer,
+        AnswerVoiceOnly,
+        Decline,
+        HangUp,
+        Mute,
+        Hold,
+        Camera,
+        Join,
+        ShareScreen,
+        OpenAddMembers,
+        CallAgain,
+        LeaveVoiceMessage,
+        DismissCallAgain,
+        RingAgain,
+        DismissOutcomes,
+        Volume,
+        PopOut,
+        Silence,
+        Snapshot,
+    }
+);
 
 /// The picture of the caller, from the profile the model knows.
 pub(crate) fn peer_picture<'a>(state: &'a State, call: &Call) -> Option<&'a str> {

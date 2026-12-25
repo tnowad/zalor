@@ -228,6 +228,10 @@ pub(in crate::real) struct Item {
     /// It had to wait, so it goes in turn and at a measured pace.
     pub backlog: bool,
     pub state: Saved,
+    /// The user stopped it while it was being sent: where it goes if it turns out not to
+    /// have left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_else: Option<Saved>,
     /// The disappearing time the user chose for it, when asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen: Option<i64>,
@@ -245,7 +249,7 @@ pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
             log::warn!(
                 "the outbox {} is not valid: {}",
-                path.display(),
+                zalo_redact::file_label(&path),
                 zalo_redact::scrub(&e.to_string())
             );
             if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
@@ -348,6 +352,7 @@ mod tests {
             backlog: false,
             chosen: None,
             state: Saved::Waiting,
+            or_else: None,
             payload: Payload::Text("xin chào".into()),
         }
     }

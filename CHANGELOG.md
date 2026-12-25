@@ -2,19 +2,6 @@
 
 ## Unreleased
 
-This nightly is mostly about not losing messages, keeping each account's data its own and being
-honest about encrypted chats.
-
-Limits to know before you rely on it:
-
-- None of this has been tried against live Zalo, and Android and touch screens have not been
-  tried on a real phone.
-- The Android APK is test-signed (there is no release signing key yet). It does not install over
-  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
-- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
-  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
-  chats). How long the server holds messages for an app that is closed is not known.
-
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or
@@ -26,30 +13,6 @@ Limits to know before you rely on it:
   with the format bar it still indents).
 - An off switch is easier to see; the member count stays readable in narrow windows.
 
-- Pictures that a message links to on other sites are no longer fetched just by showing the chat,
-  which told that site your IP address: a tile names the site and loads the picture when you press
-  it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.
-- A received picture too large to decode shows its small version and size in the viewer, where it
-  can still be saved.
-- Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
-  closing zalor, hanging it or using up memory.
-- What zalor downloads without being asked stays on Zalo's hosts through every redirect, and a
-  download from Zalo that fails says so and can be tried again. A web card shows at most 16
-  different pictures.
-- Direction characters are removed from window titles and notifications, so a name cannot
-  reorder the words around it, and a very long joined emoji no longer slows the chat down.
-- Damaged history files and ids at the edge of their range are read without crashing.
-- On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
-### Setting up encrypted chats
-### End-to-end encrypted chats
-- Settings > Privacy > "Set up encrypted chats" registers this device's keys, after saying what
-  that does; the same button is in the notice of an encrypted chat that cannot be read, and of
-  one whose keys another Zalo PC replaced. It shows the wait for your phone and why it failed,
-  and picks up where it was after a restart. Android can now set up too. Experimental: never
-  tried against Zalo.
-- Settings shows since when this device is set up and which other devices Zalo listed. Another
-  Zalo PC's replacing the keys is remembered after a restart.
-- A group seen encrypted is remembered also on a device that is not set up.
 ### Places
 - A received place is a card with its name, address and coordinates, and a dialog that copies
   them or opens a map when pressed (the phone's map app on Android; OpenStreetMap or Google Maps
@@ -87,14 +50,54 @@ Limits to know before you rely on it:
 - Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
   A bulk "mark as read" is sent only once "Undo" is gone.
 
+### Privacy
+- One privacy page (Settings > Privacy): app lock, encrypted chats, backups and what is stored
+  here at the top; where to sign out other devices; everything zalor sends and to whom; the
+  data on this device by kind, with a delete for each; and what signing out removes and keeps.
+  A setting Zalo does not report is shown as "Not known" rather than off.
+- Privacy settings on Zalo now change one at a time, and a failed read offers "Retry" instead of
+  asking again and again (the block list too).
+- Signing out keeps imported messages, and the dialog says so, with "Also delete imported
+  messages" (off by default).
+- On a phone the privacy page shows its overview and then sections that open when pressed. The
+  cache is deleted there too; Data & storage links to it.
+
 ### Fixed
 - A long menu is no longer cut off in a window that has room for it, and a chat's menu is
   grouped.
-- Disappearing messages: a message no longer goes without its chat's time when it is typed right
-  after start or a reconnect, right after changing the time, or sent as the note of a forward,
-  as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
-  be read, the last known one is used, you are asked (the answer is kept: "without a limit" for a day at most), or the chat says it could
-  not be checked. While it waits it can still be cancelled.
+- "Mark as read" that still shows Undo is sent when the app quits, and Enter confirms the snooze
+  date and time and a folder's name.
+
+## 0.1.1-nightly.20261225.1
+
+- Pictures that a message links to on other sites are no longer fetched just by showing the chat,
+  which told that site your IP address: a tile names the site and loads the picture when you press
+  it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.
+- A received picture too large to decode shows its small version and size in the viewer, where it
+  can still be saved.
+- Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
+  closing zalor, hanging it or using up memory.
+- What zalor downloads without being asked stays on Zalo's hosts through every redirect, and a
+  download from Zalo that fails says so and can be tried again. A web card shows at most 16
+  different pictures.
+- Direction characters are removed from window titles and notifications, so a name cannot
+  reorder the words around it, and a very long joined emoji no longer slows the chat down.
+- Damaged history files and ids at the edge of their range are read without crashing.
+- On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
+### End-to-end encrypted chats
+- Settings > Privacy > "Set up encrypted chats" registers this device's keys, after saying what
+  that does; the same button is in the notice of an encrypted chat that cannot be read, and of
+  one whose keys another Zalo PC replaced. It shows the wait for your phone and why it failed,
+  and picks up where it was after a restart. Android can now set up too. Experimental: never
+  tried against Zalo.
+- Settings shows since when this device is set up and which other devices Zalo listed. Another
+  Zalo PC's replacing the keys is remembered after a restart.
+- The confirmation says how to get encrypted chats back to Zalo PC (never tried live). If zalor
+  closes before your phone was asked, it asks once by itself at the next start.
+- A second zalor process no longer writes an older copy of the encryption keys over a newer one.
+  While it holds them, a chat it may have just encrypted gets nothing unencrypted, and other
+  chats send as usual. A message that has to wait goes by itself once the keys are free.
+- A group seen encrypted is remembered also on a device that is not set up.
 - Encrypted groups now take photos, files, videos, voice messages, GIFs, forwarded links with their
   card and contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards,
   forwarded links with their card and videos as video messages. Bank cards are still refused. None of this has been checked
@@ -120,16 +123,6 @@ Limits to know before you rely on it:
 - "Voice to text" is offered only in chats known not to be encrypted: the recording would go to
   Zalo, and failed there anyway.
 
-### Privacy
-- One privacy page (Settings > Privacy): app lock, encrypted chats, backups and what is stored
-  here at the top; where to sign out other devices; everything zalor sends and to whom; the
-  data on this device by kind, with a delete for each; and what signing out removes and keeps.
-  A setting Zalo does not report is shown as "Not known" rather than off.
-- Privacy settings on Zalo now change one at a time, and a failed read offers "Retry" instead of
-  asking again and again (the block list too).
-- Signing out keeps imported messages, and the dialog says so, with "Also delete imported
-  messages" (off by default).
-
 ### Writing and sending
 - Messages, replies, stickers, photos and files written while offline, or while the connection
   drops, are kept on disk per account and sent in order when it returns, also after a restart.
@@ -150,6 +143,10 @@ Limits to know before you rely on it:
 - Quick messages take `{name}` and `{me}`. Files pasted with the keyboard or dropped on the window
   are listed before they are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
   Ctrl+Shift+X strikes through.
+- Taking a message back while it is on its way: deleting it, cancelling an upload, deleting its
+  chat, holding the queue or signing out no longer shows it as gone or lets it go out later by
+  itself. A message stays in view until it is really removed; one already being sent is said
+  so. Cancelling a file that had not started in a batch now stops it.
 
 ### Message history on this device
 - Messages stay on the computer after they leave the chat cache: scroll up in a 1-1 chat,
@@ -304,6 +301,11 @@ Limits to know before you rely on it:
 ### Reliability
 - Importing a Zalo PC backup with a table longer than zalor reads now says that the rest were left
   out.
+- zalor could stop receiving when the chat list and the groups were loaded at the same moment,
+  as the nightly 0.1.1-nightly.20261224.2 can.
+- The log no longer holds the settings (account id, chosen folders, device names), folder paths
+  of the home folder or a call's public and local addresses, and a problem report leaves such a
+  settings line of an older log out.
 - Locking the app takes the name of who you are calling off the desktop's media controls, and
   media keys or the picture-in-picture button can no longer unmute while it is locked.
 - "Remove data" of other accounts takes their unsent messages, those messages' files and the
@@ -315,38 +317,13 @@ Limits to know before you rely on it:
   can sign out other web or PC sessions; an empty chat list names a next step; the chat title
   has more room on a narrow screen; plainer words in Settings; the two preview switches sit under
   the one that turns them off.
+- A message's menu lists "Add to collection" once, and long menus are no longer cut off at 400
+  points in a window with room for them.
 - A voice message sent on to another site names that site on the card before the press that
   loads it, as pictures and videos do.
 - A Zalo address that sends a download on to another site is not followed by itself: it now says
   where it leads and loads when you press. A very long site name is shortened at its front, so
   that the end that says whose it is stays.
-- A very small picture file that claims to be enormous can no longer crash zalor. Received
-  GIFs could: a 35-byte one closed the app, and again each time its chat was opened. A picture
-  too large to show is now a warning tile with its size.
-- A message with very many styles, mentions, links or emoticons no longer freezes the window.
-
-## 0.1.1-nightly.20261224.2
-
-This nightly is mostly about not losing messages, keeping each account's data its own and being
-honest about encrypted chats.
-
-Limits to know before you rely on it:
-
-- None of this has been tried against live Zalo, and Android and touch screens have not been
-  tried on a real phone.
-- The Android APK is test-signed (there is no release signing key yet). It does not install over
-  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
-- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
-  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
-  chats). How long the server holds messages for an app that is closed is not known.
-
-### Reliability
-- A widget card can no longer close zalor: its document (from whoever sent the message) is read
-  within fixed bounds, and a very long one is shown shortened. A web card from outside Zalo is no
-  longer fetched just by showing it: it shows the host's name and loads when you press it. Only
-  web cards are gated this way; photos, thumbnails and other cards still load from any host, which
-  tells that host your IP address.
-- Downloads of pictures, files and cards carry cookies only over https to Zalo's own hosts.
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
@@ -356,10 +333,6 @@ Limits to know before you rely on it:
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
 - A folder's "Mark all as read" leaves the chats a filter hides alone, as its "Delete all" does.
-- "Mark as read" that still shows Undo is sent when the app quits, and Enter confirms the snooze
-  date and time and a folder's name.
-- On a phone the privacy page shows its overview and then sections that open when pressed. The
-  cache is deleted there too; Data & storage links to it.
 - After an export the dialog says how many of the missing files are pictures of encrypted chats
   that are here only encrypted.
 - The export dialog says why its button is off, leaves pictures and videos out while it cannot

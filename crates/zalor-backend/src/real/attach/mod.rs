@@ -30,7 +30,7 @@ use zalor_model::{
     OutgoingItem,
 };
 
-use super::outbox::NO_MESSAGE_ID;
+use super::outbox::{NO_MESSAGE_ID, classify};
 use super::{Live, map};
 
 mod folder;
@@ -40,11 +40,22 @@ pub(super) mod video;
 
 pub(super) use stream::Stream;
 
+/// The cancel switches of the uploads.
+#[derive(Default)]
+struct Switches {
+    running: HashMap<LocalId, CancelToken>,
+    /// What the user cancelled, also before its upload started and after it could be
+    /// stopped.
+    asked: std::collections::HashSet<LocalId>,
+    /// Whose sending request is made: a cancel no longer stops it.
+    out: std::collections::HashSet<LocalId>,
+}
+
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
 pub(super) struct Attachments {
     pub(super) hub: DoneHub,
-    cancels: Mutex<HashMap<LocalId, CancelToken>>,
+    switches: Mutex<Switches>,
 }
 
 impl Attachments {
@@ -62,20 +73,59 @@ impl Attachments {
 
     fn start(&self, id: LocalId) -> CancelToken {
         let token = CancelToken::new();
-        self.lock().insert(id, token.clone());
+        let mut switches = self.lock();
+        if switches.asked.contains(&id) {
+            token.cancel();
+        }
+        switches.out.remove(&id);
+        switches.running.insert(id, token.clone());
         token
     }
 
     fn finish(&self, id: LocalId) {
-        self.lock().remove(&id);
+        self.lock().running.remove(&id);
     }
 
-    fn cancel(&self, id: LocalId) -> bool {
-        self.lock().get(&id).map(CancelToken::cancel).is_some()
+    /// Stops the upload of `id`. Returns whether that came too late: its sending request is
+    /// made, and it may arrive all the same.
+    pub(super) fn cancel(&self, id: LocalId) -> bool {
+        let mut switches = self.lock();
+        switches.asked.insert(id);
+        if let Some(token) = switches.running.get(&id) {
+            token.cancel();
+        }
+        switches.out.contains(&id)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<LocalId, CancelToken>> {
-        self.cancels.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The last look before the sending request of `id`: fails if it was cancelled. Both are
+    /// decided under one lock, so a cancel either stops it or is told that it did not.
+    fn commit(&self, id: LocalId, token: &CancelToken) -> Result<(), String> {
+        let mut switches = self.lock();
+        if token.is_cancelled() {
+            return Err("cancelled".to_owned());
+        }
+        switches.out.insert(id);
+        Ok(())
+    }
+
+    /// The server did not take the sending request of `id`.
+    fn not_out(&self, id: LocalId) {
+        self.lock().out.remove(&id);
+    }
+
+    /// Whether `id` was cancelled.
+    fn asked(&self, id: LocalId) -> bool {
+        self.lock().asked.contains(&id)
+    }
+
+    pub(super) fn forget(&self, id: LocalId) {
+        let mut switches = self.lock();
+        switches.asked.remove(&id);
+        switches.out.remove(&id);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Switches> {
+        self.switches.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -118,9 +168,7 @@ pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: Atta
             tokio::spawn(send_bank(live.clone(), conv, local_id, card));
         }
         AttachCommand::Cancel { local_id } => {
-            if !live.attachments.cancel(local_id) {
-                log::debug!("no upload {local_id} to cancel");
-            }
+            live.attachments.cancel(local_id);
         }
         AttachCommand::LoadBanks => {
             tokio::spawn(load_banks(live.clone()));
@@ -237,6 +285,12 @@ fn failed<T: Transport + 'static>(
     e: &zalo_client::Error,
 ) -> String {
     live.outbox.note(local_id.0, e);
+    if matches!(
+        classify::of_error(e).outcome,
+        classify::Kind::NotSent | classify::Kind::Refused
+    ) {
+        live.attachments.not_out(local_id);
+    }
     error_text(e)
 }
 
@@ -281,7 +335,15 @@ fn report<T: Transport + 'static>(
             }
         }
     };
+    let went = matches!(event, ClientEvent::SendAcked { .. });
     live.emit(event);
+    // Cancelled too late: it left all the same, and the user is told.
+    if went && live.attachments.asked(local_id) {
+        live.emit(ClientEvent::OutboxRemoved {
+            local_id,
+            removed: false,
+        });
+    }
 }
 
 fn progress<T: Transport + 'static>(
@@ -397,6 +459,10 @@ async fn send_one_photo<T: Transport + 'static>(
     } else {
         None
     };
+    if !encrypted {
+        // Before the upload: that already takes the picture out in clear.
+        super::e2ee::attach::still_plain(live, conv)?;
+    }
     let (data, key) = if encrypted {
         let (c, k) = super::e2ee::attach::encrypt_bytes(&p.data);
         (c, Some(k))
@@ -454,9 +520,7 @@ async fn send_one_photo<T: Transport + 'static>(
             .ok(),
             None => None,
         };
-        if cancel.is_cancelled() {
-            return Err("cancelled".into());
-        }
+        live.attachments.commit(item.local_id, cancel)?;
         let photo = super::e2ee::attach::UploadedPhoto {
             conv,
             local_id: item.local_id,
@@ -483,6 +547,7 @@ async fn send_one_photo<T: Transport + 'static>(
         full_url: urls.hd.clone(),
     }));
     let ttl = live.ttl_of_dest(dest);
+    live.attachments.commit(item.local_id, cancel)?;
     let send = SendPhoto {
         dest: dest.clone(),
         photo_id,
@@ -547,9 +612,14 @@ pub(in crate::real) async fn send_voice<T: Transport + 'static>(
         };
         let token = live.attachments.start(item.local_id);
         let request = send.request();
-        let answer = tokio::select! {
-            r = live.api.call(&request, &live.codec) => r.map_err(|e| failed(&live, item.local_id, &e)),
-            () = token.cancelled() => Err("cancelled".to_owned()),
+        // This one request is the sending: once made it is waited for, since dropping it
+        // would call a message cancelled that the server may have.
+        let answer = match live.attachments.commit(item.local_id, &token) {
+            Ok(()) => {
+                let answered = live.api.call(&request, &live.codec).await;
+                answered.map_err(|e| failed(&live, item.local_id, &e))
+            }
+            Err(cancelled) => Err(cancelled),
         };
         live.attachments.finish(item.local_id);
         let data = answer?;
@@ -600,6 +670,7 @@ async fn send_voice_encrypted<T: Transport + 'static>(
     let what = zalo_e2ee::outgoing::Forward::Voice {
         voice_url: super::e2ee::attach::keyed_url(&url, &key),
     };
+    live.attachments.commit(item.local_id, cancel)?;
     let id = super::e2ee::attach::send_forward(live, dest, job.client_id, what).await?;
     Ok(Outcome {
         msg_id: Some(id.as_str().to_owned()),
@@ -729,6 +800,7 @@ async fn send_one_file<T: Transport + 'static>(
         let e = super::e2ee::attach::encrypt_to_disk(live, plain, cancel).await?;
         (e.data, Some(e.key), e.md5, e.size)
     } else {
+        super::e2ee::attach::still_plain(live, conv)?;
         let (data, checksum) = match plain {
             Plain::Bytes(data) => tokio::task::spawn_blocking(move || {
                 let checksum = upload::md5_hex(&data);
@@ -774,6 +846,9 @@ async fn send_one_file<T: Transport + 'static>(
     let Uploaded::File { file_id, url } = uploaded else {
         return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
     };
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
     if let Some(key) = &key {
         let fields = zalo_e2ee::outgoing::FileFields {
             file_id,
@@ -783,6 +858,7 @@ async fn send_one_file<T: Transport + 'static>(
             size: plain_size,
             checksum,
         };
+        live.attachments.commit(item.local_id, cancel)?;
         let id = super::e2ee::attach::send_file(live, &dest, fields).await?;
         return Ok(Outcome {
             msg_id: Some(id.as_str().to_owned()),
@@ -790,6 +866,7 @@ async fn send_one_file<T: Transport + 'static>(
     }
     super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
+    live.attachments.commit(item.local_id, cancel)?;
     let send = SendFile {
         dest,
         file_id,

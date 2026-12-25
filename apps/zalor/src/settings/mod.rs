@@ -16,9 +16,14 @@ pub use store::{AppDirs, SharedSettings, load};
 
 pub(crate) const FILE_NAME: &str = "settings.json";
 
+// Account ids, chosen folders and device names: a log line must not be able to hold them.
+zalo_redact::redacted_debug!(
+    struct Settings {}
+);
+
 /// The user's desktop-integration preferences. Unknown fields are ignored and missing ones take
 /// their default, so the file survives version changes in both directions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 #[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
 pub struct Settings {

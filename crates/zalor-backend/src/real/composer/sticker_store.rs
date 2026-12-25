@@ -195,7 +195,10 @@ pub fn save(root: &Path, uid: &str, store: &StickerStore) {
             zalo_client::session::write_private_with(&path, &b, false).map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the sticker store {}: {e}", path.display());
+        log::warn!(
+            "cannot write the sticker store {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 

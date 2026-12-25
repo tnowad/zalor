@@ -8,13 +8,13 @@ use zalor_model::storage::{MediaType, StorageReport};
 
 /// A job the user asked for. `account` is the signed-in account's id: its data is the "current"
 /// data, everything else is "other accounts".
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StorageRequest {
     pub account: String,
     pub job: StorageJob,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum StorageJob {
     /// Measure everything ("Refresh").
     Scan,
@@ -38,6 +38,23 @@ pub enum StorageJob {
     /// The user chose these limits for the message history.
     HistoryLimits(zalor_model::storage::HistoryKeep),
 }
+
+// Without the account and the chats named.
+zalo_redact::redacted_debug!(
+    struct StorageRequest {}
+);
+zalo_redact::redacted_debug!(
+    enum StorageJob {
+        Scan,
+        ClearCache,
+        ClearConversations,
+        DeleteItems,
+        ClearOtherAccounts,
+        ClearHistory,
+        ClearDownloads,
+        HistoryLimits,
+    }
+);
 
 /// How a finished clean-up ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

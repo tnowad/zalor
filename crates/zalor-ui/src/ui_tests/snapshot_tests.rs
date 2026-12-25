@@ -1053,7 +1053,10 @@ fn setup_states_at(
         let mut shell = shell::e2ee_setup(setup, online, view, size);
         let want = crate::i18n::t(shows);
         // The end of the page's card may be below the fold of a small window.
-        if view == shell::SetupView::Card && shell.text_at(want).is_none() {
+        for _ in 0..4 {
+            if view != shell::SetupView::Card || shell.text_at(want).is_some() {
+                break;
+            }
             shell.scroll_down(120.0);
         }
         if shell.text_at(want).is_none() {
