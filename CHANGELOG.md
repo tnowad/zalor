@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
+  focus is being drawn.
+
 ## 0.1.1-nightly.20261225.2
 
 ### Privacy
