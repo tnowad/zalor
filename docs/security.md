@@ -61,7 +61,7 @@ is caught where the input is read.
   (`com.apple.quarantine`); neither has been tried on a real system. Linux and Android have no
   such mark, and file systems without streams or attributes cannot keep it.
 - **Video decoding** (OpenH264, C++) runs in the zalor process, without a sandbox. zalor reads
-  each stream's parameter sets first and refuses pictures over 4096 pixels on a side, about
+  each stream's parameter sets first and refuses pictures over 8192 pixels on a side, about
   9.4 megapixels, or too many reference pictures; this limits what the decoder allocates, not
   bugs inside it. A separate decoder process would contain those, and is not built:
   - Work: a protocol for data in and pictures out, a supervisor that restarts a crashed

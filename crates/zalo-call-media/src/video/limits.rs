@@ -2,13 +2,19 @@
 //! allocates its picture buffers from what the stream's sequence parameter sets claim, so those
 //! are read here first and a stream over a limit never gets that far.
 //!
-//! Generous enough for phone video: 4K either way up (3840x2160, 2160x3840, 4096x2160) with a
-//! few reference pictures, 1080p with all sixteen. That bounds the decoder's own pictures to
-//! about 150 MB.
+//! Generous enough for phone video and for wide shared screens (7680x1080, two 1440p screens
+//! side by side), with 1080p using all sixteen reference pictures. That bounds the decoder's own
+//! pictures to about 150 MB. `OpenH264` itself decodes no more macroblocks than this, so larger
+//! pictures (5K, two 4K screens side by side) cannot be shown at all.
+
+use super::I420Frame;
 
 /// Longest side of a picture, in pixels.
-pub const MAX_SIDE: u32 = 4096;
-/// Most macroblocks (16x16 pixels) in a picture: the frame size of H.264 level 5.2.
+pub const MAX_SIDE: u32 = 8192;
+/// Longest side of a picture as shown: more than a texture can be relied on to hold.
+const MAX_SHOWN_SIDE: u32 = 4096;
+/// Most macroblocks (16x16 pixels) in a picture, about 9.4 million pixels: the frame size of
+/// H.264 level 5.2, and the decoder's own limit.
 const MAX_MBS: u64 = 36_864;
 /// Most reference pictures (the standard's own limit).
 const MAX_REFS: u64 = 16;
@@ -20,6 +26,16 @@ const MAX_DPB_MBS: u64 = 184_320;
 pub fn size_allowed(width: u32, height: u32) -> bool {
     let mbs = u64::from(width.div_ceil(16)) * u64::from(height.div_ceil(16));
     width <= MAX_SIDE && height <= MAX_SIDE && mbs <= MAX_MBS
+}
+
+/// A decoded picture, made smaller if it is too large to be shown.
+#[must_use]
+pub fn to_show(frame: I420Frame) -> I420Frame {
+    if frame.width().max(frame.height()) <= MAX_SHOWN_SIDE {
+        frame
+    } else {
+        frame.scale_to_fit(MAX_SHOWN_SIDE)
+    }
 }
 
 /// Whether every sequence parameter set in `annexb` is within the limits. One that cannot be
@@ -197,40 +213,91 @@ pub mod testing {
     /// `width` by `height` pixels (rounded up to 16) with `refs` reference pictures.
     #[must_use]
     pub fn sps_nal(width: u32, height: u32, refs: u32) -> Vec<u8> {
-        let mut bits = Vec::new();
-        let fixed = |bits: &mut Vec<u8>, v: u64, n: u32| {
-            bits.extend((0..n).rev().map(|i| u8::from((v >> i) & 1 == 1)));
-        };
-        let ue = |bits: &mut Vec<u8>, v: u32| {
+        let mut bits = Bits::default();
+        bits.fixed(66, 8);
+        bits.fixed(0, 8);
+        bits.fixed(52, 8);
+        bits.ue(0); // id
+        bits.ue(0); // log2_max_frame_num
+        bits.ue(2); // order count type
+        bits.ue(refs);
+        bits.fixed(0, 1);
+        bits.ue(width.div_ceil(16) - 1);
+        bits.ue(height.div_ceil(16) - 1);
+        // Frames only, direct inference, no cropping, no VUI.
+        bits.fixed(0b1100, 4);
+        bits.nal(0x67)
+    }
+
+    /// A whole stream of one plain picture of `width` by `height` pixels (multiples of 16),
+    /// for sizes the encoder does not write.
+    #[must_use]
+    pub fn picture_stream(width: u32, height: u32) -> Vec<u8> {
+        let mut pps = Bits::default();
+        for _ in 0..2 {
+            pps.ue(0); // ids
+        }
+        pps.fixed(0, 2); // CAVLC, no field order
+        for _ in 0..3 {
+            pps.ue(0); // one slice group, one reference in each list
+        }
+        pps.fixed(0, 3); // no weighting
+        for _ in 0..3 {
+            pps.ue(0); // no quantiser offsets
+        }
+        pps.fixed(0, 3);
+        let mut slice = Bits::default();
+        slice.ue(0); // first macroblock
+        slice.ue(7); // an I slice
+        slice.ue(0);
+        slice.fixed(0, 4); // frame_num
+        slice.ue(0); // idr_pic_id
+        slice.fixed(0, 2);
+        slice.ue(0); // no quantiser change
+        for _ in 0..(width / 16) * (height / 16) {
+            slice.ue(3); // Intra 16x16, DC prediction, nothing coded
+            slice.ue(0); // chroma DC prediction
+            slice.ue(0); // no quantiser change
+            slice.fixed(1, 1); // no luma DC coefficients
+        }
+        [sps_nal(width, height, 1), pps.nal(0x68), slice.nal(0x65)]
+            .iter()
+            .flat_map(|nal| [&[0, 0, 0, 1][..], nal].concat())
+            .collect()
+    }
+
+    #[derive(Default)]
+    struct Bits(Vec<u8>);
+
+    impl Bits {
+        fn fixed(&mut self, v: u64, n: u32) {
+            self.0
+                .extend((0..n).rev().map(|i| u8::from((v >> i) & 1 == 1)));
+        }
+
+        fn ue(&mut self, v: u32) {
             let code = u64::from(v) + 1;
             let len = 64 - code.leading_zeros();
-            fixed(bits, 0, len - 1);
-            fixed(bits, code, len);
-        };
-        fixed(&mut bits, 66, 8);
-        fixed(&mut bits, 0, 8);
-        fixed(&mut bits, 52, 8);
-        ue(&mut bits, 0); // id
-        ue(&mut bits, 0); // log2_max_frame_num
-        ue(&mut bits, 2); // order count type
-        ue(&mut bits, refs);
-        fixed(&mut bits, 0, 1);
-        ue(&mut bits, width.div_ceil(16) - 1);
-        ue(&mut bits, height.div_ceil(16) - 1);
-        // Frames only, direct inference, no cropping, no VUI, then the stop bit.
-        fixed(&mut bits, 0b11001, 5);
-        let mut nal = vec![0x67];
-        let mut zeros = 0;
-        for chunk in bits.chunks(8) {
-            let byte = (0..8).fold(0, |v, i| (v << 1) | chunk.get(i).copied().unwrap_or(0));
-            if zeros >= 2 && byte <= 3 {
-                nal.push(3);
-                zeros = 0;
-            }
-            zeros = if byte == 0 { zeros + 1 } else { 0 };
-            nal.push(byte);
+            self.fixed(0, len - 1);
+            self.fixed(code, len);
         }
-        nal
+
+        /// With the stop bit and the emulation prevention bytes.
+        fn nal(mut self, header: u8) -> Vec<u8> {
+            self.0.push(1);
+            let mut nal = vec![header];
+            let mut zeros = 0;
+            for chunk in self.0.chunks(8) {
+                let byte = (0..8).fold(0, |v, i| (v << 1) | chunk.get(i).copied().unwrap_or(0));
+                if zeros >= 2 && byte <= 3 {
+                    nal.push(3);
+                    zeros = 0;
+                }
+                zeros = if byte == 0 { zeros + 1 } else { 0 };
+                nal.push(byte);
+            }
+            nal
+        }
     }
 }
 
@@ -249,6 +316,9 @@ mod tests {
             (3840, 2160, 4),
             (2160, 3840, 4),
             (4096, 2160, 5),
+            // Wide screens, and two side by side.
+            (7680, 1080, 1),
+            (5120, 1440, 1),
             (1920, 1080, 16),
             (176, 144, 1),
         ] {
@@ -261,9 +331,10 @@ mod tests {
     fn what_asks_for_too_much_is_refused() {
         for (w, h, refs) in [
             (8192, 8192, 1),
-            (4112, 16, 1),
-            (16, 4112, 1),
+            (8208, 16, 1),
+            (16, 8208, 1),
             (4096, 4096, 1),
+            (7680, 2160, 1),
             (3840, 2160, 16),
             (640, 480, 17),
             (1 << 20, 1 << 20, 1),
@@ -282,6 +353,22 @@ mod tests {
         assert!(!stream_allowed(&two));
         assert!(!stream_allowed(&stream(&sps_nal(640, 480, 1)[..3])));
         assert!(!size_allowed(8192, 8192));
+    }
+
+    #[test]
+    fn a_wide_screen_is_decoded_and_shown_smaller() {
+        use super::testing::picture_stream;
+        use crate::video::H264Decoder;
+        for (width, height) in [(64, 48), (5120, 1440), (7680, 1088)] {
+            let mut decoder = H264Decoder::new().unwrap();
+            let picture = decoder.decode(&picture_stream(width, height));
+            let picture = picture
+                .expect(&format!("{width}x{height}"))
+                .expect("a picture");
+            assert_eq!((picture.width(), picture.height()), (width, height));
+            let shown = to_show(picture);
+            assert_eq!(shown.width(), width.min(4096));
+        }
     }
 
     /// What the encoder of calls (and so of a zalor peer) writes is read.

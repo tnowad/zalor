@@ -436,6 +436,7 @@ fn decode_loop(
         let now = Instant::now();
         receiver.handle_timeout(now);
         while let Some(picture) = receiver.poll_picture() {
+            let picture = zalo_call_media::video::limits::to_show(picture);
             if shown == 0 {
                 log::info!(
                     "call video rx: first picture decoded, {}x{}",
