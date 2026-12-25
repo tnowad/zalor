@@ -48,6 +48,8 @@ pub(super) struct Shell {
     last: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
     commands: mpsc::Receiver<Command>,
     pub(super) model: SharedModel,
+    /// Drawn instead of the app: a screen it shows only in a state a test cannot bring it to.
+    instead: Option<Box<dyn FnMut(&mut egui::Ui)>>,
 }
 
 impl Shell {
@@ -100,6 +102,7 @@ impl Shell {
             last: None,
             commands,
             model,
+            instead: None,
         };
         shell.frames(6);
         shell
@@ -116,7 +119,11 @@ impl Shell {
             ..Default::default()
         };
         let app = &mut self.app;
-        let mut out = self.ctx.run_ui(raw, |ui| app.draw(ui));
+        let instead = &mut self.instead;
+        let mut out = self.ctx.run_ui(raw, |ui| match instead {
+            Some(draw) => draw(ui),
+            None => app.draw(ui),
+        });
         self.textures.apply(
             out.textures_delta
                 .set

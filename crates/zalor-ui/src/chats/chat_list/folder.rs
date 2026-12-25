@@ -334,7 +334,7 @@ fn folder_row(
     let mut view = newest.clone();
     view.pin_ts = pinned.then_some(1);
     let x = paint_time_and_pin(
-        painter, p, &view, has_unread, false, now, right, line1, false,
+        painter, p, &view, has_unread, false, now, right, line1, false, true,
     );
     let name_font = if has_unread {
         theme::semibold(text::TITLE)

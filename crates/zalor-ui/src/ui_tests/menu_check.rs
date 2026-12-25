@@ -98,10 +98,12 @@ const MENUS: &[(&str, usize, &str)] = &[
 ];
 
 /// A window, and whether it is used with a finger.
-const WINDOWS: [(f32, f32, bool); 3] = [
-    (320.0, 568.0, true),
-    (360.0, 800.0, true),
-    (1280.0, 800.0, false),
+/// Width, height, whether a finger is used, and what the system's large text makes of a word.
+const WINDOWS: [(f32, f32, bool, f32); 4] = [
+    (320.0, 568.0, true, 1.0),
+    (320.0, 568.0, true, 2.0),
+    (360.0, 800.0, true, 1.0),
+    (1280.0, 800.0, false, 1.0),
 ];
 
 struct Frames {
@@ -111,7 +113,7 @@ struct Frames {
 }
 
 impl Frames {
-    fn new(width: f32, height: f32, finger: bool, dark: bool) -> Self {
+    fn new(width: f32, height: f32, finger: bool, text: f32, dark: bool) -> Self {
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
@@ -119,6 +121,7 @@ impl Frames {
             ctx.set_theme(egui::Theme::Dark);
         }
         ctx.enable_accesskit();
+        crate::layout::set_system_text_rest(&ctx, text);
         if finger {
             crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
         }
@@ -185,7 +188,7 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
     mut make: impl FnMut() -> S,
 ) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
-    for (i, (width, height, finger)) in WINDOWS.into_iter().enumerate() {
+    for (i, (width, height, finger, text)) in WINDOWS.into_iter().enumerate() {
         let dark = i % 2 == 1;
         let mut opened = BTreeSet::new();
         // What is below the fold is tried too, where the top of the screen has too few.
@@ -193,7 +196,7 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
             if scroll && opened.len() >= least {
                 break;
             }
-            let mut first = Frames::new(width, height, finger, dark);
+            let mut first = Frames::new(width, height, finger, text, dark);
             let output = first.shown(scroll, &mut make());
             let update = output
                 .platform_output
@@ -211,7 +214,7 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
             let before = painted(Rect::from_min_size(Pos2::ZERO, first.size), &output);
             for at in places {
                 for button in [PointerButton::Primary, PointerButton::Secondary] {
-                    let mut frames = Frames::new(width, height, finger, dark);
+                    let mut frames = Frames::new(width, height, finger, text, dark);
                     let mut screen = make();
                     frames.shown(scroll, &mut screen);
                     // A finger's events come with their touch events, which keep the touch layout.
@@ -250,13 +253,16 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
                 }
             }
             assert!(
-                opened.len() >= least,
+                // With large text a button may sit mid-page, which only the two ends are tried
+                // of: what does open is checked, reaching it is `fits_a_finger`'s to check.
+                opened.len() >= least || text > 1.0,
                 "{what} {width}x{height}: {} menus opened, {least} expected: {opened:#?}; on the screen: {:?}",
                 opened.len(),
                 crate::test_support::texts(&output)
             );
         }
         all.extend(opened);
+        crate::theme::set_text_scale(&egui::Context::default(), 1.0);
     }
     all
 }

@@ -1,7 +1,7 @@
 //! One entry of a popup or context menu: an icon, the words, and the error colour for what takes
 //! something away. Draw them inside [`super::menu_body`].
 
-use egui::{Response, RichText, Ui};
+use egui::{AtomExt as _, Response, RichText, Ui};
 
 use crate::theme;
 
@@ -25,7 +25,8 @@ fn show(ui: &mut Ui, icon: &str, label: &str, danger: bool) -> Response {
             words
         }
     };
-    let response = ui.button((colored(icon), colored(label)));
+    // The words are what takes a second line where the menu wraps, not the icon.
+    let response = ui.button((colored(icon), colored(label).atom_shrink(true)));
     // The icon is a glyph: a screen reader is told the words alone.
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
@@ -48,7 +49,8 @@ pub(crate) fn entry_if(ui: &mut Ui, allowed: bool, icon: &str, label: &str, why:
 
 /// [`entry`] for something that is on or off; `on` marks it.
 pub(crate) fn toggle(ui: &mut Ui, on: bool, icon: &str, label: &str) -> Response {
-    let button = egui::Button::new((RichText::new(icon), RichText::new(label))).selected(on);
+    let button = egui::Button::new((RichText::new(icon), RichText::new(label).atom_shrink(true)))
+        .selected(on);
     let response = ui.add(button);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), on, label)

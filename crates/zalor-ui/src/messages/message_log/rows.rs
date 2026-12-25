@@ -359,7 +359,14 @@ fn taller_under_a_finger(m: &Message, spec: &RowSpec) -> bool {
 /// the slack the message wrapper keeps (three quarters of the room on a narrow window).
 pub(super) fn max_bubble_width(width: f32) -> f32 {
     let room = width - 2.0 * EDGE - AVATAR_COLUMN;
-    (room - WRAPPER_SLACK).max(room * 0.75).max(120.0)
+    // Enlarged words in a narrow window need nearly all of it: a few letters to a line are
+    // worse than a bubble that does not show whose side it is on as clearly.
+    let share = if crate::theme::text_scale() > 1.3 {
+        0.92
+    } else {
+        0.75
+    };
+    (room - WRAPPER_SLACK).max(room * share).max(120.0)
 }
 
 /// Room between a bubble and what is under it, for the react button and the reaction chip that
