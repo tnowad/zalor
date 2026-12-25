@@ -14,7 +14,7 @@ use crate::cache::Pause;
 use crate::cache::history::index::{
     Needs, Read, Signature, kept, newest_first, score, stamp, together, write_signature,
 };
-use crate::cache::history::{Match, Searched, Wanted};
+use crate::cache::history::{Codec, Match, Searched, Wanted};
 use crate::real::map;
 
 /// Removes the index zalor kept before, of every account: a copy of every synced text in one
@@ -159,7 +159,7 @@ fn read(
         return Read::default();
     };
     if file.signature.is_none() {
-        write_signature(&file.path, &sign(&loaded, at));
+        write_signature(&file.path, &sign(&loaded, at), &Codec::default());
     }
     let mut found = Read::default();
     found.hits = loaded
@@ -202,7 +202,9 @@ pub(in crate::real) fn search(
         if !wanted.filter.allows_conv(&map::conv_id(kind, thread)) {
             continue;
         }
-        let signature = stamp(&path).ok().and_then(|at| kept(&path, at));
+        let signature = stamp(&path)
+            .ok()
+            .and_then(|at| kept(&path, at, &Codec::default()));
         out.chats += 1;
         let newest = match &signature {
             Some(s) => {
@@ -233,7 +235,7 @@ pub(in crate::real) fn build(root: &Path, uid: &str, pause: Pause) -> io::Result
     let store = HistoryStore::open(HistoryStore::dir_in(root, uid));
     let missing: Vec<PathBuf> = files(root, uid, "json")?
         .into_iter()
-        .filter(|p| stamp(p).is_ok_and(|at| kept(p, at).is_none()))
+        .filter(|p| stamp(p).is_ok_and(|at| kept(p, at, &Codec::default()).is_none()))
         .collect();
     // Two at a time: a conversation's file can be large.
     for batch in missing.chunks(2) {
@@ -243,7 +245,7 @@ pub(in crate::real) fn build(root: &Path, uid: &str, pause: Pause) -> io::Result
                 return;
             };
             if let Some(loaded) = load(&store, path, uid, 0) {
-                write_signature(path, &sign(&loaded, at));
+                write_signature(path, &sign(&loaded, at), &Codec::default());
             }
         });
     }

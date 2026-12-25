@@ -28,7 +28,10 @@ fn records_open_in_order_and_hide_their_words() {
     let (bytes, len, damaged) = opened(&key, "a", &file);
     assert_eq!(bytes, b"first secret\nsecond\n");
     assert_eq!((len, damaged), (file.len() as u64, false));
-    assert_ne!(key.seal("a", b"same").unwrap(), key.seal("a", b"same").unwrap());
+    assert_ne!(
+        key.seal("a", b"same").unwrap(),
+        key.seal("a", b"same").unwrap()
+    );
 }
 
 #[test]
@@ -40,7 +43,10 @@ fn another_key_name_or_place_does_not_open() {
         Opened::WrongKey
     ));
     assert!(matches!(key.open("a", b"{\"plain\":1}"), Opened::NotSealed));
-    assert!(matches!(key.open("a", &file[..HEADER - 1]), Opened::NotSealed));
+    assert!(matches!(
+        key.open("a", &file[..HEADER - 1]),
+        Opened::NotSealed
+    ));
     assert_eq!(opened(&key, "b", &file).0, b"");
     // The second record moved to where the first stands.
     let first = key.seal("a", b"first secret\n").unwrap().len();
@@ -62,7 +68,10 @@ fn a_damaged_record_costs_only_itself_and_a_cut_one_is_left_out() {
     assert!(damaged && len == file.len() as u64);
     for cut in first..file.len() {
         let (bytes, len, damaged) = opened(&key, "a", &file[..cut]);
-        assert_eq!((bytes.as_slice(), len), (&b"first secret\n"[..], first as u64));
+        assert_eq!(
+            (bytes.as_slice(), len),
+            (&b"first secret\n"[..], first as u64)
+        );
         assert!(!damaged);
     }
     // A length that runs past everything is a cut too.

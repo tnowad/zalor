@@ -23,7 +23,8 @@ use zalor_model::text::fold_vietnamese;
 use zalor_model::{ConvId, IncomingMessage, MessageBody, Timestamp, UserId, vanish};
 
 use super::super::Pause;
-use super::super::store::{read_file, remove_path};
+use super::super::store::remove_path;
+use super::codec::{self, Codec};
 use super::segment::{self, Line};
 use super::{Conv, History};
 
@@ -43,14 +44,9 @@ const GOOD: u32 = 40;
 /// The score of a hit that has the marks typed (`Query::score`).
 const EXACT: u32 = 200;
 
-/// The signature file of the segment at `path`.
-fn signature_path(path: &Path) -> PathBuf {
-    path.with_extension("idx")
-}
-
 /// Removes the signature of a segment that is about to change or go.
 pub(super) fn drop_signature(segment: &Path) {
-    remove_path(&signature_path(segment));
+    remove_path(&codec::signature_path(segment));
 }
 
 fn fnv(seed: u64, parts: impl Iterator<Item = u64>) -> u64 {
@@ -218,17 +214,18 @@ pub(crate) fn stamp(path: &Path) -> io::Result<(u64, u64)> {
 }
 
 /// Without a sync: a half written one is found by its checksum and made again.
-pub(crate) fn write_signature(file: &Path, signature: &Signature) {
-    let path = &signature_path(file);
+pub(crate) fn write_signature(file: &Path, signature: &Signature, codec: &Codec) {
+    let path = &codec::signature_path(file);
+    let Ok(bytes) = codec.encode(path, signature.encode()) else {
+        return;
+    };
     // What is there, a link included, is not written through.
     remove_path(path);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options
-        .open(path)
-        .and_then(|mut f| f.write_all(&signature.encode()));
+    let written = options.open(path).and_then(|mut f| f.write_all(&bytes));
     if written.is_err() {
         // A full disk costs speed only.
         remove_path(path);
@@ -236,8 +233,8 @@ pub(crate) fn write_signature(file: &Path, signature: &Signature) {
 }
 
 /// The signature kept for `segment`, when it still fits it.
-pub(crate) fn kept(segment: &Path, (len, mtime): (u64, u64)) -> Option<Signature> {
-    let bytes = read_file(&signature_path(segment)).ok()?;
+pub(crate) fn kept(segment: &Path, (len, mtime): (u64, u64), codec: &Codec) -> Option<Signature> {
+    let bytes = codec.read_whole(&codec::signature_path(segment)).ok()??;
     Signature::decode(&bytes).filter(|s| s.len == len && s.mtime == mtime)
 }
 
@@ -289,6 +286,7 @@ pub struct Searched {
 
 /// A segment that may be read.
 struct Segment {
+    codec: Codec,
     conv: ConvId,
     path: PathBuf,
 }
@@ -426,7 +424,7 @@ fn read_segment(wanted: &Wanted, needs: &Needs, candidate: &Segment, exact: bool
     let Ok((len, mtime)) = stamp(&candidate.path) else {
         return Read::default();
     };
-    let signature = kept(&candidate.path, (len, mtime));
+    let signature = kept(&candidate.path, (len, mtime), &candidate.codec);
     if let Some(s) = &signature {
         if !needs.met_by(s) {
             return Read::default();
@@ -435,11 +433,15 @@ fn read_segment(wanted: &Wanted, needs: &Needs, candidate: &Segment, exact: bool
             return later;
         }
     }
-    let Ok(lines) = segment::read_lines(&candidate.path) else {
+    let Ok(lines) = segment::read_lines(&candidate.path, &candidate.codec) else {
         return Read::default();
     };
     if signature.is_none() {
-        write_signature(&candidate.path, &of_lines(&lines, (len, mtime)));
+        write_signature(
+            &candidate.path,
+            &of_lines(&lines, (len, mtime)),
+            &candidate.codec,
+        );
     }
     let hits = lines
         .into_iter()
@@ -601,7 +603,7 @@ impl History {
         let open = together(&chunks, |some| {
             some.iter()
                 .filter_map(|dir| {
-                    Conv::read(dir.clone(), None)
+                    self.open_for_search(dir)
                         .inspect_err(|e| log::warn!("cannot read a stored chat: {}", e.kind()))
                         .ok()
                         .flatten()
@@ -609,6 +611,19 @@ impl History {
                 .collect::<Vec<_>>()
         });
         Ok(open.into_iter().flatten().collect())
+    }
+
+    /// A conversation as a search reads it. One whose files are all still plain is read as it
+    /// is: a search does not wait for the whole history to be encrypted.
+    fn open_for_search(&self, dir: &Path) -> io::Result<Option<Conv>> {
+        if !self.has_plain(dir) {
+            return Conv::read(dir.to_path_buf(), None, &self.codec);
+        }
+        if !dir.join(codec::SEALED_META).exists() {
+            return Conv::read(dir.to_path_buf(), None, &Codec::default());
+        }
+        let _lock = self.lock()?;
+        self.open_absorbed(dir.to_path_buf(), None)
     }
 
     /// The stored messages that match, newest first. Only the segments whose signature allows
@@ -637,6 +652,7 @@ impl History {
                 candidates.push((
                     info.max_ts,
                     Segment {
+                        codec: conv.codec.clone(),
                         conv: conv.meta.conv.clone(),
                         path: conv.path(at),
                     },
@@ -664,25 +680,30 @@ impl History {
             let segments: Vec<PathBuf> = (0..conv.segments.len()).map(|at| conv.path(at)).collect();
             for entry in fs::read_dir(&conv.dir).into_iter().flatten().flatten() {
                 let path = entry.path();
-                if path.extension().is_some_and(|x| x == "idx")
-                    && !segments.contains(&path.with_extension("seg"))
+                // Of this kind of file only: the other one's belong to the other view.
+                if let Some(segment) = codec::signed_segment(&path)
+                    && !segment.exists()
                 {
                     remove_path(&path);
                 }
             }
-            missing.extend(segments.into_iter().filter(|path| {
-                stamp(path).is_ok_and(|(len, mtime)| kept(path, (len, mtime)).is_none())
-            }));
+            let codec = conv.codec.clone();
+            missing.extend(
+                segments
+                    .into_iter()
+                    .filter(|path| stamp(path).is_ok_and(|at| kept(path, at, &codec).is_none()))
+                    .map(|path| (path, codec.clone())),
+            );
         }
         // Half the threads of a search: nobody waits for this.
         for batch in missing.chunks((threads() / 2).max(1)) {
             pause()?;
-            together(batch, |path| {
+            together(batch, |(path, codec)| {
                 let Ok((len, mtime)) = stamp(path) else {
                     return;
                 };
-                if let Ok(lines) = segment::read_lines(path) {
-                    write_signature(path, &of_lines(&lines, (len, mtime)));
+                if let Ok(lines) = segment::read_lines(path, codec) {
+                    write_signature(path, &of_lines(&lines, (len, mtime)), codec);
                 }
             });
         }

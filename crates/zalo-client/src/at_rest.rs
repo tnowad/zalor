@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use aes_gcm::aead::inout::InOutBuf;
-use aes_gcm::{Aes256Gcm, AeadInOut as _, KeyInit as _, Nonce, Tag};
+use aes_gcm::{AeadInOut as _, Aes256Gcm, KeyInit as _, Nonce, Tag};
 use base64::Engine as _;
 use rand_core::{OsRng, RngCore as _};
 use sha2::{Digest as _, Sha256};
@@ -128,10 +128,7 @@ impl DataKey {
 
     /// Reads the file `context`.
     pub fn open(&self, context: &str, file: &[u8]) -> Opened {
-        let Some(id) = file
-            .strip_prefix(MAGIC)
-            .and_then(|rest| rest.get(..ID))
-        else {
+        let Some(id) = file.strip_prefix(MAGIC).and_then(|rest| rest.get(..ID)) else {
             return Opened::NotSealed;
         };
         if id != self.id {
@@ -199,7 +196,11 @@ pub fn fetch(store: &dyn SecretBackend, uid: &str, sealed: bool) -> Result<DataK
         let bytes = b64.decode(text.trim()).ok()?;
         Some(DataKey::new(bytes.try_into().ok()?))
     };
-    let none = if sealed { NoKey::Locked } else { NoKey::NoStore };
+    let none = if sealed {
+        NoKey::Locked
+    } else {
+        NoKey::NoStore
+    };
     match store.get(&account) {
         // Something else under the name: not written over.
         Ok(Some(text)) => parse(text).ok_or(none),
@@ -269,7 +270,11 @@ pub fn open_blob(root: &Path, uid: &str, context: &str, file: Vec<u8>) -> Blob {
         };
     }
     match key(root, uid).map(|key| key.open(context, &file)) {
-        Some(Opened::Records { bytes, damaged, len }) => {
+        Some(Opened::Records {
+            bytes,
+            damaged,
+            len,
+        }) => {
             // A whole file is written at once: one cut short is damaged.
             if damaged || len != file.len() as u64 {
                 Blob::Damaged

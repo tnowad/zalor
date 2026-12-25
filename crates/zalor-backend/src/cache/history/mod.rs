@@ -14,7 +14,10 @@
 //! or reads holds [`super::files`] (a read repairs what it finds damaged).
 
 mod archive;
+mod codec;
 pub(crate) mod index;
+#[cfg(test)]
+mod sealed_tests;
 mod segment;
 #[cfg(test)]
 mod tests;
@@ -35,12 +38,12 @@ use zalor_model::{ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Reacti
 
 use super::Pause;
 use super::store::{self, private_dir, read_file, remove_path, sync_dir, write_file};
+pub(crate) use codec::Codec;
 use segment::{Info, Line, Seg, id_key};
 
 /// Folder of the histories in the data directory.
 pub const DIR_NAME: &str = "messages";
 const SALT: &str = "salt";
-const META: &str = "meta";
 /// Present once what was loaded before the history existed is in it.
 const SEEDED: &str = "seeded";
 /// Held while the history is written, so that a second zalor cannot cut off what this one wrote.
@@ -152,6 +155,7 @@ pub struct Page {
 
 /// The history of one account.
 pub struct History {
+    codec: Codec,
     dir: PathBuf,
 }
 
@@ -175,7 +179,7 @@ pub struct Removal {
     pub deleted_before: i64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Meta {
     format: u32,
     conv: ConvId,
@@ -194,6 +198,7 @@ struct Meta {
 
 /// One conversation's folder, opened.
 struct Conv {
+    codec: Codec,
     dir: PathBuf,
     meta: Meta,
     segments: Vec<Seg>,
@@ -232,18 +237,27 @@ fn read_cleared(history: &Path) -> Option<Cleared> {
 
 /// The second copy made again from the `meta` files. A conversation whose own `meta` is gone as
 /// well counts as cleared now: a deleted chat must not come back.
-fn rebuild_cleared(history: &Path) -> io::Result<Cleared> {
+fn rebuild_cleared(history: &Path, codec: &Codec) -> io::Result<Cleared> {
     let mut cleared = Cleared::new();
     for entry in fs::read_dir(history)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let meta = read_file(&entry.path().join(META))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Meta>(&b).ok());
-        let at = match meta {
-            Some(meta) => (meta.cleared_before, meta.deleted_before),
+        let dir = entry.path();
+        let read = |codec: &Codec| {
+            let bytes = codec.read_whole(&dir.join(codec.meta())).ok().flatten()?;
+            serde_json::from_slice::<Meta>(&bytes).ok()
+        };
+        let marks = [Codec::default(), codec.clone()]
+            .iter()
+            .filter_map(read)
+            .map(|meta| (meta.cleared_before, meta.deleted_before))
+            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
+        let at = match marks {
+            Some(at) => at,
+            // Sealed and out of reach is not lost: nothing may be taken for deleted.
+            None if codec::holds(&dir, true) => (0, 0),
             None => (crate::cache::now_ms(), 0),
         };
         if at != (0, 0) {
@@ -255,12 +269,13 @@ fn rebuild_cleared(history: &Path) -> io::Result<Cleared> {
 
 impl Conv {
     /// Reads `meta` and whatever segments it does not describe.
-    fn read(dir: PathBuf, conv: Option<&ConvId>) -> io::Result<Option<Self>> {
-        let meta_path = dir.join(META);
+    fn read(dir: PathBuf, conv: Option<&ConvId>, codec: &Codec) -> io::Result<Option<Self>> {
+        let meta_path = dir.join(codec.meta());
         let mut meta_damaged = false;
-        let meta = match read_file(&meta_path) {
+        let meta = match codec.read_whole(&meta_path) {
             Ok(bytes) => {
-                let meta: Option<Meta> = serde_json::from_slice(&bytes).ok();
+                let meta: Option<Meta> =
+                    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
                 let meta = meta.filter(|m| m.format == FORMAT);
                 if meta.is_none() {
                     damaged(&meta_path);
@@ -276,7 +291,7 @@ impl Conv {
             Ok(entries) => entries
                 .flatten()
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                .filter_map(|e| segment::number(&e.file_name().into_string().ok()?))
+                .filter_map(|e| codec.number(&e.file_name().into_string().ok()?))
                 .collect(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
@@ -294,7 +309,7 @@ impl Conv {
         let mut owner = meta.as_ref().map(|m| m.conv.clone()).or(conv.cloned());
         let mut segments = Vec::with_capacity(numbers.len());
         for number in numbers {
-            let path = dir.join(segment::name(number));
+            let path = dir.join(codec.segment(number));
             let len = fs::symlink_metadata(&path)?.len();
             let described = known
                 .iter()
@@ -305,7 +320,7 @@ impl Conv {
             } else {
                 // One that only grew needs no new `meta`: it is read again instead.
                 changed |= !known.iter().any(|i| i.number == number);
-                let (seg, conv) = Seg::scan(&path, number)?;
+                let (seg, conv) = Seg::scan(&path, number, codec)?;
                 owner = owner.or(conv);
                 segments.extend(seg);
             }
@@ -338,6 +353,7 @@ impl Conv {
             None => {}
         }
         Ok(Some(Self {
+            codec: codec.clone(),
             dir,
             meta,
             segments,
@@ -354,12 +370,13 @@ impl Conv {
     }
 
     fn path(&self, at: usize) -> PathBuf {
-        self.dir.join(segment::name(self.segments[at].info.number))
+        self.dir
+            .join(self.codec.segment(self.segments[at].info.number))
     }
 
     fn lines(&mut self, at: usize) -> io::Result<&mut Vec<Line>> {
         let path = self.path(at);
-        self.segments[at].load(&path)
+        self.segments[at].load(&path, &self.codec)
     }
 
     /// The segment and line of message `id`, newest segments first.
@@ -593,7 +610,7 @@ impl Conv {
                 renamed = true;
                 continue;
             }
-            renamed |= self.segments[at].write(&path)?;
+            renamed |= self.segments[at].write(&path, &self.codec)?;
             at += 1;
         }
         if self.changed {
@@ -601,7 +618,7 @@ impl Conv {
             self.meta.segments = self.segments.iter().map(|s| s.info.clone()).collect();
             let bytes = serde_json::to_vec(&self.meta).map_err(io::Error::other)?;
             step()?;
-            write_file(&self.dir.join(META), &bytes)?;
+            self.codec.write(&self.dir.join(self.codec.meta()), bytes)?;
             self.changed = false;
             renamed = true;
         }
@@ -620,7 +637,7 @@ impl Conv {
         };
         let (mut cleared, mut write) = match read_cleared(history) {
             Some(cleared) => (cleared, false),
-            None => (rebuild_cleared(history)?, true),
+            None => (rebuild_cleared(history, &self.codec)?, true),
         };
         if at != (0, 0) {
             write |= cleared.insert(folder_name(&self.dir), at) != Some(at);
@@ -661,6 +678,7 @@ impl History {
     pub fn open(data_dir: &Path, uid: &str) -> Option<Self> {
         Some(Self {
             dir: path_for(data_dir, uid)?,
+            codec: Codec(zalo_client::at_rest::key(data_dir, uid)),
         })
     }
 
@@ -753,6 +771,193 @@ impl History {
             .join(name.split_once('.').map_or(name.as_str(), |n| n.0))
     }
 
+    /// Whether `dir` holds plain files that belong in sealed ones.
+    fn has_plain(&self, dir: &Path) -> bool {
+        self.codec.0.is_some() && codec::holds(dir, false)
+    }
+
+    /// The conversation in `dir`, after plain files found beside a key were taken into the sealed
+    /// ones. The caller holds the lock when there are any. When that cannot be done now (a full
+    /// disk), the plain files stay and are read, or the sealed ones where both are there.
+    fn open_absorbed(&self, dir: PathBuf, conv: Option<&ConvId>) -> io::Result<Option<Conv>> {
+        if self.has_plain(&dir)
+            && let Err(e) = self.absorb(&dir)
+        {
+            log::warn!("cannot encrypt a stored chat yet: {}", e.kind());
+            // Without their `meta` the sealed files are a change that was not finished: the
+            // plain ones are all there.
+            if !dir.join(codec::SEALED_META).exists() {
+                return Conv::read(dir, conv, &Codec::default());
+            }
+        }
+        Conv::read(dir, conv, &self.codec)
+    }
+
+    fn absorb(&self, dir: &Path) -> io::Result<()> {
+        while self.absorb_step(dir)? {}
+        Ok(())
+    }
+
+    /// The change of a conversation that has nothing sealed of its own: every segment is
+    /// sealed as it is and read back, `meta.s` is written last, and only then the plain files
+    /// go. Until `meta.s` is there the plain ones are whole and are what is read. Whether it
+    /// was that case.
+    fn seal_whole(&self, dir: &Path, plain: &mut Conv) -> io::Result<bool> {
+        if dir.join(codec::SEALED_META).exists() {
+            return Ok(false);
+        }
+        let mut pairs = Vec::with_capacity(plain.segments.len());
+        for at in 0..plain.segments.len() {
+            let from = plain.path(at);
+            let number = plain.segments[at].info.number;
+            let to = dir.join(self.codec.segment(number));
+            let bytes = store::read_file(&from)?;
+            match self.codec.read_whole(&to) {
+                Ok(Some(had)) if had == bytes => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                // Something else is there, or it cannot be read: line by line instead.
+                _ => return Ok(false),
+            }
+            pairs.push((from, to, number, bytes));
+        }
+        let mut segments = Vec::with_capacity(pairs.len());
+        for ((_, to, number, bytes), seg) in pairs.iter().zip(&plain.segments) {
+            step()?;
+            let len = self.codec.write(to, bytes.clone())?;
+            if self.codec.read_whole(to)?.as_ref() != Some(bytes) {
+                return Err(io::Error::other("the sealed copy differs"));
+            }
+            debug_assert_eq!(seg.info.number, *number);
+            segments.push(Seg::described(Info {
+                len,
+                ..seg.info.clone()
+            }));
+        }
+        let mut sealed = Conv {
+            codec: self.codec.clone(),
+            dir: dir.to_path_buf(),
+            meta: plain.meta.clone(),
+            segments,
+            changed: true,
+        };
+        sync_dir(dir)?;
+        step()?;
+        sealed.write()?;
+        step()?;
+        for (from, ..) in &pairs {
+            index::drop_signature(from);
+            remove_path(from);
+        }
+        plain.forget_copies();
+        remove_path(&dir.join(codec::META));
+        sync_dir(dir)?;
+        Ok(true)
+    }
+
+    /// Takes one plain segment of the conversation in `dir` into the sealed files, checks that it
+    /// is there, and only then removes it; after the last one the plain `meta`. Whether more is
+    /// left. Interrupted anywhere, it goes on where it was. The caller holds the lock.
+    ///
+    /// What the plain files say counts as newer: they are what was written without the key, or
+    /// by a version of zalor that does not know it.
+    fn absorb_step(&self, dir: &Path) -> io::Result<bool> {
+        let plain_codec = Codec::default();
+        let marked = dir.join(codec::META).exists();
+        let Some(mut plain) = Conv::read(dir.to_path_buf(), None, &plain_codec)? else {
+            // No conversation in it: what is left holds no message.
+            remove_path(&dir.join(codec::META));
+            return Ok(false);
+        };
+        if self.seal_whole(dir, &mut plain)? {
+            return Ok(false);
+        }
+        let conv = plain.meta.conv.clone();
+        let Some(mut sealed) = Conv::read(dir.to_path_buf(), Some(&conv), &self.codec)? else {
+            return Ok(false);
+        };
+        // Without a `meta` of their own the marks are guesses.
+        if marked {
+            let up_to = plain.meta.cleared_before;
+            // Not only when the mark rose: reading the sealed files took it over already,
+            // from the copy both share.
+            if up_to > 0 {
+                sealed.meta.cleared_before = sealed.meta.cleared_before.max(up_to);
+                sealed
+                    .retain(|line| !matches!(line, Line::M { m, .. } if m.ts.millis() <= up_to))?;
+            }
+            sealed.meta.deleted_before = sealed.meta.deleted_before.max(plain.meta.deleted_before);
+            sealed.meta.synced_at = sealed.meta.synced_at.max(plain.meta.synced_at);
+        }
+        sealed.changed = true;
+        let lines = match plain.segments.is_empty() {
+            true => Vec::new(),
+            false => std::mem::take(plain.lines(0)?),
+        };
+        for line in &lines {
+            match line {
+                Line::M { m, ttl, plain } => sealed.put(m, *ttl, *plain)?,
+                Line::G(msg) => sealed.apply(&HistoryOp::Delete {
+                    conv: conv.clone(),
+                    msg: msg.clone(),
+                })?,
+                Line::C(_) => {}
+            }
+        }
+        sealed.write()?;
+        step()?;
+        let Some(mut check) = Conv::read(dir.to_path_buf(), Some(&conv), &self.codec)? else {
+            return Err(io::Error::other("the sealed copy is missing"));
+        };
+        for line in &lines {
+            let Some(id) = line.id() else {
+                continue;
+            };
+            let cleared = matches!(
+                line,
+                Line::M { m, .. } if m.ts.millis() <= check.meta.cleared_before
+            );
+            if !cleared && check.find(id)?.is_none() {
+                return Err(io::Error::other("the sealed copy lacks a message"));
+            }
+        }
+        if !plain.segments.is_empty() {
+            let path = plain.path(0);
+            index::drop_signature(&path);
+            remove_path(&path);
+        }
+        step()?;
+        let more = plain.segments.len() > 1;
+        if !more {
+            plain.forget_copies();
+            remove_path(&dir.join(codec::META));
+        }
+        sync_dir(dir)?;
+        Ok(more)
+    }
+
+    /// Takes every plain file into the sealed ones, a segment at a time, letting others in
+    /// between. Does nothing without a key.
+    pub(crate) fn encrypt_all(&self, pause: Pause) -> io::Result<()> {
+        if self.codec.0.is_none() || !self.exists() {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let dir = entry.path();
+            while self.has_plain(&dir) {
+                pause()?;
+                let _lock = self.lock()?;
+                if !self.has_plain(&dir) || !self.absorb_step(&dir)? {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The conversation's folder, if it has one.
     fn conv(&self, conv: &ConvId) -> io::Result<Option<Conv>> {
         if !self.exists() {
@@ -762,7 +967,23 @@ impl History {
         if !store::is_real_dir(&dir) {
             return Ok(None);
         }
-        Conv::read(dir, Some(conv))
+        if self.has_plain(&dir) {
+            let _lock = self.lock()?;
+            return self.open_absorbed(dir, Some(conv));
+        }
+        Conv::read(dir, Some(conv), &self.codec)
+    }
+
+    /// [`Self::conv`] for whoever holds the lock already.
+    fn conv_held(&self, conv: &ConvId) -> io::Result<Option<Conv>> {
+        if !self.exists() {
+            return Ok(None);
+        }
+        let dir = self.folder(&self.salt()?, conv);
+        if !store::is_real_dir(&dir) {
+            return Ok(None);
+        }
+        self.open_absorbed(dir, Some(conv))
     }
 
     /// Calls `f` with every conversation, pausing between two. `locked` for an `f` that writes.
@@ -789,8 +1010,9 @@ impl History {
                 pause()?;
             }
             // Released before the next pause: whoever is let in may want it.
-            let _lock = locked.then(|| self.lock()).transpose()?;
-            if let Some(conv) = Conv::read(dir, None)? {
+            let plain = self.has_plain(&dir);
+            let _lock = (locked || plain).then(|| self.lock()).transpose()?;
+            if let Some(conv) = self.open_absorbed(dir, None)? {
                 f(conv, pause)?;
             }
         }
@@ -848,7 +1070,7 @@ impl History {
             for conv in group {
                 let dir = self.folder(&salt, conv);
                 new_folder |= !store::is_real_dir(&dir);
-                let Some(mut open) = Conv::read(dir, Some(conv))? else {
+                let Some(mut open) = self.open_absorbed(dir, Some(conv))? else {
                     continue;
                 };
                 let mut removes = false;
@@ -1213,7 +1435,7 @@ impl History {
             return Ok(());
         }
         let _lock = self.lock()?;
-        let Some(mut open) = self.conv(conv)? else {
+        let Some(mut open) = self.conv_held(conv)? else {
             return Ok(());
         };
         open.meta.synced_at = at;
@@ -1273,7 +1495,11 @@ impl History {
                 open.write()?;
                 open.forget_copies();
             }
-            if open.segments.is_empty() && open.meta.cleared_before == 0 {
+            // Not with files of the other kind in it: they are not this view's to remove.
+            if open.segments.is_empty()
+                && open.meta.cleared_before == 0
+                && !codec::holds(&open.dir, open.codec.0.is_none())
+            {
                 remove_path(&open.dir);
                 return Ok(());
             }
@@ -1298,7 +1524,7 @@ impl History {
             };
             pause()?;
             let _lock = self.lock()?;
-            let Some(mut open) = Conv::read(dir.to_path_buf(), None)? else {
+            let Some(mut open) = Conv::read(dir.to_path_buf(), None, &self.codec)? else {
                 continue;
             };
             let Some(at) = (0..open.segments.len()).find(|&at| open.path(at) == path) else {
