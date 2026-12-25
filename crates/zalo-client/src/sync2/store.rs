@@ -241,6 +241,12 @@ impl HistoryStore {
         let until = std::time::UNIX_EPOCH + std::time::Duration::from_millis(until_ms);
         for entry in entries {
             let path = entry?.path();
+            // A search signature is made again from what is kept. It may be gone already:
+            // rewriting its conversation removes it.
+            if path.extension().is_some_and(|e| e == "idx") {
+                drop(fs::remove_file(&path));
+                continue;
+            }
             let conversation = path
                 .extension()
                 .is_some_and(|e| e == "json")
