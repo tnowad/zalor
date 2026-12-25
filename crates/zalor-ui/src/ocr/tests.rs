@@ -603,3 +603,22 @@ fn snapshot_search_setting() {
     }
     crate::i18n::set_language(crate::i18n::Lang::En);
 }
+
+/// The dialog has targets a finger can press.
+#[test]
+fn the_text_dialog_fits_a_finger() {
+    for lang in crate::i18n::Lang::ALL {
+        crate::i18n::with_lang(lang, || {
+            crate::responsive_tests::fits_a_finger("copy text dialog", |ui| {
+                let ctx = ui.ctx().clone();
+                let opened = egui::Id::new("opened");
+                if ctx.data(|d| d.get_temp::<bool>(opened)).is_none() {
+                    ctx.data_mut(|d| d.insert_temp(opened, true));
+                    super::set_engine(&ctx, Some(Arc::new(Fake::default())));
+                    super::dialog::open(&ctx, || vec![image::RgbaImage::new(8, 8)]);
+                }
+                super::dialog::show(&ctx);
+            });
+        });
+    }
+}

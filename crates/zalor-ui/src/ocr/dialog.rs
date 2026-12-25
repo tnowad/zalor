@@ -8,6 +8,7 @@ use image::RgbaImage;
 
 use super::{Job, Pages, actions, engine, failure, marks_note, text_of};
 use crate::components::button::Button;
+use crate::components::note;
 use crate::i18n::t;
 use crate::modal;
 use crate::tokens::{pad, space, text};
@@ -75,10 +76,10 @@ pub(crate) fn show(ctx: &Context) {
                             });
                         }
                         (Status::Done(Err(e)), _) => {
-                            ui.label(failure(e));
+                            note::error(ui, failure(e));
                         }
                         (_, None) => {
-                            ui.label(t("ocr.none"));
+                            note::muted(ui, t("ocr.none"));
                         }
                         (_, Some(read)) => {
                             ui.add(egui::Label::new(read).selectable(true).wrap());
@@ -86,11 +87,9 @@ pub(crate) fn show(ctx: &Context) {
                             done.set(done.get() | actions::show(ui, &actions::actions(read)));
                         }
                     }
-                    if let Some(note) = note {
+                    if let Some(words) = note {
                         ui.add_space(space::S);
-                        ui.label(
-                            egui::RichText::new(note).font(crate::theme::regular(text::SMALL)),
-                        );
+                        note::muted(ui, words);
                     }
                 });
         },
