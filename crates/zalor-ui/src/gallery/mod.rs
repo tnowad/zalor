@@ -5,8 +5,6 @@ mod dialogs;
 mod grid;
 mod prefs;
 mod similar_ui;
-#[cfg(test)]
-mod tests;
 mod view;
 
 use std::collections::{BTreeSet, HashMap};

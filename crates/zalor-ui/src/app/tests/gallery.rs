@@ -1,0 +1,278 @@
+//! The gallery in the whole app: what it must never show or send.
+
+use zalor_model::app_lock::{LockEntry, LockStore};
+use zalor_model::gallery::{GalleryCommand, GalleryEvent, GalleryItem, GalleryKind};
+use zalor_model::list_actions::ListEvent;
+use zalor_model::sharing::SharingEvent;
+use zalor_model::vanish::VanishEvent;
+use zalor_model::{
+    Attachment, AttachmentKind, ClientEvent, Command, ConvId, Conversation, ConversationKind,
+    IncomingMessage, MessageBody, MsgId, Reactions, Timestamp, UserId,
+};
+
+use crate::app::back::Back;
+use crate::app::back::tests::{CONV, Screen};
+use crate::rail::Section;
+
+/// 2024-12-25, on the day the tests take as "today" in earlier years.
+const EARLIER: i64 = 1_735_099_200_000;
+
+fn photo(n: u32) -> MessageBody {
+    MessageBody::Attachment(Attachment {
+        kind: AttachmentKind::Image {
+            width: 8,
+            height: 8,
+        },
+        name: String::new(),
+        size: 10,
+        url: Some(format!("https://photo.zdn.vn/{n}.jpg")),
+        thumb_url: None,
+        full_url: None,
+        duration_ms: 0,
+        album: None,
+        folder: false,
+        urgency: None,
+    })
+}
+
+fn received(s: &Screen, conv: &str, id: &str, ts: i64, body: MessageBody) {
+    s.rig
+        .events
+        .send(ClientEvent::MessageReceived {
+            conv: ConvId::new(conv),
+            message: IncomingMessage {
+                server_id: MsgId::new(id),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(ts),
+                body,
+                reactions: Reactions::default(),
+            },
+        });
+}
+
+/// The app in the gallery, with a picture in an open chat and one in a chat called "Bí mật".
+fn gallery(width: f32) -> Screen {
+    let mut s = Screen::new(width);
+    s.ctx.enable_accesskit();
+    s.rig
+        .events
+        .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("secret"),
+            ConversationKind::Group { member_count: 2 },
+            "Bí mật",
+        )]));
+    received(&s, CONV, "p1", EARLIER, photo(1));
+    received(&s, "secret", "p2", EARLIER + 1, photo(2));
+    s.rig.app.section = Section::Gallery;
+    s.settle();
+    s
+}
+
+fn shown(s: &Screen) -> Vec<String> {
+    let core = s.rig.app.model().lock();
+    let now = crate::time_fmt::now().millis();
+    let shown = core.state().gallery_shown(now);
+    shown.map(|i| i.msg.as_str().to_owned()).collect()
+}
+
+/// Everything a screen reader is told.
+fn said(s: &Screen) -> String {
+    let tree = s.tree();
+    tree.nodes
+        .iter()
+        .filter_map(|(_, n)| n.label().or_else(|| n.value()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn sent(s: &Screen) -> Vec<GalleryCommand> {
+    s.rig
+        .commands
+        .try_iter()
+        .filter_map(|c| match c {
+            Command::Gallery(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wait(s: &mut Screen) {
+    for _ in 0..120 {
+        s.frame(Vec::new());
+    }
+}
+
+fn delete_first(s: &mut Screen) {
+    s.click("Select");
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    s.frame(vec![key(true), key(false)]);
+    s.settle();
+    s.click("Delete");
+    // The dialog's button, painted above the bar's.
+    s.click("Delete");
+}
+
+#[test]
+fn opening_reads_the_history_once_and_lists_every_chat() {
+    let mut s = gallery(1000.0);
+    assert_eq!(shown(&s), ["p2", "p1"]);
+    s.settle();
+    assert_eq!(sent(&s), [GalleryCommand::Load]);
+    s.rig.events.send(ClientEvent::Gallery(GalleryEvent::Loaded {
+        items: vec![GalleryItem {
+            conv: ConvId::new(CONV),
+            msg: MsgId::new("old"),
+            part: 0,
+            sender: UserId::new("me"),
+            ts: Timestamp(1_000),
+            kind: GalleryKind::File,
+            name: "bao-cao.pdf".into(),
+            url: "https://file.zdn.vn/a".into(),
+            thumb: None,
+            full: None,
+            size: 3,
+            ttl: 0,
+        }],
+        truncated: false,
+    }));
+    s.settle();
+    assert_eq!(shown(&s), ["p2", "p1", "old"]);
+    assert!(said(&s).contains("bao-cao.pdf"));
+}
+
+#[test]
+fn a_hidden_chat_is_in_no_list_count_or_reader_text() {
+    let mut s = gallery(1000.0);
+    assert!(said(&s).contains("Bí mật"));
+    s.rig
+        .events
+        .send(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+            "secret",
+        )])));
+    s.settle();
+    assert_eq!(shown(&s), ["p1"]);
+    let said = said(&s);
+    assert!(!said.contains("Bí mật"), "{said}");
+}
+
+#[test]
+fn a_recalled_deleted_or_disappeared_picture_leaves_at_once() {
+    let mut s = gallery(1000.0);
+    s.rig.events.send(ClientEvent::MessageRecalled {
+        conv: ConvId::new(CONV),
+        msg: MsgId::new("p1"),
+    });
+    s.settle();
+    assert_eq!(shown(&s), ["p2"]);
+    // Its time was over when it was read.
+    s.rig
+        .events
+        .send(ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(
+            MsgId::new("gone"),
+            1_000,
+        )])));
+    received(&s, CONV, "gone", EARLIER, photo(3));
+    s.settle();
+    assert_eq!(shown(&s), ["p2"]);
+}
+
+#[test]
+fn a_chat_that_blocks_sharing_is_not_forwarded_or_saved() {
+    let mut s = gallery(1000.0);
+    s.rig
+        .events
+        .send(ClientEvent::Sharing(SharingEvent::Loaded(vec![ConvId::new(
+            CONV,
+        )])));
+    s.settle();
+    let mut core = s.rig.app.model().lock();
+    let picks = [(ConvId::new(CONV), MsgId::new("p1"))];
+    let to = [ConvId::new("secret")];
+    assert!(core.state_mut().gallery_forward(&picks, &to, "").is_none());
+    let item = core.state().gallery_shown(0).last().unwrap().clone();
+    assert!(!crate::gallery::may_save(core.state(), &item));
+}
+
+#[test]
+fn a_deletion_waits_and_undo_keeps_it() {
+    let mut s = gallery(1000.0);
+    sent(&s);
+    delete_first(&mut s);
+    assert!(sent(&s).is_empty(), "nothing goes before the time is up");
+    s.click("Undo");
+    wait(&mut s);
+    assert!(sent(&s).is_empty());
+    delete_first(&mut s);
+    wait(&mut s);
+    assert!(matches!(
+        sent(&s).as_slice(),
+        [GalleryCommand::DeleteForMe { picks }] if picks.len() == 2
+    ));
+}
+
+#[test]
+fn the_lock_drops_a_waiting_deletion_and_shows_nothing() {
+    let mut s = gallery(1000.0);
+    sent(&s);
+    delete_first(&mut s);
+    let mut store = LockStore::default();
+    store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+    s.rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(s.rig.app.lock.lock_now("me", &store));
+    wait(&mut s);
+    assert!(sent(&s).is_empty());
+    let said = said(&s);
+    assert!(!said.contains("Bí mật"), "{said}");
+}
+
+#[test]
+fn signing_out_forgets_the_gallery_and_sends_nothing_later() {
+    let mut s = gallery(1000.0);
+    sent(&s);
+    delete_first(&mut s);
+    s.rig
+        .events
+        .send(ClientEvent::LoggedOut { reason: None });
+    wait(&mut s);
+    assert!(sent(&s).is_empty());
+    assert!(shown(&s).is_empty());
+    assert!(s.rig.app.model().lock().state().gallery().is_empty());
+    // A late answer of the signed-out account is not taken.
+    s.rig.events.send(ClientEvent::Gallery(GalleryEvent::Loaded {
+        items: Vec::new(),
+        truncated: true,
+    }));
+    s.settle();
+    assert!(!s.rig.app.model().lock().state().gallery().truncated());
+}
+
+#[test]
+fn escape_and_back_leave_selecting_first() {
+    let mut s = gallery(360.0);
+    s.click("Select");
+    assert_eq!(s.back(), Back::Done);
+    assert_eq!(s.rig.app.section, Section::Gallery);
+    assert_eq!(s.back(), Back::Done);
+    assert_eq!(s.rig.app.section, Section::Messages);
+}
+
+#[test]
+fn on_this_day_can_leave_a_chat_out() {
+    let mut prefs = crate::gallery::GalleryPrefs::default();
+    let s = gallery(1000.0);
+    let core = s.rig.app.model().lock();
+    // 25 December 2026, noon UTC.
+    let today = 1_798_200_000_000;
+    assert_eq!(crate::gallery::memories(core.state(), &prefs, today), 2);
+    prefs.left_out_chats.insert(ConvId::new("secret"));
+    assert_eq!(crate::gallery::memories(core.state(), &prefs, today), 1);
+    prefs.left_out_people.insert(UserId::new("lan"));
+    assert_eq!(crate::gallery::memories(core.state(), &prefs, today), 0);
+}

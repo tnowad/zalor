@@ -840,10 +840,3 @@ fn scrubber(page: &mut Gallery, ui: &mut Ui, layout: &Layout, strip: Rect, view_
             .galley(bubble.center() - galley.size() / 2.0, galley, p.text);
     }
 }
-
-#[cfg(test)]
-impl Grid {
-    pub fn layout(&self) -> &Layout {
-        &self.layout
-    }
-}

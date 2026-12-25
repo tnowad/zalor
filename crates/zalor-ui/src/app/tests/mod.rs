@@ -1,4 +1,5 @@
 mod desktop;
+mod gallery;
 mod mutes;
 mod places;
 use desktop::{conv, with_desktop};
