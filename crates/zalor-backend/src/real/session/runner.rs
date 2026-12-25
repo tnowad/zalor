@@ -89,6 +89,7 @@ impl<P: Platform> Runner<P> {
                     // Also the systemd watchdog's proof that this loop runs (`crate::service`).
                     crate::service::beat();
                     self.check_resume();
+                    self.check_signed_out_elsewhere().await;
                 }
             }
         }
@@ -203,6 +204,25 @@ impl<P: Platform> Runner<P> {
     /// [`Command::Logout`], also when the session has expired: removes what the account left on
     /// this computer ([`sign_out`] has the list).
     pub(in crate::real) async fn logout(&mut self) {
+        self.sign_out(true).await;
+    }
+
+    /// Another process (`zalor logout`) signed the account out: it left the note that its files
+    /// are to be removed. The same as a sign-out here, except that the stored session is left:
+    /// it was removed there, and one that is stored now is from a later login.
+    pub(in crate::real) async fn check_signed_out_elsewhere(&mut self) {
+        let Some(uid) = self.account.clone() else {
+            return;
+        };
+        let p = self.platform.clone();
+        let noted = tokio::task::spawn_blocking(move || sign_out::noted(&*p, &uid)).await;
+        if noted.is_ok_and(|noted| noted) {
+            log::info!("signed out by another process");
+            self.sign_out(false).await;
+        }
+    }
+
+    async fn sign_out(&mut self, clear_session: bool) {
         let uid = self
             .account
             .take()
@@ -220,6 +240,8 @@ impl<P: Platform> Runner<P> {
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
+        // A login that finished just now must not sign in after this.
+        while self.logged_in_rx.try_recv().is_ok() {}
         let ended = std::mem::take(&mut self.ended);
         let p = self.platform.clone();
         let account = uid.clone();
@@ -237,7 +259,11 @@ impl<P: Platform> Runner<P> {
             if let Some(uid) = &account {
                 sign_out::owe(&*p, uid);
             }
-            p.clear_session()
+            if clear_session {
+                p.clear_session()
+            } else {
+                Ok(())
+            }
         })
         .await;
         if let Err(e) = forgotten {

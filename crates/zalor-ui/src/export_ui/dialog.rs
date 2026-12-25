@@ -16,7 +16,7 @@ use zalor_model::storage::FilePrefs;
 use zalor_model::{ConvId, State, UserId};
 
 use super::data::{AppSource, Loaded};
-use super::{LOCAL, UiWords};
+use super::{LOCAL, LocalData, UiWords};
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::radio::Radio;
@@ -159,11 +159,13 @@ struct Prepared {
     total: u64,
 }
 
-struct Writing {
+pub(super) struct Writing {
     cancel: Arc<AtomicBool>,
+    /// Whose sign-in it writes for.
+    who: (String, u64),
     progress: Arc<Mutex<Progress>>,
     total: u64,
-    done: Receiver<Result<Summary, String>>,
+    pub(super) done: Receiver<Result<Summary, String>>,
 }
 
 enum Stage {
@@ -319,8 +321,47 @@ fn prepare(
         .map(|_| rx)
 }
 
+/// Gives the finished files their names, unless the account has signed out.
+fn commit(
+    local: Option<LocalData>,
+    uid: &str,
+    session: u64,
+    publish: &mut zalor_export::Publish<'_>,
+) -> std::io::Result<()> {
+    let Some(local) = local else {
+        return publish();
+    };
+    let mut done = Ok(());
+    if (local.commit)(uid, session, &mut || done = publish()) {
+        done
+    } else {
+        Err(std::io::Error::other("signed out"))
+    }
+}
+
+/// Whether the sign-in `who` still stands.
+fn stands((uid, session): &(String, u64)) -> bool {
+    LOCAL.get().is_none_or(|l| (l.session)(uid) == *session)
+}
+
 fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) -> Option<Writing> {
+    write_with(ctx, loaded, form, path, total, LOCAL.get().copied())
+}
+
+pub(super) fn write_with(
+    ctx: &Context,
+    loaded: Loaded,
+    form: &Form,
+    path: PathBuf,
+    total: u64,
+    local: Option<LocalData>,
+) -> Option<Writing> {
     let cancel = Arc::new(AtomicBool::new(false));
+    let who = (loaded.uid.clone(), loaded.session);
+    // At the sign-out itself: no frame may be drawn for a while.
+    if let Some(local) = local {
+        (local.watch)(&who.0, who.1, &cancel);
+    }
     let progress = Arc::new(Mutex::new(Progress::default()));
     let (tx, done) = mpsc::channel();
     let options = form.options(&loaded);
@@ -338,9 +379,9 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
     std::thread::Builder::new()
         .name("zalor-export".into())
         .spawn(move || {
-            let source = AppSource::new(&loaded, LOCAL.get().copied());
+            let source = AppSource::new(&loaded, local);
             let repaint = ctx.clone();
-            let result = zalor_export::run(
+            let result = zalor_export::run_committed(
                 &source,
                 &words,
                 &loaded.chats,
@@ -353,6 +394,7 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
                         repaint.request_repaint();
                     },
                 },
+                |publish| commit(local, &loaded.uid, loaded.session, publish),
             );
             let _ = tx.send(result.map_err(|e| e.to_string()));
             ctx.request_repaint();
@@ -360,6 +402,7 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
         .ok()
         .map(|_| Writing {
             cancel,
+            who,
             progress,
             total,
             done,
@@ -503,7 +546,8 @@ impl ExportUi {
             Stage::Choosing(chosen) => match chosen.try_recv() {
                 Ok(Some(path)) => {
                     let convs: Vec<ConvId> = dialog.form.selected.iter().cloned().collect();
-                    let loaded = Loaded::take(core.state(), &convs);
+                    let mut loaded = Loaded::take(core.state(), &convs);
+                    loaded.session = LOCAL.get().map_or(0, |l| (l.session)(&loaded.uid));
                     Some(
                         prepare(ctx, loaded, &dialog.form, prefs.clone())
                             .map_or_else(failed, |rx| Stage::Preparing(rx, path)),
@@ -563,7 +607,10 @@ impl ExportUi {
             }
             Stage::Writing(job, path) => match job.done.try_recv() {
                 Ok(Ok(summary)) => {
-                    hand_out(path);
+                    // Not to another app once the account is gone.
+                    if stands(&job.who) {
+                        hand_out(path);
+                    }
                     Some(Stage::Done(done_text(summary, path)))
                 }
                 Ok(Err(error)) => Some(Stage::Done(tf("export.error", &[("e", &error)]))),

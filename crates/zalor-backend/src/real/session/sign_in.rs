@@ -117,6 +117,11 @@ impl<P: Platform> Runner<P> {
         // are on screen meanwhile.
         self.set_connection(zalor_model::ConnectionState::Connecting);
         self.account = Some(session.uid.clone());
+        // Signed in again: a removal still owed to an earlier sign-out is off. First: a note
+        // that appears from here on is a sign-out of this sign-in.
+        let p = self.platform.clone();
+        let uid = session.uid.clone();
+        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
         // Kept past sign-out: what an earlier version stored for every account together is
         // given to one only if it was the only one ever here.
         if let Ok(root) = self.platform.sync_root()
@@ -173,10 +178,6 @@ impl<P: Platform> Runner<P> {
             }
         };
         let account = map::account(&session.uid, me.as_ref());
-        let p = self.platform.clone();
-        let uid = session.uid.clone();
-        // Signed in again: a removal still owed to an earlier sign-out is off.
-        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
         let (receipts, receipts_rx) = mpsc::unbounded_channel();
         let p = self.platform.clone();
         let sync_root = match blocking(move || p.sync_root()).await {

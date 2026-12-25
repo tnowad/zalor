@@ -285,9 +285,9 @@ impl DesktopHooks for DesktopIntegration {
         }
     }
 
-    fn backup_request(&mut self, request: BackupRequest) {
+    fn backup_request(&mut self, request: BackupRequest, account: Option<String>) {
         match &self.backups {
-            Some(backups) => backups.start(request),
+            Some(backups) => backups.start_for(request, account),
             None => log::warn!("no backup runner: {request:?}"),
         }
     }

@@ -262,9 +262,20 @@ pub(in crate::real) fn remove_temporary<P: Platform>(platform: &P) {
         empty(platform, &dir, true);
     }
     platform.sweep_temp();
+    // An export to Android's picker is written here first.
+    if let Ok(root) = platform.sync_root() {
+        empty(platform, &root.join("export-tmp"), true);
+    }
     if let Some(dir) = platform.reminder_dir() {
         remove_reminders(&dir);
     }
+}
+
+/// Whether the files of `uid` are noted to be removed ([`owe`], `zalor logout`). Blocks.
+pub(in crate::real) fn noted<P: Platform>(platform: &P, uid: &str) -> bool {
+    platform
+        .sync_root()
+        .is_ok_and(|root| plain(uid) && crate::cache::signed_out_note(&root, uid).exists())
 }
 
 /// Notes that the files of `uid` are to be removed, until [`run`] has removed them all. Blocks.

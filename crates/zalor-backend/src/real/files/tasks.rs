@@ -102,6 +102,15 @@ impl Fence {
         (!signed_out).then(write)
     }
 
+    /// Whether [`Self::mute`] was called: for long writes to stop between two steps.
+    pub(in crate::real) fn is_signed_out(&self) -> bool {
+        *self
+            .0
+            .signed_out
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Runs `send` (an event of this sign-in, which must not block), unless signed out: the
     /// model has forgotten the account, and would keep what comes late for the next one.
     pub(in crate::real) fn send(&self, send: impl FnOnce()) {

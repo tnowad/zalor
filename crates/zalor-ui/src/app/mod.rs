@@ -970,7 +970,7 @@ impl UiApp {
         {
             desktop
                 .hooks
-                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory, None);
         }
     }
 

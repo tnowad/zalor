@@ -140,6 +140,16 @@ pub(super) fn write(
     Ok(temp)
 }
 
+/// Removes a backup that [`write`] made.
+pub(super) fn discard(host: &dyn Host, folder: &str, file: &str) {
+    let marker = file.ends_with(PART).then(|| format!("{file}{OK}"));
+    for file in marker.iter().map(String::as_str).chain([file]) {
+        if let Err(e) = host.remove(folder, file) {
+            log::warn!("the backup is not removed: {}", e.kind());
+        }
+    }
+}
+
 /// Removes `uid`'s backups beyond the `keep` newest, and old leftovers. `new`, the one just
 /// written, counts among those kept and is never removed, even where a clock that was wrong left
 /// names that sort after it.

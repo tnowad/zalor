@@ -488,7 +488,7 @@ pub trait DesktopHooks {
 
     /// The user asked for a backup job (Settings, Sync & backup). Must not block: run it on a
     /// thread and report through [`Self::backup_status`].
-    fn backup_request(&mut self, _request: crate::BackupRequest) {}
+    fn backup_request(&mut self, _request: crate::BackupRequest, _account: Option<String>) {}
 
     /// How the backup job is doing.
     fn backup_status(&mut self) -> crate::BackupStatus {
