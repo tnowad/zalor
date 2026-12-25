@@ -41,6 +41,12 @@ These change your Zalo account, not only zalor.
 To block someone, open their profile and choose **Block messages and calls**. Undo it in
 **Contacts** > **Blocked**.
 
+## See what is kept and sent
+
+The top of **Settings** > **Privacy** is an **Overview**. Further down, **What leaves this device**
+lists what zalor sends and to whom, and **Data on this device** lets you delete it by kind.
+Messages and files kept here are not encrypted by zalor.
+
 ## Your login
 
 With **Keep my sign-in in the system password store** on (**Settings** > **General**), your login is kept in the

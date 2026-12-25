@@ -74,6 +74,20 @@ Right-click the chat in the list (press and hold on a phone): **Pin conversation
 With **Undo delete conversation** on (**Settings** > **General**), you have 5 seconds to press
 **Undo**.
 
+## Organise your chats
+
+All of this stays on this device: Zalo and your phone do not see it.
+
+- **Labels** above the list also filters it: **Unread**, **Mentions me**, **Groups**, **People**,
+  **Their message is last**, **Waiting to be sent**.
+- Folders: open **Folders…** under **More** (the three dots above the list). A folder is a tab of
+  its own, filled by its rules or with **Add to folder** in a chat's menu.
+- **Archive** takes a chat out of the list and its counts. It is under **Archived**, and comes back
+  with a new message unless you choose **Keep archived when a message arrives**.
+- **Snooze…** hides a chat until a time you choose, then brings it back with a notification.
+  **Snooze message…** reminds you of one message. zalor has to be running.
+- **Select conversations** lets you do one thing to several chats, with **Undo**.
+
 ## Make it comfortable
 
 In **Settings** > **General** you can change the **Theme**, the **Language**,
