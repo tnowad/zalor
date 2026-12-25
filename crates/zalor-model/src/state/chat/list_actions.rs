@@ -7,8 +7,9 @@ use crate::domain::{ChatTab, DeliveryStatus, MessageBody};
 use crate::event::Command;
 use crate::ids::{ConvId, Timestamp};
 use crate::list_actions::{
-    LABEL_COLORS, Label, LastRef, ListCommand, ListEvent, ListMeta, StoredHit, Undo,
+    LABEL_COLORS, Label, LastRef, ListCommand, ListEvent, ListMeta, SearchScope, StoredHit, Undo,
 };
+use crate::search_filter::Filter;
 
 /// How the account's last message in a conversation is doing, for the row's icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,15 +200,28 @@ impl State {
 
     /// The messages the last synced-history search found, with the query that found them.
     pub fn stored_hits(&self) -> Option<(&str, &[StoredHit])> {
-        self.list.stored.as_ref().map(|(q, h)| (q.as_str(), &h[..]))
+        self.list
+            .stored
+            .as_ref()
+            .map(|(q, h, _)| (q.as_str(), &h[..]))
+    }
+
+    /// What the last search of the history looked through.
+    pub fn search_scope(&self) -> Option<(&str, SearchScope)> {
+        self.list.stored.as_ref().map(|(q, _, s)| (q.as_str(), *s))
     }
 
     /// Asks the client to search the synced history on disk for `query`.
-    pub fn search_stored(&self, query: &str) -> Option<Command> {
+    pub fn search_stored(&self, query: &str, filter: &Filter) -> Option<Command> {
         let query = query.trim();
-        (!query.is_empty()).then(|| {
+        ((!query.is_empty() || filter.is_active()) && !self.hidden_withheld()).then(|| {
+            let mut filter = filter.clone();
+            // Hidden chats are not even read.
+            filter.exclude = self.list.hidden.iter().cloned().collect();
+            filter.exclude.sort_by(|a, b| a.as_str().cmp(b.as_str()));
             Command::List(ListCommand::SearchStored {
                 query: query.to_owned(),
+                filter,
             })
         })
     }
@@ -729,8 +743,8 @@ impl State {
                 self.withhold_unless_hidden_is_known();
                 self.list.hidden_failed = true;
             }
-            ListEvent::StoredHits { query, hits } => {
-                self.list.stored = Some((query, hits));
+            ListEvent::StoredHits { query, hits, scope } => {
+                self.list.stored = Some((query, hits, scope));
             }
             other => self.apply_row_event(other),
         }

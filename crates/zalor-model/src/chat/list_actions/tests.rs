@@ -654,6 +654,7 @@ fn stored_hits_join_the_results_without_duplicates() {
                 message: text("old", "bob", 5, "Báo cáo cũ"),
             },
         ],
+        scope: Default::default(),
     }));
     let r = search(&s, "bao cao");
     let ids: Vec<&str> = r.messages.iter().map(|m| m.msg.as_str()).collect();
@@ -661,9 +662,9 @@ fn stored_hits_join_the_results_without_duplicates() {
     assert!(ids.contains(&"m1") && ids.contains(&"old"));
     // Hits for another query are not mixed in.
     assert_eq!(search(&s, "bao").messages.len(), 1);
-    assert!(s.search_stored("  ").is_none());
+    assert!(s.search_stored("  ", &Default::default()).is_none());
     assert!(matches!(
-        s.search_stored("bao cao"),
+        s.search_stored("bao cao", &Default::default()),
         Some(Command::List(ListCommand::SearchStored { .. }))
     ));
 }

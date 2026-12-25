@@ -114,6 +114,7 @@ fn search_finds_no_chat_person_or_stored_message_that_may_be_hidden() {
                 reactions: Reactions::default(),
             },
         }],
+        scope: Default::default(),
     }));
     assert!(!crate::search::search(&s, "secret").is_empty());
     s.apply(hidden_set(&["h"]));

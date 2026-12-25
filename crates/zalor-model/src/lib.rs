@@ -76,6 +76,8 @@ pub use chat::outbox;
 pub use chat::recent_search;
 pub use chat::search;
 pub use chat::search_filter;
+pub use chat::search_syntax;
+pub use chat::search_text;
 pub use chat::segments;
 pub use chat::starred;
 pub use chat::vanish;

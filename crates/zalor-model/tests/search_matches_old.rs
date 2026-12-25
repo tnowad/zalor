@@ -49,39 +49,17 @@ fn old_fold_char(c: char) -> Option<char> {
         .map_or(Some(lower), |(_, base)| Some(*base))
 }
 
+/// How one text scores now: marks and other readings changed it on purpose and are tested
+/// beside [`Query`]; what this test holds is what is collected and in which order.
 fn old_score(q: &Query, text: &str) -> Option<u32> {
-    let folded: String = text.chars().filter_map(old_fold_char).collect();
-    let joined = q.tokens().join(" ");
-    let words = || folded.split(|c: char| !c.is_alphanumeric());
-    if folded.split_whitespace().collect::<Vec<_>>().join(" ") == joined {
-        return Some(100);
-    }
-    if !q.tokens().iter().all(|t| folded.contains(t.as_str())) {
-        return None;
-    }
-    if folded.starts_with(joined.as_str()) {
-        Some(80)
-    } else if words().any(|w| w.starts_with(q.tokens()[0].as_str()))
-        && folded.contains(joined.as_str())
-    {
-        Some(65)
-    } else if folded.contains(joined.as_str()) {
-        Some(50)
-    } else if q
-        .tokens()
-        .iter()
-        .all(|t| words().any(|w| w.starts_with(t.as_str())))
-    {
-        Some(40)
-    } else {
-        Some(25)
-    }
+    q.score(text)
 }
 
 /// `search` with the messages narrowed by sender and date (and, for files, type). The
 /// filter applies before the hits are capped, so a narrow filter still finds old messages.
 /// Contacts and groups are not filtered, as in the original.
 fn old_search(state: &State, raw: &str, filter: &Filter) -> SearchResults {
+    // Filters alone now list what passes them; that is new.
     let Some(q) = Query::new(raw) else {
         return SearchResults::default();
     };
@@ -455,6 +433,7 @@ fn change(s: &mut State, r: &mut Rng) {
             ClientEvent::List(ListEvent::StoredHits {
                 query: query(r),
                 hits,
+                scope: Default::default(),
             })
         }
         10 if r.below(4) == 0 => ClientEvent::LoggedIn(account(["me", "1"][r.below(2)])),
@@ -496,6 +475,9 @@ fn search_finds_what_it_found_before_in_the_same_order() {
             } else {
                 Filter::default()
             };
+            if Query::new(&raw).is_none() && filter.is_active() {
+                continue;
+            }
             let new = search_filtered(&s, &raw, &filter);
             let old = old_search(&s, &raw, &filter);
             assert!(

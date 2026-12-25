@@ -107,7 +107,9 @@ pub enum ListCommand {
     },
     /// Find messages in the synced history on disk (answer: [`ListEvent::StoredHits`]).
     SearchStored {
+        /// The words; empty when only filters were given.
         query: String,
+        filter: crate::search_filter::Filter,
     },
     /// Mute (`until_ms` is the end, [`MUTE_FOREVER`] for none) or unmute (`None`) on the
     /// account's server-side list. `now_ms` is the start of the mute.
@@ -317,7 +319,11 @@ pub enum ListEvent {
     /// The hidden chats could not be read. Says nothing about which chats are hidden.
     HiddenUnavailable,
     /// Messages of the synced history that match `query`.
-    StoredHits { query: String, hits: Vec<StoredHit> },
+    StoredHits {
+        query: String,
+        hits: Vec<StoredHit>,
+        scope: SearchScope,
+    },
     /// The account's mutes on the server (at sign-in).
     MutesLoaded(Vec<MuteEntry>),
     /// Another device muted or unmuted one conversation.
@@ -351,6 +357,17 @@ zalo_redact::redacted_debug!(
         Reported,
     }
 );
+
+/// How much of what is on this device a search looked through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchScope {
+    /// The oldest message kept here.
+    pub oldest: Option<crate::ids::Timestamp>,
+    /// Conversations with messages kept here.
+    pub chats: usize,
+    /// There may be more matches than were returned.
+    pub more: bool,
+}
 
 /// A message found in the synced history on disk.
 #[derive(Clone, PartialEq, Eq)]
@@ -444,7 +461,7 @@ pub(crate) struct ListMeta {
     pub next_ticket: u64,
     pub undo: HashMap<u64, Undo>,
     /// The last synced-history search: its query and what it found.
-    pub stored: Option<(String, Vec<StoredHit>)>,
+    pub stored: Option<(String, Vec<StoredHit>, SearchScope)>,
     /// Mute changes from the server, until the window's settings take them.
     pub mute_inbox: Vec<MuteUpdate>,
     /// Nicknames by friend, and the real names they cover while one is set.
