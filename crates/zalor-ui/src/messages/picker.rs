@@ -150,6 +150,37 @@ pub fn list(
     }
 }
 
+/// Chats suggested at once.
+const SUGGESTED: usize = 5;
+
+/// Moves the rows of the chats the account writes to most to the top, marked as suggested
+/// ([`State::suggested_chats`]); `chat` is the chat a row stands for.
+pub(crate) fn suggest_first(
+    state: &State,
+    rows: &mut Vec<PickRow>,
+    chat: impl Fn(&PickRow) -> Option<ConvId>,
+) {
+    let now = crate::time_fmt::now();
+    let suggested = state.suggested_chats(now, SUGGESTED);
+    let mut top = 0;
+    for conv in &suggested {
+        let found = rows[top..]
+            .iter()
+            .position(|r| chat(r).as_ref() == Some(conv));
+        if let Some(at) = found {
+            let mut row = rows.remove(top + at);
+            let tag = t("catchup.suggested");
+            row.detail = if row.detail.is_empty() {
+                tag.to_owned()
+            } else {
+                format!("{tag} · {}", row.detail)
+            };
+            rows.insert(top, row);
+            top += 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

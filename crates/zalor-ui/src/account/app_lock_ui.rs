@@ -641,14 +641,14 @@ impl AppLock {
     /// The line under the field: the lockout and its countdown, or "Wrong passcode".
     fn alert_line(&self, ui: &mut Ui, secs: Option<u64>, p: &theme::Palette) {
         if let Some(secs) = secs {
-            ui.label(RichText::new(t("applock.many_tries")).color(p.error));
+            crate::components::note::error(ui, t("applock.many_tries"));
             ui.label(
                 RichText::new(countdown_hms(secs))
                     .font(theme::semibold(text::LARGE))
                     .color(p.error),
             );
         } else if self.wrong {
-            ui.label(RichText::new(t("applock.wrong")).color(p.error));
+            crate::components::note::error(ui, t("applock.wrong"));
         }
     }
 
@@ -881,21 +881,17 @@ impl Dialog {
                 }
                 ui.add_space(space::S);
                 if let Some(secs) = locked_secs {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {}",
-                            t("applock.many_tries"),
-                            countdown_ms(secs)
-                        ))
-                        .color(p.error),
+                    crate::components::note::error(
+                        ui,
+                        format!("{} {}", t("applock.many_tries"), countdown_ms(secs)),
                     );
                 } else if let Some(alert) = self.alert {
-                    ui.label(
-                        RichText::new(match alert {
+                    crate::components::note::error(
+                        ui,
+                        match alert {
                             Alert::Different => t("applock.different"),
                             Alert::Wrong => t("applock.wrong_dialog"),
-                        })
-                        .color(p.error),
+                        },
                     );
                 }
             });

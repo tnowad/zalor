@@ -664,3 +664,69 @@ pub(crate) fn day_number(now: i64) -> i64 {
         i64::from(chrono::Datelike::num_days_from_ce(&d)) - 719_163
     })
 }
+
+#[cfg(test)]
+mod finger_tests {
+    use zalor_model::gallery::GalleryEvent;
+    use zalor_model::{Account, ClientEvent, ConvId, Conversation, ConversationKind, UserId};
+
+    use super::*;
+
+    #[test]
+    fn the_gallery_fits_a_finger() {
+        let (commands, _kept) = std::sync::mpsc::channel();
+        let model = crate::model::SharedModel::new(
+            Box::new(commands),
+            &crate::model::ModelOptions::default(),
+        );
+        let mut core = model.lock();
+        core.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        core.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("g"),
+            ConversationKind::Group { member_count: 3 },
+            "Gia đình",
+        )]));
+        core.state_mut().open_gallery();
+        let items = (0..6)
+            .map(|n| GalleryItem {
+                conv: ConvId::new("g"),
+                msg: MsgId::new(n.to_string()),
+                part: 0,
+                sender: UserId::new("me"),
+                ts: zalor_model::Timestamp(1_700_000_000_000 + n),
+                kind: zalor_model::gallery::GalleryKind::File,
+                name: "Báo cáo quý 4.pdf".into(),
+                url: format!("https://file.zdn.vn/{n}"),
+                thumb: None,
+                full: None,
+                size: 3,
+                ttl: 0,
+            })
+            .collect();
+        core.apply(ClientEvent::Gallery(GalleryEvent::Loaded {
+            items,
+            truncated: false,
+        }));
+        let cx = Cx {
+            now: 1_800_000_000_000,
+            copies: true,
+            notifications: true,
+            cloud: true,
+        };
+        for selecting in [false, true] {
+            let mut page = Gallery {
+                selecting,
+                ..Gallery::default()
+            };
+            let mut prefs = GalleryPrefs::default();
+            crate::responsive_tests::fits_a_finger("gallery", |ui| {
+                page.show(ui, core.state(), &mut prefs, cx);
+            });
+        }
+    }
+}

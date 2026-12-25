@@ -109,6 +109,11 @@ impl<'a> Footer<'a> {
         let mut choice = None;
         let mut pressed = None;
         let height = input_mode::target(ui.ctx(), size::BUTTON);
+        // Enter never removes anything.
+        let submitted = crate::components::text_field::take_submit(ui.ctx());
+        if submitted && self.enabled && !self.busy && self.kind == ButtonKind::Primary {
+            choice = Some(Choice::Confirm);
+        }
         Frame::new()
             .inner_margin(Margin::symmetric(if self.flush { 0 } else { pad::XL }, 0))
             .show(ui, |ui| {

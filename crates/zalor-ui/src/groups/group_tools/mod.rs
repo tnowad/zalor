@@ -456,7 +456,10 @@ fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {
                             .state()
                             .conversation(&d.conv)
                             .map_or(d.conv.as_str(), |c| c.name.as_str());
-                        ui.weak(format!("{place} · {}", time::when(d.at)));
+                        crate::components::note::muted(
+                            ui,
+                            format!("{place} · {}", time::when(d.at)),
+                        );
                     });
                 ui.add_space(space::S);
             }

@@ -1,3 +1,4 @@
+mod catch_up;
 mod diagnostics_flow;
 mod gallery_scenes;
 mod organise;

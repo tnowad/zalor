@@ -376,11 +376,7 @@ fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
         && form.deadline.quick == Quick::Other
         && time::parse(&form.deadline.date, &form.deadline.time).is_none()
     {
-        ui.label(
-            RichText::new(t("tools.err_deadline"))
-                .size(text::CAPTION)
-                .color(p.error),
-        );
+        crate::components::note::error(ui, t("tools.err_deadline"));
     }
 }
 
@@ -495,9 +491,8 @@ fn left(ui: &mut Ui, form: &mut PollForm, width: f32, height: f32) {
         form.draft.options.push(String::new());
     }
     if let Some(e) = &form.error {
-        let p = theme::palette(ui);
         ui.add_space(space::S);
-        ui.label(RichText::new(e).size(text::SMALL).color(p.error));
+        crate::components::note::error(ui, e);
     }
     ui.add_space(space::L);
 }

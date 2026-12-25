@@ -88,6 +88,17 @@ All of this stays on this device: Zalo and your phone do not see it.
   **Snooze message…** reminds you of one message. zalor has to be running.
 - **Select conversations** lets you do one thing to several chats, with **Undo**.
 
+## Catch up after being away
+
+The lightning button above the chat list (or Ctrl+Shift+A, or the command palette) opens "Catch up": what is new, the most important
+first, each with the reason. A tick marks a chat as read; "Undo" stays for a few seconds. The
+sender is not told unless you switch that on under "Options". "Waiting" shows questions nobody
+has answered yet, yours and theirs; a dismissed one can be taken back. "Options" also has the daily summary (counts only) and the
+suggested chats, which you can clear or switch off.
+
+A chat with many new messages shows "Since you were away" above it, with jumps to the first
+unread, mentions, replies, polls and files, and a summary of who wrote and which links came.
+
 ## Make it comfortable
 
 In **Settings** > **General** you can change the **Theme**, the **Language**,

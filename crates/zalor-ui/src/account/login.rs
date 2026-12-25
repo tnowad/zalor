@@ -98,7 +98,7 @@ fn save_qr_row(ui: &mut Ui, saver: &QrSaver, login: &QrLogin, last: &mut Option<
             ui.label(t("login.qr_saved"));
         }
         Some((generation, false)) if generation == login.generation => {
-            ui.colored_label(ui.visuals().error_fg_color, t("login.qr_save_failed"));
+            crate::components::note::error(ui, t("login.qr_save_failed"));
         }
         _ => {}
     }
@@ -316,7 +316,7 @@ impl LoginScreen {
                             }
                         }
                         QrPhase::Failed { reason } => {
-                            ui.colored_label(ui.visuals().error_fg_color, reason);
+                            crate::components::note::error(ui, reason);
                             if Button::primary(t("login.try_again")).show(ui).clicked() {
                                 action = Some(LoginAction::StartQr);
                             }

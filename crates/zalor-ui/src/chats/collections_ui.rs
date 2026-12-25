@@ -243,7 +243,7 @@ impl CollectionsUi {
             .hint(t("collections.name"))
             .char_limit(MAX_NAME)
             .show(ui);
-        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let entered = crate::components::text_field::entered(ui, &field);
         ui.add_space(space::S);
         let ready = !self.name.trim().is_empty();
         let pressed = Button::secondary(button).enabled(ready).show(ui).clicked();

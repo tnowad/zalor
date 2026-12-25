@@ -316,7 +316,7 @@ fn sound_for(settings: &Settings, toast: &Toast) -> SoundChoice {
     };
     match latest.kind {
         NoticeKind::Reaction => reactions,
-        NoticeKind::Birthday | NoticeKind::Snooze => reminders,
+        NoticeKind::Birthday | NoticeKind::Snooze | NoticeKind::CatchUp => reminders,
         NoticeKind::Message if latest.reminder => reminders,
         NoticeKind::Message if latest.mention => mentions,
         NoticeKind::Message if latest.group => groups,

@@ -268,6 +268,8 @@ impl Board {
         let (group, ts_ms) = (notice.group, notice.ts.millis());
         let hidden = locked || notice.private;
         let request = notice.request;
+        // The daily summary is of no chat: nothing to answer, mark or keep a shortcut to.
+        let no_chat = notice.kind == NoticeKind::CatchUp;
         let channel = if request || notice.reminder || notice.kind != NoticeKind::Message {
             Channel::Other
         } else if notice.mention {
@@ -324,11 +326,11 @@ impl Board {
             title,
             group: group && !hidden,
             lines: Vec::new(),
-            actions: !hidden && !request,
+            actions: !hidden && !request && !no_chat,
             alert,
             channel,
             avatar_url,
-            named: !hidden && !request && preview,
+            named: !hidden && !request && !no_chat && preview,
         };
         thread.post = Some(post.clone());
         Post {
@@ -505,6 +507,14 @@ mod tests {
             private: false,
             kind: NoticeKind::Message,
         }
+    }
+
+    #[test]
+    fn the_daily_summary_offers_no_reply_and_no_shortcut() {
+        let mut summary = notice("catchup:", "2 chats");
+        summary.kind = NoticeKind::CatchUp;
+        let post = Board::default().push(summary, true, false, Instant::now());
+        assert!(!post.actions && !post.named);
     }
 
     #[test]

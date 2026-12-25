@@ -341,7 +341,7 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
     let go = if me.search.is_empty() {
         true
     } else if asks || me.ask_first {
-        edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        crate::components::text_field::entered(ui, &edit)
     } else {
         let wait = SEARCH_DELAY - (now - me.edited_at);
         if wait > 0.0 && !edit.lost_focus() {
