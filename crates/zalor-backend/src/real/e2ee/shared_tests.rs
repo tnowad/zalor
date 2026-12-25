@@ -287,8 +287,9 @@ fn a_removed_lock_file_does_not_split_the_processes() {
     let dir = TempDir::new("zalor-e2ee-removed");
     let mine = open(dir.path());
     add(&mine, "start");
-    let mut other = Other::start(dir.path());
     std::fs::remove_file(store_path(dir.path(), UID).with_extension("lock")).unwrap();
+    // Started afterwards, it makes a new lock file.
+    let mut other = Other::start(dir.path());
     assert_eq!(other.ask("add theirs"), "true");
     add(&mine, "mine");
     assert!(mine.flush());

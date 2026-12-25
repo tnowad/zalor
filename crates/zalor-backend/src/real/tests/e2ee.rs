@@ -835,6 +835,38 @@ fn group_sender_keys_messages_and_sends() {
     assert_eq!(zalo_e2ee::content::number_from(&id), Some(46_990));
 }
 
+/// The ratchet and sender keys cannot be kept: neither our sender key (561) nor the message
+/// made with it leaves. Were the key still sent, the send would wait for its answer.
+#[test]
+fn no_sender_key_or_group_message_leaves_while_the_store_cannot_be_written() {
+    use zalo_client::api::GetGroupInfo;
+    let (mut h, mut conn) = locked_group();
+    let lock = store_path(h.dir.path(), UID).with_extension("lock");
+    let held = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .unwrap();
+    held.lock().unwrap();
+    h.http.push_ok(
+        &url::<GetGroupInfo>(),
+        200,
+        &ok(&json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList": [format!("{UID}_0"), "u2_0"]}}})),
+    );
+    let id = send_now(&mut h, &g1(), "nhóm");
+    let member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+    answer(&h, &mut conn, 541, &json!({"err": 0, "keys": []}));
+    answer(
+        &h,
+        &mut conn,
+        541,
+        &json!({"err": 0, "keys": [{"uid": "u2", "err": 0, "keys": [bundle_item(&member)]}]}),
+    );
+    refused(&mut h, &g1(), id);
+    let group_url = format!("{}/api/e2ee/pc/group/sms", host(DomainType::ChatE2eeGroup));
+    assert!(h.http.requests_to(&group_url).is_empty());
+}
+
 /// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.
 pub(super) fn locked_group() -> (Harness, ServerConn) {
     const MEMBER: &str = "u2";
