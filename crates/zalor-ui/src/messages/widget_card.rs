@@ -350,7 +350,7 @@ fn held_picture(ui: &Ui, url: &str, rect: Rect) {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let rows = (rect.height() / line).max(1.0) as usize;
     let width = (rect.width() - 8.0).max(20.0);
-    let galley = crate::media::host_label(ui.painter(), words, &host, font, color, width, rows);
+    let galley = crate::media::host_label(ui.painter(), words, &host, &font, color, width, rows);
     let at = rect.center() - galley.size() / 2.0;
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))

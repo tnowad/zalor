@@ -681,7 +681,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     let label = tf("media.load_from", &[("host", &host)]);
                     let wide = Rect::from_center_size(retry.center(), vec2(280.0, height));
                     if text_button(ui, wide, &label, "load") {
-                        crate::media::allow(&ctx, &s.url);
+                        crate::media::allow(ctx, &s.url);
                         s.error = None;
                     }
                 } else if text_button(ui, retry, t("video.retry"), "retry")
