@@ -1,5 +1,5 @@
 use anyhow::Context as _;
-use clap::Parser as _;
+use clap::{CommandFactory as _, FromArgMatches as _};
 use cli::{BackupCmd, Cli, Command};
 
 mod account;
@@ -16,6 +16,7 @@ mod login;
 mod qr;
 mod read;
 mod rowstate;
+mod secret;
 mod sync;
 mod table;
 mod tail;
@@ -48,7 +49,9 @@ fn run() -> anyhow::Result<()> {
     }
     logger.init();
     zalo_client::install_crypto_provider();
-    match Cli::parse().command {
+    let matches = Cli::command().get_matches();
+    secret::warn_exposed(&matches);
+    match Cli::from_arg_matches(&matches)?.command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,
         Command::Logout => account::logout()?,
         Command::Whoami => account::whoami()?,
@@ -76,7 +79,10 @@ fn run() -> anyhow::Result<()> {
             input,
             out_dir,
             key,
+            key_file,
+            ask_key,
         }) => {
+            let key = secret::backup_key(key, key_file.as_deref(), ask_key)?;
             let files = zalo_backup::decrypt_to_dir(&input, &out_dir, &key, |name| {
                 println!("extracted {name}");
             })

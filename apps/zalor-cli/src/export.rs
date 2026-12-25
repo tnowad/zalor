@@ -20,6 +20,7 @@ use crate::cli::{ExportArgs, Format, Language};
 use crate::exit::{EXIT_CANCELLED, EXIT_NOT_FOUND, Failure};
 use crate::local::Local;
 use crate::read::{now_ms, range};
+use crate::secret;
 
 /// Between two downloads.
 const DOWNLOAD_GAP: Duration = Duration::from_secs(1);
@@ -43,12 +44,10 @@ fn target(args: &ExportArgs) -> anyhow::Result<Target> {
         .output
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    // `--password "$UNSET"` must not end in a file that is not encrypted.
-    if args.password.as_deref() == Some("") {
-        bail!("the password is empty");
-    }
+    let elsewhere = args.ask_password || args.password_file.is_some();
     if !zip {
-        if args.password.is_some() {
+        // Said before anything is asked for or read.
+        if args.password.is_some() || elsewhere {
             bail!("only a zip file can have a password: name the output something.zip");
         }
         return Ok(Target::Folder(args.output.clone()));
@@ -56,9 +55,20 @@ fn target(args: &ExportArgs) -> anyhow::Result<Target> {
     if args.output.exists() {
         bail!("{} exists already", args.output.display());
     }
+    let password = if args.ask_password {
+        Some(secret::ask_new("Password of the zip file", secret::ask)?)
+    } else if let Some(file) = &args.password_file {
+        Some(secret::from_file(file)?)
+    } else {
+        args.password.clone()
+    };
+    // `--password "$UNSET"` must not end in a file that is not encrypted.
+    if password.as_deref() == Some("") {
+        bail!("the password is empty");
+    }
     Ok(Target::Zip {
         path: args.output.clone(),
-        password: args.password.clone(),
+        password,
     })
 }
 
@@ -236,7 +246,13 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
         Some(Language::Vi) => zalor_ui::Lang::Vi,
         None => zalor_ui::i18n::detect_system(),
     };
-    if args.password.is_none() {
+    if !matches!(
+        &target,
+        Target::Zip {
+            password: Some(_),
+            ..
+        }
+    ) {
         eprintln!(
             "Note: the export is not encrypted. Which chats are end-to-end encrypted is not \
              known to this command: their messages are readable in it like all others."
@@ -321,5 +337,45 @@ mod permission_tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use clap::Parser as _;
+
+    use super::*;
+    use crate::cli::{Cli, Command};
+
+    #[test]
+    fn a_password_file_encrypts_the_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pw");
+        std::fs::write(&file, "correct horse\n").unwrap();
+        let target_of = |out: &str| {
+            let out = dir.path().join(out).display().to_string();
+            let file = file.display().to_string();
+            let line = [
+                "zalor",
+                "export",
+                "--all",
+                "-o",
+                &out,
+                "--password-file",
+                &file,
+            ];
+            let Command::Export(args) = Cli::try_parse_from(line).unwrap().command else {
+                panic!("an export")
+            };
+            target(&args)
+        };
+        let Ok(Target::Zip { password, .. }) = target_of("a.zip") else {
+            panic!("a zip")
+        };
+        assert_eq!(password.as_deref(), Some("correct horse"));
+        // A folder cannot be encrypted: that is said, not passed over.
+        assert!(target_of("folder").is_err());
+        std::fs::write(&file, "\n").unwrap();
+        assert!(target_of("b.zip").is_err());
     }
 }

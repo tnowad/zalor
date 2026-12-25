@@ -119,9 +119,16 @@ pub enum BackupCmd {
         input: PathBuf,
         /// Directory to write the extracted files into
         out_dir: PathBuf,
-        /// Backup private key (prefer the env var to keep it out of shell history)
+        /// Backup private key. Asked for when none is given. On the command line it can be
+        /// read by other programs: prefer --key-file, --ask-key or the variable
         #[arg(long, env = "ZALOR_BACKUP_KEY", hide_env_values = true)]
-        key: String,
+        key: Option<String>,
+        /// Read the key from this file; `-` is standard input
+        #[arg(long, value_name = "PATH", conflicts_with = "ask_key")]
+        key_file: Option<PathBuf>,
+        /// Ask for the key on the terminal, without showing it
+        #[arg(long)]
+        ask_key: bool,
     },
 }
 
@@ -264,7 +271,8 @@ pub struct ExportArgs {
     #[arg(short, long, value_name = "PATH")]
     pub output: PathBuf,
     /// Encrypt the zip file (AES-256, for 7-Zip or WinZip). The file names inside stay
-    /// visible; they are numbers, not chat or file names
+    /// visible; they are numbers, not chat or file names. On the command line it can be read
+    /// by other programs: prefer --password-file, --ask-password or the variable
     #[allow(clippy::doc_markdown)] // shown in --help as it is
     #[arg(
         long,
@@ -273,6 +281,12 @@ pub struct ExportArgs {
         hide_env_values = true
     )]
     pub password: Option<String>,
+    /// Encrypt with the password in this file; `-` is standard input
+    #[arg(long, value_name = "PATH", conflicts_with = "ask_password")]
+    pub password_file: Option<PathBuf>,
+    /// Encrypt with a password asked for on the terminal (twice), without showing it
+    #[arg(long)]
+    pub ask_password: bool,
     /// What to write (all three by default)
     #[arg(long, value_enum, value_delimiter = ',')]
     pub format: Vec<Format>,
