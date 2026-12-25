@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
+  focus is being drawn.
 - A picture pasted while a voice message is being recorded, or where only admins write, says why
   it was not added. On the web a waiting picture no longer goes into a chat opened later.
 - Messages held while another zalor process has the key store go as soon as it lets go of it,
@@ -155,10 +157,6 @@
 - With disappearing messages on, only chats that changed are looked through for the next one due.
 - Filtering the chat list by label, the birthday reminder and the Android home widget do less
   work with many chats and friends. Android keeps less picture memory.
-### Fixed
-
-- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
-  focus is being drawn.
 
 ## 0.1.1-nightly.20261225.2
 
