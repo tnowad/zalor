@@ -187,7 +187,10 @@ public final class FileActions {
 
     // ---- Shares from other apps ----
 
-    /** Takes a SEND or SEND_MULTIPLE intent; anything else is ignored. */
+    /**
+     * Takes a SEND or SEND_MULTIPLE intent, or text selected in another app (PROCESS_TEXT);
+     * anything else is ignored.
+     */
     void receive(Intent intent) {
         if (intent == null
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
@@ -195,7 +198,8 @@ public final class FileActions {
         }
         String action = intent.getAction();
         boolean multiple = Intent.ACTION_SEND_MULTIPLE.equals(action);
-        if (!multiple && !Intent.ACTION_SEND.equals(action)) {
+        boolean selected = Intent.ACTION_PROCESS_TEXT.equals(action);
+        if (!multiple && !selected && !Intent.ACTION_SEND.equals(action)) {
             return;
         }
         List<Uri> uris = new ArrayList<>();
@@ -210,8 +214,11 @@ public final class FileActions {
                     }
                 }
             } else {
-                add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
-                CharSequence extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (!selected) {
+                    add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
+                }
+                CharSequence extra = intent.getCharSequenceExtra(
+                        selected ? Intent.EXTRA_PROCESS_TEXT : Intent.EXTRA_TEXT);
                 if (extra != null) {
                     int length = Math.min(extra.length(), MAX_TEXT_CHARS);
                     // Never half of a surrogate pair.

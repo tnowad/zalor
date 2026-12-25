@@ -15,10 +15,11 @@ use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
-    android_a11y, android_ime, keyboard, mobile_notify,
+    android_a11y, android_ime, android_window, keyboard, mobile_notify,
 };
 
-/// How often the content rect is read again while nothing else repaints the window.
+/// How often the content rect is read again while nothing else repaints the window, where the
+/// activity does not report the insets (before Android 11).
 const INSETS_POLL: Duration = Duration::from_millis(250);
 
 /// How long a finger rests before it counts as a right-click, in seconds (egui's own long
@@ -82,6 +83,7 @@ pub fn launch_android(
                 ime: Bridge::default(),
                 layer,
                 modifiers: egui::Modifiers::NONE,
+                told: None,
             }))
         }),
     )
@@ -115,35 +117,48 @@ struct AndroidShell {
     layer: Arc<Mutex<android_a11y::State>>,
     /// The modifiers last told to egui.
     modifiers: egui::Modifiers,
+    /// What the window was last told: whether Back closes something, and whether it is dark.
+    told: Option<(bool, bool)>,
 }
 
 impl AndroidShell {
     /// The parts of the window the system bars and the soft keyboard cover, in points.
     fn insets(&self, ctx: &egui::Context) -> Option<egui::SafeAreaInsets> {
-        let window = self.android_app.native_window()?;
-        let content = self.android_app.content_rect();
-        // Before the first layout the content rect is empty.
-        if content.right <= content.left || content.bottom <= content.top {
-            return None;
-        }
+        let [left, top, right, bottom] = if let Some(reported) = android_window::insets() {
+            reported
+        } else {
+            let window = self.android_app.native_window()?;
+            let content = self.android_app.content_rect();
+            // Before the first layout the content rect is empty.
+            if content.right <= content.left || content.bottom <= content.top {
+                return None;
+            }
+            [
+                content.left,
+                content.top,
+                window.width() - content.right,
+                window.height() - content.bottom,
+            ]
+        };
         let ppp = ctx.pixels_per_point();
         let points = |px: i32| f64::from(px.max(0)) as f32 / ppp;
         Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
-            left: points(content.left),
-            right: points(window.width() - content.right),
-            top: points(content.top),
-            bottom: points(window.height() - content.bottom),
+            left: points(left),
+            right: points(right),
+            top: points(top),
+            bottom: points(bottom),
         }))
     }
 }
 
 impl eframe::App for AndroidShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(if ctx.input(egui::InputState::any_touches) {
-            TOUCH_POLL
-        } else {
-            INSETS_POLL
-        });
+        // Otherwise nothing wakes the window: it sleeps until something happens.
+        if ctx.input(egui::InputState::any_touches) {
+            ctx.request_repaint_after(TOUCH_POLL);
+        } else if android_window::insets().is_none() {
+            ctx.request_repaint_after(INSETS_POLL);
+        }
         eframe::App::logic(&mut self.inner, ctx, frame);
     }
 
@@ -182,6 +197,14 @@ impl eframe::App for AndroidShell {
         if self.ime.has_pending() {
             ctx.request_repaint();
         }
+        let now = (
+            self.inner.back_depth(ctx) > 0,
+            ctx.global_style().visuals.dark_mode,
+        );
+        if self.told != Some(now) {
+            self.told = Some(now);
+            android_window::tell(&self.android_app, now.0, now.1);
+        }
         // Last, so that nothing else of this frame reads a zoom that is about to change.
         if let Some(system) = system_config::current() {
             system_config::follow_font_scale(ctx, system);
@@ -194,6 +217,16 @@ impl eframe::App for AndroidShell {
         }
         if let Some(system) = system_config::current() {
             system_config::follow_theme(system, raw_input);
+        }
+        if android_window::take_back() {
+            // As the key would have arrived before Android 13 gave Back to a callback.
+            raw_input.events.extend([true, false].map(|pressed| egui::Event::Key {
+                key: egui::Key::BrowserBack,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }));
         }
         let mut events = Vec::with_capacity(raw_input.events.len());
         for mut event in raw_input.events.drain(..) {

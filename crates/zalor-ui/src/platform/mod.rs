@@ -8,6 +8,7 @@
 //! tested on the desktop.
 
 #[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod a11y_bridge;
 #[cfg(target_os = "android")]
 pub(crate) mod android;
@@ -15,6 +16,8 @@ pub(crate) mod android;
 pub(crate) mod android_a11y;
 #[cfg(target_os = "android")]
 pub(crate) mod android_ime;
+#[cfg(target_os = "android")]
+pub(crate) mod android_window;
 pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;
@@ -23,6 +26,7 @@ pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
 pub(crate) mod private_file;
 #[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod pointer;
 pub mod stored;
 pub mod system_config;

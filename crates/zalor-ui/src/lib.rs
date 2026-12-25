@@ -97,15 +97,17 @@ use messages::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use platform::files;
+#[cfg(any(target_os = "android", test))]
+use platform::a11y_bridge;
 #[cfg(target_os = "android")]
-use platform::{a11y_bridge, ime_bridge, pointer};
+use platform::{ime_bridge, pointer};
 use platform::keyboard;
 use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
 #[cfg(target_os = "android")]
-use platform::{android, android_a11y, android_ime};
+use platform::{android, android_a11y, android_ime, android_window};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,

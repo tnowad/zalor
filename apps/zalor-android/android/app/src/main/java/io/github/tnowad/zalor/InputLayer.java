@@ -192,7 +192,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                 flags,
                 PixelFormat.TRANSLUCENT);
-        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.gravity = Gravity.TOP | Gravity.START;
         params.token = activity.getWindow().getDecorView().getWindowToken();
         params.setTitle("zalor");
         if (Build.VERSION.SDK_INT >= 28) {
@@ -391,11 +391,6 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 hovered = id;
             }
             return true;
-        }
-
-        @Override
-        public boolean onCapturedPointerEvent(MotionEvent event) {
-            return false;
         }
     }
 

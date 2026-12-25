@@ -22,6 +22,7 @@ public class ZalorActivity extends NativeActivity {
     private BackupFolder backups;
     private Guard guard;
     private InputLayer layer;
+    private SystemUi systemUi;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -45,6 +46,8 @@ public class ZalorActivity extends NativeActivity {
         ime.requestFocus();
         layer = new InputLayer(this, ime, files);
         layer.start();
+        systemUi = new SystemUi(this);
+        systemUi.attach();
         Notify.attach(this, savedInstanceState == null);
     }
 
@@ -64,6 +67,15 @@ public class ZalorActivity extends NativeActivity {
     protected void onDestroy() {
         layer.stop();
         super.onDestroy();
+    }
+
+    /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
+    public void windowState(boolean back, boolean dark) {
+        runOnUiThread(() -> {
+            if (systemUi != null) {
+                systemUi.update(back, dark);
+            }
+        });
     }
 
     /** Called from the Rust thread (crates/zalor-ui/src/platform/android_a11y.rs). */
