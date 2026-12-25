@@ -368,7 +368,7 @@ pub(super) fn row(
     note: Option<&str>,
     menu: &mut MenuOutput,
 ) -> bool {
-    let (rect, response) =
+    let (rect, mut response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
     response.widget_info(|| {
@@ -384,6 +384,7 @@ pub(super) fn row(
     if !ui.is_rect_visible(rect) {
         return false;
     }
+    crate::components::row_swipe::opens_menu(ui, &mut response);
     response.context_menu(|ui| {
         menu_body(ui, |ui| {
             chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);

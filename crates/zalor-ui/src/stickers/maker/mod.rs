@@ -454,12 +454,14 @@ fn controls(ui: &mut Ui, e: &mut Editing) {
         Tool::Colour => {
             let label = ui.label(t("maker.tolerance"));
             ui.spacing_mut().slider_width = ui.available_width();
+            crate::components::touch_rows(ui);
             ui.add(egui::Slider::new(&mut e.tolerance, 0..=128).show_value(false))
                 .labelled_by(label.id);
         }
         Tool::Erase => {
             let label = ui.label(t("maker.brush"));
             ui.spacing_mut().slider_width = ui.available_width();
+            crate::components::touch_rows(ui);
             ui.add(egui::Slider::new(&mut e.brush, 4.0..=64.0).show_value(false))
                 .labelled_by(label.id);
         }

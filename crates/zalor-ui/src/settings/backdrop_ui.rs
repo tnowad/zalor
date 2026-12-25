@@ -289,6 +289,7 @@ fn picture_controls(ui: &mut Ui, chosen: &mut Option<Backdrop>) {
     }
     let label = ui.label(t("look.dim"));
     ui.spacing_mut().interact_size.y = input_mode::target(ui.ctx(), ui.spacing().interact_size.y);
+    crate::components::touch_rows(ui);
     ui.add(egui::Slider::new(dim, 0..=crate::look::MAX_DIM).suffix("%"))
         .labelled_by(label.id);
 }

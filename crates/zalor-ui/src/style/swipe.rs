@@ -8,7 +8,7 @@ use egui::{Pos2, Vec2, vec2};
 /// Travel before the axis is chosen.
 const SLOP: f32 = 10.0;
 /// Travel along the axis that makes a swipe however slowly it was done.
-const DISTANCE: f32 = 64.0;
+pub(crate) const DISTANCE: f32 = 64.0;
 /// Travel that is enough when it was a flick.
 const FLICK_DISTANCE: f32 = 24.0;
 /// Average speed of a flick, points per second.

@@ -188,12 +188,13 @@ impl ChatList {
         now: Timestamp,
     ) {
         let pinned = folder == Folder::MediaBox && state.organizer().media_box_pinned;
-        let response = folder_row(ui, folder, line, pinned, now);
+        let mut response = folder_row(ui, folder, line, pinned, now);
         if response.clicked() {
             self.folder = Some(folder);
         }
         if folder == Folder::MediaBox {
             let mut action = None;
+            crate::components::row_swipe::opens_menu(ui, &mut response);
             response.context_menu(|ui| {
                 menu_body(ui, |ui| menu_items(ui, folder, pinned, false, &mut action));
             });

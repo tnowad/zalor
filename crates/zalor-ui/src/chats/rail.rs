@@ -549,14 +549,17 @@ pub enum Tool {
     Labels,
     AutoReply,
     CallHistory,
+    /// Locks at once, as the keys do: a finger has no keys.
+    LockNow,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [
+    pub const ALL: [Tool; 5] = [
         Tool::CallHistory,
         Tool::QuickMessages,
         Tool::Labels,
         Tool::AutoReply,
+        Tool::LockNow,
     ];
 
     pub fn label_key(self) -> &'static str {
@@ -565,6 +568,7 @@ impl Tool {
             Tool::Labels => "list.manage_labels",
             Tool::AutoReply => "autoreply.title",
             Tool::CallHistory => "calls.history",
+            Tool::LockNow => "tools.lock_now",
         }
     }
 }

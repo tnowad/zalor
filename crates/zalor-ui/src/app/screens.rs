@@ -283,6 +283,9 @@ impl UiApp {
             crate::rail::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
             crate::rail::Tool::AutoReply => crate::autoreply_ui::request(ctx),
             crate::rail::Tool::CallHistory => self.call_history.open(),
+            crate::rail::Tool::LockNow => {
+                self.run_shortcut(ctx, core, crate::shortcuts::Action::LockApp);
+            }
             crate::rail::Tool::Labels => {
                 // The label dialog is drawn with the chat list.
                 self.section = Section::Messages;

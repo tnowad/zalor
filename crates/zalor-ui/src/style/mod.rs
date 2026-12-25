@@ -12,6 +12,7 @@ pub(crate) mod layout;
 pub mod look;
 pub(crate) mod modal;
 pub(crate) mod swipe;
+pub(crate) mod touch_guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod system_font;
 pub(crate) mod texture;

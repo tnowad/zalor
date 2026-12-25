@@ -732,6 +732,10 @@ impl Gallery {
             if IconButton::new(icons::X, t("gal.done")).show(ui).clicked() {
                 self.stop_selecting();
             }
+            if Button::text(t("gal.select_all")).show(ui).clicked() {
+                self.selection.clear();
+                self.select(&ctx, 0..self.view.items.len());
+            }
             ui.label(
                 RichText::new(tf("msg.selected_n", &[("n", &n.to_string())]))
                     .font(theme::semibold(text::BODY))

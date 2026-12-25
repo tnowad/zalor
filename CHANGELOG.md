@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Touch
+- Two fingers never press a button, a chat row swipes left to its menu, folders are sorted by dragging, the chat list's edge and every slider are finger sized, long press is as quick on touchscreen laptops and in the browser as on a phone, and "Lock now" and "Select all" no longer need a keyboard.
+
 ### Agenda
 - Android: with zalor closed, the system's alarms still remind, without saying of what; they
   are set again after a restart of the phone, a change of its clock or time zone (a repeat
