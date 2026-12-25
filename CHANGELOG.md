@@ -19,8 +19,6 @@
 
 ### Fixed
 
-- The app no longer freezes for good when a picture finishes loading at the moment the keyboard
-  focus is being drawn.
 - A picture pasted while a voice message is being recorded, or where only admins write, says why
   it was not added. On the web a waiting picture no longer goes into a chat opened later.
 - Messages held while another zalor process has the key store go as soon as it lets go of it,
