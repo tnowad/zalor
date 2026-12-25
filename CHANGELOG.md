@@ -234,7 +234,8 @@
   1 GiB on phones), and says so before unpacking one that needs more.
 - The sign-in screen says that zalor is not Zalo's, the risk to the account and that signing in
   can sign out other web or PC sessions; an empty chat list names a next step; the chat title
-  has more room on a narrow screen; plainer words in Settings.
+  has more room on a narrow screen; plainer words in Settings; the two preview switches sit under
+  the one that turns them off.
 - A voice message sent on to another site names that site on the card before the press that
   loads it, as pictures and videos do.
 - A Zalo address that sends a download on to another site is not followed by itself: it now says

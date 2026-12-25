@@ -249,21 +249,24 @@ fn notification_switches(
         Some(t("settings.notify_preview_hint")),
         on,
     );
+    // Indented: these two are parts of the switch above, which turns them off too.
     let previews = on && *preview;
-    switch::setting(
-        ui,
-        preview_direct,
-        t("settings.notify_preview_direct"),
-        None,
-        previews && *direct,
-    );
-    switch::setting(
-        ui,
-        preview_groups,
-        t("settings.notify_preview_groups"),
-        None,
-        previews && *groups,
-    );
+    ui.indent("notify-previews", |ui| {
+        switch::setting(
+            ui,
+            preview_direct,
+            t("settings.notify_preview_direct"),
+            None,
+            previews && *direct,
+        );
+        switch::setting(
+            ui,
+            preview_groups,
+            t("settings.notify_preview_groups"),
+            None,
+            previews && *groups,
+        );
+    });
     switch::setting(ui, reactions, t("settings.notify_reactions"), None, on);
     switch::setting(ui, birthdays, t("settings.notify_birthdays"), None, on);
     switch::setting(

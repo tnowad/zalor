@@ -1,5 +1,9 @@
 # Chats
 
+What has not been tried against real Zalo: signing in and listing chats have worked with a real
+account, but sending, replying, forwarding, recalling, deleting, pinning, starring and the actions
+on a whole chat have only run against made-up data. They may fail or behave differently.
+
 ## Start or open a chat
 
 Click a chat in the list. To write to someone new, open **Contacts**, choose a friend, or press

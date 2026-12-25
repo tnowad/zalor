@@ -309,6 +309,9 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
 
 1. Bump `version` in `[workspace.package]` (root `Cargo.toml`), `_version` in the PKGBUILD and add
    a `<release>` to the metainfo.
+   Change the version lines of the root `README.md` too: the paragraphs that start "New since
+   the nightly" and "Also new since that nightly" (drop what the release now has), "this table
+   follows ...", the Android and Flatpak rows, and what has not been tried with real Zalo.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `release.yml` checks the tag against the workspace version, builds:
    - Linux x86_64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`): AppImage, tarball, `.deb`

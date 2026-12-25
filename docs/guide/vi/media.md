@@ -1,5 +1,9 @@
 # Ảnh, file và giọng nói
 
+Những gì chưa được thử với Zalo thật: việc gửi ảnh, tệp, thư mục, tin nhắn thoại, danh thiếp và
+ảnh chụp màn hình, cùng việc tải, phát và lưu những gì bạn nhận, mới chỉ chạy với dữ liệu giả.
+Chúng có thể lỗi hoặc hoạt động khác.
+
 ## Gửi
 
 - Ảnh: **Gửi hình ảnh**. Bật **Gửi ảnh HD** nếu muốn ảnh đẹp hơn.
