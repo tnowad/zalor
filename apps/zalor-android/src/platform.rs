@@ -199,6 +199,13 @@ impl Platform for Android {
         self.with_path(jni_str!("shareFile"), file);
     }
 
+    fn forget_handed_out(&self) {
+        self.with_files(|env, files| {
+            env.call_method(files, jni_str!("forgetOut"), jni_sig!(() -> void), &[])?;
+            Ok(())
+        });
+    }
+
     fn drags_out(&self) -> bool {
         true
     }
@@ -207,17 +214,6 @@ impl Platform for Android {
         match what {
             Dragged::File(path) => self.with_path(jni_str!("dragFile"), &path),
             Dragged::Text(text) => self.with_string(jni_str!("dragText"), &text),
-            Dragged::Bytes { name, bytes } => self.with_files(|env, files| {
-                let name = env.new_string(&name)?;
-                let bytes = env.byte_array_from_slice(&bytes)?;
-                env.call_method(
-                    files,
-                    jni_str!("dragBytes"),
-                    jni_sig!((java.lang.String, [jbyte]) -> void),
-                    &[JValue::Object(&name), JValue::Object(&bytes)],
-                )?;
-                Ok(())
-            }),
         }
     }
 

@@ -669,23 +669,6 @@ public final class FileActions {
     }
 
     /** Called from the Rust thread. */
-    public void dragBytes(String name, byte[] bytes) {
-        worker.execute(() -> {
-            try {
-                expireOut();
-                File file = new File(fresh("out"), name);
-                try (OutputStream out = new java.io.FileOutputStream(file)) {
-                    out.write(bytes);
-                }
-                drag(FileProvider.getUriForFile(
-                        activity, activity.getPackageName() + ".files", file));
-            } catch (IOException | RuntimeException e) {
-                // No room, or a name the file system does not take: nothing is dragged.
-            }
-        });
-    }
-
-    /** Called from the Rust thread. */
     public void dragText(String text) {
         activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, null, text));
     }
@@ -798,6 +781,11 @@ public final class FileActions {
             throw new IOException("no space");
         }
         return directory;
+    }
+
+    /** Called from the Rust thread, at sign-out. */
+    public void forgetOut() {
+        worker.execute(() -> delete(new File(shared(), "out")));
     }
 
     private void expireOut() {

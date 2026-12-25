@@ -1086,6 +1086,9 @@ impl UiApp {
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
             discard_copies(&crate::platform::drop_shares());
+            if let Some(platform) = crate::platform::get() {
+                platform.forget_handed_out();
+            }
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;

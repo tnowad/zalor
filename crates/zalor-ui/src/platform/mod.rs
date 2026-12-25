@@ -93,6 +93,8 @@ pub trait Platform: Send + Sync {
     }
     /// Hands `text` to the app for `action`.
     fn text_action(&self, _action: outward::TextAction, _text: &str) {}
+    /// Deletes the copies that were handed to other apps: the account they are from left.
+    fn forget_handed_out(&self) {}
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
 }
