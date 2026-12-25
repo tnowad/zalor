@@ -2500,6 +2500,7 @@ outbox.send = Send
 outbox.retry = Send again
 outbox.edit = Edit
 outbox.edit_too_late = It is already being sent, so it cannot be edited. Recall it once it has arrived.
+outbox.already_sending = It was already being sent, so it may still arrive. Recall it once it has.
 outbox.send_held = Send all that waited
 outbox.failed = Not sent: {reason}
 outbox.ask_title = Send again?

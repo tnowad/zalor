@@ -88,6 +88,7 @@ pub(super) fn item(conv: &str, id: u64, text: &str, state: Saved) -> Item {
         backlog: false,
         chosen: None,
         state,
+        or_else: None,
         payload: Payload::Text(text.into()),
     }
 }

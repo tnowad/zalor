@@ -180,8 +180,22 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
         }
         // What waits for a chat that is deleted or whose person is blocked stays, unsent.
         Command::List(ListCommand::Delete { ref conv, .. }) => {
-            live.outbox
+            let sending = live
+                .outbox
                 .stop_chat(conv, CHAT_DELETED, &live.events, &live.fence);
+            // The chat is gone from view: what is already being sent does not stay unsaid.
+            for (id, upload) in sending {
+                if upload {
+                    // Files not yet asked of the server stay here; one that still goes is
+                    // told of when it arrives.
+                    live.attachments.cancel(LocalId(id));
+                } else {
+                    live.emit(ClientEvent::OutboxRemoved {
+                        local_id: LocalId(id),
+                        removed: false,
+                    });
+                }
+            }
         }
         Command::Contacts(ContactsCommand::Block { ref user }) => {
             let conv = map::conv_id(ThreadKind::User, user.as_str());
@@ -242,6 +256,7 @@ fn queue<T: Transport + 'static>(
         encrypted,
         backlog,
         state: Saved::Waiting,
+        or_else: None,
         chosen: None,
         payload: payload.clone(),
     });
@@ -588,6 +603,7 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
             encrypted: true,
             backlog: false,
             state: Saved::Sending,
+            or_else: None,
             chosen: None,
             payload: Payload::Text(text.to_owned()),
         });
@@ -707,8 +723,9 @@ async fn deliver<T: Transport + 'static>(
         let _ = written.await;
     }
     let outbox = live.outbox.clone();
-    if !outbox.is_written() {
-        // A kill now would leave the disk saying it was never sent: so it is not.
+    if !outbox.is_written() || outbox.is_stopped(&item) {
+        // A kill now would leave the disk saying it was never sent, and what the user stopped
+        // since it was picked has not left yet: neither is sent.
         let mut inner = outbox.lock();
         if let Some(&key) = item.ids.first()
             && inner.running.remove(&key).is_some()
@@ -722,8 +739,20 @@ async fn deliver<T: Transport + 'static>(
         return;
     }
     // In its own task, so that a send that panics leaves its message unconfirmed, not stuck.
-    if let Err(e) = tokio::spawn(send(live.clone(), item)).await {
-        log::warn!("a queued send ended badly: {e}");
+    let task = tokio::spawn(send(live.clone(), item));
+    let abort = task.abort_handle();
+    let ended = live
+        .fence
+        .run(async {
+            if let Err(e) = task.await {
+                log::warn!("a queued send ended badly: {e}");
+            }
+        })
+        .await;
+    if !ended {
+        // Signed out: nothing more of it leaves (the files of a batch still to go).
+        abort.abort();
+        return;
     }
     let mut inner = outbox.lock();
     // Still this try's mark: not settled already, and not tried again since.

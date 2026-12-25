@@ -30,6 +30,10 @@ Limits to know before you rely on it:
   chats send as usual. A message that has to wait goes by itself once the keys are free.
 - A group seen encrypted is remembered also on a device that is not set up.
 ### Fixed
+- Taking a message back while it is on its way: deleting it, cancelling an upload, deleting its
+  chat, holding the queue or signing out no longer shows it as gone or lets it go out later by
+  itself. A message stays in view until it is really removed; one already being sent is said
+  so. Cancelling a file that had not started in a batch now stops it.
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
