@@ -403,16 +403,23 @@ impl ChatList {
                 .collect()
         };
         if rows.is_empty() && favorite.is_none() {
-            EmptyState::new(if mentions.is_some() {
-                t("list.no_mention_conversations")
+            let (said, next) = if mentions.is_some() {
+                (t("list.no_mention_conversations"), None)
             } else if unread_only {
-                t("list.no_unread_conversations")
+                (t("list.no_unread_conversations"), None)
             } else if filter.is_some() {
-                t("list.no_label_conversations")
+                (t("list.no_label_conversations"), None)
             } else {
-                t("chats.no_conversations")
-            })
-            .show(ui);
+                (
+                    t("chats.no_conversations"),
+                    Some(t("chats.no_conversations_next")),
+                )
+            };
+            let mut empty = EmptyState::new(said);
+            if let Some(next) = next {
+                empty = empty.detail(next);
+            }
+            empty.show(ui);
             return None;
         }
 

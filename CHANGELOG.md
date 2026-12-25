@@ -232,6 +232,9 @@
 - A call kept in the corner and a video in the corner no longer cover each other.
 - Importing a Zalo PC backup takes no more memory than a third of what is free (at most 4 GiB,
   1 GiB on phones), and says so before unpacking one that needs more.
+- The sign-in screen says that zalor is not Zalo's, the risk to the account and that signing in
+  can sign out other web or PC sessions; an empty chat list names a next step; the chat title
+  has more room on a narrow screen; plainer words in Settings.
 - A voice message sent on to another site names that site on the card before the press that
   loads it, as pictures and videos do.
 - A Zalo address that sends a download on to another site is not followed by itself: it now says
