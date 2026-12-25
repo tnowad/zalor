@@ -84,11 +84,6 @@ impl State {
             .get_mut(conv)
             .and_then(|w| w.uid_for_server(target).map(|uid| (w, uid)));
         let Some((window, uid)) = loaded else {
-            // The message may be in the history without being on screen.
-            self.log_history(HistoryOp::LiveEnd {
-                conv: conv.clone(),
-                end: end.clone(),
-            });
             if !self
                 .live_ends
                 .iter()
@@ -98,6 +93,11 @@ impl State {
                 if self.live_ends.len() >= MAX_EARLY_ENDS {
                     self.live_ends.pop_front();
                 }
+                // The message may be in the history without being on screen.
+                self.log_history(HistoryOp::LiveEnd {
+                    conv: conv.clone(),
+                    end: end.clone(),
+                });
                 self.live_ends.push_back((conv.clone(), end));
             }
             return true;

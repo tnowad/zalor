@@ -3068,6 +3068,7 @@ sticker.own = Sticker tự tạo
 sticker.made_none = Bạn chưa tạo sticker nào
 sticker.made_note = Sticker của bạn được lưu trên thiết bị này và trong bản sao lưu, và được gửi dưới dạng ảnh.
 sticker.not_saved = Không lưu được trên thiết bị này. Hãy giải phóng dung lượng rồi thử lại.
+sticker.made_not_saved = Không lưu được sticker trên thiết bị này. Hãy giải phóng dung lượng: zalor sẽ lưu ngay khi có thể, miễn là vẫn đang chạy.
 sticker.remove_sure = Xóa vĩnh viễn?
 sticker.hide = Ẩn
 sticker.unhide = Hiện

@@ -257,7 +257,7 @@ fn a_snooze_notice_says_nothing_of_a_locked_or_hidden_chat() {
     snooze(&mut core, 100);
     let first = core.due_notices(Timestamp(100)).remove(0);
     assert!(says(&first).contains("1234"), "{}", says(&first));
-    let mut lock = crate::app_lock_ui::AppLock::new(&Default::default());
+    let mut lock = crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
     let mut store = zalor_model::app_lock::LockStore::default();
     let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20);
     store.set("me", entry);

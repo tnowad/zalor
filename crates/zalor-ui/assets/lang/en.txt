@@ -3068,6 +3068,7 @@ sticker.own = Sticker made by me
 sticker.made_none = You have not made any sticker yet
 sticker.made_note = Your stickers are kept on this device and in backups, and are sent as pictures.
 sticker.not_saved = Could not save this on the device. Free some space and try again.
+sticker.made_not_saved = Could not save the sticker on this device. Free some space: zalor saves it as soon as it can, as long as it keeps running.
 sticker.remove_sure = Remove for good?
 sticker.hide = Hide
 sticker.unhide = Show

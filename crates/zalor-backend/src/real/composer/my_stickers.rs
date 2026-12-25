@@ -3,6 +3,7 @@
 //! the backup. They are not a cache, so "clear cache" leaves them. The pictures are in a file of
 //! their own, as they are large and change seldom.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,6 +51,45 @@ struct Picture {
 fn file(root: &Path, dir: &str, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join(dir).join(format!("{uid}.json")))
+}
+
+/// Stickers made that could not be written, by the file they belong in: the picture is not
+/// lost with a full disk. Written with the next read that can.
+static UNSAVED: Mutex<BTreeMap<PathBuf, Vec<OwnSticker>>> = Mutex::new(BTreeMap::new());
+
+fn unsaved() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Vec<OwnSticker>>> {
+    UNSAVED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Signing out: what was not written yet goes too.
+pub(in crate::real) fn forget(root: &Path, uid: &str) {
+    if let Some(path) = file(root, OWN, uid) {
+        unsaved().remove(&path);
+    }
+}
+
+/// Writes what an earlier attempt could not. Under [`LOCK`].
+fn retry(root: &Path, uid: &str) {
+    let Some(path) = file(root, OWN, uid) else {
+        return;
+    };
+    let Some(waiting) = unsaved().get(&path).cloned() else {
+        return;
+    };
+    // Never over a file that is there and cannot be read.
+    if read::<Vec<Picture>>(root, OWN, uid).is_none() {
+        return;
+    }
+    let mut my = MyStickers {
+        own: own(root, uid),
+        ..MyStickers::default()
+    };
+    for sticker in waiting.into_iter().rev() {
+        my.apply(MyStickersEdit::AddOwn(sticker));
+    }
+    if write(root, OWN, uid, &encoded(&my.own)) {
+        unsaved().remove(&path);
+    }
 }
 
 /// Held over each read and rewrite: the client thread edits while a restore merges.
@@ -149,6 +189,7 @@ fn own(root: &Path, uid: &str) -> Vec<OwnSticker> {
 }
 
 fn load(root: &Path, uid: &str) -> MyStickers {
+    retry(root, uid);
     let k = kept(root, uid);
     MyStickers {
         own: own(root, uid),
@@ -174,6 +215,10 @@ fn edit(root: &Path, uid: &str, change: MyStickersEdit) -> (MyStickers, bool) {
     if !readable {
         return (my, false);
     }
+    let made = match &change {
+        MyStickersEdit::AddOwn(sticker) => Some(sticker.clone()),
+        _ => None,
+    };
     if !my.apply(change) {
         return (my, true);
     }
@@ -191,7 +236,13 @@ fn edit(root: &Path, uid: &str, change: MyStickersEdit) -> (MyStickers, bool) {
     if saved {
         (my, true)
     } else {
-        (load(root, uid), false)
+        let after = load(root, uid);
+        if let Some(sticker) = made
+            && let Some(path) = file(root, OWN, uid)
+        {
+            unsaved().entry(path).or_default().insert(0, sticker);
+        }
+        (after, false)
     }
 }
 
@@ -302,13 +353,18 @@ pub(super) fn command<T: Transport + 'static>(live: &Live<T>, command: MySticker
         }
         MyStickersCommand::Edit(change) => {
             let mut saved = true;
+            let said = if matches!(*change, MyStickersEdit::AddOwn(_)) {
+                "sticker.made_not_saved"
+            } else {
+                "sticker.not_saved"
+            };
             live.fence.write(|| {
                 let (after, ok) = edit(root, &live.uid, *change);
                 (my, saved) = (Some(after), ok);
             });
             if !saved {
                 live.emit(ClientEvent::Error {
-                    message: zalor_ui::i18n::t("sticker.not_saved").into(),
+                    message: zalor_ui::i18n::t(said).into(),
                 });
             }
         }
@@ -380,6 +436,29 @@ mod tests {
     fn used(root: &Path, id: &str) {
         let used = MyStickersEdit::GifUsed(gif(id, "https://x.test/a"));
         assert!(edit(root, "1", used).1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sticker_that_could_not_be_written_is_written_later() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = zalo_client::testing::TempDir::new("zalor-my-stickers-full");
+        let root = dir.path();
+        edit(root, "1", MyStickersEdit::AddOwn(sticker(5)));
+        let folder = root.join(OWN);
+        let mode =
+            |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        // Root writes all the same: nothing to see then.
+        if std::fs::write(folder.join("probe"), b"").is_ok() {
+            return;
+        }
+        let (my, saved) = edit(root, "1", MyStickersEdit::AddOwn(sticker(6)));
+        assert!(!saved);
+        assert_eq!(my.own, [sticker(5)]);
+        mode(0o700);
+        assert_eq!(load(root, "1").own, [sticker(6), sticker(5)]);
+        assert!(unsaved().get(&file(root, OWN, "1").unwrap()).is_none());
     }
 
     #[test]

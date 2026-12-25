@@ -187,6 +187,7 @@ fn forget_backup_key<P: Platform>(platform: &P, setup: Option<&Path>, uid: &str)
 /// say whose it is goes only when `unnamed_key` (the account is the one signing out).
 fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
     search_index::forget(uid);
+    crate::real::composer::my_stickers::forget(root, uid);
     // The cache writer may be writing this account from what the model held a moment ago.
     let _files = crate::cache::signing_out(root, uid);
     let _one = download_index::changing();

@@ -129,7 +129,13 @@ fn an_end_that_changes_nothing_leaves_the_row_and_the_history_alone() {
         receive(&mut s, end(id, "lan", "nowhere", "23"));
     }
     assert_eq!(rev(&s), before);
-    assert!(s.take_history_ops().is_empty());
+    // Only the one of a message that is not on screen, and once.
+    let ops = s.take_history_ops();
+    assert!(
+        matches!(&ops[..], [crate::HistoryOp::LiveEnd { end, .. }] if end.target().as_str() == "nowhere"),
+        "{}",
+        ops.len()
+    );
 }
 
 #[test]
