@@ -287,6 +287,8 @@ pub enum Command {
     /// Read or set the disappearing-message time ([`crate::vanish`]); send a change through
     /// [`crate::State::set_conv_ttl`].
     Vanish(crate::vanish::VanishCommand),
+    /// The gallery ([`crate::gallery`]).
+    Gallery(crate::gallery::GalleryCommand),
     /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`](crate::ClientEvent::E2eeDowngradeOffer)).
     DisableE2ee(ConvId),
     /// Set this device up for encrypted chats, or ask the phone again; send it through
@@ -425,6 +427,7 @@ zalo_redact::redacted_debug!(
         CancelDownload,
         Attach,
         Vanish,
+        Gallery,
         DisableE2ee,
         AcknowledgeSecurity,
         E2eeSetup,

@@ -94,6 +94,11 @@ fn ids_of(targets: &[ConvId], kind: ThreadKind) -> Vec<(ConvId, String)> {
 }
 
 /// The forward of `m`, or why it cannot be forwarded.
+/// Whether [`forward_one`] could send this message on.
+pub(super) fn forwardable(m: &GroupMsg) -> Option<()> {
+    item_of(m).ok().map(drop)
+}
+
 fn item_of(m: &GroupMsg) -> Result<ForwardItem, String> {
     forward_item(m).ok_or_else(|| {
         format!(
@@ -132,11 +137,29 @@ async fn forward_many<T: Transport + 'static>(
     note: Option<String>,
     drop_caption: bool,
 ) {
+    let noted = note.is_some();
+    let (sent, failed) = forward_each(&live, &conv, &msgs, &targets, drop_caption, noted).await;
+    if let Some(note) = note {
+        for c in &sent {
+            send_note(&live, c, &note).await;
+        }
+    }
+    live.emit(ClientEvent::Forwarded { sent, failed });
+}
+
+/// Each of `msgs` to all of `targets`: who got something, and who got nothing.
+pub(super) async fn forward_each<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    conv: &ConvId,
+    msgs: &[MsgId],
+    targets: &[ConvId],
+    drop_caption: bool,
+    noted: bool,
+) -> (Vec<ConvId>, Vec<(ConvId, String)>) {
     let mut sent: Vec<ConvId> = Vec::new();
     let mut failed: Vec<(ConvId, String)> = Vec::new();
-    for msg in &msgs {
-        let noted = note.is_some();
-        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone(), drop_caption, noted).await;
+    for msg in msgs {
+        let (ok, bad) = forward_one(live, conv, msg, targets.to_vec(), drop_caption, noted).await;
         for c in ok {
             if !sent.contains(&c) {
                 sent.push(c);
@@ -149,12 +172,7 @@ async fn forward_many<T: Transport + 'static>(
         }
     }
     failed.retain(|(c, _)| !sent.contains(c));
-    if let Some(note) = note {
-        for c in &sent {
-            send_note(&live, c, &note).await;
-        }
-    }
-    live.emit(ClientEvent::Forwarded { sent, failed });
+    (sent, failed)
 }
 
 /// One message to `targets`: where it arrived and where it did not. `noted`: a note follows.
@@ -304,7 +322,7 @@ async fn send_again<T: Transport + 'static>(
 
 /// The note that goes with a forward: a text to the same conversation (encrypted in an E2EE
 /// chat).
-async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: &str) {
+pub(super) async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: &str) {
     if super::e2ee::is_e2ee_chat(live, conv) {
         if let Err(e) = super::e2ee::send_text_to(live, conv, note).await {
             log::warn!("the note of a forward to {conv} failed: {e}");
@@ -470,7 +488,7 @@ async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: 
     }
 }
 
-async fn delete<T: Transport + 'static>(
+pub(super) async fn delete<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     msg: MsgId,

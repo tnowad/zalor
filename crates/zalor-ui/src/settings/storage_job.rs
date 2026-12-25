@@ -28,6 +28,9 @@ pub enum StorageJob {
     },
     /// Delete these downloaded files, named by their URL (the item review list).
     DeleteItems(Vec<String>),
+    /// Delete duplicates found by the gallery: of each group at least one readable copy stays,
+    /// checked at the moment of deleting.
+    DeleteCopies(Vec<CopyGroup>),
     /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
     ClearOtherAccounts,
     /// Delete the message history kept on this device, with the copies synced from the phone.
@@ -49,12 +52,24 @@ zalo_redact::redacted_debug!(
         ClearCache,
         ClearConversations,
         DeleteItems,
+        DeleteCopies,
         ClearOtherAccounts,
         ClearHistory,
         ClearDownloads,
         HistoryLimits,
     }
 );
+
+/// Look-alike downloads to remove, and the ones of the same group that are meant to stay.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CopyGroup {
+    /// Said to be the same file contents.
+    pub exact: bool,
+    pub remove: Vec<String>,
+    pub keep: Vec<String>,
+}
+
+zalo_redact::redacted_debug!(struct CopyGroup { exact });
 
 /// How a finished clean-up ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

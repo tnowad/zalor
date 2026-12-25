@@ -163,6 +163,11 @@ mod tests {
         let dir = temp_dir("round-trip");
         assert_eq!(load(&dir), Settings::default());
         let settings = Settings {
+            gallery: zalor_ui::GalleryPrefs {
+                notify: true,
+                zoom: 2,
+                ..zalor_ui::GalleryPrefs::default()
+            },
             close_to_tray: false,
             notifications: true,
             show_preview: false,

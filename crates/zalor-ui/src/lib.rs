@@ -20,6 +20,7 @@ mod contacts;
 mod conversation;
 pub mod diagnostics;
 pub mod export_ui;
+mod gallery;
 mod groups;
 pub mod i18n;
 mod leaving;
@@ -50,6 +51,7 @@ pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use emoji_picker::KeptEmoji;
+pub use gallery::GalleryPrefs;
 pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
@@ -169,7 +171,9 @@ pub use shell::{
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use speech_ui::Speech;
-pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use storage_job::{
+    CopyGroup, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
+};
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;

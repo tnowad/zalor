@@ -13,7 +13,7 @@
 mod coalesce;
 pub mod dbus;
 pub mod dock;
-mod rules;
+pub(crate) mod rules;
 pub mod sound;
 mod toaster;
 
@@ -33,6 +33,7 @@ pub use coalesce::{CoalesceLimits, Coalescer};
 #[cfg(test)]
 pub use rules::should_notify;
 pub use rules::{Clock, notice_allowed, silenced_by_system, tone_allowed};
+pub(crate) use toaster::on_this_day;
 pub use toaster::{DESKTOP_ENTRY, SystemToaster};
 
 use rules::call_allowed;

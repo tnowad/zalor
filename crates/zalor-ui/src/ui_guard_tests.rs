@@ -42,6 +42,7 @@ const DELIBERATE: &[(&str, usize)] = &[
     // The bank list is long and has a search of its own, which `Dropdown` does not.
     ("attach/dialogs.rs", 1),
     ("chats/chat_list/rows.rs", 1),
+    ("gallery/grid.rs", 6),
     ("chats/rail.rs", 1),
     ("calls/video_view.rs", 1),
     ("calls/video_view/stage.rs", 1),

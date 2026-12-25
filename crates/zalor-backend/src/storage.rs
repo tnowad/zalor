@@ -28,7 +28,9 @@ use zalor_model::storage::{
     ConvKind, ConvUsage, DiskSpace, HistoryAsk, HistoryKeep, MediaItem, MediaType, StorageReport,
 };
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
-use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
+use zalor_ui::{
+    CopyGroup, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker,
+};
 
 use crate::cache::history::{History, Limits};
 use crate::lock_order::{self, Rank};
@@ -635,6 +637,67 @@ pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u
     })
 }
 
+/// [`delete_items`] for duplicates: what each group would remove is looked at again first, and
+/// one readable copy of every content (of every group, when they only look alike) stays. The
+/// review that chose them may be old.
+pub fn delete_copies(dirs: &Dirs, account: &str, groups: &[CopyGroup]) -> io::Result<u64> {
+    let index = download_index::load(&dirs.data, account);
+    let going: HashSet<&str> = groups
+        .iter()
+        .flat_map(|g| g.remove.iter().map(String::as_str))
+        .collect();
+    let path_of: HashMap<&str, (&str, u64)> = index
+        .entries()
+        .map(|(url, e)| (url, (e.path.as_str(), e.size)))
+        .collect();
+    // Two names may be one file.
+    let going_paths: HashSet<&str> = going
+        .iter()
+        .filter_map(|u| path_of.get(u).map(|p| p.0))
+        .collect();
+    let read = |url: &str| {
+        let (path, size) = path_of.get(url)?;
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        (meta.is_file() && meta.len() == *size)
+            .then(|| std::fs::read(path).ok())
+            .flatten()
+    };
+    let mut urls = Vec::new();
+    for group in groups {
+        let kept: Vec<Vec<u8>> = group
+            .keep
+            .iter()
+            .filter(|u| {
+                !going.contains(u.as_str())
+                    && path_of
+                        .get(u.as_str())
+                        .is_some_and(|p| !going_paths.contains(p.0))
+            })
+            .filter_map(|u| read(u))
+            .collect();
+        // Contents of which a copy has been left in place.
+        let mut left: Vec<Vec<u8>> = Vec::new();
+        let mut one_left = !kept.is_empty();
+        for url in &group.remove {
+            let Some(content) = read(url) else {
+                continue;
+            };
+            let has_copy = if group.exact {
+                kept.contains(&content) || left.contains(&content)
+            } else {
+                one_left
+            };
+            if has_copy {
+                urls.push(url.clone());
+            } else {
+                left.push(content);
+                one_left = true;
+            }
+        }
+    }
+    delete_items(dirs, account, &urls)
+}
+
 /// Removes the data of every account but `account`. Their login and keys (`session.json`,
 /// `e2ee/`, trust links) stay, so signing in to one again still works.
 pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
@@ -791,6 +854,10 @@ impl StorageRunner {
             StorageJob::DeleteItems(urls) => Some((
                 StorageJobKind::Conversations,
                 delete_items(dirs, account, urls),
+            )),
+            StorageJob::DeleteCopies(groups) => Some((
+                StorageJobKind::Conversations,
+                delete_copies(dirs, account, groups),
             )),
             StorageJob::ClearHistory => {
                 let Some(_alone) = zalor_model::storage::delete_history_use(account) else {
@@ -1441,6 +1508,37 @@ mod tests {
             })
         );
         assert_eq!(status.report.unwrap().other_account_count, 0);
+    }
+
+    #[test]
+    fn duplicates_leave_one_copy_however_often_the_review_asks() {
+        let root = TempDir::new("zalor-storage-copies");
+        let d = dirs(&root);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        let mut index = DownloadIndex::default();
+        for name in ["a", "b", "c"] {
+            put(&kept.join(name), 10);
+            index.record(name, &kept.join(name), 10, false, now_ms());
+        }
+        download_index::save(&d.data, "me", &index);
+        let group = |remove: &[&str], keep: &[&str], exact| CopyGroup {
+            exact,
+            remove: remove.iter().map(|s| (*s).to_owned()).collect(),
+            keep: keep.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let there = || {
+            ["a", "b", "c"]
+                .into_iter()
+                .filter(|n| kept.join(n).exists())
+                .collect::<Vec<_>>()
+        };
+        delete_copies(&d, "me", &[group(&["b"], &["a"], true)]).unwrap();
+        assert_eq!(there(), ["a", "c"]);
+        // An old review: what it kept is gone, so one of what it removes stays.
+        delete_copies(&d, "me", &[group(&["a", "c"], &["b"], true)]).unwrap();
+        assert_eq!(there(), ["a"]);
+        delete_copies(&d, "me", &[group(&["a"], &["c"], false)]).unwrap();
+        assert_eq!(there(), ["a"]);
     }
 
     /// An index from before names were unique per entry: two URLs on one file. Deleting the

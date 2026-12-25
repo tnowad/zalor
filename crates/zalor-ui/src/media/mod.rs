@@ -57,6 +57,7 @@ const MAX_SIDE: u32 = 512;
 /// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
 /// 16 MB rather than the 64 MB a 4096 px picture would cost.
 const MAX_FULL_SIDE: u32 = 2048;
+const MAX_THUMB_SIDE: u32 = 256;
 /// Decoder threads (native only; the web decodes inline, see [`lookup`]).
 #[cfg(not(target_arch = "wasm32"))]
 const DECODERS: usize = 2;
@@ -66,6 +67,8 @@ const DECODERS: usize = 2;
 enum Size {
     Inline,
     Full,
+    /// A gallery tile: a screenful of them fits the cache.
+    Thumb,
 }
 
 impl Size {
@@ -73,6 +76,7 @@ impl Size {
         match self {
             Self::Inline => MAX_SIDE,
             Self::Full => MAX_FULL_SIDE,
+            Self::Thumb => MAX_THUMB_SIDE,
         }
     }
 }
@@ -430,6 +434,11 @@ pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ui.ctx(), state, url, Size::Inline)
 }
 
+/// The gallery tile's texture for `url`.
+pub(crate) fn thumb_texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ui.ctx(), state, url, Size::Thumb)
+}
+
 /// The full-size texture for `url` (the image viewer).
 pub fn full_texture(ctx: &Context, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ctx, state, url, Size::Full)
@@ -476,7 +485,7 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
     }
     let shared = shared(ctx);
     let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    [Size::Inline, Size::Full].iter().any(|s| {
+    [Size::Inline, Size::Full, Size::Thumb].iter().any(|s| {
         matches!(
             cache.entries.get(&(url.to_owned(), *s)),
             Some(Entry::Broken | Entry::TooLarge(..))

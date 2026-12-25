@@ -67,7 +67,8 @@ use chat::history::{
 };
 use chat::local_history;
 use chat::{
-    actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
+    actions, chat_list, cloud_segments, gallery, remote_delete, social, translate, vanish,
+    voice_text,
 };
 pub(crate) use composer::my_stickers::restore as restore_stickers;
 use composer::{emoji, gif, link, quick_manage, sticker_store};

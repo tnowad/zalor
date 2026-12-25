@@ -20,6 +20,7 @@ mod chat;
 pub mod contacts;
 mod domain;
 mod event;
+pub mod gallery;
 mod group;
 mod ids;
 mod media;
@@ -114,6 +115,7 @@ pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
+pub use state::GALLERY_MAX_ACT;
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};

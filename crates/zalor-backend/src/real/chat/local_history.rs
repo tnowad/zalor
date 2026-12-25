@@ -31,7 +31,7 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
 
 /// [`with`] for a long read: `f` lets others have the files wherever it pauses, and ends with
 /// an error when account files were removed meanwhile.
-async fn with_pauses<T: Transport + 'static, R: Send + 'static>(
+pub(super) async fn with_pauses<T: Transport + 'static, R: Send + 'static>(
     live: &Live<T>,
     f: impl FnOnce(&History, crate::cache::Pause) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
