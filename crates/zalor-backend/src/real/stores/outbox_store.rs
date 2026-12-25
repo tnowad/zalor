@@ -5,7 +5,7 @@
 //! original was moved, or was only a pasted picture or an Android share's temporary copy.
 //! Sign-out removes both ([`crate::real::files::sign_out`]); another account never reads them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -86,19 +86,100 @@ pub(in crate::real) fn choices_path(root: &Path, uid: &str) -> Option<PathBuf> {
     path(root, uid).map(|p| p.with_extension("times.json"))
 }
 
+/// The files whose sealed form was not to be opened when this process read them. What it
+/// writes of them since does not have their content, so it goes beside them, plain, also when
+/// the key has arrived meanwhile: until it is taken in ([`behind`]).
+static BLIND: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+fn blind(path: &Path) -> bool {
+    BLIND
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(path)
+}
+
+fn set_blind(path: &Path, on: bool) {
+    let mut set = BLIND.lock().unwrap_or_else(PoisonError::into_inner);
+    if on {
+        set.insert(path.to_owned());
+    } else {
+        set.remove(path);
+    }
+}
+
+/// Writes `bytes` of a file this process has not seen all of (`None`: nothing is left).
+fn write_blind(path: &Path, bytes: Option<&[u8]>) -> Result<(), String> {
+    match bytes {
+        Some(bytes) => {
+            zalo_client::session::write_private_with(path, bytes, true).map_err(|e| e.to_string())
+        }
+        None => match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// What the sealed form of `path` holds, for one that was not to be opened when it was read
+/// and is now: the caller takes it in and then says so with [`seen`].
+fn late(root: &Path, uid: &str, context: &str, path: &Path) -> Option<Vec<u8>> {
+    if !blind(path) {
+        return None;
+    }
+    match kept::load(root, uid, context, path).ok()?.sealed {
+        Sealed::Content(bytes) => Some(bytes),
+        Sealed::Nothing => Some(b"[]".to_vec()),
+        Sealed::Unreadable => None,
+    }
+}
+
+/// The sealed queue that was behind a lock until now; `None` when there is none such.
+pub(in crate::real) fn behind(root: &Path, uid: &str) -> Option<Vec<Item>> {
+    let bytes = late(root, uid, CONTEXT, &path(root, uid)?)?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The same for the chosen disappearing times.
+pub(in crate::real) fn choices_behind(root: &Path, uid: &str) -> Option<Choices> {
+    let bytes = late(root, uid, TIMES_CONTEXT, &choices_path(root, uid)?)?;
+    serde_json::from_slice::<Vec<(String, i64, i64)>>(&bytes)
+        .ok()
+        .map(choices_of)
+}
+
+/// The caller has taken in what [`behind`] gave: the next write has all of it.
+pub(in crate::real) fn seen(root: &Path, uid: &str) {
+    if let Some(path) = path(root, uid) {
+        set_blind(&path, false);
+    }
+}
+
+pub(in crate::real) fn choices_seen(root: &Path, uid: &str) {
+    if let Some(path) = choices_path(root, uid) {
+        set_blind(&path, false);
+    }
+}
+
+fn choices_of(kept: Vec<(String, i64, i64)>) -> Choices {
+    kept.into_iter()
+        .map(|(conv, ttl, at)| (ConvId::new(conv), (ttl, at)))
+        .collect()
+}
+
 /// The kept choices; none when the file is missing or cannot be read (the user is asked again).
 pub(in crate::real) fn read_choices(root: &Path, uid: &str) -> Choices {
     let kept: Option<Vec<(String, i64, i64)>> = choices_path(root, uid)
-        .and_then(|p| kept::load(root, uid, TIMES_CONTEXT, &p).ok())
+        .and_then(|p| {
+            let kept = kept::load(root, uid, TIMES_CONTEXT, &p).ok()?;
+            set_blind(&p, kept.sealed == Sealed::Unreadable);
+            Some(kept)
+        })
         .and_then(|kept| match (kept.plain, kept.sealed) {
             (Some(bytes), _) | (None, Sealed::Content(bytes)) => Some(bytes),
             (None, _) => None,
         })
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    kept.into_iter()
-        .flatten()
-        .map(|(conv, ttl, at)| (ConvId::new(conv), (ttl, at)))
-        .collect()
+    choices_of(kept.unwrap_or_default())
 }
 
 pub(in crate::real) fn save_choices(root: &Path, uid: &str, choices: &Choices) {
@@ -109,7 +190,12 @@ pub(in crate::real) fn save_choices(root: &Path, uid: &str, choices: &Choices) {
         .iter()
         .map(|(conv, (ttl, at))| (conv.as_str(), *ttl, *at))
         .collect();
-    let written = if kept.is_empty() {
+    let written = if blind(&path) {
+        match serde_json::to_vec(&kept) {
+            Ok(bytes) => write_blind(&path, (!kept.is_empty()).then_some(&bytes[..])),
+            Err(e) => Err(e.to_string()),
+        }
+    } else if kept.is_empty() {
         kept::remove(root, uid, TIMES_CONTEXT, &path).map_err(|e| e.to_string())
     } else {
         serde_json::to_vec(&kept)
@@ -254,15 +340,17 @@ pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
         return Ok(Vec::new());
     };
     let mut behind = None;
-    let stored =
-        kept::load(root, uid, CONTEXT, &path).map(|kept| match (kept.plain, kept.sealed) {
+    let stored = kept::load(root, uid, CONTEXT, &path).map(|kept| {
+        set_blind(&path, kept.sealed == Sealed::Unreadable);
+        match (kept.plain, kept.sealed) {
             (Some(bytes), Sealed::Content(sealed)) => {
                 behind = (sealed != bytes).then_some(sealed);
                 Some(bytes)
             }
             (Some(bytes), _) | (None, Sealed::Content(bytes)) => Some(bytes),
             (None, _) => None,
-        });
+        }
+    });
     match stored {
         Ok(None) => Ok(Vec::new()),
         Ok(Some(bytes)) => serde_json::from_slice(&bytes)
@@ -347,6 +435,15 @@ pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
         if path.with_extension("full").exists() {
             return false;
         }
+    }
+    if blind(&path) {
+        let written = serde_json::to_vec(items)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| write_blind(&path, (!items.is_empty()).then_some(&bytes[..])));
+        if let Err(e) = &written {
+            log::warn!("cannot write the outbox: {e}");
+        }
+        return written.is_ok();
     }
     if items.is_empty() {
         if let Err(e) = kept::remove(root, uid, CONTEXT, &path) {

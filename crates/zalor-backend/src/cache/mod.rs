@@ -22,6 +22,7 @@
 //! `chat-cache/<uid>.json` and `chat-cache.json`, are moved into the folder.
 
 pub mod history;
+mod join;
 mod marks;
 mod photo_text;
 #[cfg(test)]
@@ -93,7 +94,20 @@ pub(crate) fn set_aside_dir(data_dir: &Path, uid: &str) -> Option<PathBuf> {
 
 /// Whether a sealed cache of `uid` waits for its key, so that what is read now is not all.
 pub(crate) fn waiting(data_dir: &Path, uid: &str) -> bool {
-    path_for(data_dir, uid).is_some_and(|folder| beside(&folder, sealed::WAITING).exists())
+    path_for(data_dir, uid).is_some_and(|folder| !waiting_folders(&folder).is_empty())
+}
+
+/// The sealed folders that wait to be joined with `folder`: those moved out of the way, and
+/// those an older zalor set aside as unreadable (it cannot open sealed files). One that was
+/// damaged while plain is kept for whoever wants to look.
+fn waiting_folders(folder: &Path) -> Vec<PathBuf> {
+    sealed::waiting_names(folder)
+        .chain(ASIDE_SUFFIXES.map(|suffix| beside(folder, suffix)))
+        .filter(|w| {
+            store::read_raw(&w.join(store::INDEX))
+                .is_ok_and(|b| zalo_client::at_rest::is_sealed(&b))
+        })
+        .collect()
 }
 
 /// Everything that can hold chats of `uid`: the folder, the file beside it, and what an
@@ -108,7 +122,8 @@ pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
     paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
     paths.push(beside(&folder, ".new"));
     paths.push(beside(&folder, ".old"));
-    paths.push(beside(&folder, sealed::WAITING));
+    paths.extend(sealed::waiting_names(&folder));
+    paths.push(beside(&folder, ".joined"));
     paths.extend(history::path_for(data_dir, uid));
     // The folder before the stub: a folder without its stub is removed at the next start.
     paths.push(folder);
@@ -409,7 +424,6 @@ fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay
     if !sealed::step_aside(&folder) {
         return Err(InTheWay);
     }
-    join_waiting(&folder);
     match store::read_single(&single) {
         Single::Cache(mut snapshot) => {
             keep_older(&folder, &mut snapshot);
@@ -443,39 +457,6 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
         return;
     };
     merge_older(&older.snapshot, newer);
-}
-
-/// A sealed folder that waited for its key, or that an older zalor set aside as unreadable
-/// (it cannot open sealed files), is taken into the one written meanwhile, now that it can be
-/// read. It is removed only once the two are one on the disk.
-fn join_waiting(folder: &Path) {
-    let [first, last] = ASIDE_SUFFIXES;
-    for suffix in [sealed::WAITING, first, last] {
-        let waiting = beside(folder, suffix);
-        // A folder that was damaged while plain is kept for whoever wants to look.
-        let sealed = store::read_raw(&waiting.join(store::INDEX))
-            .is_ok_and(|b| zalo_client::at_rest::is_sealed(&b));
-        if !sealed {
-            continue;
-        }
-        let Ok(older) = store::read_folder(&waiting) else {
-            continue;
-        };
-        let older = older.snapshot;
-        let snapshot = match store::read_folder(folder) {
-            Ok(read) if read.damaged.is_empty() => {
-                let mut newer = read.snapshot;
-                merge_older(&older, &mut newer);
-                newer
-            }
-            Err(store::Unusable::Empty) => older,
-            _ => return,
-        };
-        match save(folder, &snapshot) {
-            Ok(()) => store::remove_path(&waiting),
-            Err(e) => log::warn!("cannot join the sealed chat cache: {}", e.kind()),
-        }
-    }
 }
 
 /// Adds to `newer` what only `older` holds (see [`keep_older`]).
@@ -643,6 +624,7 @@ fn tidy(data_dir: &Path) {
         };
         let [new, old] = [".new", ".old"].map(|suffix| beside(&folder, suffix));
         store::remove_path(&new);
+        store::remove_path(&beside(&folder, ".joined"));
         if fs::symlink_metadata(&folder).is_ok() {
             store::remove_path(&old);
         } else if store::is_real_dir(&old)
@@ -803,6 +785,8 @@ impl CacheSaver {
                 signal.send(Ask::Changed).ok();
             }
         }));
+        // The account whose sealed cache may have to be taken in before anybody signs in.
+        let at_start = startup_account(&data_dir);
         // What `restore` put into the model is as current as the model is now.
         let account = restored.map(|uid| (uid, model.lock().state().data_epoch()));
         #[cfg(test)]
@@ -816,12 +800,14 @@ impl CacheSaver {
             .name("zalor-cache".into())
             .spawn(move || {
                 let mut writer = Writer::new(account);
+                writer.at_start = at_start;
                 let mut retry = false;
                 loop {
                     let next = wait(&rx, interval, retry);
                     // Before reading the model: a change from here on wakes it again.
                     pending.store(false, Ordering::SeqCst);
-                    retry = !writer.tick(&model, &data_dir);
+                    // Looked at again after a while for as long as something waits for a key.
+                    retry = !writer.tick(&model, &data_dir) || writer.awaits(&model, &data_dir);
                     #[cfg(test)]
                     counted.fetch_add(1, Ordering::SeqCst);
                     match next {

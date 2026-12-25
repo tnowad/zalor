@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 mod account_dirs_tests;
+mod aside;
 pub mod backend;
 pub mod backup;
 pub mod cache;

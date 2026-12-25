@@ -186,6 +186,22 @@ impl Ttls {
         ttls
     }
 
+    /// Takes in the choices that were behind a lock at sign-in.
+    pub(in crate::real) fn recover(&self) {
+        let Some(keep) = &self.keep else {
+            return;
+        };
+        let mut known = self.lock();
+        let Some(sealed) = store::choices_behind(&keep.root, &keep.uid) else {
+            return;
+        };
+        for (conv, choice) in sealed {
+            known.chosen.entry(conv).or_insert(choice);
+        }
+        store::choices_seen(&keep.root, &keep.uid);
+        self.persist(&known);
+    }
+
     /// Writes the choices. Called with `known` locked, so writes keep their order.
     fn persist(&self, known: &Known) {
         if let Some(keep) = &self.keep {

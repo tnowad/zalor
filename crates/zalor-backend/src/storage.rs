@@ -168,6 +168,7 @@ fn history_copies(data: &Path, account: &str) -> Vec<PathBuf> {
         // What an interrupted write of it left.
         imported.join(format!("{account}.json.tmp")),
         set_aside,
+        data.join(crate::aside::DIR).join(account),
     ]
 }
 

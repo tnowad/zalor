@@ -312,6 +312,45 @@ impl Outbox {
         })
     }
 
+    /// Takes in the queue that was behind a lock at sign-in, now that the key is there: what
+    /// waited in it is held for the user to send. Written before anything else is.
+    pub(super) fn recover(&self, events: &EventSink, fence: &Fence) {
+        let Some(root) = &self.root else {
+            return;
+        };
+        let mut inner = self.lock();
+        let Some(sealed) = store::behind(root, &self.uid) else {
+            return;
+        };
+        let mut older: Vec<Item> = sealed
+            .into_iter()
+            .filter(|old| inner.items.iter().all(|i| i.ids != old.ids))
+            .collect();
+        for item in &mut older {
+            item.backlog = true;
+            match item.state {
+                Saved::Waiting => item.state = Saved::Held,
+                Saved::Sending => item.state = Saved::Unconfirmed,
+                _ => {}
+            }
+        }
+        inner.items.splice(0..0, older);
+        // An older write still under way is dropped for this one.
+        let ticket = self.writer.ticket();
+        self.writer.run(ticket, || {
+            store::seen(root, &self.uid);
+            write(
+                root,
+                &self.uid,
+                &inner.items,
+                ticket,
+                &self.doubt,
+                &self.unwritten,
+            );
+        });
+        announce(&inner, events, fence);
+    }
+
     /// Whether what was last written of the queue is on disk, and may still be written.
     fn is_written(&self) -> bool {
         !self.unwritten.load(Ordering::SeqCst) && !self.writer.is_closed()

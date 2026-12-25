@@ -14,9 +14,9 @@ use zalo_client::at_rest::NoKey;
 use zalo_client::at_rest::account as data_key;
 use zalor_model::AtRest;
 
-/// How long a sign-in waits for the secret store.
-/// Offers the drafts that were out of reach once a late key is there.
-fn recover_drafts<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &Arc<Live<T>>) {
+/// Takes in what was out of reach at sign-in once a late key is there: the queue, the chosen
+/// times and the drafts.
+fn recover_late<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &Arc<Live<T>>) {
     let live = Arc::downgrade(live);
     drop(tokio::spawn(async move {
         if !matches!(fetch.await, Ok(Ok(()))) {
@@ -30,6 +30,8 @@ fn recover_drafts<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &
         let found = tokio::task::spawn_blocking({
             let live = live.clone();
             move || {
+                live.outbox.recover(&live.events, &live.fence);
+                live.vanish.recover();
                 live.sync_root
                     .as_deref()
                     .map_or_else(Vec::new, |root| live.drafts.recover(root, &live.uid))
@@ -41,6 +43,7 @@ fn recover_drafts<T: Transport + Send + Sync + 'static>(fetch: KeyFetch, live: &
     }));
 }
 
+/// How long a sign-in waits for the secret store.
 const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// A key fetch that outlasted the sign-in's wait.
@@ -376,7 +379,7 @@ impl<P: Platform> Runner<P> {
             e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
             if let Some(fetch) = late_key {
-                recover_drafts(fetch, live);
+                recover_late(fetch, live);
             }
             live.outbox.show(&self.events, &live.fence);
             // Only the process that has the account's queue plans and sends: never twice.
@@ -450,7 +453,9 @@ impl<P: Platform> Runner<P> {
         let uid = uid.to_owned();
         let mut fetch =
             tokio::task::spawn_blocking(move || data_key::open(&root, &uid, keyring.as_deref()));
-        let at_rest = match tokio::time::timeout(KEY_WAIT, &mut fetch).await {
+        let waited = tokio::time::timeout(KEY_WAIT, &mut fetch).await;
+        let late = waited.is_err();
+        let at_rest = match waited {
             Ok(Ok(Ok(()))) => AtRest::ChangingOver,
             Ok(Ok(Err(NoKey::NoStore))) => {
                 log::info!("no secret store: the message history is not encrypted");
@@ -464,7 +469,8 @@ impl<P: Platform> Runner<P> {
                 message: t("err.history_locked").into(),
             });
         }
-        (!fetch.is_finished()).then_some(fetch)
+        // Awaited again only when the wait ran out.
+        late.then_some(fetch)
     }
 
     pub(in crate::real) fn connect_realtime(&mut self, session: &Session, device: &DeviceId) {
