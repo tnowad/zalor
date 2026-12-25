@@ -27,6 +27,10 @@ use crate::model::ModelCore;
 use crate::time_fmt;
 use crate::tokens::{space, text};
 
+/// How many lines a page of the list adds.
+const PAGE: usize = 100;
+/// How long a listing is kept before it is looked at again.
+const FRESH_SECONDS: f64 = 1.0;
 /// How long "Undo" is offered.
 const UNDO_SECONDS: f64 = 10.0;
 const HOUR: i64 = 3_600_000;
@@ -117,6 +121,18 @@ pub(crate) struct AgendaUi {
     form: Option<form::Form>,
     undo: Option<(AgendaUndo, &'static str, f64)>,
     files: files::Files,
+    /// The listing, the days it is of and when it was made.
+    listed: Option<(Listed, Vec<AgendaItem>)>,
+    /// Lines shown beyond the first page.
+    more: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Listed {
+    first: NaiveDate,
+    days: u64,
+    changes: u64,
+    until: f64,
 }
 
 zalo_redact::redacted_debug!(struct AgendaUi { span, kind });
@@ -132,6 +148,9 @@ impl AgendaUi {
         let now = time_fmt::now();
         let today = calendar::today();
         self.files.poll(core);
+        if cfg!(target_arch = "wasm32") {
+            note::muted(ui, t("agenda.web"));
+        }
         self.quick_entry(ui, core, now);
         let spans = [
             (Span::Today, t("agenda.today")),
@@ -151,7 +170,7 @@ impl AgendaUi {
                 (first, u64::try_from(days).unwrap_or(31))
             }
         };
-        let items = items(core.state(), first, days, now);
+        let items = self.listing(ui, core.state(), first, days, now);
         self.filters(ui, core.state(), &items);
         let mut items: Vec<AgendaItem> = items
             .into_iter()
@@ -178,7 +197,8 @@ impl AgendaUi {
         }
         let mut heading = None;
         let mut act = None;
-        for item in &items {
+        let shown = PAGE + self.more;
+        for item in items.iter().take(shown) {
             let date = time_fmt::local_date(Timestamp(item.at));
             if self.span != Span::Month && date != heading {
                 heading = date;
@@ -195,13 +215,46 @@ impl AgendaUi {
                 act = Some((item.clone(), a));
             }
         }
+        if items.len() > shown && Button::secondary(t("agenda.more")).show(ui).clicked() {
+            self.more += PAGE;
+        }
         if let Some((item, act)) = act {
+            self.listed = None;
             self.act(ui, core, &item, &act, &mut asked);
         }
         ui.add_space(space::M);
         asked.catch_up = Button::text(t("catchup.title")).show(ui).clicked();
         self.files.buttons(ui, core);
         asked
+    }
+
+    /// The listing of the days, made anew when something changed or after a moment.
+    fn listing(
+        &mut self,
+        ui: &Ui,
+        state: &State,
+        first: NaiveDate,
+        days: u64,
+        now: Timestamp,
+    ) -> Vec<AgendaItem> {
+        let time = ui.input(|i| i.time);
+        let changes = state.change_count();
+        if let Some((of, items)) = &self.listed
+            && (of.first, of.days, of.changes) == (first, days, changes)
+            && time < of.until
+        {
+            return items.clone();
+        }
+        let items = items(state, first, days, now);
+        let until = time + FRESH_SECONDS;
+        let of = Listed {
+            first,
+            days,
+            changes,
+            until,
+        };
+        self.listed = Some((of, items.clone()));
+        items
     }
 
     /// The dialogs: drawn over everything, each frame.
@@ -269,9 +322,20 @@ impl AgendaUi {
             ui.add_space(space::S);
             return;
         };
-        let at = civil::to_utc(found.when, zone);
-        let mut add = entered;
-        note::muted(ui, describe_time(at));
+        if found.doubt == Some(phrase::Doubt::NoSuchDate) {
+            note::error(ui, t("agenda.quick.no_date"));
+            ui.add_space(space::S);
+            return;
+        }
+        let mut at = civil::to_utc(found.when, zone);
+        let half = found.doubt == Some(phrase::Doubt::HalfOfDay);
+        // Enter does not choose between the morning and the afternoon.
+        let mut add = entered && !half;
+        if half {
+            note::muted(ui, t("agenda.quick.half"));
+        } else {
+            note::muted(ui, describe_time(at));
+        }
         ui.horizontal_wrapped(|ui| {
             touch_rows(ui);
             Dropdown::new("agenda-quick-repeat", t("agenda.repeat")).show(
@@ -280,7 +344,17 @@ impl AgendaUi {
                 &mut self.repeat,
             );
             let ready = !found.rest.is_empty();
-            if ready {
+            if ready && half {
+                // Both readings, to choose between.
+                let other = found.when.ms + 12 * HOUR;
+                for ms in [found.when.ms, other] {
+                    let choice = civil::to_utc(civil::Local { ms }, zone);
+                    let words = when(Timestamp(choice));
+                    if choice > now.millis() && Button::secondary(&words).show(ui).clicked() {
+                        (at, add) = (choice, true);
+                    }
+                }
+            } else if ready {
                 add |= Button::primary(t("agenda.add")).show(ui).clicked();
             } else {
                 note::muted(ui, t("agenda.quick.no_title"));
@@ -311,6 +385,9 @@ impl AgendaUi {
                 chats.push((Some(conv.clone()), chat_name(state, conv)));
             }
         }
+        // A chat hidden since it was picked is not named any more.
+        self.chat
+            .take_if(|c| state.hidden_withheld() || state.is_hidden(c));
         // A chat picked before stays a choice although nothing of it is in this span.
         if let Some(conv) = &self.chat
             && !chats.iter().any(|(c, _)| c.as_ref() == Some(conv))

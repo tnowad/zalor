@@ -8,9 +8,8 @@ use zalor_model::{ConvId, PlannerDue, Timestamp};
 use super::{MessageNotice, ModelCore, NoticeKind};
 use crate::app_prefs::DoNotDisturb;
 use crate::i18n::{t, tf};
+use crate::notify_rules::NO_CHAT;
 
-/// The conversation of a notification that belongs to none: clicking it only brings the window.
-const NO_CHAT: &str = "zalor:planner";
 /// A reminder this late was missed rather than merely due.
 const MISSED: i64 = 10 * 60_000;
 /// From this many missed reminders on, one notification tells of them all.
@@ -33,10 +32,18 @@ pub(super) fn after_quiet(quiet: DoNotDisturb, at: Timestamp) -> Timestamp {
     Timestamp(at.millis() - at.millis().rem_euclid(60_000) + wait * 60_000)
 }
 
-/// Of several that are late, one notice instead of each.
-pub(super) fn gather(mut notices: Vec<MessageNotice>, now: Timestamp) -> Vec<MessageNotice> {
-    // A hidden chat's is in no count.
-    let late = |n: &MessageNotice| !n.private && n.ts.millis() < now.millis() - MISSED;
+/// Of several that are late, one notice instead of each. `muted`: whether a chat is muted.
+pub(super) fn gather(
+    mut notices: Vec<MessageNotice>,
+    muted: impl Fn(&ConvId) -> bool,
+    now: Timestamp,
+) -> Vec<MessageNotice> {
+    // A hidden chat's is in no count, and a muted chat's own rules decide by themselves.
+    let late = |n: &MessageNotice| {
+        !n.private
+            && (n.kind == NoticeKind::Snooze || !muted(&n.conv))
+            && n.ts.millis() < now.millis() - MISSED
+    };
     let missed = notices.iter().filter(|n| late(n)).count();
     if missed >= FLOOD {
         notices.retain(|n| !late(n));
@@ -80,6 +87,19 @@ impl ModelCore {
         }
     }
 
+    /// Asked before a reminder of the agenda is taken as said: whether notifications are held
+    /// back now (switched off, or muted for a while). Held ones are said when let through.
+    pub fn set_reminder_hold(&mut self, held: impl Fn(i64) -> bool + Send + 'static) {
+        self.hold = Some(Box::new(held));
+        self.reschedule();
+    }
+
+    /// Whether a reminder of the agenda has to wait at `now`: busy mode or the hold.
+    pub(super) fn planner_held(&self, now: Timestamp) -> bool {
+        self.state.user_mode().is_busy()
+            || self.hold.as_ref().is_some_and(|held| held(now.millis()))
+    }
+
     pub(super) fn planner_notice(&self, due: &PlannerDue) -> MessageNotice {
         let title = if due.title.is_empty() {
             t("agenda.untitled").to_owned()
@@ -89,6 +109,10 @@ impl ModelCore {
         let preview = format!("\u{23f0} {title}");
         let conv = due.conv.clone().unwrap_or_else(|| ConvId::new(NO_CHAT));
         let mut notice = plain_notice(conv, preview, due.at);
+        if !due.own {
+            // A chat's reminder follows that chat's mute, as the service's own line does.
+            notice.kind = NoticeKind::Message;
+        }
         if let Some(c) = due.conv.as_ref().and_then(|c| self.state.conversation(c)) {
             notice.group = c.is_group();
             notice.conv_name.clone_from(&c.name);
@@ -209,5 +233,71 @@ mod tests {
         assert_eq!(core.next_reminder(now, crate::extra_notices::today()), None);
         login(&mut core);
         assert!(core.due_notices(now).is_empty());
+    }
+
+    #[test]
+    fn a_reminder_waits_while_notifications_are_held_and_is_not_marked_said() {
+        let model = crate::snooze::tests::signed_in();
+        let mut core = model.lock();
+        let now = crate::time_fmt::now();
+        add(&mut core, "a", now, Timestamp(now.millis() - 60_000));
+        core.set_reminder_hold(|_| true);
+        assert!(core.due_notices(now).is_empty());
+        let wake = core
+            .next_reminder(now, crate::extra_notices::today())
+            .unwrap();
+        assert!(wake > now, "no spinning while held");
+        core.set_reminder_hold(|_| false);
+        assert_eq!(texts(&core.due_notices(now)).len(), 1);
+    }
+
+    #[test]
+    fn only_the_accounts_own_reminder_gets_past_a_mute_and_the_message_switches() {
+        let model = crate::snooze::tests::signed_in();
+        let core = model.lock();
+        let due = |own| PlannerDue {
+            title: "x".into(),
+            conv: Some(ConvId::new("u:an")),
+            msg: None,
+            at: Timestamp(0),
+            own,
+        };
+        // With no exception a muted chat's reminders stay muted.
+        let prefs = crate::app_prefs::AppPrefs::default();
+        let mut mutes = crate::mute::MuteList::default();
+        mutes.mute("u:an", crate::mute::FOREVER);
+        let mut rules = crate::notify_rules::Rules::from_prefs(&prefs);
+        rules.mutes = &mutes;
+        rules.direct = false;
+        assert!(rules.notice_allowed(&core.planner_notice(&due(true)), 0, 600));
+        let chats = core.planner_notice(&due(false));
+        assert_eq!(chats.kind, NoticeKind::Message);
+        rules.direct = true;
+        assert!(!rules.notice_allowed(&chats, 0, 600));
+    }
+
+    #[test]
+    fn a_reminder_is_told_over_its_open_chat_and_has_nothing_to_reply_to_without_one() {
+        let model = crate::snooze::tests::signed_in();
+        let core = model.lock();
+        let notice = core.planner_notice(&PlannerDue {
+            title: "x".into(),
+            conv: None,
+            msg: None,
+            at: Timestamp(0),
+            own: true,
+        });
+        let status = crate::shell::ShellStatus {
+            visible: true,
+            focused: true,
+            active: Some(notice.conv.clone()),
+            ..Default::default()
+        };
+        assert!(crate::notify_rules::notice_wanted(true, &status, &notice));
+        let toast = Toast::Conversation {
+            latest: notice,
+            count: 1,
+        };
+        assert!(!toast.has_chat() && toast.conv().is_none());
     }
 }

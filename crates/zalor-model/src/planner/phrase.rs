@@ -25,6 +25,17 @@ pub struct Phrase {
     pub lunar: bool,
     /// The text without the words that say when.
     pub rest: String,
+    /// What is not sure enough to be taken as said.
+    pub doubt: Option<Doubt>,
+}
+
+/// Why a text's time must not be taken as it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    /// A date that no calendar has ("31/4").
+    NoSuchDate,
+    /// A bare small hour ("at 5"): it was read as the morning's, the afternoon's is as likely.
+    HalfOfDay,
 }
 
 zalo_redact::redacted_debug!(struct Phrase { when, timed, lunar });
@@ -32,14 +43,16 @@ zalo_redact::redacted_debug!(struct Phrase { when, timed, lunar });
 /// What the user typed into the quick entry field; `None` when it names no time still to come.
 pub fn quick_entry(text: &str, now: Local) -> Option<Phrase> {
     read(text, now)
-        .filter(|(p, _)| p.when > now)
+        .filter(|(p, _)| p.when > now || p.doubt.is_some())
         .map(|(p, _)| p)
 }
 
 /// A date in a message, to offer a reminder of.
 pub fn in_message(text: &str, now: Local) -> Option<Phrase> {
     read(text, now)
-        .filter(|(p, sure)| *sure && p.when > now && p.when.ms - now.ms < 400 * DAY_MS)
+        .filter(|(p, sure)| {
+            *sure && p.doubt.is_none() && p.when > now && p.when.ms - now.ms < 400 * DAY_MS
+        })
         .map(|(p, _)| p)
 }
 
@@ -60,6 +73,7 @@ enum Part {
 
 struct Reader {
     words: Vec<Word>,
+    doubt: Option<Doubt>,
 }
 
 impl Reader {
@@ -304,7 +318,10 @@ fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
     if let Some((i, (d, m, year))) = written {
         let before = i.checked_sub(1).map_or("", |b| r.word(b)).to_owned();
         let is_lunar = ["âm", "al", "âl"].contains(&r.word(i + 1)) || r.is(i + 1, "âm lịch");
-        let date = dated(d, m, year, now.date(), is_lunar)?;
+        let Some(date) = dated(d, m, year, now.date(), is_lunar) else {
+            r.doubt = Some(Doubt::NoSuchDate);
+            return None;
+        };
         r.take(i, 1);
         if is_lunar {
             r.take(
@@ -350,7 +367,10 @@ fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
         if is_lunar {
             n += 2;
         }
-        let date = dated(d, m, year, now.date(), is_lunar)?;
+        let Some(date) = dated(d, m, year, now.date(), is_lunar) else {
+            r.doubt = Some(Doubt::NoSuchDate);
+            return None;
+        };
         r.take(i, n);
         if i > 0 && ["ngày", "ngay", "mùng", "mồng"].contains(&r.word(i - 1)) {
             r.take(i - 1, 1);
@@ -371,7 +391,10 @@ fn read_day(r: &mut Reader, now: Local) -> Option<Day> {
             let year = number(r.word(i + 2), 2100)
                 .and_then(|y| i32::try_from(y).ok())
                 .filter(|y| *y >= 1900);
-            let date = dated(d, m, year, now.date(), false)?;
+            let Some(date) = dated(d, m, year, now.date(), false) else {
+                r.doubt = Some(Doubt::NoSuchDate);
+                return None;
+            };
             r.take(i, if year.is_some() { 3 } else { 2 });
             return Some(Day::sure(date));
         }
@@ -483,11 +506,13 @@ fn read_part(r: &mut Reader) -> Option<Part> {
 fn read_time(r: &mut Reader) -> Option<(u8, u8, bool)> {
     let at = ["lúc", "luc", "at", "vào", "@"];
     let mut found = None;
+    let mut bare = false;
     for i in 0..r.words.len() {
         let word = r.word(i).to_owned();
         let after = i.checked_sub(1).is_some_and(|b| at.contains(&r.word(b)));
         let next = r.word(i + 1).to_owned();
         let mut n = 1;
+        bare = false;
         let mut read = clock(&word).map(|(h, m, half, colon)| {
             let half = half.or(match next.as_str() {
                 "am" => Some(false),
@@ -516,6 +541,7 @@ fn read_time(r: &mut Reader) -> Option<(u8, u8, bool)> {
                 n = 2;
                 read = Some((h, 0, Some(next == "pm"), true));
             } else if after && ["at", "@"].contains(&r.word(i - 1)) {
+                bare = true;
                 read = Some((h, 0, None, false));
             }
         }
@@ -545,6 +571,9 @@ fn read_time(r: &mut Reader) -> Option<(u8, u8, bool)> {
         r.take(i - 1, 1);
     }
     sure |= part.is_some();
+    if bare && part.is_none() && (1..=7).contains(&hour) {
+        r.doubt = Some(Doubt::HalfOfDay);
+    }
     match (half, part) {
         (Some(pm), _) => hour = hour % 12 + if pm { 12 } else { 0 },
         (None, Some(Part::Afternoon | Part::Evening)) if hour < 12 => hour += 12,
@@ -571,10 +600,11 @@ fn read(text: &str, now: Local) -> Option<(Phrase, bool)> {
                 used: false,
             })
             .collect(),
+        doubt: None,
     };
     let day = read_day(&mut r, now);
     let time = read_time(&mut r);
-    if day.is_none() && time.is_none_or(|t| !t.2) {
+    if r.doubt.is_none() && day.is_none() && time.is_none_or(|t| !t.2) {
         // Nothing, or only "3h" (a length of time as often as an hour of the day).
         time?;
     }
@@ -604,6 +634,7 @@ fn read(text: &str, now: Local) -> Option<(Phrase, bool)> {
             timed: time.is_some(),
             lunar,
             rest,
+            doubt: r.doubt,
         },
         sure,
     ))

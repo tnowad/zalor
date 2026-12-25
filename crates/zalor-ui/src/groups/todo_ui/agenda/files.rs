@@ -56,6 +56,28 @@ mod native {
         (bytes.len() as u64 <= max).then(|| String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// What an import did, naming what it did not take.
+    pub(super) fn said(added: usize, skipped: &[String]) -> String {
+        let mut words = tf("agenda.imported", &[("n", &added.to_string())]);
+        if !skipped.is_empty() {
+            let named: Vec<&str> = skipped
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !t.is_empty())
+                .take(3)
+                .collect();
+            words.push('\n');
+            words.push_str(&tf(
+                "agenda.skipped",
+                &[
+                    ("n", &skipped.len().to_string()),
+                    ("names", &named.join(", ")),
+                ],
+            ));
+        }
+        words
+    }
+
     /// Asks where to keep `text`.
     fn save(text: String) {
         #[cfg(not(target_os = "android"))]
@@ -94,10 +116,10 @@ mod native {
             let events =
                 read(path).and_then(|text| ics::import(&text, now.millis(), &time_fmt::offset_at));
             self.said = Some(match events {
-                Some(events) => {
-                    let added = core.state_mut().import_reminders(events);
+                Some(read) => {
+                    let added = core.state_mut().import_reminders(read.events);
                     core.reschedule();
-                    tf("agenda.imported", &[("n", &added.to_string())])
+                    said(added, &read.skipped)
                 }
                 None => t("agenda.import_failed").to_owned(),
             });

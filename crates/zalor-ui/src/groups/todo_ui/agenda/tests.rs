@@ -81,3 +81,18 @@ fn a_lunar_day_is_written_beside_the_date() {
     assert_eq!(holiday, Some(t("lunar.tet")));
     assert_eq!(lunar_short(tet), Some(("1/1".to_owned(), true)));
 }
+
+#[test]
+fn a_chat_hidden_after_it_was_picked_leaves_the_filter() {
+    let model = filled();
+    let conv = ConvId::new("u:an");
+    let mut todo = agenda_board();
+    todo.agenda.chat = Some(conv.clone());
+    let ctx = egui::Context::default();
+    let _ = model.lock().state_mut().hide_conversation(&conv, true);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        todo.pane(ui, &mut model.lock());
+    });
+    out.textures_delta.clear();
+    assert_eq!(todo.agenda.chat, None);
+}

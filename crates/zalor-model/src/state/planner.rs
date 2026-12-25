@@ -8,7 +8,7 @@ use crate::event::Command;
 use crate::group_tools::{Reminder, ReminderResponse, ToolEvent};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::planner::civil::{Zone, date_of, day_number, to_local};
-use crate::planner::{Every, MAX_OWN, Own, Seen, clean_title, ics};
+use crate::planner::{Every, MAX_OWN, Own, Seen, clean_title, ics, is_skipped, skip};
 use crate::todo::{TaskDraft, TodoCommand, TodoStatus};
 
 /// What an agenda line stands for.
@@ -67,7 +67,7 @@ enum Step {
     Seen {
         conv: ConvId,
         id: String,
-        after: i64,
+        at: i64,
     },
     Snooze {
         conv: ConvId,
@@ -91,6 +91,8 @@ pub struct PlannerDue {
     pub conv: Option<ConvId>,
     pub msg: Option<MsgId>,
     pub at: Timestamp,
+    /// The account's own, not a chat's: it reaches the user from a muted chat too.
+    pub own: bool,
 }
 
 zalo_redact::redacted_debug!(struct PlannerDue { at });
@@ -103,6 +105,8 @@ const SAME: i64 = 2 * 60_000;
 const DONE_KEPT: i64 = 90 * 86_400_000;
 /// Most times of one repeat listed.
 const MAX_TIMES: usize = 62;
+/// Most lines the agenda lists, soonest first.
+pub const MAX_LINES: usize = 1000;
 
 impl State {
     fn planner(&self) -> &crate::planner::Planner {
@@ -191,7 +195,8 @@ impl State {
         new.every = every;
         if (at, every) != (old.at, old.every) {
             (new.at, new.offset, new.done) = (at, offset, false);
-            (new.told, new.after) = (now.millis(), 0);
+            new.told = now.millis();
+            new.skipped.clear();
         }
         self.change_planner(|p| p.restore(new))?;
         Some(AgendaUndo(vec![Step::Own(Box::new(old))]))
@@ -210,11 +215,7 @@ impl State {
         self.change_planner(|p| {
             let mut added = 0;
             for own in events {
-                let twice = own.uid.as_ref().is_some_and(|uid| {
-                    p.own.iter().any(|o| {
-                        o.uid.as_ref() == Some(uid) || *uid == format!("own-{}@zalor", o.id)
-                    })
-                });
+                let twice = own.uid.is_some() && p.own.iter().any(|o| o.uid == own.uid);
                 if !twice && p.add(own).is_some() {
                     added += 1;
                 }
@@ -236,7 +237,7 @@ impl State {
             repeat: r.repeat,
             mine,
             told: 0,
-            after: 0,
+            skipped: Vec::new(),
         }
     }
 
@@ -294,7 +295,8 @@ impl State {
                     .iter()
                     .find(|o| o.conv == s.conv && o.id == s.id && o.poll == s.poll && o.at == s.at)
                 {
-                    (s.told, s.after) = (old.told, old.after);
+                    s.told = old.told;
+                    s.skipped.clone_from(&old.skipped);
                 }
             }
             for (conv, poll, id) in &gone {
@@ -327,12 +329,11 @@ impl State {
             .iter()
             .filter(|o| !o.title.is_empty())
             .filter(|o| {
-                let m = o
-                    .conv
-                    .as_ref()
-                    .zip(o.msg.as_ref())
-                    .and_then(|(c, m)| self.messages(c)?.by_server_id(m));
-                m.is_some_and(|m| matches!(m.body, MessageBody::Recalled))
+                o.conv.as_ref().zip(o.msg.as_ref()).is_some_and(|(c, m)| {
+                    let loaded = self.messages(c).and_then(|w| w.by_server_id(m));
+                    loaded.is_some_and(|m| matches!(m.body, MessageBody::Recalled))
+                        || self.was_recalled(c, m)
+                })
             })
             .map(|o| o.id)
             .collect();
@@ -352,6 +353,32 @@ impl State {
                 o.title.clear();
             }
         });
+    }
+
+    /// The message `msg` of `conv` (with `None`, any of it) was recalled, deleted or is gone:
+    /// its words leave the reminders made from it.
+    pub(in crate::state) fn planner_scrub(&mut self, conv: &ConvId, msg: Option<&MsgId>) {
+        let kept_words = |o: &Own| {
+            !o.title.is_empty()
+                && o.conv.as_ref() == Some(conv)
+                && o.msg.as_ref().is_some_and(|m| msg.is_none_or(|x| x == m))
+        };
+        if !self.planner().own.iter().any(kept_words) {
+            return;
+        }
+        self.change_planner(|p| {
+            for o in p.own.iter_mut().filter(|o| kept_words(o)) {
+                o.title.clear();
+            }
+        });
+    }
+
+    /// The account is no longer in `conv`: its reminders and polls are not the account's any
+    /// more. Its own reminders stay.
+    pub(in crate::state) fn planner_left(&mut self, conv: &ConvId) {
+        if self.planner().seen.iter().any(|s| &s.conv == conv) {
+            self.change_planner(|p| p.seen.retain(|s| &s.conv != conv));
+        }
     }
 
     /// When the next reminder is to be said (in the past when one is overdue).
@@ -394,6 +421,7 @@ impl State {
                         conv: o.conv.clone(),
                         msg: o.msg.clone(),
                         at: Timestamp(at),
+                        own: true,
                     });
                 }
             }
@@ -405,6 +433,7 @@ impl State {
                         conv: Some(s.conv.clone()),
                         msg: None,
                         at: Timestamp(at),
+                        own: false,
                     });
                 }
             }
@@ -422,8 +451,8 @@ impl State {
             .seen
             .iter()
             .find(|s| !s.poll && &s.conv == conv && s.id == id)
-            .map(|s| s.told);
-        match found {
+            .map(|s| (s.told, is_skipped(&s.skipped, at)));
+        match found.map(|(told, skipped)| if skipped { i64::MAX } else { told }) {
             Some(told) if told.saturating_add(SAME) >= at => false,
             Some(_) => {
                 self.change_planner(|p| {
@@ -437,26 +466,33 @@ impl State {
         }
     }
 
-    /// The times in `from..to` of a repeat that starts after `after`, at most [`MAX_TIMES`].
+    /// The times in `from..to` of a repeat, at most `most`.
     fn times(
         from: i64,
         to: i64,
-        after: i64,
+        most: usize,
+        skipped: &[i64],
         next: impl Fn(i64) -> Option<i64>,
     ) -> impl Iterator<Item = i64> {
-        let first = next(after.max(from - 1));
-        std::iter::successors(first, move |at| next(*at))
+        std::iter::successors(next(from - 1), move |at| next(*at))
             .take_while(move |at| *at < to)
-            .take(MAX_TIMES)
+            .filter(move |at| !is_skipped(skipped, *at))
+            .take(most)
     }
 
-    /// Everything dated between `from` and `to` (Unix milliseconds), soonest first. What is
-    /// overdue and not done is listed too when the span reaches `now`.
+    /// Everything dated between `from` and `to` (Unix milliseconds), soonest first, at most
+    /// [`MAX_LINES`]. What is overdue and not done is listed too when the span reaches `now`.
+    pub fn agenda(&self, from: i64, to: i64, now: i64, zone: Zone<'_>) -> Vec<AgendaItem> {
+        let mut out = self.dated(from, to, now, zone, MAX_TIMES);
+        out.truncate(MAX_LINES);
+        out
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one kind of dated thing after another"
     )]
-    pub fn agenda(&self, from: i64, to: i64, now: i64, zone: Zone<'_>) -> Vec<AgendaItem> {
+    fn dated(&self, from: i64, to: i64, now: i64, zone: Zone<'_>, most: usize) -> Vec<AgendaItem> {
         let Some(me) = self.account().map(|a| a.user_id.clone()) else {
             return Vec::new();
         };
@@ -510,7 +546,8 @@ impl State {
                 }
             } else {
                 let next = |after| o.next_after(after, zone);
-                out.extend(Self::times(from, to, o.after, next).map(|at| make(at, false)));
+                let times = Self::times(from, to, most, &o.skipped, next);
+                out.extend(times.map(|at| make(at, false)));
             }
         }
         for s in &planner.seen {
@@ -533,7 +570,7 @@ impl State {
                 ..item(what.clone(), at, &s.title, Some(&s.conv))
             };
             let next = |after| s.next_after(after, zone);
-            out.extend(Self::times(from, to, s.after, next).map(make));
+            out.extend(Self::times(from, to, most, &s.skipped, next).map(make));
         }
         if !self.hidden_withheld() {
             let a = self.arrangement();
@@ -585,10 +622,10 @@ impl State {
     pub fn calendar_events(&self, now: i64, zone: Zone<'_>) -> Vec<ics::Event> {
         const YEAR: i64 = 366 * 86_400_000;
         let mut seen = std::collections::HashSet::new();
-        self.agenda(now, now + YEAR, now, zone)
+        // A repeat is written once, with its rule.
+        self.dated(now, now + YEAR, now, zone, 1)
             .into_iter()
             .filter(|i| !i.done && !matches!(i.what, AgendaRef::Snooze { .. }))
-            // A repeat is written once, with its rule.
             .filter(|i| seen.insert(i.what.clone()))
             .filter_map(|i| self.calendar_event(&i))
             .collect()
@@ -596,15 +633,17 @@ impl State {
 
     /// One agenda line as a calendar event.
     pub fn calendar_event(&self, item: &AgendaItem) -> Option<ics::Event> {
+        let mut except = Vec::new();
         let (uid, at, every) = match &item.what {
             AgendaRef::Own(id) => {
                 let own = self.own_reminder(*id)?;
                 let at = if own.every == Every::Once {
                     own.at
                 } else {
+                    except.clone_from(&own.skipped);
                     item.at
                 };
-                (format!("own-{id}"), at, own.every)
+                (own.uid.clone()?, at, own.every)
             }
             AgendaRef::Task(id) => (format!("task-{id}"), item.at, Every::Once),
             AgendaRef::Chat { id, .. } => (format!("reminder-{id}"), item.at, Every::Once),
@@ -618,6 +657,7 @@ impl State {
             at,
             all_day: item.all_day,
             every,
+            except,
         })
     }
 
@@ -650,7 +690,7 @@ impl State {
                         if o.every == Every::Once {
                             o.done = true;
                         } else {
-                            o.after = o.after.max(at);
+                            skip(&mut o.skipped, at);
                         }
                     }
                 })?;
@@ -701,7 +741,7 @@ impl State {
                     self.change_planner(|p| {
                         if let Some(o) = p.own_mut(*id) {
                             (o.at, o.offset, o.done) = (to, offset, false);
-                            (o.told, o.after) = (now.millis(), 0);
+                            o.told = now.millis();
                         }
                     })?;
                     vec![Step::Own(Box::new(old))]
@@ -713,13 +753,13 @@ impl State {
                         every: Every::Once,
                         uid: None,
                         done: false,
-                        after: 0,
+                        skipped: Vec::new(),
                         ..old.clone()
                     };
                     let added = self.add_reminder(once, now)?;
                     self.change_planner(|p| {
                         if let Some(o) = p.own_mut(*id) {
-                            o.after = o.after.max(at);
+                            skip(&mut o.skipped, at);
                         }
                     })?;
                     vec![Step::Own(Box::new(old)), Step::Added(added)]
@@ -752,21 +792,19 @@ impl State {
     }
 
     fn skip_seen(&mut self, conv: &ConvId, id: &str, at: i64) -> Option<Step> {
-        let after = self
-            .planner()
+        self.planner()
             .seen
             .iter()
-            .find(|s| !s.poll && &s.conv == conv && s.id == id)?
-            .after;
+            .find(|s| !s.poll && &s.conv == conv && s.id == id)?;
         self.change_planner(|p| {
             for s in p.seen.iter_mut().filter(|s| &s.conv == conv && s.id == id) {
-                s.after = s.after.max(at);
+                skip(&mut s.skipped, at);
             }
         })?;
         Some(Step::Seen {
             conv: conv.clone(),
             id: id.to_owned(),
-            after,
+            at,
         })
     }
 
@@ -823,10 +861,10 @@ impl State {
                 Step::Added(id) => {
                     self.change_planner(|p| p.own.retain(|o| o.id != id));
                 }
-                Step::Seen { conv, id, after } => {
+                Step::Seen { conv, id, at } => {
                     self.change_planner(|p| {
                         for s in p.seen.iter_mut().filter(|s| s.conv == conv && s.id == id) {
-                            s.after = after;
+                            s.skipped.retain(|x| *x != at);
                         }
                     });
                 }

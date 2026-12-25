@@ -25,6 +25,7 @@ use std::time::Instant;
 
 use zalor_model::{ConvId, MsgId};
 use zalor_ui::desktop_prefs::{KindSounds, SoundChoice};
+use zalor_ui::notify_rules::notice_wanted;
 pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
 use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellStatus};
 
@@ -186,7 +187,7 @@ fn run(
         let now = Instant::now();
         let toasts = match msg {
             Some(Msg::Notice(notice, status))
-                if should_notify(&settings, &status, &notice.conv)
+                if notice_wanted(settings.notifications, &status, &notice)
                     && notice_allowed(&settings, &notice, Clock::now())
                     && !silenced_by_system(&settings) =>
             {

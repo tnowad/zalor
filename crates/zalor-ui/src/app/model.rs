@@ -121,6 +121,7 @@ pub struct ModelCore {
     scheduled: Option<zalor_model::Timestamp>,
     /// Reminders wait while these last.
     quiet: crate::app_prefs::DoNotDisturb,
+    hold: Option<Box<dyn Fn(i64) -> bool + Send>>,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -570,7 +571,15 @@ impl ModelCore {
             .chain(self.state.next_snooze())
             .chain(
                 self.state
-                    .next_planner_reminder(&crate::time_fmt::offset_at),
+                    .next_planner_reminder(&crate::time_fmt::offset_at)
+                    // Held and overdue: looked at again in a minute.
+                    .map(|at| {
+                        if at <= now && self.planner_held(now) {
+                            zalor_model::Timestamp(now.millis() + 60_000)
+                        } else {
+                            at
+                        }
+                    }),
             )
             .chain(crate::catch_up_notice::next(&self.state))
             .chain(birthday)
@@ -620,13 +629,14 @@ impl ModelCore {
         for due in self.state.take_due_snoozes(now) {
             notices.push(self.snooze_notice(&due));
         }
-        for due in self
-            .state
-            .take_planner_reminders(now, &crate::time_fmt::offset_at)
-        {
-            notices.push(self.planner_notice(&due));
+        if !self.planner_held(now) {
+            let zone = &crate::time_fmt::offset_at;
+            for due in self.state.take_planner_reminders(now, zone) {
+                notices.push(self.planner_notice(&due));
+            }
         }
-        let mut notices = reminding::gather(notices, now);
+        let muted = |conv: &zalor_model::ConvId| self.mutes.is_muted(conv.as_str(), now.millis());
+        let mut notices = reminding::gather(notices, muted, now);
         notices.extend(crate::catch_up_notice::due(
             &mut self.state,
             &self.mutes,
@@ -771,6 +781,7 @@ impl SharedModel {
             reminders: None,
             scheduled: None,
             quiet: crate::app_prefs::DoNotDisturb::default(),
+            hold: None,
             client_gone: false,
             visible: false,
             focused: false,

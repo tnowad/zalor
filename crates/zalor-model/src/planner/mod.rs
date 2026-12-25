@@ -20,6 +20,10 @@ use lunar::LunarDate;
 pub const MAX_OWN: usize = 2000;
 /// Most characters of a title.
 pub const MAX_TITLE: usize = 500;
+/// Most single times of one repeat remembered as done or put off.
+pub const MAX_SKIPPED: usize = 400;
+/// Two times of a repeat this close are the same one (the zone may have moved between).
+const SAME_TIME: i64 = DAY_MS / 2;
 
 /// How a reminder of the account's own repeats.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,11 +68,11 @@ pub struct Own {
     pub msg: Option<MsgId>,
     /// Times up to this one have been said.
     pub told: i64,
-    /// Times up to this one were done or put off.
-    pub after: i64,
+    /// Single times of a repeat that were done or put off; the others stay.
+    pub skipped: Vec<i64>,
     /// A one-off that was done.
     pub done: bool,
-    /// The `UID` of the calendar file it was read from.
+    /// Its `UID` in calendar files: random, or that of the file it was read from.
     pub uid: Option<String>,
 }
 
@@ -101,8 +105,37 @@ impl Own {
         if self.done {
             return None;
         }
-        self.next_after(self.told.max(self.after), zone)
+        let next = |after| self.next_after(after, zone);
+        first_kept(&self.skipped, self.told, next)
     }
+}
+
+/// Whether the time `at` of a repeat was done or put off.
+pub(crate) fn is_skipped(skipped: &[i64], at: i64) -> bool {
+    skipped
+        .iter()
+        .any(|s| s.abs_diff(at) < SAME_TIME.unsigned_abs())
+}
+
+/// Remembers that the time `at` is not to be said.
+pub(crate) fn skip(skipped: &mut Vec<i64>, at: i64) {
+    if !is_skipped(skipped, at) {
+        if skipped.len() >= MAX_SKIPPED {
+            skipped.remove(0);
+        }
+        skipped.push(at);
+    }
+}
+
+fn first_kept(skipped: &[i64], after: i64, next: impl Fn(i64) -> Option<i64>) -> Option<i64> {
+    let mut at = next(after)?;
+    for _ in 0..=skipped.len() {
+        if !is_skipped(skipped, at) {
+            return Some(at);
+        }
+        at = next(at)?;
+    }
+    None
 }
 
 /// The first local time at or after `from` of the repeat `every` that starts at `start`.
@@ -187,8 +220,8 @@ pub struct Seen {
     pub mine: bool,
     /// Times up to this one have been said; 0 until the next look.
     pub told: i64,
-    /// Times up to this one were done or put off here.
-    pub after: i64,
+    /// Single times done or put off here.
+    pub skipped: Vec<i64>,
 }
 
 zalo_redact::redacted_debug!(struct Seen { conv, poll, at, mine });
@@ -209,7 +242,8 @@ impl Seen {
         if self.poll || !self.mine || self.told == 0 {
             return None;
         }
-        self.next_after(self.told.max(self.after), zone)
+        let next = |after| self.next_after(after, zone);
+        first_kept(&self.skipped, self.told, next)
     }
 }
 
@@ -243,6 +277,9 @@ impl Planner {
         self.last_id += 1;
         own.id = self.last_id;
         own.title = clean_title(&own.title);
+        if own.uid.is_none() {
+            own.uid = Some(new_uid(&own));
+        }
         self.own.push(own);
         Some(self.last_id)
     }
@@ -271,13 +308,33 @@ impl Planner {
                 // What just arrived is newer; what was said stays said.
                 Some(s) => {
                     s.told = s.told.max(seen.told);
-                    s.after = s.after.max(seen.after);
+                    for at in seen.skipped {
+                        skip(&mut s.skipped, at);
+                    }
                 }
                 None => self.seen.push(seen),
             }
         }
         self.last_id = self.last_id.max(cached.last_id);
     }
+}
+
+/// A `UID` no other device makes: from the standard library's random hasher keys (where the
+/// platform has them), the time it was made and what it says.
+fn new_uid(own: &Own) -> String {
+    use sha2::{Digest as _, Sha256};
+    use std::hash::{BuildHasher as _, RandomState};
+
+    let mut hash = Sha256::new();
+    hash.update(RandomState::new().hash_one(own.id).to_le_bytes());
+    for n in [own.told, own.at, i64::from(own.offset)] {
+        hash.update(n.to_le_bytes());
+    }
+    hash.update(own.id.to_le_bytes());
+    hash.update(own.title.as_bytes());
+    let bytes = hash.finalize();
+    let hex: String = bytes.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("{hex}@zalor")
 }
 
 /// A title as kept: one line, at most [`MAX_TITLE`] characters.

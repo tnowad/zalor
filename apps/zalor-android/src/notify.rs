@@ -356,6 +356,9 @@ pub(crate) fn start(
     let app_lock = stored::load_lock(dir, &file);
     let mut stored: StoredPrefs = stored::load(&file);
     model.lock().set_quiet_hours(stored.notify.dnd);
+    model
+        .lock()
+        .set_reminder_hold(|_| !hub(|h| h.prefs.notify.enabled));
     if stored.app_lock != app_lock {
         // The settings' copy was lost or is behind: it is written again at once.
         stored.app_lock = app_lock;
@@ -517,7 +520,7 @@ impl NoticeSink for Sink {
                 mobile_notify::mutes_with_pending(&h.prefs.mutes, &pending, h.prefs.mutes_synced);
             let mut rules = Rules::from_prefs(&h.prefs);
             rules.mutes = &mutes;
-            if !notify_rules::should_notify(rules.enabled, status, &notice.conv)
+            if !notify_rules::notice_wanted(rules.enabled, status, &notice)
                 || !rules.notice_allowed(&notice, now_ms, minute)
             {
                 return None;

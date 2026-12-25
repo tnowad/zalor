@@ -90,3 +90,23 @@ fn hostile_text_does_not_panic() {
         let _ = in_message(text, Local::new(Date::new(2100, 12, 31), 23, 59));
     }
 }
+
+#[test]
+fn a_date_that_does_not_exist_or_a_bare_small_hour_is_not_taken_as_said() {
+    for text in ["31/4 9h", "30 tháng 2 lúc 9h", "april 31 at 3pm", "31/4"] {
+        let got = quick_entry(text, now()).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(got.doubt, Some(Doubt::NoSuchDate), "{text}");
+        assert!(in_message(text, now()).is_none(), "{text}");
+    }
+    let got = quick_entry("tomorrow at 5 call", now()).unwrap();
+    assert_eq!(got.doubt, Some(Doubt::HalfOfDay));
+    assert!(in_message("tomorrow at 5", now()).is_none());
+    for text in [
+        "tomorrow at 5pm",
+        "tomorrow at 17",
+        "mai 3h chiều",
+        "tomorrow at 9",
+    ] {
+        assert_eq!(quick_entry(text, now()).unwrap().doubt, None, "{text}");
+    }
+}

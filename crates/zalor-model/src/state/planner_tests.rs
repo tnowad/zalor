@@ -1,5 +1,5 @@
 use crate::planner::civil::{Local, to_utc};
-use crate::planner::{Every, Own, ics};
+use crate::planner::{Every, MAX_OWN, Own, ics};
 use crate::*;
 use contacts::Date;
 
@@ -249,11 +249,12 @@ fn a_calendar_file_is_not_taken_in_twice() {
             at: now() + HOUR,
             all_day: false,
             every: Every::Once,
+            except: Vec::new(),
         }],
         now(),
         &VN,
     );
-    let events = ics::import(&file, now(), &VN).unwrap();
+    let events = ics::import(&file, now(), &VN).unwrap().events;
     assert_eq!(s.import_reminders(events.clone()), 1);
     assert_eq!(s.import_reminders(events), 0);
 }
@@ -274,4 +275,139 @@ fn a_disappearing_messages_words_are_not_copied() {
     // Snoozed, it is listed without its words.
     s.snooze_message(&conv, &MsgId::new("7"), Timestamp(now() + HOUR));
     assert_eq!(titles(&s, now(), now() + DAY), [""]);
+}
+
+#[test]
+fn done_or_later_on_a_later_time_keeps_the_earlier_ones() {
+    let mut s = state();
+    let t = Timestamp(now());
+    let first = now() + HOUR;
+    let daily = Own {
+        every: Every::Daily,
+        ..own("tập", first)
+    };
+    let id = s.add_reminder(daily, t).unwrap();
+    let listed = |s: &State| {
+        s.agenda(now(), now() + 6 * DAY, now(), &VN)
+            .iter()
+            .map(|i| (i.at - first) / DAY)
+            .collect::<Vec<_>>()
+    };
+    s.agenda_done(&AgendaRef::Own(id), first + 2 * DAY, t)
+        .unwrap();
+    assert_eq!(listed(&s), [0, 1, 3, 4, 5]);
+    s.agenda_postpone(
+        &AgendaRef::Own(id),
+        first + 4 * DAY,
+        first + 4 * DAY + HOUR,
+        7 * 3600,
+        t,
+    )
+    .unwrap();
+    assert_eq!(take(&mut s, first), ["tập"]);
+    assert_eq!(take(&mut s, first + DAY), ["tập"]);
+    assert!(take(&mut s, first + 2 * DAY).is_empty());
+
+    // A chat's reminder alike, and the service does not bring a done one back.
+    s.apply(reminder("a", "r", first, group_tools::Repeat::Daily));
+    s.planner_stamp(t);
+    let chat = AgendaRef::Chat {
+        conv: ConvId::new("a"),
+        id: "r".into(),
+    };
+    s.agenda_done(&chat, first + 2 * DAY, t).unwrap();
+    assert!(take(&mut s, first).contains(&"giỗ".to_owned()));
+    let conv = ConvId::new("a");
+    assert!(!s.server_reminder_due(&conv, "r", Timestamp(first + 2 * DAY)));
+    assert!(s.server_reminder_due(&conv, "r", Timestamp(first + DAY)));
+}
+
+#[test]
+fn a_recalled_or_deleted_messages_words_leave_although_its_chat_is_not_loaded() {
+    type Gone = fn(&mut State, &ConvId, &MsgId);
+    let ways: [Gone; 2] = [
+        |s, c, m| s.message_recalled(c, m),
+        |s, c, m| s.message_deleted(c, m),
+    ];
+    for gone in ways {
+        let mut s = state();
+        let t = Timestamp(now());
+        let conv = ConvId::new("a");
+        let uid = s.messages(&conv).unwrap().iter().next().unwrap().uid;
+        s.add_message_reminder(&conv, uid, now() + HOUR, 7 * 3600, t)
+            .unwrap();
+        // After a restart the chat's messages are not loaded.
+        let mut cached = s.snapshot(0).unwrap();
+        cached.messages.clear();
+        let mut after = State::new();
+        login(&mut after, "me");
+        after.restore(cached);
+        gone(&mut after, &conv, &MsgId::new("7"));
+        let words = titles(&after, now(), now() + DAY).join("");
+        assert!(!words.contains("họp"), "{words}");
+        let file = ics::export(&after.calendar_events(now(), &VN), now(), &VN);
+        assert!(!file.contains("họp"));
+        assert!(!take(&mut after, now() + 2 * HOUR).join("").contains("họp"));
+    }
+}
+
+#[test]
+fn a_left_groups_reminders_stop_and_own_ones_stay() {
+    let mut s = state();
+    let t = Timestamp(now());
+    s.apply(reminder(
+        "b",
+        "r",
+        now() + HOUR,
+        group_tools::Repeat::Weekly,
+    ));
+    let mine = Own {
+        conv: Some(ConvId::new("b")),
+        ..own("của tôi", now() + HOUR)
+    };
+    s.add_reminder(mine, t).unwrap();
+    s.planner_stamp(t);
+    s.apply(ClientEvent::GroupAdmin(group_admin::AdminEvent::Left {
+        conv: ConvId::new("b"),
+    }));
+    assert_eq!(take(&mut s, now() + 2 * HOUR), ["của tôi"]);
+    assert!(take(&mut s, now() + 30 * DAY).is_empty());
+}
+
+#[test]
+fn every_reminder_gets_its_own_uid_and_another_devices_are_added() {
+    let file = |title: &str| {
+        let mut s = state();
+        s.add_reminder(own(title, now() + HOUR), Timestamp(now()))
+            .unwrap();
+        ics::export(&s.calendar_events(now(), &VN), now(), &VN)
+    };
+    let (phone, desk) = (file("a"), file("a"));
+    let uid = |f: &str| {
+        f.lines()
+            .find(|l| l.starts_with("UID:"))
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(uid(&phone), uid(&desk));
+    let mut s = state();
+    for (f, added) in [(&phone, 1), (&desk, 1), (&phone, 0)] {
+        let events = ics::import(f, now(), &VN).unwrap().events;
+        assert_eq!(s.import_reminders(events), added);
+    }
+}
+
+#[test]
+fn a_hostile_files_listing_is_bounded() {
+    let mut s = state();
+    let t = Timestamp(now());
+    for n in 0..MAX_OWN {
+        let daily = Own {
+            every: Every::Daily,
+            ..own(&format!("x{n}"), now() + HOUR)
+        };
+        s.add_reminder(daily, t).unwrap();
+    }
+    let listed = s.agenda(now(), now() + 31 * DAY, now(), &VN);
+    assert_eq!(listed.len(), super::MAX_LINES);
 }
