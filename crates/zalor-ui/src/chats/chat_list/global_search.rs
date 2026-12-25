@@ -31,11 +31,12 @@ impl ChatList {
     }
 
     /// The next (`by` 1) or previous message result of the search; `false` when there is none.
-    pub(crate) fn step_result(&mut self, by: i32) -> bool {
+    pub(crate) fn step_result(&mut self, by: i32, state: &State) -> bool {
         if self.search.trim().is_empty() {
             return false;
         }
-        self.stepped = self.panel.step(by);
+        // The list may not have been drawn since something went or was hidden.
+        self.stepped = self.panel.step(by, state);
         self.stepped.is_some()
     }
 
@@ -53,6 +54,13 @@ impl ChatList {
     }
 
     fn search_view(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        // Something went: nothing made before is shown, and it is asked again.
+        if self.seen_removals != state.removals() {
+            self.seen_removals = state.removals();
+            self.cached = None;
+            self.searching = None;
+            self.stored_for = None;
+        }
         if let Some(pick) = self.stepped.take() {
             return self.open_result(pick);
         }
@@ -249,3 +257,8 @@ impl ChatList {
 
 #[cfg(test)]
 mod look_tests;
+
+#[cfg(test)]
+mod gone_tests;
+#[cfg(test)]
+mod unicode_tests;

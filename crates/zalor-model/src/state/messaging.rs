@@ -574,6 +574,7 @@ impl State {
         // A recall can also come as the message itself, from history: copies of it go.
         if incoming.body == MessageBody::Recalled {
             self.drop_star(conv, &incoming.server_id);
+            self.unlist_message(conv, &incoming.server_id);
         }
         let old = live && self.is_old_news(conv, &incoming.server_id, incoming.ts);
         if self.was_recalled(conv, &incoming.server_id) {

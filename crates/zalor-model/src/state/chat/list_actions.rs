@@ -415,6 +415,7 @@ impl State {
         let last = self.last_ref(conv);
         let c = self.conversations.remove(conv)?;
         self.drop_stars_of(conv);
+        self.list.unlisted.removals += 1;
         let arranged = Box::new(self.arrangement.take(conv));
         let window = self.windows.remove(conv);
         self.order.retain(|id| id != conv);
@@ -749,6 +750,8 @@ impl State {
                 self.list.hidden_failed = true;
             }
             ListEvent::StoredHits { query, hits, scope } => {
+                let mut hits = hits;
+                hits.retain(|h| !self.is_unlisted(&h.conv, &h.message.server_id, h.message.ts));
                 self.list.stored = Some((query, hits, scope));
                 self.list.stored_rev += 1;
             }

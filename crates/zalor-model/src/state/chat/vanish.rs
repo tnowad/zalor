@@ -195,10 +195,12 @@ impl State {
 
     /// When [`Self::sweep_vanished`] next has something to delete, in milliseconds.
     pub fn next_vanish_ms(&self) -> Option<i64> {
+        let found = self.next_found_expiry();
         if !self.vanish.any_message() {
-            return None;
+            return found;
         }
-        self.windows
+        let loaded = self
+            .windows
             .values()
             .flat_map(crate::window::MessageWindow::iter)
             .filter(|m| {
@@ -211,7 +213,8 @@ impl State {
                 let ttl = self.message_ttl(m);
                 (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
             })
-            .min()
+            .min();
+        loaded.into_iter().chain(found).min()
     }
 
     /// Deletes the messages whose time is up, from the log, the chat list's line and the stars,
@@ -219,6 +222,7 @@ impl State {
     /// the original runs on every read; here it runs on a timer too, so an open chat shrinks
     /// as it counts down). Pending and failed sends are kept.
     pub fn sweep_vanished(&mut self, now_ms: i64) -> Vec<Command> {
+        self.unlist_expired(now_ms);
         if !self.vanish.any_message() {
             return Vec::new();
         }

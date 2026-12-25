@@ -112,7 +112,13 @@ fn present(root: &Path, files: &[String]) -> Vec<String> {
 /// The account's files that are still there. Its caches may have been rewritten with what the
 /// signed-in session loads, which is as good as present.
 fn assert_all_there(root: &Path, files: &[String]) {
-    assert_eq!(present(root, files), files);
+    // The old search index goes for every account at the first start.
+    let files: Vec<String> = files
+        .iter()
+        .filter(|f| !f.starts_with("search-index/"))
+        .cloned()
+        .collect();
+    assert_eq!(present(root, &files), files);
 }
 
 fn assert_signed_out_cleanly(h: &Harness) {

@@ -104,6 +104,7 @@ fn search_finds_no_chat_person_or_stored_message_that_may_be_hidden() {
     s.apply(ClientEvent::List(ListEvent::StoredHits {
         query: "secret".into(),
         hits: vec![StoredHit {
+            expires: 0,
             conv: conv("h"),
             message: IncomingMessage {
                 server_id: MsgId::new("m1"),

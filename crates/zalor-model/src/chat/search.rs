@@ -723,6 +723,9 @@ fn stored_hits(state: &State, q: &Query, filter: &Filter, found: &mut Found) {
     {
         for h in stored {
             let m = &h.message;
+            if state.is_unlisted(&h.conv, &m.server_id, m.ts) {
+                continue;
+            }
             let known = state
                 .messages(&h.conv)
                 .is_some_and(|w| w.by_server_id(&m.server_id).is_some());

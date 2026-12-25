@@ -758,6 +758,7 @@ fn merge(
             .into_iter()
             .map(|m| StoredHit {
                 conv: m.conv,
+                expires: m.expires,
                 message: m.message,
             })
             .collect(),
@@ -1009,6 +1010,7 @@ mod removed_hit_tests {
             conv: conv.clone(),
             message: message(id, ts),
             plain: false,
+            expires: 0,
             score: 40,
         };
         let synced = Searched {

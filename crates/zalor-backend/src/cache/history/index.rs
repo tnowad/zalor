@@ -270,6 +270,8 @@ pub struct Match {
     /// Marked "Not encrypted".
     pub plain: bool,
     pub score: u32,
+    /// When it disappears, in milliseconds; 0 for one that stays.
+    pub expires: i64,
 }
 
 /// What a search found and looked through.
@@ -451,6 +453,11 @@ fn read_segment(wanted: &Wanted, needs: &Needs, candidate: &Segment, exact: bool
             let score = score(wanted, &candidate.conv, &m)?;
             Some(Match {
                 conv: candidate.conv.clone(),
+                expires: if ttl > 0 {
+                    m.ts.millis().saturating_add(ttl)
+                } else {
+                    0
+                },
                 message: m,
                 plain,
                 score,

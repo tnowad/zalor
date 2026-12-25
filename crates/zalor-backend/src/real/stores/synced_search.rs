@@ -17,6 +17,27 @@ use crate::cache::history::index::{
 use crate::cache::history::{Match, Searched, Wanted};
 use crate::real::map;
 
+/// Removes the index zalor kept before, of every account: a copy of every synced text in one
+/// file, and what an interrupted save of it left. Nothing else in that folder is touched.
+pub(in crate::real) fn forget_legacy(root: &Path) {
+    let Ok(entries) = fs::read_dir(root.join("search-index")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let uid = name.to_str().and_then(|n| {
+            n.strip_suffix(".json.tmp")
+                .or_else(|| n.strip_suffix(".json"))
+        });
+        if uid.is_some_and(crate::cache::plain)
+            && entry.file_type().is_ok_and(|t| t.is_file())
+            && let Err(e) = fs::remove_file(entry.path())
+        {
+            log::warn!("cannot remove the old search index: {}", e.kind());
+        }
+    }
+}
+
 /// The index zalor kept before (a copy of every synced text in one file): removed when found.
 pub(in crate::real) fn legacy_path(root: &Path, uid: &str) -> Option<PathBuf> {
     crate::cache::plain(uid).then(|| root.join("search-index").join(format!("{uid}.json")))
@@ -29,6 +50,7 @@ pub(in crate::real) fn forget(root: &Path, uid: &str) -> io::Result<()> {
         _ => Ok(()),
     };
     if let Some(path) = legacy_path(root, uid) {
+        ignore_missing(fs::remove_file(path.with_extension("json.tmp")))?;
         ignore_missing(fs::remove_file(path))?;
     }
     for path in files(root, uid, "idx")? {
@@ -60,7 +82,8 @@ fn named(path: &Path) -> Option<(bool, &str)> {
 
 struct Loaded {
     conv: zalor_model::ConvId,
-    messages: Vec<(IncomingMessage, bool)>,
+    /// With whether it has disappeared, and when it does (0: never).
+    messages: Vec<(IncomingMessage, bool, i64)>,
 }
 
 /// The conversation's messages as the app shows them, each with whether it has disappeared by
@@ -84,7 +107,13 @@ fn load(store: &HistoryStore, path: &Path, uid: &str, now: u64) -> Option<Loaded
             .iter()
             .map(|m| {
                 let message = map::incoming(&to_group_msg(&synced, m, uid), uid);
-                (message, m.vanished(&[], now))
+                let ttl = m.ttl_ms();
+                let expires = if ttl > 0 {
+                    message.ts.millis().saturating_add(ttl)
+                } else {
+                    0
+                };
+                (message, m.vanished(&[], now), expires)
             })
             .collect(),
     })
@@ -94,8 +123,8 @@ fn sign(loaded: &Loaded, stamp: (u64, u64)) -> Signature {
     let messages = loaded
         .messages
         .iter()
-        .filter(|(m, _)| !m.body.is_notice())
-        .map(|(m, _)| (&m.sender, m.ts.millis(), &m.body));
+        .filter(|(m, ..)| !m.body.is_notice())
+        .map(|(m, ..)| (&m.sender, m.ts.millis(), &m.body));
     Signature::of(messages, stamp)
 }
 
@@ -136,14 +165,15 @@ fn read(
     found.hits = loaded
         .messages
         .into_iter()
-        .filter(|(_, vanished)| !vanished)
-        .filter_map(|(message, _)| {
+        .filter(|(_, vanished, _)| !vanished)
+        .filter_map(|(message, _, expires)| {
             let score = score(wanted, &loaded.conv, &message)?;
             Some(Match {
                 conv: loaded.conv.clone(),
                 message,
                 plain: false,
                 score,
+                expires,
             })
         })
         .collect();

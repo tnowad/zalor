@@ -686,7 +686,7 @@ impl UiApp {
             }
             Action::NextResult | Action::PreviousResult => {
                 let by = if action == Action::NextResult { 1 } else { -1 };
-                if self.chat_list.step_result(by) {
+                if self.chat_list.step_result(by, core.state()) {
                     self.section = Section::Messages;
                     // The list opens it: on one pane it has to be shown first.
                     if self.mode.single_pane() {

@@ -114,6 +114,8 @@ pub struct ChatList {
     labels: LabelManager,
     /// What the history on this device was last asked for: the words and the filter.
     stored_for: Option<(String, zalor_model::search_filter::Filter)>,
+    /// [`State::removals`] the results shown were made with.
+    seen_removals: u64,
     /// The last search box text the keys' place belongs to.
     keys_for: String,
     /// The arrows and Enter pressed in the search box this frame.
@@ -389,7 +391,10 @@ impl ChatList {
         if !self.search.trim().is_empty() {
             return self.show_search(ui, state);
         }
+        // Results that were closed are not shown again: the next ones are asked anew.
         self.stepped = None;
+        self.stored_for = None;
+        self.cached = None;
         let search_panel_open = self.notification_chips(ui);
         ui.add_space(space::XL);
         let favorite = crate::favorites::show(ui, state, &self.favorites);

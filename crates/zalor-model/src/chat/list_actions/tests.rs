@@ -647,10 +647,12 @@ fn stored_hits_join_the_results_without_duplicates() {
         query: "bao cao".into(),
         hits: vec![
             StoredHit {
+                expires: 0,
                 conv: conv("a"),
                 message: text("m1", "alice", 10, "báo cáo tháng"),
             },
             StoredHit {
+                expires: 0,
                 conv: conv("b"),
                 message: text("old", "bob", 5, "Báo cáo cũ"),
             },
