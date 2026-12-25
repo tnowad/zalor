@@ -319,7 +319,7 @@ impl Run<'_, '_> {
     fn media(&mut self, dir: &str, plan: &Plan) -> io::Result<()> {
         for (name, path) in &plan.copy {
             self.check()?;
-            self.sink.start(&format!("{dir}media/{name}"), true)?;
+            self.sink.start_received(&format!("{dir}media/{name}"))?;
             Plan::copy_file(path, &mut self.sink)?;
             self.summary.media += 1;
         }

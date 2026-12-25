@@ -3,8 +3,10 @@
 
 pub(crate) mod brand;
 pub mod contrast;
+pub(crate) mod covered;
 pub(crate) mod focus_keys;
 pub mod fonts;
+pub(crate) mod front;
 pub mod icons;
 pub(crate) mod input_mode;
 pub(crate) mod layout;

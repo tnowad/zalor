@@ -24,6 +24,12 @@ unicode-segmentation = "1.12"
 [features]
 # Lets tests make a message panic while it is applied.
 panic-seam = []
+# Lets tests of the crates that write received files see which ones were marked (`origin`).
+mark-probe = []
+
+# The quarantine mark on received files (MIT / Apache-2.0, safe API over rustix).
+[target.'cfg(target_os = "macos")'.dependencies]
+xattr = "1.6"
 
 [lints]
 workspace = true

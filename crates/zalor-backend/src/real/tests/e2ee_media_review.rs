@@ -143,10 +143,16 @@ fn own_encrypted_sends_can_be_forwarded() {
     read(&mut others, &again["prmE2EE"]);
     assert_eq!(read(&mut others, &again["fileName"]), "r.pdf");
     assert!(!in_clear(&h, &others.frames, b"r.pdf"));
-    let left = std::fs::read_dir(h.dir.path().join("open"))
+    // It goes when the forward ends, which is after its requests were seen.
+    let deadline = Instant::now() + WAIT;
+    while std::fs::read_dir(h.dir.path().join("open"))
         .unwrap()
-        .count();
-    assert_eq!(left, 0, "no decrypted copy stays");
+        .count()
+        != 0
+    {
+        assert!(Instant::now() < deadline, "no decrypted copy stays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A video's caption goes along into an encrypted chat, as a text of its own.

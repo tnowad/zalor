@@ -111,6 +111,7 @@ fn extract_up_to(
     let tables = db.tables()?;
     let total = tables.len();
     let mut out = Extracted::default();
+    let mut budget = db.payload_budget();
     for (done, table) in tables.iter().enumerate() {
         progress(done, total);
         let Some(text) = find(table, TEXT) else {
@@ -124,7 +125,7 @@ fn extract_up_to(
         let time = find(table, TIME);
         let id = find(table, ID);
         let before = out.messages.len();
-        let (rows, cut) = db.rows_up_to(table, max_rows)?;
+        let (rows, cut) = db.rows_within(table, max_rows, &mut budget)?;
         out.cut |= cut;
         for (n, row) in rows.iter().enumerate() {
             let Some(body) = row.get(text).and_then(Value::as_text) else {
@@ -205,5 +206,20 @@ mod cut_tests {
         assert!(!all.cut && all.messages.len() > 1);
         let short = extract_up_to(&db, 1, |_, _| {}).expect("read it");
         assert!(short.cut && short.messages.len() < all.messages.len());
+    }
+
+    /// Ten tables of a made-up file whose rows are all the same bytes: read one table at a time
+    /// they would take ten times the file.
+    #[test]
+    fn tables_that_share_their_rows_are_refused() {
+        let data: &[u8] = include_bytes!("../tests/fixtures/shared_rows.db");
+        let db = Database::open(data).expect("the fixture");
+        assert_eq!(db.tables().expect("its tables").len(), 10);
+        let got = extract(&db, |_, _| {});
+        assert!(
+            matches!(got, Err(SqliteError::Corrupt("cells overlap"))),
+            "{:?}",
+            got.map(|e| e.messages.len())
+        );
     }
 }

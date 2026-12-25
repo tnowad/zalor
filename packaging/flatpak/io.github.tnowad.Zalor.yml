@@ -18,32 +18,40 @@ sdk-extensions:
   # libclang for bindgen (libspa-sys and pipewire-sys, through the portal's screen sharing).
   - org.freedesktop.Sdk.Extension.llvm22
 command: zalor-desktop
+# Every permission has its reason here and a row in docs/packaging.md ("Flatpak"); a test keeps
+# the two the same. zalor's own data is in ~/.var/app/io.github.tnowad.Zalor, which needs none.
 finish-args:
+  # Zalo's servers, calls, and fetching what a message carries.
   - --share=network
+  # Shared memory for drawing through X11.
   - --share=ipc
+  # The window.
   - --socket=wayland
+  # The window where there is no Wayland.
   - --socket=fallback-x11
-  # wgpu (Vulkan or GL).
+  # wgpu (Vulkan or GL). Not cameras: see docs/packaging.md.
   - --device=dri
-  # Call audio (playback and microphone). cpal uses ALSA; the runtime's alsa-lib sends the
-  # default device to PulseAudio (PipeWire's pulse server on most hosts), so this socket is all
-  # ALSA needs: no --device=all or --filesystem for /dev/snd. It also grants the microphone.
+  # Call audio and voice messages, playback and microphone. cpal uses ALSA, and the runtime's
+  # alsa-lib sends the default device to PulseAudio, so no --device=all for /dev/snd.
   - --socket=pulseaudio
-  # notify-rust talks to the notification server directly.
+  # "Save to Downloads". Without it the folder is the sandbox's own, thrown away at exit. Other
+  # files are picked in the file chooser portal, which needs no permission.
+  - --filesystem=xdg-download
+  # Notifications with buttons and inline reply, sent to the notification server.
   - --talk-name=org.freedesktop.Notifications
-  # Desktop search (KRunner, GNOME Shell): the app owns this name. The search-provider files sit
-  # in /app/share, which the host shells do not read, so this only matters for a manual copy.
-  - --own-name=io.github.tnowad.Zalor.SearchProvider
-  # Tray (ksni, StatusNotifierItem). ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is
-  # pid 2 inside the sandbox and creates one tray.
+  # Tray (ksni, StatusNotifierItem): register with the watcher.
   - --talk-name=org.kde.StatusNotifierWatcher
+  # ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is pid 2 inside the sandbox and
+  # creates one tray.
   - --own-name=org.kde.StatusNotifierItem-2-1
-  # Media keys (src/media/mpris.rs): zalor owns its player name (a sandbox may only own names under
-  # its app id) and pauses the other players while a call runs. Screen and sleep inhibit go
-  # through the Inhibit portal, which needs no permission.
-  - --own-name=org.mpris.MediaPlayer2.io.github.tnowad.Zalor
+  # Pauses other players while a call or a voice message runs. zalor's own player name is its
+  # own without a permission.
   - --talk-name=org.mpris.MediaPlayer2.*
-  # Session secrets go to the Secret Service (keyring crate, zalo-client).
+  # Session secrets go to the Secret Service (keyring crate, zalo-client). This reaches every
+  # item of the user's keyring, not zalor's only. The Secret portal (org.freedesktop.portal.Secret)
+  # would be narrower, but it only hands the app a key to encrypt a file of its own, which the
+  # keyring crate cannot use, and sign-ins already kept in the keyring can only be moved out while
+  # this permission is still here: dropping it now would sign everybody out.
   - --talk-name=org.freedesktop.secrets
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin

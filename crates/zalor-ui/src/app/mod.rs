@@ -628,13 +628,15 @@ impl UiApp {
 
     /// Whether an account is signed in, and the unread count its badge shows.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn web_status(&self) -> (bool, u32) {
+    pub(crate) fn web_status(&self, ctx: &egui::Context) -> (bool, u32, Option<ConvId>, bool) {
         let core = self.model.lock();
         let state = core.state();
         let now = time_fmt::now().millis();
         (
             state.account().is_some(),
             counted_unread(state, &self.app_prefs.mutes, now).0,
+            state.active().cloned(),
+            self.chat_on_screen(ctx, &core).is_some(),
         )
     }
 
@@ -940,7 +942,6 @@ impl UiApp {
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
-        announce::hide_covered(ui.ctx(), ui.unique_id());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }
@@ -1347,5 +1348,11 @@ mod a11y_walk_more_tests;
 mod a11y_walk_round4_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
+#[cfg(test)]
+mod covered_tests;
+#[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod tests;

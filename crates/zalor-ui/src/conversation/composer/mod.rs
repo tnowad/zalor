@@ -489,6 +489,12 @@ impl Composer {
         self.drafts.insert(conv.clone(), draft);
     }
 
+    /// The pictures waiting in `conv`'s box.
+    #[cfg(test)]
+    pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
+        self.drafts.get(conv).map_or(0, |d| d.attachments.len())
+    }
+
     pub(crate) fn typed(&self, conv: &ConvId) -> &str {
         self.drafts.get(conv).map_or("", |d| d.text.as_str())
     }

@@ -208,19 +208,39 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
 fn queue<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     conv: &ConvId,
-    ids: Vec<u64>,
-    payload: Payload,
+    mut ids: Vec<u64>,
+    mut payload: Payload,
     bytes: Bytes,
 ) {
-    let Some(&key) = ids.first() else {
+    if ids.is_empty() {
         return;
-    };
+    }
     let encrypted = known_encrypted(live, conv);
     let outbox = &live.outbox;
     let mut inner = outbox.lock();
-    // The same id again is the same message.
-    if ids.iter().any(|id| inner.find(*id).is_some()) {
+    let mut taken = ids.iter().filter_map(|&id| inner.find(id)).peekable();
+    // The same message again (a second click) is queued once.
+    if taken.peek().is_some() && taken.all(|at| same_message(&inner.items[at], conv, &payload)) {
         return;
+    }
+    drop(taken);
+    // Another message has one of the ids (the clock went back): a new one, above all of them.
+    if ids.iter().any(|&id| inner.find(id).is_some()) {
+        let highest = inner.items.iter().flat_map(|i| &i.ids).chain(&ids);
+        let mut next = highest.copied().max().unwrap_or_default();
+        for (i, id) in ids.iter_mut().enumerate() {
+            next += 1;
+            let (from, to) = (LocalId(*id), LocalId(next));
+            *id = next;
+            if let Some(file) = payload.files_mut().get_mut(i) {
+                file.local_id = next;
+            }
+            live.fence.send(|| {
+                let conv = conv.clone();
+                let event = ClientEvent::LocalIdChanged { conv, from, to };
+                super::super::emit_to(&live.events, event);
+            });
+        }
     }
     if inner.items.len() >= MAX_QUEUED {
         drop(inner);
@@ -232,6 +252,12 @@ fn queue<T: Transport + 'static>(
             });
         }
         return;
+    }
+    let Some(&key) = ids.first() else {
+        return;
+    };
+    for &id in &ids {
+        live.attachments.forget(LocalId(id));
     }
     let now = map::now().millis();
     let has_files = !payload.files().is_empty();
@@ -268,6 +294,22 @@ fn queue<T: Transport + 'static>(
     } else {
         outbox.wake.notify_one();
     }
+}
+
+/// Whether what is queued as `item` is this send: its chat and what it says. Files are told by
+/// name and size, as their paths change when they are copied.
+fn same_message(item: &Item, conv: &ConvId, payload: &Payload) -> bool {
+    if item.conv != conv.as_str() {
+        return false;
+    }
+    let (queued, new) = (&item.payload, payload);
+    if new.files().is_empty() {
+        return serde_json::to_value(queued).ok() == serde_json::to_value(new).ok();
+    }
+    let files = |p: &Payload| -> Vec<(String, u64)> {
+        p.files().iter().map(|f| (f.name.clone(), f.size)).collect()
+    };
+    files(queued) == files(new)
 }
 
 async fn prepare<T: Transport + 'static>(
@@ -825,6 +867,8 @@ async fn deliver<T: Transport + 'static>(
         // so that what certainly never left goes by itself after the next login.
         if !live.fence.is_expired() {
             // Signed out: nothing more of it leaves (the files of a batch still to go).
+            #[cfg(test)]
+            crate::real::attach::slow_cancel::before_drop(&ids).await;
             task.abort();
             return;
         }
