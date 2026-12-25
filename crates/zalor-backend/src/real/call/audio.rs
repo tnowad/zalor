@@ -194,7 +194,32 @@ pub(super) struct Devices {
     tries: u8,
     /// The system refused the microphone in this call: reopening does not ask again.
     mic_refused: bool,
+    /// Newly picked devices that are opening; the old ones play until they do.
+    pub(super) pending: Option<Pending>,
 }
+
+/// Devices opening beside the running ones, on queues of their own.
+pub(super) struct Pending {
+    guard: Box<dyn AudioGuard>,
+    mic: PcmQueue,
+    speaker: PcmQueue,
+    since: Instant,
+}
+
+/// What [`Devices::due`] asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Due {
+    No,
+    /// Other devices were picked: the running ones still work.
+    Changed,
+    /// The stream broke.
+    Repair,
+}
+
+/// How long new devices have to give their first sound before the old ones are let go.
+const SWAP_WITHIN: Duration = Duration::from_millis(1500);
+/// A broken stream (headphones pulled out) is opened again this soon, the first time.
+const FIRST_REOPEN: Duration = Duration::from_millis(100);
 
 fn picked() -> (Option<String>, Option<String>) {
     let d = zalor_audio::devices::current();
@@ -222,6 +247,8 @@ impl Devices {
     /// `opening` errors count only while reopening: the first opening's failure is reported.
     pub(super) fn failed(&mut self, opening: bool, now: Instant) -> bool {
         if opening && self.tries == 0 {
+            // New picks that do not open: the old devices stay, and the user is told.
+            self.pending = None;
             return false;
         }
         if self
@@ -233,33 +260,39 @@ impl Devices {
         if self.tries >= REOPEN_TRIES {
             return false;
         }
-        self.retry_at.get_or_insert(now + REOPEN_AFTER);
+        let wait = if self.tries == 0 {
+            FIRST_REOPEN
+        } else {
+            REOPEN_AFTER
+        };
+        self.retry_at.get_or_insert(now + wait);
         true
     }
 
     /// Whether the devices have to be opened now: a broken stream is due, or the user picked
     /// other ones in Settings.
-    pub(super) fn due(&mut self, now: Instant) -> bool {
+    pub(super) fn due(&mut self, now: Instant) -> Due {
         let want = picked();
         if want != self.opened {
             self.opened = want;
             self.retry_at = None;
             self.tries = 0;
-            return true;
+            return Due::Changed;
         }
         if self.retry_at.is_some_and(|t| now >= t) {
             self.retry_at = None;
             self.tries += 1;
             self.reopened_at = Some(now);
-            return true;
+            return Due::Repair;
         }
-        false
+        Due::No
     }
 }
 
 impl Audio {
-    /// Swaps the sound card under a running call: the queues, the codec and the echo canceller
-    /// stay.
+    /// Swaps the sound card under a running call: the codec and the echo canceller stay. New
+    /// picks open beside the old devices, which play until the new ones are heard, so that
+    /// there is no gap; a broken stream is simply opened again.
     #[expect(
         clippy::used_underscore_binding,
         reason = "`_device` is only held, and here replaced"
@@ -270,16 +303,35 @@ impl Audio {
         io: &mut impl AudioIo,
         errors: &UnboundedSender<String>,
     ) {
-        if self.devices.due(now) {
-            log::info!("call audio: opening the devices again");
+        let ready = self.devices.pending.as_ref().is_some_and(|p| {
+            !p.mic.is_empty() || now.saturating_duration_since(p.since) >= SWAP_WITHIN
+        });
+        if ready && let Some(p) = self.devices.pending.take() {
+            self._device = p.guard;
+            self.mic = p.mic;
+            self.speaker = p.speaker;
+            log::info!("call audio: now on the new devices");
+        }
+        let due = self.devices.due(now);
+        if due == Due::No {
+            return;
+        }
+        log::info!("call audio: opening the devices again");
+        let ask = !self.devices.mic_refused;
+        if due == Due::Changed {
+            let (mic, speaker) = (PcmQueue::new(10), PcmQueue::new(10));
+            let guard = io.start(mic.clone(), speaker.clone(), errors.clone(), ask);
+            self.devices.pending = Some(Pending {
+                guard,
+                mic,
+                speaker,
+                since: now,
+            });
+        } else {
             // The old stream first: the new one may be the same device.
+            self.devices.pending = None;
             self._device = Box::new(());
-            self._device = io.start(
-                self.mic.clone(),
-                self.speaker.clone(),
-                errors.clone(),
-                !self.devices.mic_refused,
-            );
+            self._device = io.start(self.mic.clone(), self.speaker.clone(), errors.clone(), ask);
         }
     }
 }
@@ -360,13 +412,13 @@ mod tests {
         let t0 = Instant::now();
         let mut d = Devices::now_open();
         assert!(!d.failed(true, t0), "the first opening's failure is told");
-        assert!(!d.due(t0));
+        assert_eq!(d.due(t0), Due::No);
         let mut now = t0;
         for _ in 0..REOPEN_TRIES {
             assert!(d.failed(false, now));
-            assert!(!d.due(now), "not at once");
+            assert_eq!(d.due(now), Due::No, "not at once");
             now += REOPEN_AFTER;
-            assert!(d.due(now));
+            assert_eq!(d.due(now), Due::Repair);
         }
         assert!(!d.failed(true, now), "gives up and says so");
         // One that ran well for a while starts over.
@@ -388,6 +440,32 @@ mod tests {
             self.0.push(ask);
             Box::new(())
         }
+    }
+
+    #[test]
+    fn picked_devices_take_over_once_they_are_heard() {
+        let (errors, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut io = Asked::default();
+        let mut audio =
+            start_audio(ApmConfig::default(), None, false, &mut io, &errors).expect("a codec");
+        let t0 = Instant::now();
+        // As if other devices had been picked since they were opened.
+        audio.devices.opened.0 = Some("another".into());
+        let old = audio.mic.clone();
+        audio.follow_devices(t0, &mut io, &errors);
+        assert_eq!(io.0.len(), 2);
+        old.push(&[1; 320]);
+        assert!(audio.mic.pop_frame().is_some(), "the old ones go on");
+        audio
+            .devices
+            .pending
+            .as_ref()
+            .expect("opening")
+            .mic
+            .push(&[2; 320]);
+        audio.follow_devices(t0, &mut io, &errors);
+        assert_eq!(audio.mic.pop_frame().map(|f| f[0]), Some(2));
+        assert!(audio.devices.pending.is_none());
     }
 
     #[test]

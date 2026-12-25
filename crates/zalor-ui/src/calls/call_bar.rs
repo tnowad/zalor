@@ -621,6 +621,10 @@ fn incoming(
                         let k =
                             (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                         egui::Image::from_texture(tex)
+                            .uv(egui::Rect::from_min_max(
+                                egui::pos2(1.0, 0.0),
+                                egui::pos2(0.0, 1.0),
+                            ))
                             .corner_radius(radius::CARD)
                             .paint_at(ui, egui::Rect::from_center_size(rect.center(), size * k));
                     }
