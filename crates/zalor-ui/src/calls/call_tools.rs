@@ -274,7 +274,7 @@ fn push_to_talk(ctx: &Context, core: &mut ModelCore, call: &Call) {
     let mut held_button = false;
     egui::Area::new(Id::unique("zalor-call-talk"))
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::LEFT_BOTTOM, vec2(pad::L.into(), -80.0))
+        .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -96.0))
         .show(ctx, |ui| {
             let label = if desk.talking {
                 t("calltools.talking")
@@ -313,7 +313,7 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
     let width = (ctx.content_rect().width() - 2.0 * f32::from(pad::L)).min(420.0);
     egui::Area::new(Id::unique("zalor-call-warnings"))
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_TOP, vec2(0.0, 96.0))
+        .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -148.0))
         .show(ctx, |ui| {
             ui.set_width(width);
             if paused {
@@ -336,13 +336,7 @@ fn line(ui: &mut Ui, words: &str, button: Option<&str>) -> bool {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(words).color(overlay::FG)).wrap());
             if let Some(button) = button {
-                let height = input_mode::target(ui.ctx(), 28.0);
-                pressed = ui
-                    .add(
-                        crate::calls::call_bar::filled(button, status::DECLINE)
-                            .min_size(vec2(96.0, height)),
-                    )
-                    .clicked();
+                pressed = Button::secondary(button).show(ui).clicked();
             }
         });
     ui.add_space(space::S);
