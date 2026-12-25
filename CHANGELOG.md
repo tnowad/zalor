@@ -13,6 +13,8 @@
 - Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
   button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
   call-problem button that were too small for a finger.
+- Every menu and section of the main window is checked too. On the narrowest phones the account
+  button no longer lies over Messages, and screen readers name the poll's due date.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
