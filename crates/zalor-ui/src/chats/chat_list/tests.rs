@@ -352,6 +352,42 @@ fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
     }
 }
 
+/// A folder's "Mark all as read" reads only the chats the filters let through.
+#[test]
+fn mark_all_read_of_a_folder_leaves_what_a_filter_hides() {
+    use zalor_model::{ClientEvent, ConversationKind, State, UserId};
+    let mut unread = zalor_model::Conversation::new(
+        ConvId::new("oa"),
+        ConversationKind::Direct {
+            peer: UserId::new("oa"),
+        },
+        "oa",
+    );
+    unread.special = zalor_model::SpecialChat::Official { verified: true };
+    unread.unread = 2;
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::ConversationsLoaded(vec![unread]));
+    for (mention_days, read) in [(Some(7), 0), (None, 1)] {
+        let mut list = ChatList {
+            mention_days,
+            folder: Some(folder::Folder::MediaBox),
+            ..ChatList::default()
+        };
+        list.folder_action(
+            &state,
+            folder::Folder::MediaBox,
+            folder::FolderAction::MarkAllRead,
+        );
+        assert_eq!(list.out.intents.len(), read, "{mention_days:?}");
+    }
+}
+
 #[test]
 fn delete_all_of_a_folder_leaves_what_a_filter_hides() {
     use zalor_model::{ClientEvent, ConversationKind, State, UserId};
