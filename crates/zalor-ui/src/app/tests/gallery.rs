@@ -504,7 +504,7 @@ fn hiding_to_the_tray_does_not_leave_the_deletion_for_a_frame() {
 /// A desktop whose storage job can be kept running, with what it was asked.
 #[derive(Default)]
 struct Busy {
-    busy: Rc<Cell<bool>>,
+    running: Rc<Cell<bool>>,
     /// The job ends after this many looks at it.
     ends_after: Rc<Cell<usize>>,
     asked: Rc<Cell<usize>>,
@@ -518,10 +518,10 @@ impl crate::DesktopHooks for Busy {
     fn storage_status(&mut self) -> crate::StorageStatus {
         if let Some(left) = self.ends_after.get().checked_sub(1) {
             self.ends_after.set(left);
-            self.busy.set(left > 0);
+            self.running.set(left > 0);
         }
         crate::StorageStatus {
-            busy: self.busy.get(),
+            busy: self.running.get(),
             outcome: self.outcome.borrow().clone(),
             ..crate::StorageStatus::default()
         }
@@ -535,7 +535,7 @@ impl crate::DesktopHooks for Busy {
 fn a_removal_that_leaves_files_behind_says_how_many() {
     let mut s = gallery(1000.0);
     let hooks = Busy::default();
-    let (busy, outcome) = (hooks.busy.clone(), hooks.outcome.clone());
+    let (busy, outcome) = (hooks.running.clone(), hooks.outcome.clone());
     let (_shell, requests) = std::sync::mpsc::channel();
     s.rig.app.desktop = Some(crate::Desktop {
         hooks: Box::new(hooks),
@@ -572,7 +572,7 @@ fn quitting_waits_for_the_storage_job_and_then_removes() {
     let mut s = gallery(1000.0);
     let hooks = Busy::default();
     let (busy, ends, asked) = (
-        hooks.busy.clone(),
+        hooks.running.clone(),
         hooks.ends_after.clone(),
         hooks.asked.clone(),
     );
@@ -599,7 +599,7 @@ fn quitting_waits_for_the_storage_job_and_then_removes() {
 fn a_removal_waits_for_the_storage_job_instead_of_being_dropped() {
     let mut s = gallery(1000.0);
     let hooks = Busy::default();
-    let (busy, asked) = (hooks.busy.clone(), hooks.asked.clone());
+    let (busy, asked) = (hooks.running.clone(), hooks.asked.clone());
     let (_shell, requests) = crate::shell_channel(&crate::Waker::new());
     s.rig.app.desktop = Some(crate::Desktop {
         hooks: Box::new(hooks),
