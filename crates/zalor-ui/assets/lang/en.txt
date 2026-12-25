@@ -3362,3 +3362,10 @@ battery.metered = This network is metered: videos do not play by themselves.
 battery.unmetered = This network is not metered.
 battery.unrestricted = Android does not restrict zalor to save battery.
 battery.optimised = Android may restrict zalor to save battery. You can change this in Android's settings for zalor.
+
+sec_fp.no_screen_lock = zalor can't tell when this desktop locks the screen, so this does nothing here.
+sec_fp.no_tray = This desktop shows no tray icon, so closing the window quits zalor.
+sec_fp.autostart_refused = The system did not allow zalor to start at login.
+sec_fp.search = In the Flatpak, desktop search works in GNOME only.
+sec_fp.camera = The camera isn't available in the Flatpak version of zalor. To use it, install zalor another way.
+sec_fp.camera_empty = Not available in the Flatpak

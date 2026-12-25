@@ -27,6 +27,7 @@ mod media;
 mod messages;
 pub mod picture;
 pub mod platform;
+pub use platform::desktop_facts;
 mod search;
 mod settings;
 mod shell;
