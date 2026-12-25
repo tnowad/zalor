@@ -431,7 +431,24 @@ impl CropDialog {
             {
                 self.marks.pop();
             }
+            self.copy_text_button(ui);
         });
+    }
+
+    /// "Copy text": of the selected part, else of the whole capture.
+    fn copy_text_button(&self, ui: &mut Ui) {
+        if crate::ocr::engine(ui.ctx()).is_none() {
+            return;
+        }
+        if Button::secondary(t("ocr.copy_text")).show(ui).clicked() {
+            let picture = match self.selection() {
+                Some(r) => {
+                    image::imageops::crop_imm(&self.image, r.x, r.y, r.width, r.height).to_image()
+                }
+                None => self.image.clone(),
+            };
+            crate::ocr::dialog::open(ui.ctx(), move || vec![picture]);
+        }
     }
 
     /// The capture at `size`, with what is drawn on it and the selection.

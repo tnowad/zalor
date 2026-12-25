@@ -167,3 +167,53 @@ pub(in crate::real) async fn fetch_media<T: Transport + 'static>(live: Arc<Live<
         }
     });
 }
+
+/// The first of `urls` the cache holds, decrypted as it is for the screen. Asks no server.
+fn local_photo(cache: &media_cache::MediaCache, urls: &[String]) -> Option<(String, Vec<u8>)> {
+    urls.iter().find_map(|url| {
+        let (_, key) = e2ee::media_target(url).ok()?;
+        let body = cache.peek(url)?;
+        let plain = e2ee::media_plain(key.as_ref(), body).ok()?;
+        Some((url.clone(), plain))
+    })
+}
+
+/// [`zalor_model::Command::ReadLocalPhoto`].
+pub(in crate::real) async fn read_local_photo<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    urls: Vec<String>,
+) {
+    let Some(asked) = urls.first().cloned() else {
+        return;
+    };
+    let found = tokio::task::spawn_blocking(move || {
+        media_cache::MediaCache::global().and_then(|cache| local_photo(cache, &urls))
+    })
+    .await
+    .ok()
+    .flatten();
+    live.emit(ClientEvent::LocalPhoto { asked, found });
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    #[test]
+    fn a_photo_is_read_from_the_cache_only_the_full_one_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = media_cache::MediaCache::new(dir.path());
+        let urls = [
+            "https://p.zdn.vn/full.jpg".to_owned(),
+            "https://p.zdn.vn/thumb.jpg".to_owned(),
+        ];
+        assert_eq!(local_photo(&cache, &urls), None);
+        cache.put(&urls[1], b"small");
+        assert_eq!(
+            local_photo(&cache, &urls),
+            Some((urls[1].clone(), b"small".to_vec()))
+        );
+        cache.put(&urls[0], b"large");
+        assert_eq!(local_photo(&cache, &urls).unwrap().1, b"large");
+    }
+}

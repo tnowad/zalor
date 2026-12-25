@@ -875,6 +875,8 @@ impl UiApp {
         }
         if self.lock_gate(ui, &mut core) {
             self.call_tools_locked(ui.ctx(), &mut core);
+            // Text read from a picture is not kept behind the lock.
+            crate::ocr::clear(ui.ctx());
             // Nothing said before the lock is left to be read behind it.
             self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
@@ -912,6 +914,7 @@ impl UiApp {
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
+            crate::ocr::clear(ui.ctx());
             core.set_watched(None);
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(command) = crate::video_viewer::close(ui.ctx(), core.state_mut()) {
@@ -924,6 +927,7 @@ impl UiApp {
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
+        crate::ocr::dialog::show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         {
             let commands = self.file_jobs.poll(ui.ctx(), core.state_mut());
@@ -962,6 +966,10 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
         self.push_chat_prefs(ctx);
+        core.state_mut()
+            .set_photo_search(self.app_prefs.chat.photo_search);
+        let read = crate::ocr::index::tick(ctx, core.state_mut());
+        core.dispatch_all(read);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         if let Some(mode) = crate::composer::take_sheet_paste(ctx) {

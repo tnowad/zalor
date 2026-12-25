@@ -13,9 +13,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use crate::PhotoText;
 use crate::domain::{AttachmentKind, ConversationKind, MessageBody};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::search_filter::Filter;
+use crate::search_syntax::Kind;
 use crate::search_text::{self, Letter};
 use crate::state::State;
 use crate::text::{fold_char, fold_vietnamese};
@@ -460,6 +462,8 @@ pub struct SearchJob {
     found: Found,
     /// The conversations still to look through, the next one last.
     left: Vec<ConvId>,
+    /// The photos still to look through, once the conversations are done.
+    photos: Option<Vec<(ConvId, MsgId)>>,
 }
 
 zalo_redact::redacted_debug!(
@@ -478,6 +482,7 @@ impl SearchJob {
             out: None,
             found: Found::default(),
             left,
+            photos: None,
         }
     }
 
@@ -518,7 +523,29 @@ impl SearchJob {
         if !self.left.is_empty() {
             return None;
         }
-        stored_hits(state, q, &self.filter, &mut self.found);
+        let photos = self.photos.get_or_insert_with(|| {
+            stored_hits(state, q, &self.filter, &mut self.found);
+            // Filters alone have no words to find in a photo: every one would match.
+            if q.is_everything() {
+                Vec::new()
+            } else {
+                state.photo_text_keys()
+            }
+        });
+        while seen < budget {
+            let Some(key) = photos.pop() else {
+                break;
+            };
+            seen += 1;
+            if let Some(photo) = state.photo_text(&key) {
+                // A long text costs as much as several messages.
+                seen += photo.text.len() / 100;
+                photo_hit(state, q, &self.filter, &mut self.found, photo);
+            }
+        }
+        if !photos.is_empty() {
+            return None;
+        }
         let mut out = self.out.take().unwrap_or_default();
         // What was hidden or deleted while the search ran.
         let shown = |conv: &ConvId| !state.is_hidden(conv);
@@ -739,6 +766,66 @@ fn stored_hits(state: &State, q: &Query, filter: &Filter, found: &mut Found) {
     }
 }
 
+/// Marks a snippet that was read in a photo.
+pub const PHOTO_MARK: &str = "\u{1f5bc} ";
+
+/// A photo whose words match ([`crate::PhotoText`]), unless the message itself already does.
+fn photo_hit(state: &State, q: &Query, filter: &Filter, found: &mut Found, photo: &PhotoText) {
+    if q.score(&photo.text).is_none() || state.is_unlisted(&photo.conv, &photo.msg, photo.ts) {
+        return;
+    }
+    // Its words stand in as a text below, which would pass for a link and never for a photo:
+    // the kind is asked here.
+    if filter.kind.is_some_and(|kind| kind != Kind::Photo) {
+        return;
+    }
+    let filter = &Filter {
+        kind: None,
+        ..filter.clone()
+    };
+    let matches = |body: &MessageBody| searchable(body).is_some_and(|t| q.score(&t).is_some());
+    let loaded = state
+        .messages(&photo.conv)
+        .and_then(|w| w.by_server_id(&photo.msg));
+    // Listed from the synced history already.
+    let stored = loaded.is_none()
+        && state.stored_hits().is_some_and(|(query, hits)| {
+            Query::new(query).as_ref() == Some(q)
+                && hits.iter().any(|h| {
+                    h.conv == photo.conv
+                        && h.message.server_id == photo.msg
+                        && matches(&h.message.body)
+                })
+        });
+    if stored || loaded.is_some_and(|m| matches(&m.body)) {
+        return;
+    }
+    let name = state
+        .conversation(&photo.conv)
+        .map_or("", |c| c.name.as_str());
+    let body = MessageBody::Text(photo.text.clone());
+    let candidate = (
+        &photo.conv,
+        name,
+        &photo.msg,
+        &photo.sender,
+        photo.ts,
+        &body,
+    );
+    push_hit(state, q, filter, found, candidate);
+    // Not there when better hits fill the list.
+    let marked = found
+        .hits
+        .iter_mut()
+        .find(|h| h.conv == photo.conv && h.msg == photo.msg);
+    if let Some(hit) = marked {
+        hit.snippet.insert_str(0, PHOTO_MARK);
+        for r in &mut hit.ranges {
+            *r = r.start + PHOTO_MARK.len()..r.end + PHOTO_MARK.len();
+        }
+    }
+}
+
 /// A clipped one-line piece of `text` around the first match, and the matches inside it.
 pub fn snippet(text: &str, q: &Query) -> (String, Vec<Range<usize>>) {
     let line = text
@@ -815,5 +902,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod photo_tests;
 #[cfg(test)]
 mod vietnamese_tests;

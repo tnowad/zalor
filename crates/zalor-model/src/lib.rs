@@ -190,10 +190,11 @@ pub use state::presence::{
 };
 pub use state::{
     CACHED_MESSAGES, CALL_LOG_LIMIT, CachedMessages, CallLogEntry, HISTORY_PAGE, HistoryOp,
-    HistoryTarget, JumpTargets, LiveEnd, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media,
-    PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION,
+    HistoryTarget, JumpTargets, LiveEnd, LocalPhoto, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES,
+    Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION,
     SearchHit, SendState, Session, Snapshot, State, VideoLoad, fold_live_updates, forwardable,
 };
+pub use state::{MAX_PHOTOS, PhotoText};
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{

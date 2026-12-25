@@ -15,6 +15,18 @@
   was looked for and how far back.
 - Searching the history on this device is far faster: a small index beside it, built in the
   background, replaces the old one that held a second copy of synced messages' text.
+### Text in photos
+- "Copy text" in the photo viewer: choose the recognised words over the picture with the mouse or
+  a finger, at any zoom and rotation, or copy all; links, phone numbers and account numbers in
+  the text get buttons. Also in the screenshot tool and the document scanner.
+- Read on the device by the system's own engine; nothing is sent or downloaded. Linux needs
+  Tesseract with Vietnamese, macOS uses Apple's, Windows Tesseract or its own (which loses most
+  Vietnamese marks). Not on Android or the web (`docs/ocr.md`).
+- "Find photos by their text" (Settings > General, off by default): search finds photos by their
+  words. Photos already on the device are read, mostly while you are away, with a progress line
+  and a pause; nothing is downloaded for it. The words are kept on this device (sealed when the
+  account has a key), go with the message and with sign-out, and are never taken from
+  disappearing messages or chats with block sharing.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of
