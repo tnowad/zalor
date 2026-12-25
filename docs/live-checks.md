@@ -193,6 +193,23 @@ On a real phone, with a build that already holds a signed-in account from before
       Locking zalor closes the window.
 - [ ] During a call, press "Small window" (on Android, leave the app) and go to another
       program. The call stays in a small window, and mute, camera and hang up work there.
+- [ ] Weak network and devices, in a video call with the other account (watch both ends):
+  1. Turn Wi-Fi off for 1 s, then 5 s, then 20 s. From about 4 s the screen says it is
+     reconnecting; sound returns within a few seconds of the network. Note whether it does:
+     whether the real relay takes the call back after a break is unverified.
+  2. Start on Wi-Fi and move to mobile data (or a phone hotspot) without hanging up. The
+     relay has to accept our new address; unverified. If sound does not return, after 90 s the
+     app must say the call ended and offer "Call again". Log lines: "network changed".
+  3. Limit the upload to about 100 kb/s (`tc` or a throttling router). Our video pauses with a
+     note, the other side still hears us clearly; remove the limit and video returns once, without
+     flapping.
+  4. Pull out a wired headset, and switch a Bluetooth one off (desktop and Android). Desktop: nothing
+     plays until "Play sound". Android: the call moves to the earpiece and says so. If a desktop
+     sound server moves the stream to the speakers by itself, note the system: zalor cannot see
+     that.
+  5. Unplug the camera: the camera button shows off and the screen says it stopped.
+  6. Group call with a third account: block the media (not the whole network) on one machine;
+     it says reconnecting, and after 90 s that the call ended.
 - [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
       Settings, General, and on again: the chats go back into the list and are folded again.
 

@@ -160,7 +160,10 @@ async fn heard_within(rig: &mut Rig, secs: u64) {
         if rms > 0.05 {
             return;
         }
-        assert!(Instant::now() < until, "still silent ({rms}) after {secs} s");
+        assert!(
+            Instant::now() < until,
+            "still silent ({rms}) after {secs} s"
+        );
     }
 }
 
@@ -213,10 +216,7 @@ async fn a_call_goes_on_over_a_bad_link_after_breaks_and_on_a_new_address() {
                 rig.speaker_rms(500).await;
                 seen.extend(links(&rig));
             }
-            assert!(
-                seen.contains(&CallLink::Reconnecting),
-                "{secs} s: {seen:?}"
-            );
+            assert!(seen.contains(&CallLink::Reconnecting), "{secs} s: {seen:?}");
         }
     }
 

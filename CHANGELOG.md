@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Calls on a weak network (tested on a made-up network, never on a live call)
+- Sound first: when the network cannot carry both, your video pauses with a note and comes back
+  by itself.
+- A group call that stops receiving anything says it is reconnecting and, after 90 seconds, ends
+  and offers to call again instead of looking alive.
+- A speaker or headset that goes away no longer hands the call to another loudspeaker unasked;
+  a camera that stops is turned off and said.
+- Nothing is decoded while nobody can see the call (app locked, hidden or minimized).
+- **Show details** in **Sound and notes** shows loss, delay and the size of your video.
+
 ### Calls (tested on a made-up network, never on a live call)
 - Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
   encoder follows the loss, and a call now survives 90 seconds without audio.
