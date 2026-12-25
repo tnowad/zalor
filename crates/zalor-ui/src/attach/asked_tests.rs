@@ -150,3 +150,31 @@ fn files_picked_in_a_dialog_are_asked_about_before_they_are_sent() {
         );
     }
 }
+
+/// Files copied in Explorer are asked about like any other paste.
+#[test]
+fn files_copied_in_explorer_are_asked_about() {
+    let (mut attach, model) = asked("me", false);
+    attach.asked = None;
+    attach.files_copied = || vec![PathBuf::from("/nowhere/báo cáo.xlsx")];
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    let release = egui::Event::Key {
+        key: egui::Key::V,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    let input = egui::RawInput {
+        events: vec![release],
+        ..egui::RawInput::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| {
+        attach.input(ui.ctx(), &mut model.lock(), &ConvId::new("u:1"));
+    });
+    out.textures_delta.clear();
+    let asked = attach.asked.expect("a question");
+    assert_eq!(asked.how, How::Pasted);
+    assert_eq!(asked.files.len(), 1);
+}

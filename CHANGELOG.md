@@ -198,6 +198,7 @@
   only stopped a gliding list.
 - Escape over a dialog closes the picture or video viewer, not the dialog under it; a file dropped
   on a window of its own is taken while the main window shows a viewer.
+- On Windows, files copied in Explorer can be pasted into a chat (asked about first).
 
 ### Android on a small phone (not tried on a real phone)
 
