@@ -193,6 +193,11 @@ impl Persist {
         }
     }
 
+    /// Whether `d`, what `conv`'s input holds, is empty and the model knows it: it can go.
+    pub(super) fn settled_blank(&self, conv: &ConvId, d: &Draft) -> bool {
+        is_blank(d) && self.saved.get(conv).is_none_or(|s| *s == fingerprint(d))
+    }
+
     /// [`Self::flush`] without waiting for a pause, as when the composer's window closes. An
     /// input that was never used does not clear a saved draft it has not been filled with.
     pub(super) fn flush_now(

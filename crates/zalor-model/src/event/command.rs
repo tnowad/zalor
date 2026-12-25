@@ -29,6 +29,15 @@ pub enum Command {
         before: Option<MsgId>,
         limit: u32,
     },
+    /// The page before `before` of a group, of messages that were let go of to save memory:
+    /// read from the history on this device, no older than `down_to`. The server is asked
+    /// only when that has none.
+    LoadTrimmedHistory {
+        conv: ConvId,
+        before: MsgId,
+        down_to: crate::Timestamp,
+        limit: u32,
+    },
     /// What the user did with a queued message ([`crate::outbox`]).
     Outbox(crate::outbox::OutboxCommand),
     /// Load what the history on this device holds from `target` up to `before` (a jump).
@@ -365,6 +374,7 @@ zalo_redact::redacted_debug!(
         LogInAgain,
         LoadConversations,
         LoadHistory,
+        LoadTrimmedHistory,
         LoadHistoryUntil,
         SearchHistory,
         SendText,

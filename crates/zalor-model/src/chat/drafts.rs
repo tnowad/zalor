@@ -242,7 +242,7 @@ impl State {
             }
         }
         if listed_before || self.draft_preview(conv).is_some() {
-            self.resort();
+            self.reposition(conv);
         }
         Some(Command::SaveDraft {
             conv: conv.clone(),

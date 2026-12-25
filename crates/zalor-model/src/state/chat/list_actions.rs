@@ -184,6 +184,22 @@ impl State {
             .find(|l| l.conversations.contains(conv))
     }
 
+    /// Every chat whose label ([`Self::label_of`]) is `id`.
+    pub fn chats_labelled(&self, id: i64) -> std::collections::HashSet<&ConvId> {
+        let mut earlier = std::collections::HashSet::new();
+        for label in &self.list.labels {
+            if label.id == id {
+                return label
+                    .conversations
+                    .iter()
+                    .filter(|c| !earlier.contains(c))
+                    .collect();
+            }
+            earlier.extend(&label.conversations);
+        }
+        std::collections::HashSet::new()
+    }
+
     /// `Sending` or `Failed` when the newest message of `conv` is the account's own and has not
     /// been accepted (or was refused).
     pub fn send_state(&self, conv: &ConvId) -> Option<SendState> {
@@ -418,7 +434,7 @@ impl State {
         self.list.unlisted.removals += 1;
         let arranged = Box::new(self.arrangement.take(conv));
         let window = self.windows.remove(conv);
-        self.order.retain(|id| id != conv);
+        self.reposition(conv);
         self.list.mentions.remove(conv);
         let was_active = self.active.as_ref() == Some(conv);
         if was_active {

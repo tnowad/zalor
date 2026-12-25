@@ -269,6 +269,12 @@ fn collect_drafts(
 /// The account's chat cache as one document; `None` when it has none. One that is there and
 /// gives nothing is an error.
 fn export_cache(data: &Path, uid: &str) -> io::Result<Option<Vec<u8>>> {
+    if crate::cache::waiting(data, uid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "part of the chat cache is encrypted and not joined yet",
+        ));
+    }
     if let Some(bytes) = crate::cache::export(data, uid) {
         return Ok(Some(bytes));
     }

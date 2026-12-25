@@ -215,6 +215,11 @@ impl Contacts {
         self.birthdays.get(user).copied()
     }
 
+    /// Every friend's birthday, in no particular order.
+    pub fn birthdays(&self) -> impl Iterator<Item = (&UserId, Birthday)> {
+        self.birthdays.iter().map(|(user, b)| (user, *b))
+    }
+
     /// Friends whose birthday is within `within_days` of `today`, soonest first (then by id).
     pub fn upcoming_birthdays(&self, today: Date, within_days: u32) -> Vec<BirthdayEntry<'_>> {
         let mut list: Vec<BirthdayEntry<'_>> = self

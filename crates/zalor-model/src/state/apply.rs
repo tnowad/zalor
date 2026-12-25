@@ -370,6 +370,7 @@ impl State {
         self.pending_reactions.clear();
         self.conversations.clear();
         self.order.clear();
+        self.sort_keys.clear();
         self.windows.clear();
         self.segments = crate::segments::SegmentLog::default();
         self.profiles.clear();
@@ -406,6 +407,9 @@ impl State {
         self.my_profile.clear();
         self.active = None;
         self.watched = None;
+        self.opened_lately.clear();
+        self.trimmed_calls.clear();
+        self.trimmed_reacted.clear();
         self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();

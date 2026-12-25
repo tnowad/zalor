@@ -837,3 +837,15 @@ fn a_draft_opened_late_is_offered_and_added_after_what_was_typed() {
     assert_eq!(rig.text("u:2"), "new\nold words");
     assert_eq!(draft_outputs(&out), [(&conv, Some("new\nold words"))]);
 }
+
+#[test]
+fn only_inputs_that_hold_nothing_are_let_go() {
+    let mut composer = Composer::default();
+    let written = ConvId::new("written");
+    let sent = ConvId::new("sent");
+    composer.drafts.entry(written.clone()).or_default().text = "half a sentence".into();
+    composer.drafts.entry(sent.clone()).or_default();
+    composer.drop_blank_drafts();
+    assert!(composer.drafts.contains_key(&written));
+    assert!(!composer.drafts.contains_key(&sent));
+}

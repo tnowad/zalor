@@ -53,6 +53,8 @@ impl State {
         }
         gone.removals += 1;
         gone.order.push_back(key);
+        self.drop_trimmed_calls(|c, m| c == conv && m.server_id.as_ref() == Some(id));
+        let gone = &mut self.list.unlisted;
         if gone.order.len() > REMEMBERED
             && let Some(old) = gone.order.pop_front()
         {
@@ -74,6 +76,7 @@ impl State {
                 let at = self.list.unlisted.chats.entry(conv.clone()).or_default();
                 *at = (*at).max(up_to.millis());
                 self.list.unlisted.removals += 1;
+                self.drop_trimmed_calls(|c, m| c == conv && m.ts <= *up_to);
                 self.drop_stored_hits();
             }
             _ => {}

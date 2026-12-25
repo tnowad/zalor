@@ -17,6 +17,8 @@ mod archive;
 mod codec;
 pub(crate) mod index;
 #[cfg(test)]
+mod scale_tests;
+#[cfg(test)]
 mod sealed_tests;
 mod segment;
 #[cfg(test)]

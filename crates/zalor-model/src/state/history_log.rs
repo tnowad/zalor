@@ -65,6 +65,10 @@ pub(super) struct HistoryLog {
     /// Set while what is already stored goes into the model.
     paused: bool,
     ops: Vec<HistoryOp>,
+    /// How many were logged so far.
+    logged: u64,
+    /// Up to which of them they are on the disk ([`State::history_written`]).
+    written: u64,
 }
 
 fn put(state: &State, conv: &ConvId, m: &Message) -> Option<HistoryOp> {
@@ -108,18 +112,62 @@ impl State {
     }
 
     /// Every loaded message, for a history that does not exist yet.
-    pub fn history_seed(&self) -> Vec<HistoryOp> {
+    pub fn history_seed(&mut self) -> Vec<HistoryOp> {
         let windows: &std::collections::HashMap<ConvId, MessageWindow> = &self.windows;
-        windows
+        let ops: Vec<HistoryOp> = windows
             .iter()
-            .flat_map(|(conv, w)| w.iter().filter_map(move |m| put(self, conv, m)))
-            .collect()
+            .flat_map(|(conv, w)| w.iter().filter_map(|m| put(self, conv, m)))
+            .collect();
+        for op in &ops {
+            self.note_logged(op);
+        }
+        ops
+    }
+
+    /// The number of the newest change logged: what [`Self::take_history_ops`] and
+    /// [`Self::history_seed`] have given reaches to here.
+    pub fn history_mark(&self) -> u64 {
+        self.history_log.logged
+    }
+
+    /// Everything up to `mark` ([`Self::history_mark`]) is in the history on the disk.
+    pub fn history_written(&mut self, mark: u64) {
+        self.history_log.written = self.history_log.written.max(mark);
+    }
+
+    /// What was logged and not written is dropped: it never will be.
+    pub fn history_lost(&mut self) {
+        for window in self.windows.values_mut() {
+            window.lose_unsaved(self.history_log.written);
+        }
+    }
+
+    pub(super) fn history_saved_to(&self) -> u64 {
+        self.history_log.written
+    }
+
+    /// Remembers that the row `op` changes is not on the disk yet.
+    fn note_logged(&mut self, op: &HistoryOp) {
+        self.history_log.logged += 1;
+        let (conv, msg) = match op {
+            HistoryOp::Put { conv, message, .. } => (conv, &message.server_id),
+            HistoryOp::React { conv, msg, .. }
+            | HistoryOp::Recall { conv, msg }
+            | HistoryOp::Delete { conv, msg } => (conv, msg),
+            HistoryOp::LiveEnd { .. } | HistoryOp::DropChat { .. } => return,
+        };
+        if let Some(window) = self.windows.get_mut(conv)
+            && let Some(uid) = window.uid_for_server(msg)
+        {
+            window.note_unsaved(self.history_log.logged, uid, self.history_log.written);
+        }
     }
 
     pub(crate) fn log_history(&mut self, op: HistoryOp) {
         // Kept or not: results on screen lose what goes.
         self.unlist(&op);
         if self.history_log.keep && !self.history_log.paused {
+            self.note_logged(&op);
             self.history_log.ops.push(op);
         }
     }
@@ -134,7 +182,9 @@ impl State {
             .get(conv)
             .and_then(|w| w.by_uid(uid))
             .and_then(|m| put(self, conv, m));
-        self.history_log.ops.extend(op);
+        if let Some(op) = op {
+            self.log_history(op);
+        }
     }
 
     /// Runs `apply` without logging: what it puts into the model is stored already.

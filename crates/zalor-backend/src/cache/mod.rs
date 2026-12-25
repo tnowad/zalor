@@ -23,6 +23,11 @@
 
 pub mod history;
 mod marks;
+#[cfg(test)]
+mod scale_tests;
+mod sealed;
+#[cfg(test)]
+mod sealed_tests;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -84,6 +89,11 @@ pub(crate) fn set_aside_dir(data_dir: &Path, uid: &str) -> Option<PathBuf> {
     path_for(data_dir, uid).map(|folder| folder.join(store::ASIDE))
 }
 
+/// Whether a sealed cache of `uid` waits for its key, so that what is read now is not all.
+pub(crate) fn waiting(data_dir: &Path, uid: &str) -> bool {
+    path_for(data_dir, uid).is_some_and(|folder| beside(&folder, sealed::WAITING).exists())
+}
+
 /// Everything that can hold chats of `uid`: the folder, the file beside it, and what an
 /// interrupted write or a damaged file left of either.
 pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
@@ -96,6 +106,7 @@ pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
     paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
     paths.push(beside(&folder, ".new"));
     paths.push(beside(&folder, ".old"));
+    paths.push(beside(&folder, sealed::WAITING));
     paths.extend(history::path_for(data_dir, uid));
     // The folder before the stub: a folder without its stub is removed at the next start.
     paths.push(folder);
@@ -339,6 +350,10 @@ fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay
         }
     };
     let single = single_path(&folder);
+    if !sealed::step_aside(&folder) {
+        return Err(InTheWay);
+    }
+    join_waiting(&folder);
     match store::read_single(&single) {
         Single::Cache(mut snapshot) => {
             keep_older(&folder, &mut snapshot);
@@ -371,7 +386,34 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
     let Ok(older) = store::read_folder(folder) else {
         return;
     };
+    merge_older(&older.snapshot, newer);
+}
+
+/// The folder that waited for its key is taken into the one written meanwhile, now that it can
+/// be read, and removed only once the two are one on the disk.
+fn join_waiting(folder: &Path) {
+    let waiting = beside(folder, sealed::WAITING);
+    let Ok(older) = store::read_folder(&waiting) else {
+        return;
+    };
     let older = older.snapshot;
+    let snapshot = match store::read_folder(folder) {
+        Ok(read) if read.damaged.is_empty() => {
+            let mut newer = read.snapshot;
+            merge_older(&older, &mut newer);
+            newer
+        }
+        Err(store::Unusable::Empty) => older,
+        _ => return,
+    };
+    match save(folder, &snapshot) {
+        Ok(()) => store::remove_path(&waiting),
+        Err(e) => log::warn!("cannot join the sealed chat cache: {}", e.kind()),
+    }
+}
+
+/// Adds to `newer` what only `older` holds (see [`keep_older`]).
+fn merge_older(older: &Snapshot, newer: &mut Snapshot) {
     let now = now_ms();
     let ttls: HashMap<&MsgId, i64> = [&older.vanish, &newer.vanish]
         .into_iter()
@@ -394,7 +436,7 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
     let mut kept_ttls = Vec::new();
     let mut kept_marks = Vec::new();
     let mut kept = Vec::new();
-    for chat in older.messages {
+    for chat in &older.messages {
         let Some(conversation) = older.conversations.iter().find(|c| c.id == chat.conv) else {
             continue;
         };
@@ -410,12 +452,13 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
             .collect();
         let messages: Vec<_> = chat
             .messages
-            .into_iter()
+            .iter()
             .filter(|m| !have.contains(&m.server_id))
             .filter(|m| {
                 let ttl = ttls.get(&m.server_id).copied().unwrap_or(0);
                 !vanish::expired(ttl, m.ts, now)
             })
+            .cloned()
             .collect();
         if messages.is_empty() {
             continue;
@@ -610,9 +653,20 @@ fn keep_folder(folder: &Path) -> io::Result<()> {
 /// Puts the cached chat list of the account that starts into the model. Sends no command, so
 /// nothing touches the network. Returns the account's id when there was a cache.
 pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
+    restore_with(model, data_dir, sealed::system_store())
+}
+
+/// [`restore`] with the store the key of a sealed cache comes from.
+fn restore_with(
+    model: &SharedModel,
+    data_dir: &Path,
+    keyring: Option<Arc<dyn zalo_client::session::SecretBackend>>,
+) -> Option<String> {
     tidy(data_dir);
     adopt_legacy(data_dir);
-    let Ok(Some(snapshot)) = open_account(data_dir, &startup_account(data_dir)?) else {
+    let uid = startup_account(data_dir)?;
+    sealed::fetch_key(data_dir, &uid, keyring);
+    let Ok(Some(snapshot)) = open_account(data_dir, &uid) else {
         return None;
     };
     log::info!(

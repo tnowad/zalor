@@ -252,6 +252,11 @@ pub enum Blob {
     Damaged,
 }
 
+/// Whether a file's bytes are sealed.
+pub fn is_sealed(file: &[u8]) -> bool {
+    file.starts_with(MAGIC)
+}
+
 /// What to write as a whole file of `uid` under `root`: sealed when the account has a key, else
 /// `plain` as it is. `context` names the file (the same string opens it).
 pub fn seal_blob(root: &Path, uid: &str, context: &str, plain: &[u8]) -> std::io::Result<Vec<u8>> {

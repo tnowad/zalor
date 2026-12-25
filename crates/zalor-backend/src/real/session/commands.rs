@@ -78,6 +78,25 @@ impl<P: Platform> Runner<P> {
                     reason: zalor_ui::i18n::t("err.unknown_conv").to_owned(),
                 }),
             },
+            Command::LoadTrimmedHistory {
+                conv,
+                before,
+                down_to,
+                limit,
+            } => {
+                if let Some(live) = live
+                    && map::parse_conv(&conv).is_some()
+                {
+                    tokio::spawn(local_history::load_trimmed(
+                        live, conv, before, down_to, limit,
+                    ));
+                } else {
+                    self.emit(ClientEvent::HistoryUnavailable {
+                        conv,
+                        reason: zalor_ui::i18n::t("err.signed_out").to_owned(),
+                    });
+                }
+            }
             Command::LoadHistoryUntil {
                 conv,
                 target,

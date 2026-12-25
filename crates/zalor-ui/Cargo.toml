@@ -100,7 +100,7 @@ android-native-activity = ["eframe/android-native-activity"]
 android-game-activity = ["eframe/android-game-activity"]
 
 [dev-dependencies]
-zalor-model = { workspace = true, features = ["panic-seam"] }
+zalor-model = { workspace = true, features = ["panic-seam", "order-check"] }
 tempfile = "3.27"
 qrcode.workspace = true
 zalor-video = { workspace = true, features = ["testing"] }

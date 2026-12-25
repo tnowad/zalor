@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### A whole day open
+- Saving after a new message no longer compares every contact's profile: with a very large
+  account it holds up the window for a few milliseconds instead of about fifty.
+- Coming back after a long time offline, the names of senders who arrive without one are asked
+  for together instead of one request each.
+- Much less wakes up while nothing happens: the start page's pictures turn only while zalor is
+  the window in front, and the media keys, Do Not Disturb and power saving are followed only
+  when there is something to follow them for.
+- With more animations on screen than fit in memory, the ones furthest from the middle stand
+  still and move again when you scroll to them; before, some stopped for good.
+- Chats that have not been opened for half an hour keep only their newest messages in memory;
+  the older ones are read again from this device when you open or scroll up in them. Only what
+  is known to be saved is let go, search and the call history still find it, and where no
+  history is saved nothing is let go.
+- The automatic backup is told when you sign in or out instead of asking every five seconds.
+
+### Speed with large accounts
+- Messages arriving with thousands of chats are applied about 100 times faster: only the chat
+  that moved is moved in the list.
+- With disappearing messages on, only chats that changed are looked through for the next one due.
+- Filtering the chat list by label, the birthday reminder and the Android home widget do less
+  work with many chats and friends. Android keeps less picture memory.
 ### Search
 - Search finds Vietnamese the way it is typed: without marks finds with marks, exact marks come
   first, both Unicode forms, words left as Telex or VNI keys ("vieetj", "vie65t"), "hanoi" for

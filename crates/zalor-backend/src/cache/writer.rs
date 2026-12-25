@@ -71,8 +71,12 @@ struct Disk {
     /// What `rows` and `people` hold, once this run has written or compared them.
     rows_made: Option<HashMap<ConvId, Row>>,
     people_made: Option<HashMap<UserId, Profile>>,
+    /// [`State::profiles_rev`] when `people_made` was last found or made the same.
+    people_rev: Option<u64>,
     /// The hidden set of the stub; `None` while there is no stub.
     stub: Option<Stubbed>,
+    /// The files that were plain have been sealed.
+    sealed: bool,
     /// Something may have been renamed or removed since the folders were last synced.
     unsynced: bool,
     /// The same for the folders above it: the folder's own name and the stub's.
@@ -93,6 +97,8 @@ struct Look {
     other: Vec<ConvId>,
     rows: Option<Vec<Row>>,
     people: Option<Vec<Profile>>,
+    /// [`State::profiles_rev`] of the profiles looked at.
+    people_rev: u64,
     /// The conversations in which messages disappeared.
     expired: Vec<ConvId>,
 }
@@ -120,6 +126,9 @@ impl Disk {
     fn open(data_dir: &Path, account: &(String, u64)) -> Option<Self> {
         let dir = path_for(data_dir, &account.0)?;
         let single = single_path(&dir);
+        if !super::sealed::step_aside(&dir) {
+            return None;
+        }
         let (stub, moving) = match store::read_single(&single) {
             Single::Missing => (None, false),
             Single::Stub(hidden) => (Some(Stubbed(hidden)), false),
@@ -163,7 +172,9 @@ impl Disk {
             forgotten: HashSet::new(),
             rows_made: None,
             people_made: None,
+            people_rev: None,
             stub,
+            sealed: false,
             unsynced: true,
             parents_unsynced: true,
             moving,
@@ -233,12 +244,18 @@ impl Disk {
             rows
         });
         let profiles = state.cached_profiles();
-        let people_differ = self.people_made.as_ref().is_none_or(|made| {
-            made.len() != profiles.len()
-                || state
-                    .cached_profiles()
-                    .any(|p| made.get(&p.user_id) != Some(p))
-        });
+        // Comparing 100,000 of them takes longer than all the rest of the look.
+        let people_rev = state.profiles_rev();
+        let people_differ = self.people_rev != Some(people_rev)
+            && self.people_made.as_ref().is_none_or(|made| {
+                made.len() != profiles.len()
+                    || state
+                        .cached_profiles()
+                        .any(|p| made.get(&p.user_id) != Some(p))
+            });
+        if !people_differ {
+            self.people_rev = Some(people_rev);
+        }
         let people = people_differ.then(|| {
             let mut people: Vec<Profile> = profiles.cloned().collect();
             people.sort_by(|a, b| a.user_id.cmp(&b.user_id));
@@ -251,6 +268,7 @@ impl Disk {
             other,
             rows,
             people,
+            people_rev,
             expired: state.expired_in().cloned().collect(),
         }
     }
@@ -501,6 +519,7 @@ impl Disk {
             other,
             rows,
             people,
+            people_rev,
             expired,
         } = look;
         let hidden = Stubbed(head.hidden.clone());
@@ -530,6 +549,7 @@ impl Disk {
                 &bytes,
             )?;
             self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
+            self.people_rev = Some(people_rev);
         }
         pause()?;
         let mut batch = Vec::new();
@@ -624,6 +644,10 @@ struct Unstored {
     /// Whose they are.
     owner: Option<(String, u64)>,
     added: u64,
+    /// [`State::history_mark`] of the newest of `ops`, and of the newest written: what the
+    /// model may let go of.
+    mark: u64,
+    done: u64,
     /// `ops` start with what was loaded before the history existed.
     seeding: bool,
     /// What was last enforced, and on whose history.
@@ -656,6 +680,7 @@ impl Unstored {
             self.seeding = true;
         }
         self.ops.append(&mut state.take_history_ops());
+        self.mark = state.history_mark();
     }
 
     /// What a write leaves to do without the files' lock.
@@ -687,6 +712,7 @@ impl Unstored {
         }
         // Not `clear`: the first write's list holds every cached message.
         self.ops = Vec::new();
+        self.done = self.mark;
         let seeded = self.seeding;
         if self.seeding {
             history.set_seeded()?;
@@ -877,6 +903,15 @@ impl Writer {
             self.marks.report(model, true);
             return false;
         };
+        // Once per account and run, as soon as there is a key: files that do not change would
+        // else stay plain. Under the files' lock, so that nothing removed comes back.
+        if !disk.sealed && zalo_client::at_rest::key(data_dir, &account.0).is_some() {
+            match super::sealed::seal_folder(&disk.dir) {
+                Ok(()) => disk.sealed = true,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => log::warn!("cannot encrypt the chat cache yet: {}", e.kind()),
+            }
+        }
         let history = History::open(data_dir, &account.0);
         let (changes, look) = {
             let mut core = model.lock();
@@ -912,6 +947,7 @@ impl Writer {
                     })
                 },
             );
+        model.lock().state_mut().history_written(self.history.done);
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         tell_losses(model, dropped, damaged);
         self.history.follow_up(model, data_dir, &account.0);
@@ -943,6 +979,7 @@ impl Writer {
             let mut core = model.lock();
             drop(core.state_mut().take_save_marks());
             drop(core.state_mut().take_history_ops());
+            core.state_mut().history_lost();
         }
         self.history.ops.clear();
         self.marks.clear();

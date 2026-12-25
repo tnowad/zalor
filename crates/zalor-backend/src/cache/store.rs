@@ -266,8 +266,13 @@ pub(super) fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
-/// The bytes of a regular file; a link is not followed.
+/// The bytes of a regular file, opened if it is a sealed file of the cache.
 pub(super) fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    super::sealed::open(path, read_raw(path)?)
+}
+
+/// The bytes of a regular file as they are; a link is not followed.
+pub(super) fn read_raw(path: &Path) -> io::Result<Vec<u8>> {
     let kind = fs::symlink_metadata(path)?.file_type();
     if !kind.is_file() {
         return Err(io::Error::other("not a file"));
@@ -296,6 +301,7 @@ pub(super) fn private_dir(dir: &Path) -> io::Result<()> {
 
 /// Writes `bytes` beside `path`, readable by the owner only; [`fs::rename`] puts it in place.
 fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, fs::File)> {
+    let bytes = &super::sealed::seal(path, bytes)?;
     let tmp = beside(path, ".tmp");
     // What an interrupted write left, or a link somebody put there: never written through.
     match fs::remove_file(&tmp) {

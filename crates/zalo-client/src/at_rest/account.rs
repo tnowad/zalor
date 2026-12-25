@@ -86,6 +86,15 @@ pub fn has_sealed(root: &Path, uid: &str) -> bool {
     let synced = crate::session::is_account_id(uid)
         && entries(&root.join(crate::sync2::HISTORY_DIR).join(uid))
             .any(|f| f.extension().is_some_and(|x| x == "s"));
+    // The chat cache seals its files under their own names (`zalor-backend`, `cache/sealed.rs`).
+    let cache = crate::session::is_account_id(uid)
+        && ["", ".sealed"].iter().any(|suffix| {
+            let index = root
+                .join("chat-cache")
+                .join(format!("{uid}{suffix}"))
+                .join("index");
+            std::fs::read(index).is_ok_and(|b| super::is_sealed(&b))
+        });
     let history = crate::session::is_account_id(uid) && {
         entries(&root.join("messages").join(uid)).any(|conv| {
             entries(&conv).any(|f| {
@@ -95,6 +104,7 @@ pub fn has_sealed(root: &Path, uid: &str) -> bool {
         })
     };
     history
+        || cache
         || synced
         || [("outbox", "json.s"), ("drafts", "json.s")]
             .iter()
