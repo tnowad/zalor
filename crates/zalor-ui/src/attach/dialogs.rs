@@ -162,7 +162,6 @@ impl BankDialog {
             true,
             self,
             |ui, this| {
-                let p = theme::palette(ui);
                 ui.add_space(space::M);
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(pad::XL, 0))
@@ -181,12 +180,14 @@ impl BankDialog {
                         this.bank_picker(ui, state);
                         ui.label(t("attach.account_number"));
                         TextField::new("bank-account-number", &mut this.form.account_number)
+                            .submits()
                             .name(t("attach.account_number"))
                             // Letters are allowed (`check_account`).
                             .kind(crate::keyboard::Kind::Code)
                             .show(ui);
                         ui.label(t("attach.account_holder"));
                         if TextField::new("bank-account-holder", &mut this.form.holder)
+                            .submits()
                             .name(t("attach.account_holder"))
                             .show(ui)
                             .changed()
@@ -195,7 +196,7 @@ impl BankDialog {
                             this.form.holder = this.form.holder.to_uppercase();
                         }
                         if let Some(e) = &this.error {
-                            ui.colored_label(p.error, e);
+                            crate::components::note::error(ui, e);
                         }
                         ui.horizontal(|ui| {
                             let save = if this.editing.is_some() {
@@ -248,7 +249,7 @@ impl BankDialog {
                     self.chosen = Some(i);
                 }
                 if a.is_default {
-                    ui.weak(t("attach.default_account"));
+                    crate::components::note::muted(ui, t("attach.default_account"));
                 } else if Button::text(t("attach.make_default")).show(ui).clicked() {
                     outcome = Some(BankOutcome::MakeDefault(i));
                 }

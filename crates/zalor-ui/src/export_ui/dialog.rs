@@ -703,6 +703,7 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     let has_pin = matches!(state.hidden_pin(), zalor_model::HiddenPin::Set(_));
     if form.needs_pin(state) || (form.single.is_none() && has_pin) {
         TextField::new("zalor-export-pin", &mut form.pin)
+            .submits()
             .hint(t("export.pin"))
             .password()
             .char_limit(4)
@@ -760,6 +761,7 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     }
     if form.zip {
         TextField::new("zalor-export-password", &mut form.password)
+            .submits()
             .hint(t("export.password"))
             .password()
             .show(ui);

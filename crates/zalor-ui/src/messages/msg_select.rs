@@ -630,7 +630,7 @@ pub(crate) fn action_bar(
                     });
                 }
                 if let Some(text) = &notice {
-                    ui.colored_label(ui.visuals().error_fg_color, text);
+                    crate::components::note::error(ui, text);
                 }
             });
         });

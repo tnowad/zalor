@@ -100,7 +100,7 @@ impl MsgDialog {
                             ui.add_space(space::XL);
                             ui.vertical(|ui| {
                                 crate::modal::max_width(ui, 380.0);
-                                ui.weak(t("report.attached"));
+                                crate::components::note::muted(ui, t("report.attached"));
                                 ui.label(excerpt(message));
                                 crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_report");
                             });

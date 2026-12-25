@@ -198,7 +198,7 @@ impl Confirm {
                     {
                         *silent = !*silent;
                     }
-                    ui.weak(t("gadmin.leave_silent_note"));
+                    crate::components::note::muted(ui, t("gadmin.leave_silent_note"));
                     ui.add_space(space::M);
                     mute_instead = Button::text(t("gadmin.leave_mute_instead"))
                         .show(ui)

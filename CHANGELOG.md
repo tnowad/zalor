@@ -16,6 +16,13 @@
   and can be cleared or switched off.
 - It is all worked out on the device by plain rules (a question is told by how it ends), from
   the messages loaded here; nothing new is sent anywhere.
+### Consistency
+- Dialogs: Enter presses the main button from the fields that finish a form (never one that
+  deletes), and a dialog opened to fill a field starts in it. The nickname and hidden-chat PIN
+  dialogs have the usual button row.
+- The chat list's row menu has icons; unfriend and report are in the error colour like delete.
+- Error messages say what failed and what to do; errors and remarks look alike everywhere.
+- Button labels are centred. The to-do month view fits a phone with large text.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
