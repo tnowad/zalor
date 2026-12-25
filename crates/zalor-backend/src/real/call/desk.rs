@@ -105,7 +105,7 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     /// What the look at the devices found.
-    pub(super) fn device_news(&mut self, news: super::audio::DeviceNews, moving: bool) {
+    pub(super) fn device_news(&mut self, news: &super::audio::DeviceNews, moving: bool) {
         self.desk.output_moving = moving;
         if news.lost {
             self.lose_output();

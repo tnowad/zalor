@@ -137,6 +137,7 @@ fn parse_pw_dump(dump: &str) -> Option<Output> {
 
 /// The probe of this system. Linux asks the sound server; plain ALSA cannot say.
 #[cfg(all(feature = "call-audio", target_os = "linux"))]
+#[expect(clippy::unnecessary_wraps, reason = "as AudioIo asks")]
 pub(super) fn system_probe() -> Option<OutputProbe> {
     fn run(program: &str, args: &[&str]) -> Option<String> {
         let out = std::process::Command::new(program)
@@ -161,6 +162,7 @@ pub(super) fn system_probe() -> Option<OutputProbe> {
 
 /// Windows and macOS: what the system calls the default output.
 #[cfg(all(feature = "call-audio", not(target_os = "linux")))]
+#[expect(clippy::unnecessary_wraps, reason = "as AudioIo asks")]
 pub(super) fn system_probe() -> Option<OutputProbe> {
     Some(Box::new(|| {
         picked_output().or_else(|| {

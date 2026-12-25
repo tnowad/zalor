@@ -90,7 +90,7 @@ pub const CAMERA_STOPPED: &str = "the camera stopped";
 
 /// A sink that notes that pictures came.
 #[cfg(feature = "call-camera")]
-fn note_frames(frames: FrameSink) -> (FrameSink, Arc<AtomicBool>) {
+fn note_frames(mut frames: FrameSink) -> (FrameSink, Arc<AtomicBool>) {
     let running = Arc::new(AtomicBool::new(false));
     let seen = running.clone();
     let sink: FrameSink = Box::new(move |f| {
@@ -106,7 +106,7 @@ fn camera_error(running: &AtomicBool, e: &str) -> String {
     if running.load(Ordering::Relaxed) {
         format!("{CAMERA_STOPPED}: {e}")
     } else {
-        format!("{}: {e}", CAMERA_OPEN_FAILED)
+        format!("{CAMERA_OPEN_FAILED}: {e}")
     }
 }
 

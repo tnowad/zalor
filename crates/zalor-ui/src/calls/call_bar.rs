@@ -802,7 +802,10 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
     let running = state.ongoing_group_call(&r.conv).map(|o| o.call_id);
     let again = if running.is_some() {
         t("call.rejoin")
-    } else if state.conversation(&r.conv).is_some_and(|c| c.is_group()) {
+    } else if state
+        .conversation(&r.conv)
+        .is_some_and(zalor_model::Conversation::is_group)
+    {
         t("call.call_everyone")
     } else {
         t("call.call_again")

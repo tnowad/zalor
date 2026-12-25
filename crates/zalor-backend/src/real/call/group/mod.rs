@@ -162,6 +162,7 @@ pub(super) enum GroupShare {
 }
 
 /// The running group call's media and display data.
+#[expect(clippy::struct_excessive_bools, reason = "independent states")]
 pub(super) struct GroupState {
     pub(super) call_id: u32,
     pub(super) conv: ConvId,
@@ -629,7 +630,7 @@ impl<A: AudioIo> CallDriver<A> {
                 .audio
                 .follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
             let moving = a.audio.devices.moving;
-            self.device_news(news, moving);
+            self.device_news(&news, moving);
         }
         let Some(g) = self.group_state.as_mut() else {
             return;

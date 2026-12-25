@@ -429,7 +429,7 @@ impl<A: AudioIo> CallDriver<A> {
         let Some(a) = &mut m.audio else { return };
         let news = a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
         let moving = a.devices.moving;
-        self.device_news(news, moving);
+        self.device_news(&news, moving);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
         let muted = self.muted && !self.desk.talking && !self.held;
