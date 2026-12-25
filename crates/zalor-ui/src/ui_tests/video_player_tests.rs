@@ -69,7 +69,7 @@ fn until(
     what: &str,
     done: impl Fn(&egui::FullOutput) -> bool,
 ) -> egui::FullOutput {
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let out = frames(bench, 1);
         if done(&out) {
@@ -221,7 +221,7 @@ fn a_click_opens_the_player_which_downloads_then_plays_with_controls() {
     });
     frames(&mut bench, 3);
     click_at(&mut bench, lay.seek.center());
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(60);
     while video_viewer::with_player(|p| p.position_ms()).unwrap() < 200 && Instant::now() < end {
         frames(&mut bench, 1);
         std::thread::sleep(Duration::from_millis(10));

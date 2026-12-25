@@ -97,16 +97,27 @@ CI runs all of these, plus a build on the minimum supported Rust version
 ## Check before you push
 
 ```sh
-scripts/check.sh          # only what you changed
-scripts/check.sh --full   # everything CI runs that this machine has the tools for
+scripts/check.sh             # fmt, clippy and tests of what you changed
+scripts/check.sh --changed   # and the other CI checks that your change can affect
+scripts/check.sh --full      # everything CI runs that this machine has the tools for
 ```
 
-Without arguments it takes the crates changed against `origin/main` (committed or not) and the
-crates that depend on them, runs `cargo fmt --check`, clippy and their tests, and runs several
-test binaries at a time. It prints failures only; full logs are in `target/check-logs/`.
-`--base REF` compares with another branch, `--list` shows which crates it would check, and
-`CHECK_JOBS` sets how many test binaries run at once. It needs `python3`; `--full` names what it
-skipped because a tool or target is missing. It does not require sccache or any linker.
+It takes the crates changed against `origin/main` (committed or not), the crates that depend on
+them, and the crates whose tests read the changed files (the source-scanning guard tests run for
+any source change). Test binaries run several at a time, the slowest of the last run first; what
+needs no cargo build runs beside the cargo steps. It prints failures only; full logs are in
+`target/check-logs/`. `--changed` adds the wasm and Android checks, the feature sets, rustdoc,
+cargo-deny, the capture tools and the packaging linters, each only when the change can affect it.
+
+`--base REF` compares with another branch, `--list` shows which crates it would check, `--plan`
+which CI jobs the change can affect (CI asks this on branches), and `CHECK_JOBS` sets how many
+test binaries run at once. It needs `python3`, uses CI's Rust version when rustup has it, and
+names what it skipped because a tool or target is missing. It does not require sccache or any
+linker.
+
+Tests wait for what should happen with a generous limit (a minute), which costs nothing when they
+pass; a short fixed time is only for showing that something does *not* happen. A test must not
+depend on how fast or how busy the machine is.
 
 While editing, `cargo check -p <crate>` and `cargo test -p <crate> <filter>` are quicker still.
 

@@ -82,7 +82,14 @@ fn other_process() {
                 for i in 0..100 {
                     add(&e2ee, &format!("{arg}{i}"));
                 }
-                say(&e2ee.flush().to_string());
+                // On a loaded machine the other can hold the lock for longer than a use waits.
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                let mut written = e2ee.flush();
+                while !written && std::time::Instant::now() < until {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    written = e2ee.flush();
+                }
+                say(&written.to_string());
             }
             // Writes until it is killed, naming each write that is done.
             "forever" => {
