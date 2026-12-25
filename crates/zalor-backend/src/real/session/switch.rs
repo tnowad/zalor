@@ -9,6 +9,9 @@ use crate::real::files::{Fence, sign_out};
 use crate::real::stores::list_store;
 use crate::real::{Arc, ClientEvent, ConnectionState, DeviceId, Platform, Runner, blocking};
 
+/// How long a switch waits for the key of the account it goes to.
+const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn cached(root: &Path, uid: &str) -> Option<Box<Snapshot>> {
     crate::cache::load(&crate::cache::path_for(root, uid)?).map(Box::new)
 }
@@ -125,11 +128,18 @@ impl<P: Platform> Runner<P> {
         let target = uid.clone();
         let root = self.platform.sync_root().ok();
         let keyring = self.platform.e2ee_keyring();
-        // The key of what it has sealed, before anything of it is read or written.
-        let known = tokio::task::spawn_blocking(move || {
-            if let Some(root) = &root {
-                crate::cache::fetch_key(root, &target, keyring);
+        // The key of what it has sealed, before anything of it is read or written. A store that
+        // does not answer does not hold up the switch: the cache then waits for the key.
+        if let Some(root) = root {
+            let uid = target.clone();
+            let fetch = tokio::task::spawn_blocking(move || {
+                crate::cache::fetch_key(&root, &uid, keyring);
+            });
+            if tokio::time::timeout(KEY_WAIT, fetch).await.is_err() {
+                log::warn!("the key store does not answer");
             }
+        }
+        let known = tokio::task::spawn_blocking(move || {
             p.remembered().into_iter().find(|a| a.uid == target)
         })
         .await

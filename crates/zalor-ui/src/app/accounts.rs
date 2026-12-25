@@ -490,4 +490,20 @@ mod tests {
         s.settle();
         assert!(s.rig.app.app_prefs.app_lock.get("me").is_none());
     }
+
+    #[test]
+    fn the_account_questions_fit_a_finger() {
+        let mut s = screen(1000.0);
+        let model = s.rig.app.model().clone();
+        crate::responsive_tests::fits_a_finger("add account", |ui| {
+            s.rig.app.adding_account = true;
+            let mut core = model.lock();
+            s.rig.app.add_account_prompt(ui.ctx(), &mut core);
+        });
+        crate::responsive_tests::fits_a_finger("remove account", |ui| {
+            s.rig.app.removing_account = Some(UserId::new("two"));
+            let mut core = model.lock();
+            s.rig.app.remove_account_prompt(ui.ctx(), &mut core);
+        });
+    }
 }

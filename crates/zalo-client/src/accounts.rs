@@ -91,6 +91,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir("own-stickers", Holds::Data, true, true),
     dir("queues", Holds::Data, true, false),
     dir("recent-search", Holds::Data, true, false),
+    // The command line's notes of accounts whose settings the app has yet to drop.
+    dir(REMOVED_DIR, Holds::Keys, false, false),
     dir("search-index", Holds::Cache, true, false),
     // The logins of the remembered accounts.
     dir(crate::roster::SESSIONS_DIR, Holds::Keys, false, false),
@@ -163,6 +165,11 @@ pub fn chat_cache_paths(data: &Path, uid: &str) -> Vec<PathBuf> {
     paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
     paths.push(beside(&folder, ".new"));
     paths.push(beside(&folder, ".old"));
+    // A sealed folder that waits for its key, and what was joined from one (`zalor-backend`,
+    // `cache/sealed.rs`).
+    paths.push(beside(&folder, ".sealed"));
+    paths.extend((1..10).map(|n| beside(&folder, &format!(".sealed.{n}"))));
+    paths.push(beside(&folder, ".joined"));
     // The folder before the stub: a folder without its stub is removed at the next start.
     paths.push(folder);
     paths.push(single);
@@ -174,6 +181,15 @@ pub fn chat_cache_paths(data: &Path, uid: &str) -> Vec<PathBuf> {
 pub fn account_files(data: &Path, config: Option<&Path>, uid: &str) -> Vec<PathBuf> {
     // The chat cache first: its folder goes before the stub.
     let mut paths = chat_cache_paths(data, uid);
+    if !is_account_id(uid) {
+        return paths;
+    }
+    // Also a folder that is not there yet: a late writer must not be missed.
+    let by_name = PER_ACCOUNT
+        .iter()
+        .filter(|d| d.holds != Holds::Keys && d.name != "chat-cache")
+        .map(|d| data.join(d.name).join(uid));
+    paths.extend(by_name);
     let folders = PER_ACCOUNT
         .iter()
         .filter(|d| d.holds != Holds::Keys)

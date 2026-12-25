@@ -81,9 +81,6 @@ pub(crate) fn show(ui: &mut Ui, state: &State, place: Place) -> Option<AccountsC
             .passive()
             .stack_trailing()
             .show_with(ui, |ui| {
-                if place == Place::Dialog && Button::text(t("accounts.remove")).show(ui).clicked() {
-                    asked = Some(AccountsCommand::Remove(other.user_id.clone()));
-                }
                 if Button::secondary(t("accounts.switch"))
                     .enabled(free)
                     .show(ui)
@@ -92,6 +89,10 @@ pub(crate) fn show(ui: &mut Ui, state: &State, place: Place) -> Option<AccountsC
                     asked = Some(AccountsCommand::Switch(other.user_id.clone()));
                 }
             });
+        // Under the row: large text has no room for two buttons beside each other.
+        if place == Place::Dialog && Button::text(t("accounts.remove")).show(ui).clicked() {
+            asked = Some(AccountsCommand::Remove(other.user_id.clone()));
+        }
     }
     if place == Place::Dialog {
         if Button::secondary(t("accounts.add"))

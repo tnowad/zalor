@@ -251,16 +251,21 @@ mod tests {
     /// field has to be put in one of the two.
     #[test]
     fn every_store_is_either_emptied_at_a_switch_or_the_devices() {
-        let state = include_str!("../state.rs");
+        // A checkout on Windows has its lines end in "\r\n".
+        let unix = |text: &str| text.replace('\r', "");
+        let state = &unix(include_str!("../state.rs"));
         let fields = &state[state.find("pub struct State {").unwrap()..];
         let fields = &fields[..fields.find("\n}\n").unwrap()];
-        let apply = include_str!("apply.rs");
+        let apply = &unix(include_str!("apply.rs"));
         let emptied = [
             body(apply, "clear_account_data"),
             body(apply, "end_sign_in"),
             body(state, "forget_e2ee"),
-            body(include_str!("chat/list_actions.rs"), "clear_list_meta"),
-            body(include_str!("history_log.rs"), "clear_history_log"),
+            body(
+                &unix(include_str!("chat/list_actions.rs")),
+                "clear_list_meta",
+            ),
+            body(&unix(include_str!("history_log.rs")), "clear_history_log"),
         ]
         .concat();
         let mut left = Vec::new();

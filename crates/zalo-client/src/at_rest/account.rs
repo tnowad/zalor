@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use super::{MAGIC, NoKey, fetch, key_account, set_key};
 use crate::session::SecretBackend;
@@ -25,8 +25,13 @@ fn sealing(root: &Path) -> bool {
     on.contains(root)
 }
 
-/// One fetch at a time, so that two do not both make a first key.
-static FETCHING: Mutex<()> = Mutex::new(());
+/// One fetch at a time for a data folder, so that two do not both make a first key.
+static FETCHING: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Mutex::default);
+
+fn fetching(root: &Path) -> Arc<Mutex<()>> {
+    let mut all = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    all.entry(root.to_owned()).or_default().clone()
+}
 
 fn signed_out(root: &Path, uid: &str) -> u64 {
     let all = SIGNED_OUT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -51,7 +56,8 @@ fn between_processes(root: &Path) -> Option<fs::File> {
 /// for as long as the secret store does.
 pub fn open(root: &Path, uid: &str, store: Option<&dyn SecretBackend>) -> Result<(), NoKey> {
     let began = signed_out(root, uid);
-    let _one = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let one = fetching(root);
+    let _one = one.lock().unwrap_or_else(PoisonError::into_inner);
     let _processes = between_processes(root);
     let sealed = has_sealed(root, uid);
     // The one place that decides. What is sealed already opens as ever.

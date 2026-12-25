@@ -411,12 +411,13 @@ struct InTheWay;
 
 /// Before the cache of an account that is about to take over is read: its key, when it is sealed.
 /// Without it the read would take the folder for one it cannot use.
+/// It blocks for as long as the secret store does.
 pub(crate) fn fetch_key(
     data_dir: &Path,
     uid: &str,
     keyring: Option<Arc<dyn zalo_client::session::SecretBackend>>,
 ) {
-    sealed::fetch_key(data_dir, uid, keyring);
+    sealed::fetch_key_now(data_dir, uid, keyring);
 }
 
 /// [`load`] for the account that is going to write: what cannot be understood is set aside.

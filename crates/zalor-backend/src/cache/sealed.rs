@@ -151,15 +151,32 @@ pub(super) fn step_aside(folder: &Path) -> bool {
     }
 }
 
+/// Whether the account's cache is sealed and its key still has to be had.
+fn wants_key(data_dir: &Path, uid: &str) -> bool {
+    at_rest::key(data_dir, uid).is_none()
+        && path_for(data_dir, uid).is_some_and(|folder| {
+            std::iter::once(folder.clone())
+                .chain(waiting_names(&folder))
+                .any(|f| {
+                    store::read_raw(&f.join(store::INDEX)).is_ok_and(|b| at_rest::is_sealed(&b))
+                })
+        })
+}
+
+/// [`fetch_key`] that waits for the store: for a caller that may, and bounds the wait itself.
+pub(super) fn fetch_key_now(data_dir: &Path, uid: &str, keyring: Option<Arc<dyn SecretBackend>>) {
+    let Some(keyring) = keyring.filter(|_| wants_key(data_dir, uid)) else {
+        return;
+    };
+    if at_rest::account::open(data_dir, uid, Some(&*keyring)).is_err() {
+        log::warn!("the chat cache is sealed and its key is not at hand");
+    }
+}
+
 /// Asks for the key of `uid` when a sealed cache of it is there, without waiting: the window
 /// comes first, and the writer takes the chats in once the key is registered.
 pub(super) fn fetch_key(data_dir: &Path, uid: &str, keyring: Option<Arc<dyn SecretBackend>>) {
-    let sealed = path_for(data_dir, uid).is_some_and(|folder| {
-        std::iter::once(folder.clone())
-            .chain(waiting_names(&folder))
-            .any(|f| store::read_raw(&f.join(store::INDEX)).is_ok_and(|b| at_rest::is_sealed(&b)))
-    });
-    let Some(keyring) = keyring.filter(|_| sealed && at_rest::key(data_dir, uid).is_none()) else {
+    let Some(keyring) = keyring.filter(|_| wants_key(data_dir, uid)) else {
         return;
     };
     let (root, uid): (PathBuf, String) = (data_dir.to_owned(), uid.to_owned());
