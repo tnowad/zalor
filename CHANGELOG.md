@@ -51,6 +51,8 @@
 - Removing look-alike pictures can be undone, and always leaves a readable copy.
 - The daily notification keeps to do-not-disturb, busy mode, muted chats and daytime hours.
 - The list is made in the background, so a very long gallery does not stall the window.
+- Downloads that could not be removed from the device are reported, and quitting finishes a
+  removal that is still waiting.
 
 ### Places
 - A received place is a card with its name, address and coordinates, and a dialog that copies

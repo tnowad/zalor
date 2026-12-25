@@ -29,12 +29,13 @@ use zalor_model::storage::{
 };
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{
-    CopyGroup, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker,
+    CopyGroup, LeftFiles, StorageJob, StorageJobKind, StorageOutcome, StorageRequest,
+    StorageStatus, Waker,
 };
 
 use crate::cache::history::{History, Limits};
 use crate::lock_order::{self, Rank};
-use crate::real::download_index;
+use crate::real::download_index::{self, DownloadIndex};
 
 /// Finds a history imported by an earlier desktop version that is not `account`'s: whose it is
 /// and its file. Only the desktop app reads imported histories.
@@ -604,44 +605,95 @@ pub fn clear_conversations(
 /// while another program has it open) stays in the index, to be tried again. Returns the bytes
 /// freed.
 pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u64> {
-    let Some(kept) = download_index::downloads_dir(&dirs.data, account) else {
-        return Ok(0);
-    };
-    let wanted: HashSet<&str> = urls.iter().map(String::as_str).collect();
-    download_index::update(&dirs.data, account, |index| {
-        let urls: Vec<String> = index
-            .entries()
-            .filter(|(url, e)| {
-                !e.saved && wanted.contains(url) && Path::new(&e.path).starts_with(&kept)
-            })
-            .map(|(url, _)| url.to_owned())
-            .collect();
-        let mut freed = 0;
-        let mut failure = None;
-        for url in urls {
-            let Some(entry) = index.forget(&url) else {
-                continue;
+    let removal = delete_listed(dirs, account, urls)?;
+    removal.failure.map_or(Ok(removal.bytes), Err)
+}
+
+/// What became of a list of downloads that were to be removed.
+#[derive(Default)]
+pub struct Removal {
+    pub bytes: u64,
+    pub removed: usize,
+    /// Still on the device.
+    pub left: Vec<String>,
+    failure: Option<io::Error>,
+}
+
+impl Removal {
+    fn outcome(self) -> StorageOutcome {
+        if self.left.is_empty() {
+            return StorageOutcome::Cleared {
+                job: StorageJobKind::Conversations,
+                bytes: self.bytes,
             };
-            if !index.may_delete(&entry) {
-                continue;
+        }
+        let detail = self.failure.map(|e| e.to_string()).unwrap_or_default();
+        StorageOutcome::Partly {
+            removed: self.removed,
+            left: LeftFiles(self.left),
+            detail,
+        }
+    }
+}
+
+fn delete_listed(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<Removal> {
+    let Some(kept) = download_index::downloads_dir(&dirs.data, account) else {
+        return Ok(Removal::default());
+    };
+    download_index::update(&dirs.data, account, |index| {
+        Ok(remove_entries(index, &kept, urls))
+    })
+}
+
+/// Removes the downloads of `urls` that are ours to remove, and takes them off `index`.
+fn remove_entries(index: &mut DownloadIndex, kept: &Path, urls: &[String]) -> Removal {
+    let wanted: HashSet<&str> = urls.iter().map(String::as_str).collect();
+    let urls: Vec<String> = index
+        .entries()
+        .filter(|(url, e)| !e.saved && wanted.contains(url) && Path::new(&e.path).starts_with(kept))
+        .map(|(url, _)| url.to_owned())
+        .collect();
+    let mut removal = Removal::default();
+    for url in urls {
+        let Some(entry) = index.forget(&url) else {
+            continue;
+        };
+        if !index.may_delete(&entry) {
+            continue;
+        }
+        match remove_counted(Path::new(&entry.path)) {
+            Ok(n) => {
+                removal.bytes += n;
+                removal.removed += 1;
             }
-            match remove_counted(Path::new(&entry.path)) {
-                Ok(n) => freed += n,
-                Err(e) => {
-                    failure = Some(e);
-                    index.restore(url, entry);
-                }
+            Err(e) => {
+                removal.failure = Some(e);
+                removal.left.push(url.clone());
+                index.restore(url, entry);
             }
         }
-        failure.map_or(Ok(freed), Err)
-    })
+    }
+    removal
 }
 
 /// [`delete_items`] for duplicates: what each group would remove is looked at again first, and
 /// one readable copy of every content (of every group, when they only look alike) stays. The
 /// review that chose them may be old.
-pub fn delete_copies(dirs: &Dirs, account: &str, groups: &[CopyGroup]) -> io::Result<u64> {
-    let index = download_index::load(&dirs.data, account);
+pub fn delete_copies(dirs: &Dirs, account: &str, groups: &[CopyGroup]) -> io::Result<Removal> {
+    let Some(kept) = download_index::downloads_dir(&dirs.data, account) else {
+        return Ok(Removal::default());
+    };
+    // Under the index's lock: nothing changes between the look and the deletion.
+    download_index::update(&dirs.data, account, |index| {
+        let (urls, mut kept_after_all) = choose_copies(index, groups);
+        let mut removal = remove_entries(index, &kept, &urls);
+        removal.left.append(&mut kept_after_all);
+        Ok(removal)
+    })
+}
+
+/// What of `groups` may go, and what has to stay after all.
+fn choose_copies(index: &DownloadIndex, groups: &[CopyGroup]) -> (Vec<String>, Vec<String>) {
     let going: HashSet<&str> = groups
         .iter()
         .flat_map(|g| g.remove.iter().map(String::as_str))
@@ -663,6 +715,8 @@ pub fn delete_copies(dirs: &Dirs, account: &str, groups: &[CopyGroup]) -> io::Re
             .flatten()
     };
     let mut urls = Vec::new();
+    // Kept after all: the last copy of its content.
+    let mut kept_after_all = Vec::new();
     for group in groups {
         let kept: Vec<Vec<u8>> = group
             .keep
@@ -692,10 +746,11 @@ pub fn delete_copies(dirs: &Dirs, account: &str, groups: &[CopyGroup]) -> io::Re
             } else {
                 left.push(content);
                 one_left = true;
+                kept_after_all.push(url.clone());
             }
         }
     }
-    delete_items(dirs, account, &urls)
+    (urls, kept_after_all)
 }
 
 /// Removes the data of every account but `account`. Their login and keys (`session.json`,
@@ -840,6 +895,31 @@ impl StorageRunner {
         }
     }
 
+    /// Ends a job that removed named downloads.
+    fn removed(&self, request: &StorageRequest, removal: io::Result<Removal>) {
+        let outcome = match removal {
+            Ok(removal) => {
+                if let Some(e) = &removal.failure {
+                    log::warn!("some downloads could not be removed: {e}");
+                }
+                removal.outcome()
+            }
+            Err(e) => {
+                log::warn!("storage clean-up failed: {e}");
+                StorageOutcome::Failed {
+                    job: StorageJobKind::Conversations,
+                    detail: e.to_string(),
+                }
+            }
+        };
+        let report = scan(&self.dirs, request.account.as_str(), now_ms());
+        self.update(|s| {
+            s.busy = false;
+            s.report = Some(report);
+            s.outcome = Some(outcome);
+        });
+    }
+
     fn run(&self, request: &StorageRequest) {
         let (dirs, account) = (&self.dirs, request.account.as_str());
         let cleared = match &request.job {
@@ -849,14 +929,12 @@ impl StorageRunner {
                 StorageJobKind::Conversations,
                 clear_conversations(dirs, account, convs, types),
             )),
-            StorageJob::DeleteItems(urls) => Some((
-                StorageJobKind::Conversations,
-                delete_items(dirs, account, urls),
-            )),
-            StorageJob::DeleteCopies(groups) => Some((
-                StorageJobKind::Conversations,
-                delete_copies(dirs, account, groups),
-            )),
+            StorageJob::DeleteItems(urls) => {
+                return self.removed(request, delete_listed(dirs, account, urls));
+            }
+            StorageJob::DeleteCopies(groups) => {
+                return self.removed(request, delete_copies(dirs, account, groups));
+            }
             StorageJob::ClearHistory => {
                 let Some(_alone) = zalor_model::storage::delete_history_use(account) else {
                     let report = scan(dirs, account, now_ms());
@@ -1499,6 +1577,24 @@ mod tests {
     }
 
     #[test]
+    fn what_could_not_be_removed_is_named_with_what_was() {
+        let removal = Removal {
+            bytes: 4,
+            removed: 1,
+            left: vec!["b".to_owned()],
+            failure: Some(io::Error::other("denied")),
+        };
+        assert_eq!(
+            removal.outcome(),
+            StorageOutcome::Partly {
+                removed: 1,
+                left: LeftFiles(vec!["b".to_owned()]),
+                detail: "denied".to_owned(),
+            }
+        );
+    }
+
+    #[test]
     fn duplicates_leave_one_copy_however_often_the_review_asks() {
         let root = TempDir::new("zalor-storage-copies");
         let d = dirs(&root);
@@ -1527,6 +1623,38 @@ mod tests {
         assert_eq!(there(), ["a"]);
         delete_copies(&d, "me", &[group(&["a"], &["c"], false)]).unwrap();
         assert_eq!(there(), ["a"]);
+    }
+
+    #[test]
+    fn two_names_of_one_file_are_no_copy_and_a_changed_file_is_looked_at_again() {
+        let root = TempDir::new("zalor-storage-names");
+        let d = dirs(&root);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        put(&kept.join("a"), 10);
+        put(&kept.join("b"), 10);
+        put(&kept.join("c"), 10);
+        // As indexes from before names were unique per entry have it.
+        let entry = |file: &str| serde_json::json!({"path": kept.join(file).display().to_string(), "size": 10, "at_ms": now_ms()});
+        let index = serde_json::json!({
+            "version": 1,
+            "files": {"a": entry("a"), "b": entry("b"), "c": entry("c"), "other-a": entry("a")},
+        });
+        let file = d.data.join("download-index/me.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, serde_json::to_vec(&index).unwrap()).unwrap();
+        let group = |remove: &str, keep: &str| CopyGroup {
+            exact: true,
+            remove: vec![remove.to_owned()],
+            keep: vec![keep.to_owned()],
+        };
+        // The copy said to stay is the same file under another name.
+        delete_copies(&d, "me", &[group("a", "other-a")]).unwrap();
+        assert!(kept.join("a").exists());
+        // The copy has changed since the review, not in size.
+        fs::write(kept.join("b"), [1; 10]).unwrap();
+        let removal = delete_copies(&d, "me", &[group("c", "b")]).unwrap();
+        assert!(kept.join("c").exists() && kept.join("b").exists());
+        assert_eq!(removal.left, ["c"]);
     }
 
     /// An index from before names were unique per entry: two URLs on one file. Deleting the

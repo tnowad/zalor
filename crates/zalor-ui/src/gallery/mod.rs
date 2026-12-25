@@ -135,6 +135,8 @@ pub(crate) struct Gallery {
     /// The window is going away: the held deletion is done now.
     flush: bool,
     toast: Toast,
+    /// A removal from the device that did not do all it was asked, and for whom.
+    notice: Option<(UserId, String)>,
     /// [`Cx::notifications`], for the choices dialog.
     notifications: bool,
 }
@@ -426,6 +428,7 @@ impl Gallery {
         egui::Frame::new().fill(p.page_bg).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             if self.similar.open {
+                self.notice_bar(ui, state);
                 self.undo_bar(ui);
                 if let Some(groups) = self.similar.show(ui, state, &self.view, &mut out) {
                     self.dialog = Some(dialogs::Dialog::RemoveLookalikes(groups));
@@ -438,6 +441,7 @@ impl Gallery {
             if self.selecting {
                 self.selection_keys(ui);
             }
+            self.notice_bar(ui, state);
             self.undo_bar(ui);
             grid::show(self, ui, state, prefs, cx, &mut out);
         });
@@ -453,6 +457,41 @@ impl Gallery {
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
             self.selection.clear();
             self.select(ui.ctx(), 0..self.view.items.len());
+        }
+    }
+
+    /// A removal ended without removing all of `left`; `removed` is not known when the whole
+    /// job failed.
+    pub(crate) fn removal_failed(
+        &mut self,
+        account: &UserId,
+        removed: Option<usize>,
+        left: &[String],
+    ) {
+        let words = match removed {
+            Some(removed) => tf(
+                "gal.removed_partly",
+                &[("n", &removed.to_string()), ("m", &left.len().to_string())],
+            ),
+            None => t("gal.remove_failed").to_owned(),
+        };
+        self.similar.restored(left);
+        self.notice = Some((account.clone(), words));
+    }
+
+    fn notice_bar(&mut self, ui: &mut Ui, state: &State) {
+        let account = state.account().map(|a| &a.user_id);
+        let Some((_, words)) = self.notice.as_ref().filter(|n| account == Some(&n.0)) else {
+            return;
+        };
+        let mut dismissed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(space::L);
+            crate::components::note::error(ui, words.as_str());
+            dismissed = Button::text(t("common.dismiss")).show(ui).clicked();
+        });
+        if dismissed {
+            self.notice = None;
         }
     }
 

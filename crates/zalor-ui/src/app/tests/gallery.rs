@@ -505,7 +505,10 @@ fn hiding_to_the_tray_does_not_leave_the_deletion_for_a_frame() {
 #[derive(Default)]
 struct Busy {
     busy: Rc<Cell<bool>>,
+    /// The job ends after this many looks at it.
+    ends_after: Rc<Cell<usize>>,
     asked: Rc<Cell<usize>>,
+    outcome: Rc<std::cell::RefCell<Option<crate::StorageOutcome>>>,
 }
 
 impl crate::DesktopHooks for Busy {
@@ -513,14 +516,83 @@ impl crate::DesktopHooks for Busy {
         true
     }
     fn storage_status(&mut self) -> crate::StorageStatus {
+        if let Some(left) = self.ends_after.get().checked_sub(1) {
+            self.ends_after.set(left);
+            self.busy.set(left > 0);
+        }
         crate::StorageStatus {
             busy: self.busy.get(),
+            outcome: self.outcome.borrow().clone(),
             ..crate::StorageStatus::default()
         }
     }
     fn storage_request(&mut self, _request: crate::StorageRequest) {
         self.asked.set(self.asked.get() + 1);
     }
+}
+
+#[test]
+fn a_removal_that_leaves_files_behind_says_how_many() {
+    let mut s = gallery(1000.0);
+    let hooks = Busy::default();
+    let (busy, outcome) = (hooks.busy.clone(), hooks.outcome.clone());
+    let (_shell, requests) = std::sync::mpsc::channel();
+    s.rig.app.desktop = Some(crate::Desktop {
+        hooks: Box::new(hooks),
+        requests,
+    });
+    let urls = vec!["a".to_owned(), "b".to_owned()];
+    let core = s.rig.app.model().clone();
+    let ctx = s.ctx.clone();
+    s.rig
+        .app
+        .remove_files(&ctx, &core.lock(), crate::StorageJob::DeleteItems(urls));
+    busy.set(true);
+    wait(&mut s);
+    assert!(!said(&s).contains("could not be removed"), "{}", said(&s));
+    *outcome.borrow_mut() = Some(crate::StorageOutcome::Partly {
+        removed: 1,
+        left: crate::LeftFiles(vec!["b".to_owned()]),
+        detail: String::new(),
+    });
+    busy.set(false);
+    wait(&mut s);
+    assert!(
+        said(&s).contains("Removed 1 from this device. 1 could not be removed"),
+        "{}",
+        said(&s)
+    );
+    s.click("Dismiss");
+    s.settle();
+    assert!(!said(&s).contains("could not be removed"), "{}", said(&s));
+}
+
+#[test]
+fn quitting_waits_for_the_storage_job_and_then_removes() {
+    let mut s = gallery(1000.0);
+    let hooks = Busy::default();
+    let (busy, ends, asked) = (
+        hooks.busy.clone(),
+        hooks.ends_after.clone(),
+        hooks.asked.clone(),
+    );
+    let (_shell, requests) = std::sync::mpsc::channel();
+    s.rig.app.desktop = Some(crate::Desktop {
+        hooks: Box::new(hooks),
+        requests,
+    });
+    busy.set(true);
+    let core = s.rig.app.model().clone();
+    let ctx = s.ctx.clone();
+    s.rig.app.remove_files(
+        &ctx,
+        &core.lock(),
+        crate::StorageJob::DeleteItems(vec!["a".to_owned()]),
+    );
+    assert_eq!(asked.get(), 0);
+    ends.set(3);
+    s.rig.app.gallery_exit(&ctx, &mut core.lock());
+    assert_eq!(asked.get(), 1);
 }
 
 #[test]
