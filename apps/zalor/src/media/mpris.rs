@@ -494,12 +494,12 @@ pub fn spawn(hub: &'static MediaHub) -> std::io::Result<()> {
             loop {
                 // With something on, also once a second so a stuck video's inhibitor times
                 // out; else only the hub's word wakes it.
-                let poked = if service.idle() {
+                let woken = if service.idle() {
                     pokes.recv().map_err(|_| RecvTimeoutError::Disconnected)
                 } else {
                     pokes.recv_timeout(Duration::from_secs(1))
                 };
-                if poked == Err(RecvTimeoutError::Disconnected) {
+                if woken == Err(RecvTimeoutError::Disconnected) {
                     break;
                 }
                 while pokes.try_recv().is_ok() {}

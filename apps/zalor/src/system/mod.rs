@@ -147,7 +147,9 @@ mod linux {
     use zbus::blocking::Connection;
     use zbus::zvariant::{OwnedValue, Value};
 
-    use super::{DND_ASK, SYSTEM_DND, SystemWatch, accent_rgb, asks, mako_mode_is_dnd, scheme_is_dark};
+    use super::{
+        DND_ASK, SYSTEM_DND, SystemWatch, accent_rgb, asks, mako_mode_is_dnd, scheme_is_dark,
+    };
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";

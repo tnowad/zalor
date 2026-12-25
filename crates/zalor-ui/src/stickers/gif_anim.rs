@@ -278,13 +278,12 @@ pub fn decode_into(ctx: &Context, url: &str, bytes: &[u8]) {
     let frames = decode(bytes, MAX_SIDE);
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    match frames {
-        Some(f) => store.arrived.push((url.to_owned(), f)),
-        None => {
-            store.still.insert(url.to_owned());
-            store.dropped.remove(url);
-            store.again.remove(url);
-        }
+    if let Some(f) = frames {
+        store.arrived.push((url.to_owned(), f));
+    } else {
+        store.still.insert(url.to_owned());
+        store.dropped.remove(url);
+        store.again.remove(url);
     }
     drop(store);
     ctx.request_repaint();
