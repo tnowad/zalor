@@ -51,6 +51,32 @@ macro_rules! redacted_debug {
     };
 }
 
+/// A file of zalor's for a log line: its folder and name, without the folders above (the home
+/// folder has the user's name) and with long numbers (account ids) masked.
+pub fn file_label(path: &std::path::Path) -> String {
+    let mut parts: Vec<_> = path
+        .components()
+        .rev()
+        .take(2)
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    parts.reverse();
+    let mut out = String::new();
+    let mut digits = String::new();
+    for c in parts.join("/").chars().chain(['\0']) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        out.push_str(if digits.len() >= 6 { "#" } else { &digits });
+        digits.clear();
+        if c != '\0' {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Log targets to keep at `warn` unless `RUST_LOG` names them: at `debug` or `trace` they print
 /// frames, headers, cookies or bus messages (notification text, keyring secrets).
 pub const QUIET_TARGETS: &[&str] = &[
@@ -179,5 +205,17 @@ mod tests {
         let line = panic_line(Some(("a.rs", 3)), &*payload);
         assert!(line.starts_with("panicked at a.rs:3: "), "{line}");
         assert!(!line.contains("secret"), "{line}");
+    }
+}
+
+#[cfg(test)]
+mod file_label_tests {
+    use super::file_label;
+
+    #[test]
+    fn a_files_label_has_no_home_folder_and_no_account_id() {
+        let path = std::path::Path::new("/home/lan/.local/share/zalor/drafts/123456789012.json");
+        assert_eq!(file_label(path), "drafts/#.json");
+        assert_eq!(file_label(std::path::Path::new("a/v2.json")), "a/v2.json");
     }
 }

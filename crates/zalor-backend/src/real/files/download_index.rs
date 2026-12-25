@@ -168,10 +168,10 @@ fn set_aside(path: &Path) {
         let copy = bad_copy(path);
         log::warn!(
             "the download index is unreadable; keeping it as {}",
-            copy.display()
+            zalo_redact::file_label(&copy)
         );
         if let Err(e) = std::fs::rename(path, &copy) {
-            log::warn!("cannot keep {}: {e}", copy.display());
+            log::warn!("cannot keep {}: {e}", zalo_redact::file_label(&copy));
         }
         // Whatever wrote the bad file, the copy is the owner's alone, like the index.
         #[cfg(unix)]
@@ -179,7 +179,7 @@ fn set_aside(path: &Path) {
             use std::os::unix::fs::PermissionsExt as _;
             let private = std::fs::Permissions::from_mode(0o600);
             if let Err(e) = std::fs::set_permissions(&copy, private) {
-                log::warn!("cannot restrict {}: {e}", copy.display());
+                log::warn!("cannot restrict {}: {e}", zalo_redact::file_label(&copy));
             }
         }
     }
@@ -195,7 +195,10 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
             zalo_client::session::write_private_with(&path, &b, false).map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the download index {}: {e}", path.display());
+        log::warn!(
+            "cannot write the download index {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 

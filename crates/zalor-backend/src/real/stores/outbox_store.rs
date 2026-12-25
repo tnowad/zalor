@@ -245,7 +245,7 @@ pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
             log::warn!(
                 "the outbox {} is not valid: {}",
-                path.display(),
+                zalo_redact::file_label(&path),
                 zalo_redact::scrub(&e.to_string())
             );
             if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {

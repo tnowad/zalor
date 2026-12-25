@@ -230,6 +230,11 @@
 ### Reliability
 - Importing a Zalo PC backup with a table longer than zalor reads now says that the rest were left
   out.
+- zalor could stop receiving when the chat list and the groups were loaded at the same moment,
+  as the nightly 0.1.1-nightly.20261224.2 can.
+- The log no longer holds the settings (account id, chosen folders, device names), folder paths
+  of the home folder or a call's public and local addresses, and a problem report leaves such a
+  settings line of an older log out.
 - Locking the app takes the name of who you are calling off the desktop's media controls, and
   media keys or the picture-in-picture button can no longer unmute while it is locked.
 - "Remove data" of other accounts takes their unsent messages, those messages' files and the

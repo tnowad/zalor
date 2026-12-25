@@ -178,14 +178,17 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Stored {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
             log::warn!(
                 "the to-do cache {} is not valid: {}",
-                path.display(),
+                zalo_redact::file_label(&path),
                 zalo_redact::scrub(&e.to_string())
             );
             Stored::default()
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Stored::default(),
         Err(e) => {
-            log::warn!("cannot read the to-do cache {}: {e}", path.display());
+            log::warn!(
+                "cannot read the to-do cache {}: {e}",
+                zalo_redact::file_label(&path)
+            );
             Stored::default()
         }
     }
@@ -202,7 +205,10 @@ pub(in crate::real) fn save(root: &Path, uid: &str, stored: &Stored) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the to-do cache {}: {e}", path.display());
+        log::warn!(
+            "cannot write the to-do cache {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 

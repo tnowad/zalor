@@ -31,7 +31,7 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> ListCache {
             Err(e) => {
                 log::warn!(
                     "the list cache {} is not valid: {}",
-                    path.display(),
+                    zalo_redact::file_label(&path),
                     zalo_redact::scrub(&e.to_string())
                 );
                 ListCache::new()
@@ -39,7 +39,10 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> ListCache {
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => ListCache::new(),
         Err(e) => {
-            log::warn!("cannot read the list cache {}: {e}", path.display());
+            log::warn!(
+                "cannot read the list cache {}: {e}",
+                zalo_redact::file_label(&path)
+            );
             ListCache::new()
         }
     }
@@ -56,7 +59,10 @@ pub(in crate::real) fn save(root: &Path, uid: &str, cache: &ListCache) {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = result {
-        log::warn!("cannot write the list cache {}: {e}", path.display());
+        log::warn!(
+            "cannot write the list cache {}: {e}",
+            zalo_redact::file_label(&path)
+        );
     }
 }
 
