@@ -183,8 +183,7 @@ fn heading(ui: &mut Ui, text: &str) {
 
 fn error(ui: &mut Ui, error: Option<&String>) {
     if let Some(e) = error {
-        let p = theme::palette(ui);
-        ui.label(RichText::new(e).size(text::SMALL).color(p.error));
+        crate::components::note::error(ui, e);
     }
 }
 
@@ -299,10 +298,10 @@ fn reminder_form(
         form.time.show(ui, "reminder-time");
         let at = form.time.resolve(now);
         if let Some(at) = at {
-            ui.weak(super::time::when(at));
+            crate::components::note::muted(ui, super::time::when(at));
         }
         if let Some(note) = super::time::zone_note(super::time::utc_offset_s()) {
-            ui.weak(note);
+            crate::components::note::muted(ui, note);
         }
         heading(ui, t("tools.repeat"));
         repeat_row(ui, form, at);
@@ -378,7 +377,7 @@ fn poll_details(
 ) -> Outcome {
     body(ui, |ui| {
         let Some(p) = state.group_tools().board(conv).and_then(|b| b.poll(poll)) else {
-            ui.weak(t("tools.poll_not_loaded"));
+            crate::components::note::muted(ui, t("tools.poll_not_loaded"));
             return Outcome::Open;
         };
         let mut outcome = Outcome::Open;
@@ -393,7 +392,7 @@ fn poll_details(
                 }
                 ui.separator();
                 if p.anonymous {
-                    ui.weak(t("tools.voters_hidden"));
+                    crate::components::note::muted(ui, t("tools.voters_hidden"));
                 } else if p.results().visible {
                     for o in &p.options {
                         ui.label(
@@ -401,14 +400,14 @@ fn poll_details(
                                 .font(theme::semibold(text::SMALL)),
                         );
                         if o.voters.is_empty() {
-                            ui.weak(t("common.nobody"));
+                            crate::components::note::muted(ui, t("common.nobody"));
                         }
                         for v in &o.voters {
                             ui.label(format!("   {}", state.display_name(v)));
                         }
                     }
                 } else {
-                    ui.weak(t("tools.vote_to_see"));
+                    crate::components::note::muted(ui, t("tools.vote_to_see"));
                 }
                 not_voted(ui, state, conv, p);
             });

@@ -308,6 +308,7 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        self.count_use(conv, now);
         self.stamp_ttl(conv, uid);
         self.prune_window(conv);
         Some(local_id)

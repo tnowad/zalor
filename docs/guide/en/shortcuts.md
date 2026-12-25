@@ -9,6 +9,7 @@ Press Ctrl+/ in zalor to see the list. On a Mac, use Cmd where this says Ctrl.
 | Ctrl+K | **Command palette** |
 | Ctrl+F | **Search conversations** |
 | Ctrl+N | **Create a group** |
+| Ctrl+Shift+A | **Catch up** |
 | Ctrl+Shift+O | **Open the conversation in its own window** |
 | Ctrl+Tab or Ctrl+PageDown | **Next conversation** |
 | Ctrl+Shift+Tab or Ctrl+PageUp | **Previous conversation** |

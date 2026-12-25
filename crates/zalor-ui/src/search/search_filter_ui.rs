@@ -151,8 +151,7 @@ impl FilterRow {
                         }
                     });
                     if self.bad_date {
-                        let error = theme::palette(ui).error;
-                        ui.colored_label(error, t("search.bad_date"));
+                        crate::components::note::error(ui, t("search.bad_date"));
                     }
                     ui.horizontal(|ui| {
                         if Button::primary(t("search.apply")).show(ui).clicked() {

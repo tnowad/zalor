@@ -3,6 +3,7 @@
 //! per-account chat cache (so it goes at sign-out) and never sent to Zalo.
 
 pub mod arrange;
+pub mod catchup;
 pub mod collections;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,8 @@ pub struct Organizer {
     pub task_reminders_off: bool,
     /// Tasks already reminded of, as `id:due`.
     pub tasks_reminded: BTreeSet<String>,
+    /// What "Catch up" keeps ([`catchup`]).
+    pub catchup: catchup::CatchUpData,
 }
 
 /// Most characters of a note about a person.
@@ -61,6 +64,7 @@ impl Organizer {
             self.notes.entry(user).or_insert(note);
         }
         self.tasks_reminded.extend(cached.tasks_reminded);
+        self.catchup.merge_cached(cached.catchup);
     }
 
     /// The note about `user`, if any.

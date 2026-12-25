@@ -55,9 +55,9 @@ fn name(state: &State, conv: &str) -> String {
 pub(crate) fn show(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
     let id = Id::unique("zalor-muted-callers");
     let mut adding: Adding = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    ui.weak(t("callmute.hint"));
+    crate::components::note::muted(ui, t("callmute.hint"));
     if prefs.muted_callers.is_empty() {
-        ui.weak(t("callmute.none"));
+        crate::components::note::muted(ui, t("callmute.none"));
     }
     for conv in prefs.muted_callers.clone().iter() {
         let row = Id::NULL.with(("muted-caller", conv));
@@ -91,10 +91,10 @@ pub(crate) fn show(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
             prefs.muted_callers = Arc::new(picked.into_iter().collect());
         }
         if prefs.muted_callers.len() >= MAX_MUTED_CALLERS {
-            ui.weak(tf(
-                "callmute.limit",
-                &[("max", &MAX_MUTED_CALLERS.to_string())],
-            ));
+            crate::components::note::muted(
+                ui,
+                tf("callmute.limit", &[("max", &MAX_MUTED_CALLERS.to_string())]),
+            );
         }
     }
     ui.data_mut(|d| d.insert_temp(id, adding));

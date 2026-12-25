@@ -198,6 +198,8 @@ fn name_form(ctx: &Context, of: Option<&(String, String)>, name: &mut String) ->
         .enabled(ready)
         .show(ctx, |ui| {
             TextField::new("zalor-catalog-name-field", name)
+                .autofocus()
+                .submits()
                 .hint(t("catalog.name"))
                 .char_limit(MAX_CATALOG_NAME)
                 .show(ui);
@@ -234,10 +236,13 @@ fn product_form(
         .show(ctx, |ui| {
             let p = theme::palette(ui);
             TextField::new("zalor-product-name", &mut draft.name)
+                .autofocus()
+                .submits()
                 .hint(t("catalog.product_name"))
                 .char_limit(MAX_PRODUCT_NAME)
                 .show(ui);
             TextField::new("zalor-product-price", &mut draft.price)
+                .submits()
                 .hint(t("catalog.price"))
                 .show(ui);
             TextArea::new(
@@ -257,7 +262,7 @@ fn product_form(
                 ui.label(egui::RichText::new(t("catalog.photo_kept")).color(p.text_secondary));
             }
             if photo.refused {
-                ui.colored_label(p.error, t("catalog.photo_large"));
+                crate::components::note::error(ui, t("catalog.photo_large"));
             }
         });
     let choice = choice?;

@@ -301,7 +301,7 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
         let text = t_dyn(key).to_owned();
         strip(ui, "zalor-e2ee-notice", |ui, p| {
             ui.label(egui::RichText::new(icons::LOCK).color(p.warn));
-            ui.weak(text);
+            crate::components::note::muted(ui, text);
             if let Some(button) = button
                 && Button::secondary(t(button)).show(ui).clicked()
             {
@@ -322,7 +322,7 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
             } else {
                 ("e2ee.key_explain", "e2ee.dismiss")
             };
-            ui.weak(t(explain));
+            crate::components::note::muted(ui, t(explain));
             if Button::text(t(button)).show(ui).clicked() {
                 ui.data_mut(|d| d.insert_temp(closed_id(), (conv.clone(), notice.off)));
             }

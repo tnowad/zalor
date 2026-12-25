@@ -131,6 +131,7 @@ impl UiApp {
                 }
                 self.section = section;
                 self.noti_open = false;
+                self.catch_up_open = false;
             }
             Leave::Shortcut(action) => self.run_shortcut(&egui::Context::default(), core, action),
         }

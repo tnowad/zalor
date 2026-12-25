@@ -107,7 +107,9 @@ impl<'a> Rules<'a> {
             || notice.kind == NoticeKind::Snooze;
         // The 1-1 and group switches; a friend request is neither.
         let reaction_ok = notice.kind != NoticeKind::Reaction || self.reactions;
-        let kind_on = if notice.kind == NoticeKind::Birthday {
+        let kind_on = if notice.kind == NoticeKind::CatchUp {
+            true
+        } else if notice.kind == NoticeKind::Birthday {
             self.birthdays
         } else if notice.request {
             true
@@ -178,6 +180,11 @@ impl Toast {
     /// About a hidden chat: no picture, mark-as-read or inline reply.
     pub fn is_private(&self) -> bool {
         matches!(self, Self::Conversation { latest, .. } if latest.private)
+    }
+
+    /// The daily summary: it is of no chat, so nothing to mark read or reply to.
+    pub fn is_catch_up(&self) -> bool {
+        matches!(self, Self::Conversation { latest, .. } if latest.kind == NoticeKind::CatchUp)
     }
 
     /// Who a reply goes to: the group, or the person.
