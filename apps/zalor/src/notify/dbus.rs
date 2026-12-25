@@ -140,6 +140,7 @@ mod imp {
     use std::collections::HashMap;
     use std::sync::mpsc::{self, Sender};
     use std::thread;
+    use std::time::Duration;
 
     use zbus::blocking::Connection;
     use zbus::zvariant::Value;
@@ -150,9 +151,30 @@ mod imp {
     const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
     const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
+    /// How long a call waits for a service that is there but does not answer: the notifier
+    /// thread also rings, and must not hang with it.
+    const METHOD_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+    fn session_with_timeout() -> zbus::Result<Connection> {
+        zbus::blocking::connection::Builder::session()?
+            .method_timeout(METHOD_TIMEOUT)
+            .build()
+    }
+
     /// Asks the notification server what it supports. `None` when there is no server or bus.
     pub fn capabilities() -> Option<Caps> {
-        match notify_rust::get_capabilities() {
+        let names = session_with_timeout().and_then(|conn| {
+            conn.call_method(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                Some(NOTIFICATIONS),
+                "GetCapabilities",
+                &(),
+            )?
+            .body()
+            .deserialize::<Vec<String>>()
+        });
+        match names {
             Ok(names) => Some(Caps::from_names(&names)),
             Err(e) => {
                 log::debug!("cannot read the notification server's capabilities: {e}");
@@ -167,7 +189,7 @@ mod imp {
 
     impl Bus {
         pub fn session() -> Option<Self> {
-            match Connection::session() {
+            match session_with_timeout() {
                 Ok(c) => Some(Self(c)),
                 Err(e) => {
                     log::debug!("no session bus for notification extras: {e}");
