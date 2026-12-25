@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Search
+- Search finds Vietnamese the way it is typed: without marks finds with marks, exact marks come
+  first, both Unicode forms, words left as Telex or VNI keys ("vieetj", "vie65t"), "hanoi" for
+  "Hà Nội", and English word endings.
+- Filters as chips or typed words, in English or Vietnamese: `from:`, `in:`, `type:`,
+  `has:link`, `before:`, `after:`, `on:`, `is:unread`, `mentions:me`, with suggestions; searches
+  can be saved.
+- Results are grouped by chat, the arrows and Enter choose one, F3 and Shift+F3 go to the next
+  and previous, and the results stay for the way back. With nothing found, the screen says what
+  was looked for and how far back.
+- Searching the history on this device is far faster: a small index beside it, built in the
+  background, replaces the old one that held a second copy of synced messages' text.
+
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or

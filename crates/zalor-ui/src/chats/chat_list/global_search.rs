@@ -136,31 +136,34 @@ impl ChatList {
         let trimmed = text.trim();
         let saved = state.search_words().saved.iter().any(|s| s == trimmed);
         let mut change = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(space::L);
-            for chip in chips {
-                let label = format!("{}  {}", chip.label, crate::icons::X);
-                if Button::secondary(&label).show(ui).clicked() {
-                    change = Some(search_syntax::without(text, &chip.raw));
+        // A margin, so what wraps starts where the first line does.
+        let margin = egui::Frame::new().inner_margin(egui::Margin::symmetric(space::L as i8, 0));
+        margin.show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for chip in chips {
+                    let label = format!("{}  {}", chip.label, crate::icons::X);
+                    if Button::secondary(&label).show(ui).clicked() {
+                        change = Some(search_syntax::without(text, &chip.raw));
+                    }
                 }
-            }
-            for suggestion in &suggestions {
-                if Button::text(&suggestion.label).show(ui).clicked() {
-                    change = Some(suggestion.text.clone());
+                for suggestion in &suggestions {
+                    if Button::text(&suggestion.label).show(ui).clicked() {
+                        change = Some(suggestion.text.clone());
+                    }
                 }
-            }
-            let label = t(if saved {
-                "find.remove_saved"
-            } else {
-                "find.save"
-            });
-            if suggestions.is_empty() && Button::text(label).show(ui).clicked() {
-                if saved {
-                    self.out.unsave = Some(trimmed.to_owned());
+                let label = t(if saved {
+                    "find.remove_saved"
                 } else {
-                    self.out.save = Some(trimmed.to_owned());
+                    "find.save"
+                });
+                if suggestions.is_empty() && Button::text(label).show(ui).clicked() {
+                    if saved {
+                        self.out.unsave = Some(trimmed.to_owned());
+                    } else {
+                        self.out.save = Some(trimmed.to_owned());
+                    }
                 }
-            }
+            });
         });
         let Some(change) = change else {
             return false;

@@ -77,6 +77,8 @@ struct SearchCache {
     revision: (u64, u64),
     /// The frame time it ran at.
     at: f64,
+    /// [`State::stored_rev`] when it ran: an answer is shown at once.
+    stored: u64,
     results: zalor_model::search::SearchResults,
 }
 
@@ -806,7 +808,12 @@ impl ChatList {
                 if c.revision.0 == revision.0 {
                     return;
                 }
-                let wait = c.at + SEARCH_REFRESH - now;
+                let answered = c.stored != state.stored_rev();
+                let wait = if answered {
+                    0.0
+                } else {
+                    c.at + SEARCH_REFRESH - now
+                };
                 if wait > 0.0 {
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
                     return;
@@ -859,6 +866,7 @@ impl ChatList {
             filter: run.filter,
             revision: run.revision,
             at: now,
+            stored: state.stored_rev(),
             results: run.results.unwrap_or(found),
         });
         // Show them: what was drawn this frame came before.

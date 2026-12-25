@@ -206,6 +206,11 @@ impl State {
             .map(|(q, h, _)| (q.as_str(), &h[..]))
     }
 
+    /// Changes when a search of the history answers.
+    pub fn stored_rev(&self) -> u64 {
+        self.list.stored_rev
+    }
+
     /// What the last search of the history looked through.
     pub fn search_scope(&self) -> Option<(&str, SearchScope)> {
         self.list.stored.as_ref().map(|(q, _, s)| (q.as_str(), *s))
@@ -745,6 +750,7 @@ impl State {
             }
             ListEvent::StoredHits { query, hits, scope } => {
                 self.list.stored = Some((query, hits, scope));
+                self.list.stored_rev += 1;
             }
             other => self.apply_row_event(other),
         }

@@ -219,3 +219,6 @@ pub(in crate::real) fn build(root: &Path, uid: &str, pause: Pause) -> io::Result
     }
     Ok(missing.len())
 }
+
+#[cfg(test)]
+mod tests;

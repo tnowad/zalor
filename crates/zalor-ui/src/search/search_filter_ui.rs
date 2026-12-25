@@ -122,7 +122,7 @@ impl FilterRow {
             < text.size().x + 2.0 * ui.spacing().button_padding.x + cross
         {
             ui.end_row();
-            // In line with the first chip of the row above.
+            // Not against the panel's edge.
             ui.add_space(space::L);
         }
         ui.horizontal(|ui| {

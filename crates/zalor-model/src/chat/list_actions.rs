@@ -462,6 +462,8 @@ pub(crate) struct ListMeta {
     pub undo: HashMap<u64, Undo>,
     /// The last synced-history search: its query and what it found.
     pub stored: Option<(String, Vec<StoredHit>, SearchScope)>,
+    /// Grows with every answer of a search.
+    pub stored_rev: u64,
     /// Mute changes from the server, until the window's settings take them.
     pub mute_inbox: Vec<MuteUpdate>,
     /// Nicknames by friend, and the real names they cover while one is set.
