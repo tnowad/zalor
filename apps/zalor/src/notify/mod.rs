@@ -87,6 +87,8 @@ enum Msg {
     Unread(Arc<[ConvId]>),
     /// The app lock engaged.
     Locked,
+    /// The account signed out.
+    SignedOut,
     /// A new version, to say so once.
     Update(String),
     /// Messages recalled, deleted or disappeared.
@@ -124,6 +126,11 @@ impl Notifier {
     /// The app lock engaged: nothing shown before it stays readable.
     pub fn locked(&self) {
         let _ = self.tx.send(Msg::Locked);
+    }
+
+    /// The account signed out: nothing of it stays on screen or waits to be shown.
+    pub fn signed_out(&self) {
+        let _ = self.tx.send(Msg::SignedOut);
     }
 
     /// Says that `version` is out.
@@ -212,6 +219,17 @@ fn run(
                 for notice in &ringing {
                     toaster.hide_caller(notice);
                 }
+                Vec::new()
+            }
+            Some(Msg::SignedOut) => {
+                coalescer.clear();
+                toaster.ring(None);
+                toaster.close_all();
+                on_screen.clear();
+                for notice in ringing.drain(..) {
+                    toaster.hide_caller(&notice);
+                }
+                unread = Arc::default();
                 Vec::new()
             }
             Some(Msg::Update(version)) => {

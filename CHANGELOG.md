@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Signing out leaves nothing behind
+
+- A chat export or backup under way stops at the sign-out itself, and one at its end writes no
+  file.
+- `zalor logout` while the app runs signs the app out too.
+- What quitting left in a backup folder or in the queue of attachments is removed at the next
+  start.
+- After a sign-out, nothing still running can send a request, leave a notification on screen,
+  attach a picked file or restore history into the next sign-in.
+
 - Pictures that a message links to on other sites are no longer fetched just by showing the chat,
   which told that site your IP address: a tile names the site and loads the picture when you press
   it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.

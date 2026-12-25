@@ -31,6 +31,7 @@ use crate::cache::history::History;
 mod files;
 mod host;
 mod key;
+mod parts;
 
 pub use host::{FsHost, Host};
 pub use key::forget as forget_key;
@@ -276,11 +277,14 @@ impl AutoBackup {
         setup
     }
 
-    /// Takes the plain keys of an earlier build out of every account's setup, signed in or not.
+    /// What a start does: takes the plain keys of an earlier build out of every account's setup,
+    /// signed in or not, and removes what backups cut short by quitting left.
     pub fn upgrade(&self) {
-        let Some(dir) = self.0.dirs.data.as_deref().map(|d| d.join(DIR)) else {
+        let Some(data) = self.0.dirs.data.as_deref() else {
             return;
         };
+        parts::sweep(data, self.0.host.as_ref());
+        let dir = data.join(DIR);
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -617,6 +621,9 @@ impl AutoBackup {
         }
         let host = self.0.host.as_ref();
         let collected = sorted(collected);
+        let temp = files::names(uid, now).1;
+        let data = self.0.dirs.data.as_deref();
+        let _note = data.and_then(|data| parts::Note::new(data, folder, &temp));
         let written = files::write(host, folder, uid, now, &sealed, |back| {
             key.open(back)
                 .and_then(|plain| archive::read_archive(&plain).ok())

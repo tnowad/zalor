@@ -234,6 +234,13 @@ impl AttachUi {
         self.bank = None;
         self.editing = None;
         self.scanning = None;
+        // Files picked or a screenshot taken after this are not sent by the next account, which
+        // may have a chat of the same id.
+        self.dialogs.clear();
+        self.shot = (None, Shot::Idle);
+        self.contacts = None;
+        self.docs = None;
+        self.asked = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;

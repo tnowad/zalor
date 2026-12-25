@@ -491,6 +491,21 @@ fn the_not_encrypted_mark_stays_through_changes_and_export() {
     assert_eq!(back.unencrypted, [id(1)]);
 }
 
+/// A restore of one sign-in that is still importing after the account signed out and in again
+/// brings nothing into the new one.
+#[test]
+fn an_import_of_an_earlier_sign_in_writes_nothing() {
+    let from = tempfile::tempdir().unwrap();
+    open(from.path()).apply(&[put(1, "earlier")]).unwrap();
+    let data = export(from.path(), "me", usize::MAX).unwrap().unwrap().data;
+    let to = tempfile::tempdir().unwrap();
+    let session = crate::cache::sign_outs(to.path(), "me");
+    crate::cache::mark_signed_out(to.path(), "me");
+    crate::cache::signed_in(to.path(), "me");
+    import(to.path(), "me", session, &data).unwrap();
+    assert!(all(&open(to.path())).is_empty());
+}
+
 /// An interruption at every write step, then the retry the writer makes: nothing is missing,
 /// nothing removed is left on the disk, and the steps really were interrupted.
 #[test]

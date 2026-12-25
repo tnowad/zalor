@@ -52,10 +52,12 @@ pub(super) fn watch(folder: &Path, session: u64, stop: &Arc<AtomicBool>) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    use crate::cache::{mark_signed_out, sign_outs, signed_in, stop_at_sign_out, unless_signed_out};
+    use crate::cache::{
+        mark_signed_out, sign_outs, signed_in, stop_at_sign_out, unless_signed_out,
+    };
 
     #[test]
     fn a_sign_out_stops_the_jobs_of_that_sign_in_at_once_and_for_good() {
@@ -75,7 +77,10 @@ mod tests {
         let late = Arc::<AtomicBool>::default();
         stop_at_sign_out(data, "7", before, &late);
         assert!(late.load(Ordering::SeqCst));
-        assert_eq!(unless_signed_out(data, "7", sign_outs(data, "7"), || ()), Some(()));
+        assert_eq!(
+            unless_signed_out(data, "7", sign_outs(data, "7"), || ()),
+            Some(())
+        );
     }
 
     /// `zalor logout`, while the app runs, leaves only its note.

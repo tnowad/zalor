@@ -444,6 +444,7 @@ pub struct ApiClient<T> {
     info: ClientInfo,
     hosts: Mutex<HostMap>,
     on_session_expired: Option<Arc<dyn Fn() + Send + Sync>>,
+    ended: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl<T: Transport> ApiClient<T> {
@@ -453,6 +454,7 @@ impl<T: Transport> ApiClient<T> {
             info,
             hosts: Mutex::new(hosts),
             on_session_expired: None,
+            ended: None,
         }
     }
 
@@ -463,6 +465,21 @@ impl<T: Transport> ApiClient<T> {
     pub fn with_session_expired_hook(mut self, f: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_session_expired = Some(Arc::new(f));
         self
+    }
+
+    /// Sends nothing more once `ended` says so (the account signed out here): whatever task
+    /// still holds this client gets an error instead. `ended` must not block.
+    #[must_use]
+    pub fn with_end_check(mut self, ended: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.ended = Some(Arc::new(ended));
+        self
+    }
+
+    fn check_not_ended(&self) -> Result<()> {
+        if self.ended.as_ref().is_some_and(|ended| ended()) {
+            return Err(TransportError::Connect("signed out".into()).into());
+        }
+        Ok(())
     }
 
     pub fn info(&self) -> &ClientInfo {
@@ -506,6 +523,7 @@ impl<T: Transport> ApiClient<T> {
     pub async fn call_raw(&self, req: &ApiRequest) -> Result<HttpResponse> {
         let url = self.build_url(req, &self.base_for(req)?, &EncodedParams::default())?;
         let http = Self::http_request(req, url, &EncodedParams::default());
+        self.check_not_ended()?;
         Ok(self.transport.send(http).await?)
     }
 
@@ -536,6 +554,7 @@ impl<T: Transport> ApiClient<T> {
                 Target::Url(_) => None,
             };
             let can_retry = attempt < attempts;
+            self.check_not_ended()?;
             match self.transport.send(http).await {
                 Err(TransportError::Connect(msg)) => {
                     let switched = domain.is_some_and(|d| self.hosts().report_failure(d, &base));
@@ -834,6 +853,18 @@ mod tests {
             let _ = c.call(&req, &FakeSession).await;
         }
         assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// A task that outlived the sign-out still holds the client: it sends nothing.
+    #[tokio::test]
+    async fn an_ended_client_sends_nothing() {
+        let t = ScriptedTransport::new();
+        t.push_ok("https://a.chat/", 200, r#"{"error_code":0,"data":1}"#);
+        let c = client(t, chat_hosts()).with_end_check(|| true);
+        let req = ApiRequest::get(DomainType::Chat, "/x").params(Params::new());
+        assert!(c.call(&req, &FakeSession).await.is_err());
+        assert!(c.call_raw(&req).await.is_err());
+        assert!(c.transport().requests().is_empty());
     }
 
     #[tokio::test]

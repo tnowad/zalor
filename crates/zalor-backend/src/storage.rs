@@ -493,10 +493,12 @@ impl StorageRunner {
             status.outcome = None;
         }
         self.waker.wake();
+        // Read where the user asked: the report is for that sign-in only.
+        let session = crate::cache::sign_outs(&self.dirs.data, &request.account);
         let runner = self.clone();
         let spawned = std::thread::Builder::new()
             .name("zalor-storage".into())
-            .spawn(move || runner.run(&request));
+            .spawn(move || runner.run(&request, session));
         if let Err(e) = spawned {
             self.update(|s| {
                 s.busy = false;
@@ -526,7 +528,7 @@ impl StorageRunner {
         }
     }
 
-    fn run(&self, request: &StorageRequest) {
+    fn run(&self, request: &StorageRequest, session: u64) {
         let (dirs, account) = (&self.dirs, request.account.as_str());
         let cleared = match &request.job {
             StorageJob::Scan | StorageJob::HistoryLimits(_) => None,
@@ -555,10 +557,11 @@ impl StorageRunner {
             }
         });
         let report = scan(dirs, account, now_ms());
+        let gone = crate::cache::sign_outs(&dirs.data, account) != session;
         self.update(|s| {
             s.busy = false;
-            s.report = Some(report);
-            s.outcome = outcome;
+            s.report = (!gone).then_some(report);
+            s.outcome = outcome.filter(|_| !gone);
         });
     }
 }
@@ -883,10 +886,13 @@ mod tests {
         let d = dirs(&root);
         setup(&d);
         let runner = StorageRunner::new(d, Waker::new());
-        runner.run(&StorageRequest {
-            account: "me".into(),
-            job: StorageJob::ClearOtherAccounts,
-        });
+        runner.run(
+            &StorageRequest {
+                account: "me".into(),
+                job: StorageJob::ClearOtherAccounts,
+            },
+            0,
+        );
         let status = runner.status();
         assert!(!status.busy);
         assert_eq!(

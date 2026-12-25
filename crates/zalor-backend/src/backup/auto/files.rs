@@ -14,7 +14,7 @@ use super::Host;
 const PREFIX: &str = "zalor-auto-";
 const SUFFIX: &str = ".zalorbak";
 const PART: &str = ".part";
-const OK: &str = ".ok";
+pub(super) const OK: &str = ".ok";
 const STAMP: &str = "%Y%m%d-%H%M%S%3f";
 /// A temporary file older than this belongs to no run that could still finish it.
 const STALE_MS: i64 = 24 * 60 * 60 * 1000;
@@ -33,6 +33,24 @@ pub(super) fn name_prefix(uid: &str) -> String {
     let hash = Md5::digest(uid.as_bytes());
     let tag = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
     format!("{PREFIX}{tag:08x}-")
+}
+
+/// Whether `name` is that of a temporary file [`write`] makes, of any account.
+pub(super) fn is_temp_name(name: &str) -> bool {
+    name.strip_prefix(PREFIX)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(tag, rest)| {
+            tag.len() == 8
+                && tag.bytes().all(|b| b.is_ascii_hexdigit())
+                && rest.strip_suffix(PART).and_then(made_at).is_some()
+        })
+}
+
+/// The name of `uid`'s backup of `now`, and the one it is written under.
+pub(super) fn names(uid: &str, now: DateTime<Utc>) -> (String, String) {
+    let name = format!("{}{}{SUFFIX}", name_prefix(uid), now.format(STAMP));
+    let temp = format!("{name}{PART}");
+    (name, temp)
 }
 
 /// The time in what follows the prefix, if it is a name made here. A copy a sync tool or the
@@ -114,8 +132,7 @@ pub(super) fn write(
     bytes: &[u8],
     check: impl FnOnce(&[u8]) -> bool,
 ) -> Result<String, Unwritten> {
-    let name = format!("{}{}{SUFFIX}", name_prefix(uid), now.format(STAMP));
-    let temp = format!("{name}{PART}");
+    let (name, temp) = names(uid, now);
     let failed = |e: io::Error| {
         log::warn!("cannot write the backup: {}", e.kind());
         let _ = host.remove(folder, &temp);

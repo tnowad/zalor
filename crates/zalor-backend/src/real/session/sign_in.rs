@@ -113,6 +113,13 @@ impl<P: Platform> Runner<P> {
         restored: bool,
     ) {
         self.end_session();
+        // Another account than before: what still runs of the earlier sign-ins says and
+        // sends nothing into this one.
+        if self.account.as_ref().is_some_and(|a| *a != session.uid) {
+            for (fence, _) in &self.ended {
+                fence.mute();
+            }
+        }
         // Said first: what follows waits on the disk and the network, and the cached chats
         // are on screen meanwhile.
         self.set_connection(zalor_model::ConnectionState::Connecting);
@@ -150,9 +157,12 @@ impl<P: Platform> Runner<P> {
                 );
             }
         };
+        let fence = files::Fence::default();
+        let gate = fence.clone();
         self.session_gen += 1;
         let (expired_tx, generation) = (self.expired_tx.clone(), self.session_gen);
         let api = ApiClient::new(transport, device.client_info(), session.hosts.clone())
+            .with_end_check(move || gate.is_signed_out())
             .with_session_expired_hook(move || {
                 let _ = expired_tx.send(generation);
             });
@@ -227,7 +237,6 @@ impl<P: Platform> Runner<P> {
             let limits = self.platform.outbox_limits();
             outbox::Outbox::open(None, &session.uid, limits, tokio::time::Instant::now())
         });
-        let fence = files::Fence::default();
         let (chosen, keep) = queue.choices();
         let ttls = vanish::Ttls::new(limits_ttl, chosen, keep, &session.uid, fence.clone());
         let live = Arc::new(Live {
