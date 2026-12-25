@@ -6,6 +6,19 @@ name: Release
 # Trigger: push a tag vX.Y.Z matching the workspace version in Cargo.toml. A manual run
 # (workflow_dispatch) builds everything and keeps the artifacts on the run, without a release.
 #
+# What runs when, so that nobody waits for a build twice:
+#
+#   push to main, the version not tagged yet   builds the packages of that commit, beside its CI
+#                                              run, and keeps them on the run; no release
+#   push to main, the version already tagged   nothing but the "version" job
+#   push of the tag                            takes the packages main built for the commit, if
+#                                              there are any or they are on the way (else builds
+#                                              them), waits until CI has passed every job on the
+#                                              commit, and drafts the release
+#
+# So: merge the version bump into main, and tag it when convenient. The draft appears as soon as
+# the packages are built and CI is green. Package builds save no cache: the 10 GB are CI's.
+#
 # Optional secrets (packages are unsigned without them; see docs/packaging.md, "Signing"):
 #   MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
@@ -15,6 +28,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -26,8 +40,9 @@ on:
 # Each job asks for what it needs.
 permissions: {}
 
+# Runs of main get a group each, so that none is cancelled while it waits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || '' }}
   cancel-in-progress: false
 
 env:
@@ -42,11 +57,15 @@ jobs:
     name: version
     permissions:
       contents: read
+      actions: read
     timeout-minutes: 10
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      # Whether this run builds the packages, and the run that has them.
+      build: ${{ steps.plan.outputs.build }}
+      run_id: ${{ steps.plan.outputs.run_id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -72,6 +91,30 @@ jobs:
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
+      - name: Build here, or use what main built
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          build=true run_id=$GITHUB_RUN_ID
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            # A version tagged on another commit is released already. (Tagged on this commit:
+            # pushed together with it, and the tag's run may be counting on this one.)
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha 2>/dev/null) || tagged=
+            if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+              build=false
+            fi
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            found=$(.github/scripts/release-wait.sh find-build "$GITHUB_REPOSITORY" "$GITHUB_SHA")
+            if [ -n "$found" ]; then
+              build=false run_id=$found
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Packages built here: $build (artifacts of run $run_id)" >> "$GITHUB_STEP_SUMMARY"
 
   linux:
     name: linux (${{ matrix.arch }})
@@ -79,6 +122,7 @@ jobs:
       contents: read
     timeout-minutes: 45
     needs: meta
+    if: needs.meta.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +146,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.arch }}
-          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+          # Not from main's package builds: five release target folders would push CI's caches out.
+          save-if: ${{ inputs.save_cache == true }}
       - name: Build
         run: cargo build --release --locked -p zalor -p zalor-cli
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -146,6 +191,8 @@ jobs:
 
   flatpak-sources:
     name: flatpak cargo sources
+    needs: meta
+    if: needs.meta.outputs.build == 'true'
     permissions:
       contents: read
     timeout-minutes: 15
@@ -194,8 +241,8 @@ jobs:
           manifest-path: packaging/flatpak/io.github.tnowad.Zalor.yml
           bundle: zalor-${{ needs.meta.outputs.version }}-x86_64.flatpak
           cache-key: flatpak-builder-${{ github.sha }}
-          # A cache saved on a tag or branch is not read by later releases.
-          cache: ${{ github.ref == 'refs/heads/main' }}
+          # Saved only when asked: the repository's cache space is CI's.
+          cache: ${{ inputs.save_cache == true }}
           upload-artifact: true
 
   arch:
@@ -204,6 +251,7 @@ jobs:
       contents: read
     timeout-minutes: 60
     needs: meta
+    if: needs.meta.outputs.build == 'true'
     runs-on: ubuntu-latest
     # As with Flatpak, a failure here does not hold back the release.
     continue-on-error: true
@@ -247,6 +295,7 @@ jobs:
       contents: read
     timeout-minutes: 60
     needs: meta
+    if: needs.meta.outputs.build == 'true'
     runs-on: macos-15
     env:
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -261,7 +310,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-macos
-          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+          # Not from main's package builds: five release target folders would push CI's caches out.
+          save-if: ${{ inputs.save_cache == true }}
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-packager@0.11.8
@@ -302,6 +352,7 @@ jobs:
       contents: read
     timeout-minutes: 45
     needs: meta
+    if: needs.meta.outputs.build == 'true'
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -316,7 +367,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-windows
-          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+          # Not from main's package builds: five release target folders would push CI's caches out.
+          save-if: ${{ inputs.save_cache == true }}
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-packager@0.11.8
@@ -346,6 +398,7 @@ jobs:
     permissions:
       contents: read
     needs: meta
+    if: needs.meta.outputs.build == 'true'
     runs-on: ubuntu-24.04
     # A failure here does not hold back the desktop release.
     continue-on-error: true
@@ -385,6 +438,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           gradle-version: "9.9.4"
+          cache-read-only: ${{ inputs.save_cache != true }}
       - name: Install the Android SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
@@ -392,7 +446,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-android
-          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+          # Not from main's package builds: five release target folders would push CI's caches out.
+          save-if: ${{ inputs.save_cache == true }}
       - name: Install cargo-ndk
         run: cargo install --locked cargo-ndk@4.1.2
       - name: Build
@@ -439,23 +494,37 @@ jobs:
 
   release:
     name: draft release
-    timeout-minutes: 20
+    # Mostly waiting: for CI on the commit, or for main's build of it.
+    timeout-minutes: 120
     needs: [meta, linux, flatpak, arch, macos, windows, android]
     if: >-
-      !cancelled() && github.ref_type == 'tag' &&
-      needs.linux.result == 'success' && needs.macos.result == 'success' &&
-      needs.windows.result == 'success'
+      !cancelled() && github.ref_type == 'tag' && needs.meta.result == 'success' &&
+      (needs.meta.outputs.build == 'false' || (needs.linux.result == 'success' &&
+      needs.macos.result == 'success' && needs.windows.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       # For the CHANGELOG. It clears the work tree, so it goes before the downloads.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      - name: Wait until CI has passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release-wait.sh ci "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+      - name: Wait for main's build of the packages
+        if: needs.meta.outputs.build == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.meta.outputs.run_id }}
+        run: .github/scripts/release-wait.sh built "$GITHUB_REPOSITORY" "$RUN_ID"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          run-id: ${{ needs.meta.outputs.run_id }}
+          github-token: ${{ github.token }}
           # Package artifacts only; flatpak-cargo-sources is a build input.
           pattern: "{linux-*,arch-*,macos-*,windows-*,zalor-*,android-release}"
           merge-multiple: true
