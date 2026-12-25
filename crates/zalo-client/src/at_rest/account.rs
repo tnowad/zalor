@@ -46,6 +46,12 @@ pub fn open(root: &Path, uid: &str, store: Option<&dyn SecretBackend>) -> Result
     };
     // Signed out while the store was taking its time.
     if signed_out(root, uid) != began {
+        // Nor is one left in the store: the sign-out has removed it already, or meant to.
+        if let Some(store) = store
+            && let Err(e) = store.delete(&key_account(uid))
+        {
+            log::warn!("cannot remove the key of a signed-out account: {e}");
+        }
         return Err(NoKey::Locked);
     }
     match key {
@@ -130,5 +136,38 @@ mod tests {
         assert_eq!(open(d.path(), "7", Some(&store)), Err(NoKey::Locked));
         assert_eq!(open(d.path(), "7", None), Err(NoKey::Locked));
         assert!(store.get(&key_account("7")).unwrap().is_none());
+    }
+
+    /// A store so slow that the account is signed out before it answers.
+    struct SignsOut {
+        store: MemorySecrets,
+        root: std::path::PathBuf,
+    }
+
+    impl SecretBackend for SignsOut {
+        fn get(&self, account: &str) -> crate::Result<Option<String>> {
+            self.store.get(account)
+        }
+
+        fn set(&self, account: &str, secret: &str) -> crate::Result<()> {
+            assert!(forget(&self.root, "7", Some(&self.store)));
+            self.store.set(account, secret)
+        }
+
+        fn delete(&self, account: &str) -> crate::Result<()> {
+            self.store.delete(account)
+        }
+    }
+
+    #[test]
+    fn a_key_made_after_the_sign_out_does_not_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let store = SignsOut {
+            store: MemorySecrets::default(),
+            root: d.path().to_owned(),
+        };
+        assert_eq!(open(d.path(), "7", Some(&store)), Err(NoKey::Locked));
+        assert!(store.get(&key_account("7")).unwrap().is_none());
+        assert!(crate::at_rest::key(d.path(), "7").is_none());
     }
 }
