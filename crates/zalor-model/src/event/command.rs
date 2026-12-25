@@ -128,6 +128,8 @@ pub enum Command {
         conv: ConvId,
         draft: Option<crate::drafts::StoredDraft>,
     },
+    /// Persist what is kept for writing ([`crate::writing`]); no answer.
+    SaveWriting(Box<crate::writing::WritingData>),
     MarkRead {
         conv: ConvId,
         up_to: MsgId,
@@ -382,6 +384,7 @@ zalo_redact::redacted_debug!(
         DeleteQuickMessage,
         SaveRecentSearches,
         SaveDraft,
+        SaveWriting,
         MarkRead,
         React,
         PinToTop,

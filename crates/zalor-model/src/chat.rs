@@ -12,5 +12,6 @@ pub mod search_filter;
 pub mod segments;
 pub mod starred;
 pub mod vanish;
+pub mod writing;
 
 use crate::window;

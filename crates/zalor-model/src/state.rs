@@ -231,6 +231,8 @@ pub struct State {
     pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// What is kept for writing ([`crate::writing`]).
+    pub(crate) writing: crate::writing::Writing,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
     pub(crate) search_words: crate::recent_search::SearchWords,

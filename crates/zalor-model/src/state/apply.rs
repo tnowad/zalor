@@ -221,6 +221,7 @@ impl State {
             ClientEvent::MessageRecalled { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_recalled(&conv, &msg);
+                self.planned_recalled(&conv, &msg);
                 self.expired_in.insert(conv);
             }
             ClientEvent::MessageUnreadable { conv, msg, raw } => {
@@ -254,6 +255,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::WritingLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
@@ -353,6 +355,7 @@ impl State {
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
+        self.writing = crate::writing::Writing::default();
         self.outbox = crate::outbox::Outbox::default();
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
@@ -442,6 +445,7 @@ impl State {
                 | ClientEvent::Outbox(_)
                 | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::DraftsLoaded(_)
+                | ClientEvent::WritingLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }
