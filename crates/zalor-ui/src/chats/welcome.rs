@@ -132,7 +132,6 @@ fn turn_when_watched(ui: &Ui, now: f64, turn: &mut Turn) {
         .request_repaint_after(std::time::Duration::from_secs_f64(TURN_AFTER));
 }
 
-#[expect(clippy::too_many_lines, reason = "one page, top to bottom")]
 fn carousel(ui: &mut Ui, area: Rect) {
     let p = theme::palette(ui);
     let (cx, cy) = (area.center().x, area.center().y);

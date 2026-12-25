@@ -52,13 +52,14 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/e2ee/sessions.rs` | 1 | Prekey actions | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 | `crates/zalor-backend/src/real/e2ee/shared.rs` | 1 | Waits for another zalor process to let the key store go | Wakes the sender of held messages; takes the lock only to free it | What is held goes under the fence | Ends with the process | Per sign-in |
 | `crates/zalor-backend/src/real/e2ee/setup.rs` | 1 | Encryption setup | Requests to Zalo, events to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
-| `crates/zalor-backend/src/real/live.rs` | 4 | Name lookups, list cache write (writer closed at sign-out) | List cache, requests, events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
+| `crates/zalor-backend/src/real/live.rs` | 3 | Name lookups, list cache write (writer closed at sign-out) | List cache, requests, events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
+| `crates/zalor-backend/src/real/chat/name_queue.rs` | 1 | Looks up the names of senders who arrive without one, a batch at a time | Requests to Zalo, profiles to the model | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
 
 ## Backend: tasks with a stop of their own
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
-| `crates/zalor-backend/src/real/session/commands.rs` | 21 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
+| `crates/zalor-backend/src/real/session/commands.rs` | 22 | Load, send, download, group dial, reading a cached photo for its words (memory only); recent searches are awaited by the command loop; the save of what is kept for writing is awaited too | Sends, files of the account, events | Downloads fenced or aborted; requests refused; events dropped | Runtime ends | Earlier sign-in muted |
 | `crates/zalor-backend/src/real/session/sign_in.rs` | 20 | Start-up cleanups, store loads, login flows, the sign-in's long tasks (receipts, key store watch, sync, calls) | Session, account files, events | Login and long tasks aborted or their channel closed (`end_session`); a finished login still queued is dropped | Same | Same |
 | `crates/zalor-backend/src/real/session/runner.rs` | 3 | Looks for `zalor logout` every 5 s; removes the files, and the imported messages when asked | Removes | Is the sign-out | A removal cut short is finished at the next start (`signed-out/`) | Per uid |
 | `crates/zalor-backend/src/real/session/events.rs` | 1 | Pins after an event | Events | Requests refused (`ApiClient::with_end_check`); events dropped (`Fence::send`) | Runtime ends | Earlier sign-in muted at the new one |
@@ -173,7 +174,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/media/qr_scan.rs` | 1 | Scans a picture or screen for a code | Result to the scanner view | View reset | - | Same |
 | `crates/zalor-ui/src/media/voice.rs` | 1 | Voice recorder | Recording in memory | `drop_recording` | Lost | Same |
 | `crates/zalor-ui/src/platform/android_a11y.rs` | 3 | TalkBack and mouse input from Android | Input to the window; reads only what is drawn | Follows the views | Ends with the process | Same |
-| `crates/zalor-ui/src/platform/android_window.rs` | 4 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
+| `crates/zalor-ui/src/platform/android_window.rs` | 8 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
 | `crates/zalor-ui/src/stickers/maker/mod.rs` | 1 | Reads a picture for a new sticker | Memory | Dialog dropped: the picture is lost | - | Same |
 | `crates/zalor-ui/src/platform/android_ime.rs` | 3 | Android text input | Text to the focused field | Fields reset with their views | - | Same |
 | `crates/zalor-ui/src/platform/files/mod.rs` | 1 | Save-as dialog | Path to the model | A request for a file the model no longer has does nothing | - | Same |

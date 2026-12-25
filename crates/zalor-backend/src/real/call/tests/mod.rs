@@ -387,6 +387,10 @@ struct TestCameraIo<C> {
 }
 
 impl<C: crate::video::CameraIo> crate::video::CameraIo for TestCameraIo<C> {
+    fn asks_first(&self) -> bool {
+        self.pattern.asks_first()
+    }
+
     fn start(
         &mut self,
         frames: crate::video::FrameSink,

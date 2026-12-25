@@ -316,6 +316,8 @@ const SENDERS: &[(&str, usize)] = &[
     ("conversation/composer/mod.rs", 8),
     // The box's Send with an urgency mark.
     ("conversation/composer/urgency.rs", 1),
+    // Draws the gallery's forward dialog; it sends nothing itself.
+    ("gallery/dialogs.rs", 1),
     // The group link, after its dialog's Send.
     ("groups/group_invite.rs", 1),
     // A vote, an added option, "Send again", join or decline.

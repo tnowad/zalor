@@ -142,9 +142,24 @@ impl CallTools {
             return;
         }
         // Behind a dialog or a viewer Space is not ours: it would open the microphone unseen.
+        // Only a press made here starts it: a Space that just closed a dialog and is still held
+        // does not.
         let held_key = crate::front::pane_has_input(ctx)
             && !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_down(egui::Key::Space));
+            && ctx.input(|i| {
+                let pressed = i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Space,
+                            pressed: true,
+                            repeat: false,
+                            ..
+                        }
+                    )
+                });
+                i.key_down(egui::Key::Space) && (desk.talking || pressed)
+            });
         let mut held_button = false;
         egui::Area::new(Id::unique("zalor-call-talk"))
             .order(egui::Order::Foreground)

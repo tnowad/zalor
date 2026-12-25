@@ -931,6 +931,8 @@ fn a_disappeared_message_leaves_every_copy() {
 fn what_the_user_does_is_saved_at_once() {
     let d = dir("intents");
     let model = populated();
+    // Somebody looks: opening a chat reads it.
+    model.lock().set_presence(true, true);
     receive(&model, "g:2", "778");
     let mut writer = save_model(&model, d.path());
     let conv = ConvId::new("g:2");
