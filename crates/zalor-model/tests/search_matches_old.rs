@@ -421,6 +421,7 @@ fn change(s: &mut State, r: &mut Rng) {
                         m.server_id = msg.clone();
                     }
                     StoredHit {
+                        expires: 0,
                         conv: if r.below(2) == 0 {
                             conv.clone()
                         } else {

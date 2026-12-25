@@ -374,6 +374,8 @@ pub struct SearchScope {
 pub struct StoredHit {
     pub conv: ConvId,
     pub message: crate::domain::IncomingMessage,
+    /// When it disappears, in milliseconds; 0 for one that stays.
+    pub expires: i64,
 }
 
 zalo_redact::redacted_debug!(struct StoredHit { conv });
@@ -438,6 +440,8 @@ zalo_redact::redacted_debug!(
     reason = "independent facts about the hidden set"
 )]
 pub(crate) struct ListMeta {
+    /// What has gone since the start, for results of a search of the history.
+    pub unlisted: crate::state::Unlisted,
     /// Groups with an unread message that mentions the account (or everyone).
     pub mentions: HashSet<ConvId>,
     /// Conversations kept out of the list.

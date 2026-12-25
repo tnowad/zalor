@@ -56,6 +56,8 @@ pub(crate) fn forget_search_index(root: &Path, uid: &str) -> std::io::Result<()>
 /// from the history only. Whoever calls this meanwhile waits for it. Not under the files' lock.
 pub(crate) fn at_start(root: &Path, uid: &str) {
     crate::storage::finish_history_deletion(root, uid);
+    // Of every account, not only this one: nothing reads it any more.
+    synced_search::forget_legacy(root);
     let (Some(history), Some(folder)) = (
         History::open(root, uid),
         crate::cache::history::path_for(root, uid),
@@ -67,10 +69,6 @@ pub(crate) fn at_start(root: &Path, uid: &str) {
     });
     if started.contains(&folder) {
         return;
-    }
-    // The old index was a second copy of every synced text.
-    if let Some(old) = synced_search::legacy_path(root, uid) {
-        drop(std::fs::remove_file(old));
     }
     let now = map::now().millis();
     let (past, _) = crate::cache::files(root).with_pauses(|pause| {

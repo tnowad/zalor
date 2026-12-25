@@ -126,3 +126,20 @@ fn the_old_index_and_the_signatures_are_forgotten_together() {
     assert!(!old.exists());
     assert_eq!(signatures(root, "me"), 0);
 }
+
+#[test]
+fn the_old_index_goes_for_every_account_and_only_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("search-index");
+    fs::create_dir_all(folder.join("9.json")).unwrap();
+    for name in ["1.json", "2.json", "3.json.tmp", "notes.txt", "a.b.json"] {
+        fs::write(folder.join(name), "words").unwrap();
+    }
+    crate::real::scrub::at_start(dir.path(), "1");
+    let mut left: Vec<String> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["9.json", "a.b.json", "notes.txt"]);
+}

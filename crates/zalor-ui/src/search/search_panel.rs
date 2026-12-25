@@ -9,7 +9,7 @@ use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, CornerRadius, Pos2, Rect, Role, Sense, TextFormat, Ui, WidgetInfo, vec2};
 use zalor_model::list_actions::SearchScope;
 use zalor_model::search::{MessageHit, NameHit, SearchResults};
-use zalor_model::{ConvId, MsgId, State, UserId};
+use zalor_model::{ConvId, MsgId, State, Timestamp, UserId};
 
 use crate::i18n::{t, tf};
 
@@ -88,7 +88,7 @@ pub struct SearchPanel {
     /// What the rows drawn last open, in their order.
     rows: Vec<SearchPick>,
     /// The message results, newest drawn first, and the one opened last: F3 goes on from it.
-    messages: Vec<(ConvId, MsgId)>,
+    messages: Vec<(ConvId, MsgId, Timestamp)>,
     opened: Option<usize>,
 }
 
@@ -285,7 +285,8 @@ impl SearchPanel {
                 }
             }
             for hit in group {
-                self.messages.push((hit.conv.clone(), hit.msg.clone()));
+                self.messages
+                    .push((hit.conv.clone(), hit.msg.clone(), hit.ts));
                 let selected = rows.add(SearchPick::Conv {
                     conv: hit.conv.clone(),
                     msg: Some(hit.msg.clone()),
@@ -306,12 +307,17 @@ impl SearchPanel {
             self.opened = self
                 .messages
                 .iter()
-                .position(|(c, m)| c == conv && m == msg);
+                .position(|(c, m, _)| c == conv && m == msg);
         }
     }
 
     /// The message result `by` places from the one opened last, staying at the ends.
-    pub fn step(&mut self, by: i32) -> Option<SearchPick> {
+    pub fn step(&mut self, by: i32, state: &State) -> Option<SearchPick> {
+        // What is gone or hidden since the last draw is not stepped to.
+        let opened = self.opened.and_then(|at| self.messages.get(at).cloned());
+        self.messages
+            .retain(|(conv, msg, ts)| !state.is_hidden(conv) && !state.is_unlisted(conv, msg, *ts));
+        self.opened = opened.and_then(|o| self.messages.iter().position(|m| *m == o));
         let last = self.messages.len().checked_sub(1)?;
         let next = match self.opened {
             Some(at) if by < 0 => at.saturating_sub(1),
@@ -319,7 +325,7 @@ impl SearchPanel {
             None => 0,
         };
         self.opened = Some(next);
-        let (conv, msg) = self.messages.get(next)?.clone();
+        let (conv, msg, _) = self.messages.get(next)?.clone();
         // The keys follow.
         self.selected = self
             .rows
@@ -757,7 +763,10 @@ mod tests {
             msg: Some(MsgId::new("m1")),
         });
         assert_eq!(frame(&mut panel, enter), message);
-        assert!(panel.step(1) == message, "one hit: it stays there");
-        assert_eq!(panel.step(-1), message);
+        assert!(
+            panel.step(1, &State::new()) == message,
+            "one hit: it stays there"
+        );
+        assert_eq!(panel.step(-1, &State::new()), message);
     }
 }

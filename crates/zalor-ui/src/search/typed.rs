@@ -241,9 +241,11 @@ pub fn suggestions(state: &State, text: &str) -> Vec<Suggestion> {
     } else {
         text.len()
     };
+    // A space can be wider than a byte (U+00A0, U+3000).
     let start = text[..start]
-        .rfind(char::is_whitespace)
-        .map_or(0, |at| at + 1);
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace())
+        .map_or(0, |(at, c)| at + c.len_utf8());
     let (before, piece) = text.split_at(start);
     let Some((word, typed)) = piece.split_once(':') else {
         return Vec::new();
