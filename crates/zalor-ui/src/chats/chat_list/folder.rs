@@ -216,7 +216,9 @@ impl ChatList {
             FolderAction::Unsnooze => {
                 let shown = self.folder_shown(state, folder);
                 if !shown.is_empty() {
-                    self.out.intents.push(ListIntent::Bulk(Bulk::Unsnooze, shown));
+                    self.out
+                        .intents
+                        .push(ListIntent::Bulk(Bulk::Unsnooze, shown));
                 }
             }
             // Asks first, as "Delete" of a selection does.
