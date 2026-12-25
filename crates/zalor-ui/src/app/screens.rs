@@ -145,7 +145,7 @@ impl UiApp {
                 ) {
                     core.state_mut().forget_photo_texts();
                     // Nothing waiting or being read may bring words back.
-                    crate::ocr::index::clear(ui.ctx());
+                    crate::ocr::index::forget(ui.ctx(), core.state());
                 }
                 let account = core
                     .state()

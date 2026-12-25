@@ -187,7 +187,7 @@ the row, or update it, after thinking through the three columns.
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
 | `crates/zalo-realtime/src/client.rs` | 1 | The connection driver | Events; queue cursors under the fence | `shutdown` | Same | New client per sign-in |
-| `crates/zalor-ui/src/ocr/mod.rs` | 2 | Looks for a text recognition engine; reads one picture | Words of one picture, to who asked | A late answer goes nowhere | Ends with the process | Same |
+| `crates/zalor-ui/src/ocr/mod.rs` | 2 | Asking once which engine there is; reading the words of one picture | The engine found, or words, to the view that asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/engine.rs` | 1 | Text recognition by the system's engine, with a time limit | Words of one picture, to who asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/tesseract.rs` | 2 | Feeds and reads the `tesseract` program | Same | Cancelled: the program is killed | Ends with the process | Same |
 | `crates/zalor-audio/src/remote.rs` | 1 | Carries a voice message on while no frame is drawn | Sound | Ends when the playback stops | Ends with the process | Same |

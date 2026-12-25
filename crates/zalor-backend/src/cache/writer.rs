@@ -904,7 +904,7 @@ impl Writer {
         };
         let history = History::open(data_dir, &account.0);
         let max_days = crate::real::file_prefs::current().history_keep().max_days;
-        let (changes, look, photos) = {
+        let (changes, look, photos, noted, photos_read) = {
             let mut core = model.lock();
             let state = core.state_mut();
             let head = state.cache_head().filter(|head| {
@@ -923,9 +923,12 @@ impl Writer {
             }
             let kept = super::photo_text::not_before(max_days, super::now_ms());
             let photos = state.take_photo_texts(kept);
-            (state.changes(), disk.look(state, head), photos)
+            let noted = state.take_photo_gone();
+            let read = state.photo_texts_loaded();
+            (state.changes(), disk.look(state, head), photos, noted, read)
         };
         let mut photos_done = photos.is_none();
+        let mut note_done = noted.is_none();
         let mut dropped = 0;
         let unstored = &mut self.history;
         let (written, removed) = disk
@@ -938,6 +941,12 @@ impl Writer {
                         if let Some(list) = &photos {
                             photos_done = super::photo_text::write(data_dir, &account.0, list);
                         }
+                        if let Some(gone) = &noted {
+                            note_done = super::photo_text::note(data_dir, &account.0, gone);
+                        }
+                        if photos_read && photos_done {
+                            super::photo_text::forget_note(data_dir, &account.0);
+                        }
                         history
                             .as_ref()
                             .map_or(Ok(()), |history| unstored.write(history, pause))
@@ -948,6 +957,9 @@ impl Writer {
             model.lock().state_mut().photo_texts_not_stored();
         }
         model.lock().state_mut().history_written(self.history.done);
+        if !note_done {
+            model.lock().state_mut().photo_gone_not_stored();
+        }
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         tell_losses(model, dropped, damaged);
         self.history.follow_up(model, data_dir, &account.0);

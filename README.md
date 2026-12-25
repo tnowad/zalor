@@ -177,6 +177,14 @@ Opus voice messages by the [`ogg`](https://github.com/RustAudio/ogg) crate (BSD-
 `opus-pure` (BSD-3-Clause). `crates/zalor-video` plays video messages with OpenH264 (see above)
 and these.
 
+The Flatpak also ships, and zalor runs as a separate program to read the text in photos,
+[Tesseract](https://github.com/tesseract-ocr/tesseract) (Apache-2.0) with
+[Leptonica](https://github.com/DanBloomberg/leptonica) (BSD-2-Clause, Copyright (C) 2001-2020
+Leptonica) and the Vietnamese and English models of
+[tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (Apache-2.0). Their licence texts
+are in the package, under `/app/share/licenses/io.github.tnowad.Zalor`. The other packages do not
+contain them.
+
 `crates/zalor-ui` bundles these fonts:
 
 - [Inter](https://github.com/rsms/inter) Regular and SemiBold

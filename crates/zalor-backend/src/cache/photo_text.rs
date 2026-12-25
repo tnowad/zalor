@@ -2,24 +2,78 @@
 //! `ocr-index/<uid>.json` (`docs/ocr.md`), sealed like the other files kept on this device when
 //! the account has a key (`zalo_client::at_rest`). The cache writer reads it once and writes it
 //! with the cache, under the files' lock; sign-out removes it (it is on `PER_ACCOUNT`).
+//!
+//! While the list cannot be read (locked), what is removed is noted beside it, in
+//! `<uid>.gone.json`: chat and message ids, no words, not sealed. It is applied when the list is
+//! read, and removed once the list without them is written.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use zalo_client::at_rest::{self, Blob};
-use zalor_model::{PhotoText, Timestamp};
+use zalor_model::{MAX_GONE, PhotoGone, PhotoText, Timestamp};
 use zalor_ui::SharedModel;
 
 /// The directory of the files, in the data directory.
 const DIR: &str = "ocr-index";
 /// A larger file than the model's limits can make is not read.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// A larger note of removals than [`MAX_GONE`] of them make is not read.
+const MAX_NOTE_BYTES: u64 = 4 * 1024 * 1024;
 /// What the file is sealed as.
 const CONTEXT: &str = "ocr-index";
 
 fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     zalo_client::session::is_account_id(uid).then(|| root.join(DIR).join(format!("{uid}.json")))
+}
+
+fn note_path(root: &Path, uid: &str) -> Option<PathBuf> {
+    path(root, uid).map(|p| p.with_extension("gone.json"))
+}
+
+/// The removals noted while the list could not be read. A note that cannot be read means that
+/// nobody knows what was removed: the list goes.
+fn read_note(root: &Path, uid: &str) -> Vec<PhotoGone> {
+    let Some(note) = note_path(root, uid) else {
+        return Vec::new();
+    };
+    let found = match fs::metadata(&note) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Ok(m) if m.len() <= MAX_NOTE_BYTES => fs::read(&note)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok()),
+        _ => None,
+    };
+    found.unwrap_or_else(|| {
+        log::warn!("the photo text removals are not readable; the index is removed");
+        write(root, uid, &[]);
+        forget_note(root, uid);
+        Vec::new()
+    })
+}
+
+/// Stores the removals. Too many of them, or a failure to write, remove the list itself, which
+/// needs no key. Says whether it worked.
+pub(super) fn note(root: &Path, uid: &str, gone: &[PhotoGone]) -> bool {
+    let Some(note) = note_path(root, uid) else {
+        return true;
+    };
+    let written = gone.len() <= MAX_GONE
+        && serde_json::to_vec(gone).is_ok_and(|bytes| {
+            zalo_client::session::write_private_with(&note, &bytes, false).is_ok()
+        });
+    written || write(root, uid, &[])
+}
+
+/// The list is written without what the note names.
+pub(super) fn forget_note(root: &Path, uid: &str) {
+    if let Some(note) = note_path(root, uid)
+        && let Err(e) = fs::remove_file(note)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        log::warn!("cannot remove the photo text removals: {}", e.kind());
+    }
 }
 
 /// The stored list, read into the model once per account.
@@ -28,7 +82,16 @@ pub(super) fn load_once(model: &SharedModel, root: &Path, account: &(String, u64
     if loaded {
         return;
     }
-    // Outside the model's lock: it reads a file.
+    // Outside the model's lock: they read files. The note first: it is in the model also while
+    // the list stays locked, so that a new note does not replace it.
+    let noted = read_note(root, &account.0);
+    {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        if state.data_epoch() == account.1 {
+            state.restore_photo_gone(noted);
+        }
+    }
     let Some(stored) = read(root, &account.0) else {
         // Sealed and no key yet: the file stays as it is, and it is asked again later.
         return;
