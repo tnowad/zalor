@@ -260,7 +260,10 @@ fn one_run(seed: u64) {
         let stuck = queued(&h).into_iter().filter(|e| {
             matches!(
                 e.3,
-                OutboxState::Waiting | OutboxState::Sending | OutboxState::AskTime(_)
+                OutboxState::Waiting
+                    | OutboxState::Sending
+                    | OutboxState::Deleting
+                    | OutboxState::AskTime(_)
             )
         });
         let stuck: Vec<_> = stuck.map(|e| (e.2, e.3)).collect();

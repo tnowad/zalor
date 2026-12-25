@@ -145,6 +145,12 @@
   cache is deleted there too; Data & storage links to it.
 
 ### Fixed
+- A message taken back (deleted, cancelled, its chat deleted or blocked, "Stop") is shown as
+  gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
+  are told and the message stays, unsent. Quitting waits for it, and after an end that left it in
+  doubt the next start holds what waits and asks, instead of sending.
+- With the computer's clock set back, new messages no longer take the id of one still in the
+  queue (which was then dropped without a word).
 - A long menu is no longer cut off in a window that has room for it, and a chat's menu is
   grouped.
 - "Mark as read" that still shows Undo is sent when the app quits, and Enter confirms the snooze

@@ -92,6 +92,15 @@ pub enum ClientEvent {
         local_id: LocalId,
         removed: bool,
     },
+    /// What the user took back could not be written to disk: it is kept, and held.
+    OutboxNotSaved,
+    /// The queue had another message under the id a new one came with, and gave the new one
+    /// `to`. Told before the queue that lists it.
+    LocalIdChanged {
+        conv: ConvId,
+        from: LocalId,
+        to: LocalId,
+    },
     /// The answer to [`OutboxCommand::Edit`](crate::outbox::OutboxCommand::Edit): whether the
     /// message left the queue. Told before the queue without it.
     OutboxTaken {
@@ -616,6 +625,8 @@ zalo_redact::redacted_debug!(
         Outbox,
         OutboxTaken,
         OutboxRemoved,
+        LocalIdChanged,
+        OutboxNotSaved,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,
