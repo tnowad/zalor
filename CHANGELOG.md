@@ -18,10 +18,12 @@ Limits to know before you rely on it:
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or
-  covered chats.
+  covered chats. While a picture, a video or a full-window page is open, what is under it is
+  not handed to screen readers.
 - Keyboard: a focus ring, Shift+F10 or the menu key for context menus, arrows that scroll long
   lists, dialogs and viewers that keep and give back the keyboard, Escape closing one thing at a
-  time, and Tab leaving the message box.
+  time, and Tab leaving the message box (it no longer types a tab character there; in a list or
+  with the format bar it still indents).
 - An off switch is easier to see; the member count stays readable in narrow windows.
 
 ### Setting up encrypted chats
