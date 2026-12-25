@@ -15,6 +15,7 @@ use crate::tokens::space;
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
 use egui::{Color32, RichText, Ui};
 use zalor_model::search_filter::{FileType, Filter};
+use zalor_model::search_syntax::Kind;
 use zalor_model::{Timestamp, UserId};
 
 use crate::components::dropdown::Dropdown;
@@ -38,6 +39,8 @@ pub struct FilterRow {
     pub date_jump: bool,
     /// It was pressed.
     pub date_jump_asked: bool,
+    /// Offers the kind chip and an "Unread" switch, set to this (the global search).
+    pub unread: Option<bool>,
 }
 
 /// Which chips a search has.
@@ -76,6 +79,18 @@ impl FilterRow {
                 Chips::None => {}
             }
             self.date_chip(ui, filter);
+            if let Some(unread) = &mut self.unread {
+                if chips == Chips::Sender {
+                    kind_chip(ui, filter);
+                }
+                let mut label = t("find.unread").to_owned();
+                if *unread {
+                    label = format!("{label}  {}", crate::icons::X);
+                }
+                if Button::secondary(&label).show(ui).clicked() {
+                    *unread = !*unread;
+                }
+            }
             if self.date_jump {
                 let label = format!("{}  {}", crate::icons::CALENDAR_BLANK, t("chat.date_go"));
                 self.date_jump_asked |= Button::secondary(&label).show(ui).clicked();
@@ -218,6 +233,17 @@ fn sender_chip(ui: &mut Ui, filter: &mut Filter, senders: &[(UserId, String)]) {
 fn mention_chip(ui: &mut Ui, filter: &mut Filter, people: &[(UserId, String)]) {
     let options = people_options(t("search.mention"), people);
     chip(ui, "search.mention", 120.0, &options, &mut filter.mention);
+}
+
+fn kind_chip(ui: &mut Ui, filter: &mut Filter) {
+    let options: Vec<(Option<Kind>, &str)> = std::iter::once((None, t("find.kind")))
+        .chain(
+            Kind::ALL
+                .into_iter()
+                .map(|k| (Some(k), crate::typed::kind_text(k))),
+        )
+        .collect();
+    chip(ui, "find.kind", 130.0, &options, &mut filter.kind);
 }
 
 fn type_chip(ui: &mut Ui, filter: &mut Filter) {

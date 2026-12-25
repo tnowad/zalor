@@ -680,6 +680,17 @@ impl UiApp {
                 }
                 ctx.request_repaint();
             }
+            Action::NextResult | Action::PreviousResult => {
+                let by = if action == Action::NextResult { 1 } else { -1 };
+                if self.chat_list.step_result(by) {
+                    self.section = Section::Messages;
+                    // The list opens it: on one pane it has to be shown first.
+                    if self.mode.single_pane() {
+                        core.state_mut().close_conversation();
+                    }
+                    ctx.request_repaint();
+                }
+            }
             Action::NewGroup => {
                 self.section = Section::Messages;
                 self.chat_list.open_new_group();

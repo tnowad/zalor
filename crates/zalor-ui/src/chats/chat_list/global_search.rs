@@ -1,0 +1,233 @@
+//! The global search as the chat list shows it: the filters typed into the box or picked on
+//! chips, what is asked of the history on this device, and the results.
+
+use super::ChatList;
+use super::rows::{find_phone_row, looks_like_phone};
+use crate::components::button::Button;
+use crate::i18n::{t, tf};
+use crate::search_panel::{Keys, SearchPick, Told};
+use crate::tokens::space;
+use crate::typed;
+use egui::{Key, Modifiers, Ui};
+use zalor_model::search_filter::Filter;
+use zalor_model::search_syntax::{self, Op};
+use zalor_model::{ConvId, State};
+
+impl ChatList {
+    /// The arrows and Enter go to the results while the search box has text and the cursor; an
+    /// input method that is composing keeps them.
+    pub(super) fn take_result_keys(&mut self, ui: &Ui) {
+        let take = self.search_focused && !self.search.trim().is_empty() && !self.composing;
+        self.result_keys = if take {
+            ui.input_mut(|i| Keys {
+                up: i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                down: i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                enter: i.consume_key(Modifiers::NONE, Key::Enter),
+            })
+        } else {
+            Keys::default()
+        };
+    }
+
+    /// The next (`by` 1) or previous message result of the search; `false` when there is none.
+    pub(crate) fn step_result(&mut self, by: i32) -> bool {
+        if self.search.trim().is_empty() {
+            return false;
+        }
+        self.stepped = self.panel.step(by);
+        self.stepped.is_some()
+    }
+
+    /// The global search results in place of the list. A click opens the conversation (and
+    /// remembers the message to scroll to, see [`ChatList::drive`]).
+    pub(super) fn show_search(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        if let Some(pick) = self.stepped.take() {
+            return self.open_result(pick);
+        }
+        ui.add_space(space::XS);
+        let typed_text = self.search.trim_start().to_owned();
+        let query = typed_text.trim_end().to_owned();
+        if self.keys_for != query {
+            self.keys_for.clone_from(&query);
+            self.panel.restart();
+        }
+        if looks_like_phone(&query) && find_phone_row(ui, &query) {
+            self.find_phone = Some(query.clone());
+            self.search.clear();
+            return None;
+        }
+        if let Some(page) = crate::settings_search::show(ui, &query) {
+            self.open_settings = Some(page);
+            self.search.clear();
+            return None;
+        }
+        let parsed = search_syntax::parse(&query);
+        self.search_filter.conv = self.panel.only.clone();
+        // The sender filters the "All results" tab, the type the "Files" tab; the date both.
+        let mut filter = self.search_filter.clone();
+        if self.panel.files {
+            filter.sender = None;
+            filter.mention = None;
+            filter.kind = None;
+        } else {
+            filter.file_type = None;
+        }
+        let today = chrono::Local::now().date_naive();
+        let chips = typed::apply(state, &parsed, &mut filter, today);
+        if self.search_unread && !parsed.terms.iter().any(|t| t.op == Op::Unread) {
+            let named = filter.convs.take();
+            let named = named.map(|c| c.into_iter().map(|c| c.0).collect());
+            typed::narrow(state, &mut filter, named, true);
+        }
+        if self.offered(ui, state, &typed_text, &chips) {
+            return None;
+        }
+        let words = parsed.words.trim().to_owned();
+        let asked = (words.clone(), filter.clone());
+        if self.stored_for.as_ref() != Some(&asked) {
+            self.stored_for = Some(asked);
+            self.out
+                .commands
+                .extend(state.search_stored(&words, &filter));
+        }
+        self.search_again(ui.ctx(), state, &words, filter.clone());
+        let kind = if self.panel.files {
+            crate::search_filter_ui::Chips::FileType
+        } else {
+            crate::search_filter_ui::Chips::Sender
+        };
+        let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let mut people = senders.to_vec();
+        if let Some(me) = state.account().map(|a| &a.user_id)
+            && !people.iter().any(|(id, _)| id == me)
+        {
+            people.insert(0, (me.clone(), t("search.you").to_owned()));
+        }
+        self.search_filter_row.unread = Some(self.search_unread);
+        self.search_filter_row
+            .show(ui, &mut self.search_filter, kind, &people);
+        self.search_unread = self.search_filter_row.unread == Some(true);
+        let Some(cached) = &self.cached else {
+            crate::components::loading::compact(ui, None);
+            return None;
+        };
+        let scope = state
+            .search_scope()
+            .filter(|(q, _)| *q == words)
+            .map(|(_, s)| s);
+        let told = Told {
+            // With nothing to look for, nothing was asked.
+            searching: self.searching.is_some()
+                || (scope.is_none() && (!words.is_empty() || filter.is_active())),
+            scope,
+            asked: self.said(state, &words, &chips),
+        };
+        let results = &cached.results;
+        let pick = self
+            .panel
+            .show(ui, state, results, &told, self.result_keys)?;
+        self.open_result(pick)
+    }
+
+    /// The line under the box: what the typed filters were read as, what to offer for the one
+    /// being typed, and "Save search". Returns whether the box was changed.
+    fn offered(&mut self, ui: &mut Ui, state: &State, text: &str, chips: &[typed::Chip]) -> bool {
+        let suggestions = typed::suggestions(state, text);
+        let trimmed = text.trim();
+        let saved = state.search_words().saved.iter().any(|s| s == trimmed);
+        let mut change = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(space::L);
+            for chip in chips {
+                let label = format!("{}  {}", chip.label, crate::icons::X);
+                if Button::secondary(&label).show(ui).clicked() {
+                    change = Some(search_syntax::without(text, &chip.raw));
+                }
+            }
+            for suggestion in &suggestions {
+                if Button::text(&suggestion.label).show(ui).clicked() {
+                    change = Some(suggestion.text.clone());
+                }
+            }
+            let label = t(if saved {
+                "find.remove_saved"
+            } else {
+                "find.save"
+            });
+            if suggestions.is_empty() && Button::text(label).show(ui).clicked() {
+                if saved {
+                    self.out.unsave = Some(trimmed.to_owned());
+                } else {
+                    self.out.save = Some(trimmed.to_owned());
+                }
+            }
+        });
+        let Some(change) = change else {
+            return false;
+        };
+        self.search = change;
+        // Typing goes on where it was.
+        self.focus_search = true;
+        ui.ctx().request_repaint();
+        true
+    }
+
+    /// What was looked for, in words.
+    fn said(&self, state: &State, words: &str, chips: &[typed::Chip]) -> String {
+        let mut said = Vec::new();
+        if !words.is_empty() {
+            said.push(format!("\u{201c}{words}\u{201d}"));
+        }
+        said.extend(chips.iter().map(|c| c.label.clone()));
+        let filter: &Filter = &self.search_filter;
+        if let Some(sender) = &filter.sender
+            && !self.panel.files
+        {
+            said.push(tf(
+                "find.chip_from",
+                &[("name", state.display_name(sender))],
+            ));
+        }
+        if let Some(kind) = filter.kind {
+            said.push(typed::kind_text(kind).to_owned());
+        }
+        if filter.from.is_some() || filter.to.is_some() {
+            said.push(crate::search_filter_ui::chip_text(filter.from, filter.to));
+        }
+        if self.search_unread {
+            said.push(t("find.unread").to_owned());
+        }
+        said.join(", ")
+    }
+
+    fn open_result(&mut self, pick: SearchPick) -> Option<ConvId> {
+        if let SearchPick::Narrow(conv) = pick {
+            self.panel.only = conv;
+            return None;
+        }
+        self.out.word = Some(self.search.trim().to_owned());
+        match pick {
+            SearchPick::Narrow(_) => None,
+            SearchPick::Conv { conv, msg } => {
+                self.out.searched = Some(conv.clone());
+                match msg {
+                    // The results stay: back from the message, or on to the next one.
+                    Some(msg) => self.out.jump = Some((conv.clone(), msg)),
+                    None => self.end_search(),
+                }
+                Some(conv)
+            }
+            SearchPick::Person { user, name, avatar } => {
+                self.end_search();
+                // No chat yet: `drive` makes the local one, as the contacts do.
+                self.out.person = Some((user, name, avatar));
+                None
+            }
+        }
+    }
+
+    fn end_search(&mut self) {
+        self.search.clear();
+        self.panel.only = None;
+    }
+}

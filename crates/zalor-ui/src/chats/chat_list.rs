@@ -110,8 +110,18 @@ pub struct ChatList {
     /// The "you can pin at most N" dialog.
     pin_limit: crate::pin_limit::PinLimitDialog,
     labels: LabelManager,
-    /// The synced-history search asked for the current query.
-    stored_for: String,
+    /// What the history on this device was last asked for: the words and the filter.
+    stored_for: Option<(String, zalor_model::search_filter::Filter)>,
+    /// The last search box text the keys' place belongs to.
+    keys_for: String,
+    /// The arrows and Enter pressed in the search box this frame.
+    result_keys: crate::search_panel::Keys,
+    /// An input method is composing in the search box: its keys are its own.
+    composing: bool,
+    /// "Unread only", the chip of the search.
+    search_unread: bool,
+    /// A result chosen by a shortcut, opened when the list is next drawn.
+    stepped: Option<SearchPick>,
     /// The last search: what was asked, of which model, and what it found.
     cached: Option<SearchCache>,
     searching: Option<Searching>,
@@ -166,6 +176,9 @@ struct ListOutput {
     forget: Option<ConvId>,
     /// The keyword of a search whose result was opened, and a change to the history.
     word: Option<String>,
+    /// A search to save, or to take off the saved ones.
+    save: Option<String>,
+    unsave: Option<String>,
     history: Option<HistoryChange>,
     /// The Media Box line pinned or unpinned, and the folder switched off.
     media_box_pin: Option<bool>,
@@ -226,6 +239,8 @@ impl ChatList {
                     .show(ui);
                 self.search_focused = field.has_focus();
                 self.search_field = Some(field.id);
+                self.composing = egui::text_edit::TextEditState::load(ui.ctx(), field.id)
+                    .is_some_and(|s| s.preedit().is_some());
                 if std::mem::take(&mut self.focus_search) {
                     field.request_focus();
                 }
@@ -338,6 +353,7 @@ impl ChatList {
         reason = "search, filter, rows and menus of one frame"
     )]
     fn show_inner(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        self.take_result_keys(ui);
         self.header_row(ui, HEADER_INSET);
         if state.hidden_withheld() {
             self.withheld_notice(ui, state);
@@ -349,11 +365,13 @@ impl ChatList {
         if !self.search.trim().is_empty() {
             return self.show_search(ui, state);
         }
+        self.stepped = None;
         let search_panel_open = self.notification_chips(ui);
         ui.add_space(space::XL);
         let favorite = crate::favorites::show(ui, state, &self.favorites);
         let has_history = crate::recent_panel::known(state).next().is_some()
             || !state.search_words().words.is_empty()
+            || !state.search_words().saved.is_empty()
             || state.search_words().paused;
         if search_panel_open && has_history {
             return self.show_recent(ui, state);
@@ -572,6 +590,11 @@ impl ChatList {
                 self.focus_search = true;
                 None
             }
+            crate::recent_panel::Pick::Unsave(saved) => {
+                self.out.unsave = Some(saved);
+                self.focus_search = true;
+                None
+            }
             crate::recent_panel::Pick::Pause(paused) => {
                 self.out.history = Some(HistoryChange::Pause(paused));
                 self.focus_search = true;
@@ -732,79 +755,6 @@ impl ChatList {
             }
         }
         open
-    }
-
-    /// The global search results in place of the list. A click opens the conversation (and
-    /// remembers the message to scroll to, see [`ChatList::drive`]).
-    fn show_search(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
-        ui.add_space(space::XS);
-        let query = self.search.trim().to_owned();
-        if self.stored_for != query {
-            self.stored_for.clone_from(&query);
-            self.out.commands.extend(state.search_stored(&query));
-        }
-        if looks_like_phone(&query) && find_phone_row(ui, &query) {
-            self.find_phone = Some(query.clone());
-            self.search.clear();
-            return None;
-        }
-        if let Some(page) = crate::settings_search::show(ui, &query) {
-            self.open_settings = Some(page);
-            self.search.clear();
-            return None;
-        }
-        self.search_filter.conv = self.panel.only.clone();
-        // The sender filters the "All results" tab, the type the "Files" tab; the date both.
-        let mut filter = self.search_filter.clone();
-        if self.panel.files {
-            filter.sender = None;
-            filter.mention = None;
-        } else {
-            filter.file_type = None;
-        }
-        self.search_again(ui.ctx(), state, &query, filter);
-        let chips = if self.panel.files {
-            crate::search_filter_ui::Chips::FileType
-        } else {
-            crate::search_filter_ui::Chips::Sender
-        };
-        let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
-        let mut people = senders.to_vec();
-        if let Some(me) = state.account().map(|a| &a.user_id)
-            && !people.iter().any(|(id, _)| id == me)
-        {
-            people.insert(0, (me.clone(), t("search.you").to_owned()));
-        }
-        self.search_filter_row
-            .show(ui, &mut self.search_filter, chips, &people);
-        let Some(cached) = &self.cached else {
-            crate::components::loading::compact(ui, None);
-            return None;
-        };
-        let results = &cached.results;
-        let pick = self.panel.show(ui, state, results)?;
-        if let SearchPick::Narrow(conv) = pick {
-            self.panel.only = conv;
-            return None;
-        }
-        self.out.word = Some(query);
-        self.search.clear();
-        self.panel.only = None;
-        match pick {
-            SearchPick::Narrow(_) => None,
-            SearchPick::Conv { conv, msg } => {
-                self.out.searched = Some(conv.clone());
-                if let Some(msg) = msg {
-                    self.out.jump = Some((conv.clone(), msg));
-                }
-                Some(conv)
-            }
-            SearchPick::Person { user, name, avatar } => {
-                // No chat yet: `drive` makes the local one, as the contacts do.
-                self.out.person = Some((user, name, avatar));
-                None
-            }
-        }
     }
 
     /// Searches anew when this query and filter were not searched yet, or the model has
@@ -1022,6 +972,16 @@ impl ChatList {
         {
             core.dispatch(c);
         }
+        if let Some(text) = self.out.save.take()
+            && let Some(c) = core.state_mut().save_search(&text)
+        {
+            core.dispatch(c);
+        }
+        if let Some(text) = self.out.unsave.take()
+            && let Some(c) = core.state_mut().remove_saved_search(&text)
+        {
+            core.dispatch(c);
+        }
         match self.out.history.take() {
             Some(HistoryChange::Pause(paused)) => {
                 if let Some(c) = core.state_mut().pause_search_history(paused) {
@@ -1093,13 +1053,16 @@ fn wake(ctx: &egui::Context, core: &mut ModelCore) {
 
 mod filters;
 use filters::Filters;
+mod global_search;
 mod view;
 pub(crate) use view::{FOLDER_ICONS, slot_name};
 mod folder;
 use folder::Folder;
 mod rows;
+#[cfg(test)]
+use rows::looks_like_phone;
 pub(crate) use rows::preview_parts;
-use rows::{FilterPick, find_phone_row, label_filter, looks_like_phone, row};
+use rows::{FilterPick, label_filter, row};
 #[cfg(test)]
 mod tests;
 

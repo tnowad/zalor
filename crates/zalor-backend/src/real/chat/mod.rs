@@ -14,4 +14,4 @@ pub(super) mod translate;
 pub(super) mod vanish;
 pub(super) mod voice_text;
 
-use super::{Live, blocking, e2ee, group_invite, map, search_index};
+use super::{Live, blocking, e2ee, group_invite, map, synced_search};

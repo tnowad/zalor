@@ -64,7 +64,7 @@ pub fn data_dir() -> Option<PathBuf> {
     zalo_client::session::data_dir().ok()
 }
 
-fn plain(uid: &str) -> bool {
+pub(crate) fn plain(uid: &str) -> bool {
     !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 

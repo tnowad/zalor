@@ -402,7 +402,10 @@ fn other_devices_hide_and_unhide() {
 fn stored_history_is_searchable() {
     // Nothing is stored: the search answers with no hits (and the model keeps the query).
     let (mut h, _conn) = restored();
-    let command = h.state.search_stored("báo cáo").unwrap();
+    let command = h
+        .state
+        .search_stored("báo cáo", &Default::default())
+        .unwrap();
     h.send(command);
     h.run_until("the answer", |s, _| s.stored_hits().is_some());
     let (query, hits) = h.state.stored_hits().unwrap();

@@ -14,11 +14,13 @@
 //! or reads holds [`super::files`] (a read repairs what it finds damaged).
 
 mod archive;
+pub(crate) mod index;
 mod segment;
 #[cfg(test)]
 mod tests;
 
 pub use archive::{Exported, export, import};
+pub use index::{Match, Searched, Wanted};
 
 use crate::lock_order::{self, Rank};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -584,6 +586,7 @@ impl Conv {
             let path = self.path(at);
             if self.segments[at].empty() {
                 step()?;
+                index::drop_signature(&path);
                 remove_path(&path);
                 self.segments.remove(at);
                 self.changed = true;
@@ -1048,6 +1051,7 @@ impl History {
     }
 
     /// [`Self::scan_conv`], letting others in between two segments.
+    #[cfg(test)]
     pub(crate) fn scan_conv_pausing(
         &self,
         conv: &ConvId,
