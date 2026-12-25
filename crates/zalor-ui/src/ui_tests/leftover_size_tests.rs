@@ -308,7 +308,8 @@ fn the_offer_to_show_chats_anyway_fits_a_finger() {
     assert!(state.hidden_check_failed());
     let mut list = crate::chat_list::ChatList::default();
     fits_a_finger("hidden chats unread", |ui| {
-        list.show(ui, &state);
+        // In a panel, as in the app: the list draws out to the panel's edges.
+        egui::CentralPanel::default().show(ui, |ui| list.show(ui, &state));
     });
 }
 

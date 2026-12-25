@@ -80,7 +80,7 @@ use account::{
 use app::{frame_stats, lifecycle, model, window_state, wiring};
 use calls::{call_bar, call_text, group_call_add, video_view};
 use chats::{
-    banners, busy_ui, chat_list, chat_list_menu, chat_select, collections_ui, favorites,
+    banners, busy_ui, catch_up, chat_list, chat_list_menu, chat_select, collections_ui, favorites,
     folder_dialog, hidden_chats, my_docs_picker, my_docs_ui, noti_center, pin_limit, rail,
     reversal, row_dialogs, snooze, starred_list, sync_suggest, undo_delete, welcome,
 };
@@ -114,7 +114,7 @@ use settings::{
     maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search, settings_ui,
     storage_job, storage_ui,
 };
-use shell::{activation, extra_notices, media_session};
+use shell::{activation, catch_up_notice, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
 use stickers::maker as sticker_maker;
 use stickers::{
@@ -125,7 +125,7 @@ use stickers::{
 use style::system_font;
 use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
 #[cfg(test)]
-use ui_tests::{perf_tests, responsive_tests, snapshot_tests};
+use ui_tests::{painted_checks, perf_tests, responsive_tests, snapshot_tests};
 
 pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]

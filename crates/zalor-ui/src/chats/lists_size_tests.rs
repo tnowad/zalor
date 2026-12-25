@@ -236,6 +236,10 @@ fn check(bench: &mut Bench, mode: InputMode, what: &str) {
         }
     }
     assert!(seen > 3, "{what}: only {seen} controls");
+    // Whatever is on screen, a menu or dialog included, is readable.
+    let (output, _) = bench.run(Vec::new());
+    let faint = crate::painted_checks::faint(&output.shapes);
+    assert!(faint.is_empty(), "{what}: {faint:#?}");
 }
 
 #[test]

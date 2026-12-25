@@ -464,9 +464,8 @@ fn overview(
                 ),
             );
             if disk.is_low() {
-                let p = theme::palette(ui);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(t("storage.disk_low")).color(p.error));
+                    crate::components::note::error(ui, t("storage.disk_low"));
                     if Button::secondary(t("storage.free_up")).show(ui).clicked() {
                         page.cleanup = true;
                     }
@@ -577,15 +576,14 @@ pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
             ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
         }
         Some(StorageOutcome::HistoryInUse) => {
-            ui.label(RichText::new(t("storage.history_in_use")).color(p.error));
+            crate::components::note::error(ui, t("storage.history_in_use"));
         }
         Some(StorageOutcome::Failed { job, detail }) => {
             let key = match job {
                 StorageJobKind::OtherAccounts => "storage.others_failed",
                 _ => "storage.clear_failed",
             };
-            ui.label(RichText::new(t(key)).color(p.error))
-                .on_hover_text(detail);
+            crate::components::note::error(ui, t(key)).on_hover_text(detail);
         }
         None => {}
     }

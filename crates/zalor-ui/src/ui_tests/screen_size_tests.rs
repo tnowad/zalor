@@ -20,7 +20,8 @@ use crate::model::{ModelOptions, SharedModel};
 use crate::perf_tests::Bench;
 use crate::tokens::size;
 
-const SIZES: [Vec2; 5] = [
+const SIZES: [Vec2; 6] = [
+    vec2(2560.0, 1440.0),
     vec2(320.0, 568.0),
     vec2(360.0, 800.0),
     vec2(800.0, 360.0),
@@ -117,6 +118,8 @@ fn outside(output: &egui::FullOutput, size: Vec2) -> Vec<String> {
 fn assert_inside(output: &egui::FullOutput, before: &[String], size: Vec2, what: &str) {
     let mut out = outside(output, size);
     out.retain(|t| !before.contains(t));
+    let faint = crate::painted_checks::faint(&output.shapes);
+    assert!(faint.is_empty(), "{what} at {size:?}: {faint:#?}");
     assert!(
         out.is_empty(),
         "{what} at {size:?}: off the window: {out:?}"

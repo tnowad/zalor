@@ -144,7 +144,7 @@ fn every_page_draws_in_both_languages() {
             "Notify new messages",
             "Báo tin nhắn mới",
         ),
-        (Page::Shortcuts, "Keyboard shortcuts", "Phím tắt"),
+        (Page::Shortcuts, "Change shortcuts", "Đổi phím tắt"),
         (Page::Calls, "Speaker/Headphone", "Loa/Tai nghe"),
         (
             Page::Storage,

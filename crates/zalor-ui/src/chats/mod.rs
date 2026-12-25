@@ -3,6 +3,7 @@
 
 pub(crate) mod banners;
 pub(crate) mod busy_ui;
+pub(crate) mod catch_up;
 pub(crate) mod chat_list;
 pub(crate) mod chat_list_menu;
 pub(crate) mod chat_select;

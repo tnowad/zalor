@@ -9,6 +9,7 @@ Nhấn Ctrl+/ trong zalor để xem danh sách. Trên máy Mac, dùng Cmd ở ch
 | Ctrl+K | **Bảng lệnh** |
 | Ctrl+F | **Tìm kiếm trò chuyện** |
 | Ctrl+N | **Tạo nhóm** |
+| Ctrl+Shift+A | **Xem lại** |
 | Ctrl+Shift+O | **Mở trò chuyện trong cửa sổ riêng** |
 | Ctrl+Tab hoặc Ctrl+PageDown | **Trò chuyện kế tiếp** |
 | Ctrl+Shift+Tab hoặc Ctrl+PageUp | **Trò chuyện trước đó** |

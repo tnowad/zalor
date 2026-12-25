@@ -34,6 +34,7 @@ use crate::attach::AttachUi;
 use crate::backup_ui::BackupStatus;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
+use crate::catch_up::CatchUpPage;
 use crate::chat_list::ChatList;
 use crate::contacts::{ContactsAction, ContactsView};
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
@@ -155,6 +156,9 @@ pub struct UiApp {
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
     noti: NotiCenter,
     noti_open: bool,
+    /// The "Catch up" page ([`crate::catch_up`]) and whether it replaces the chat list.
+    catch_up: CatchUpPage,
+    catch_up_open: bool,
     /// The To-do board ([`Section::Todo`]).
     todo: crate::todo_ui::TodoUi,
     /// The "Auto reply" dialog.
@@ -331,6 +335,7 @@ impl UiApp {
         )
     }
 
+    #[expect(clippy::too_many_lines, reason = "one field per screen")]
     pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
         Self {
             model,
@@ -342,6 +347,8 @@ impl UiApp {
             my_docs: MyDocs::default(),
             noti: NotiCenter::default(),
             noti_open: false,
+            catch_up: CatchUpPage::default(),
+            catch_up_open: false,
             todo: crate::todo_ui::TodoUi::default(),
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
@@ -1127,6 +1134,8 @@ impl UiApp {
         self.contacts = ContactsView::default();
         self.info = InfoPanel::default();
         self.starred = StarredList::default();
+        self.catch_up = CatchUpPage::default();
+        self.catch_up_open = false;
         self.my_docs = MyDocs::default();
         self.noti = NotiCenter::default();
         self.todo = crate::todo_ui::TodoUi::default();
@@ -1268,6 +1277,7 @@ impl UiApp {
         // What a conversation window had typed since its last pause.
         self.popouts.close_all(&mut self.conversation, &mut core);
         self.chat_list.settle_undo(&mut core);
+        self.catch_up.settle(&mut core);
         core.dispatch(Command::Shutdown);
     }
 }

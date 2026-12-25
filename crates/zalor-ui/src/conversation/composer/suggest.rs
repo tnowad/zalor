@@ -283,7 +283,7 @@ pub fn popup(
                 ui.set_width(width);
                 ui.label(egui::RichText::new(title).small().color(p.text_secondary));
                 if candidates.is_empty() {
-                    ui.weak(t("common.no_matches"));
+                    crate::components::note::muted(ui, t("common.no_matches"));
                     return;
                 }
                 let scrolled = egui::ScrollArea::vertical()
