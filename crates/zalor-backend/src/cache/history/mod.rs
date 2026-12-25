@@ -407,6 +407,16 @@ impl Conv {
         pause: Pause,
         f: &mut impl FnMut(&ConvId, &IncomingMessage, bool),
     ) -> io::Result<()> {
+        self.visit_ttl(now, pause, &mut |conv, m, _, plain| f(conv, m, plain))
+    }
+
+    /// [`Self::visit`], with each message's disappearing time (0 = none).
+    fn visit_ttl(
+        &mut self,
+        now: i64,
+        pause: Pause,
+        f: &mut impl FnMut(&ConvId, &IncomingMessage, i64, bool),
+    ) -> io::Result<()> {
         for at in 0..self.segments.len() {
             if at > 0 {
                 pause()?;
@@ -421,7 +431,7 @@ impl Conv {
                 if let Line::M { m, ttl, plain } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
-                    f(&conv, m, *plain);
+                    f(&conv, m, *ttl, *plain);
                 }
             }
             self.segments[at].unload();
@@ -1368,6 +1378,18 @@ impl History {
     ) -> io::Result<Unread> {
         self.each_conv(false, pause, |mut open, pause| {
             open.visit(now, pause, &mut f)
+        })
+    }
+
+    /// Every stored message with its disappearing time.
+    pub(crate) fn scan_ttl_pausing(
+        &self,
+        now: i64,
+        pause: Pause,
+        mut f: impl FnMut(&ConvId, &IncomingMessage, i64),
+    ) -> io::Result<Unread> {
+        self.each_conv(false, pause, |mut open, pause| {
+            open.visit_ttl(now, pause, &mut |conv, m, ttl, _| f(conv, m, ttl))
         })
     }
 

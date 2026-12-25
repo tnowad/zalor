@@ -1,6 +1,6 @@
 //! zalor desktop UI.
 //!
-//! The only zalor crate that depends on egui or eframe (docs/stage2-ui.md §4.1). The app crate
+//! The only zalor crate that depends on egui or eframe (docs/architecture.md). The app crate
 //! creates a [`SharedModel`] (a [`zalor_model::State`] behind a mutex) and a [`ModelThread`] that
 //! applies [`zalor_model::ClientEvent`]s to it, then calls [`launch`], which runs [`UiApp`] on the
 //! main thread. [`zalor_model::Command`]s go out through a [`CommandSink`]. The app crate never
@@ -20,12 +20,16 @@ mod contacts;
 mod conversation;
 pub mod diagnostics;
 pub mod export_ui;
+mod gallery;
 mod groups;
 pub mod i18n;
+mod leaving;
 mod media;
 mod messages;
+mod ocr;
 pub mod picture;
 pub mod platform;
+pub use platform::desktop_facts;
 mod search;
 mod settings;
 mod shell;
@@ -36,10 +40,13 @@ mod time_fmt;
 mod ui_guard_tests;
 #[cfg(test)]
 mod ui_tests;
+mod writing;
 
 // Public modules keep their paths.
 pub use account::account_prefs;
 pub use account::app_lock_ui;
+pub(crate) use account::idle_lock;
+pub use account::restored_lock;
 pub use app::keymap;
 pub use app::shortcuts;
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,10 +54,12 @@ pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use emoji_picker::KeptEmoji;
+pub use gallery::GalleryPrefs;
 pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
+pub use ocr::set_engine as set_ocr_engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::calendar_dir;
 #[cfg(not(target_arch = "wasm32"))]
@@ -89,28 +98,41 @@ use conversation::{
 use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
 #[cfg(not(target_arch = "wasm32"))]
 use media::video_viewer;
+#[cfg(any(target_os = "android", test))]
+use media::voice_remote;
+#[cfg(target_os = "android")]
+pub use media::voice_remote::{Offered, left_alone, offered};
 use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
+/// What a voice message is called outside the app: never whose it is.
+#[cfg(target_os = "android")]
+pub fn voice_title() -> String {
+    i18n::t("chat.voice_message").to_owned()
+}
 use messages::{
     card_actions, describe, forward_dialog, log_extras, log_geometry, message_log, message_parts,
     msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
     send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
 };
+#[cfg(any(target_os = "android", test))]
+use platform::a11y_bridge;
 #[cfg(not(target_arch = "wasm32"))]
 use platform::files;
-#[cfg(target_os = "android")]
-use platform::ime_bridge;
 use platform::keyboard;
 use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
+#[cfg(target_arch = "wasm32")]
+use platform::web_bridge;
 #[cfg(target_os = "android")]
-use platform::{android, android_ime};
+use platform::{android, android_a11y, android_ime, android_window};
+#[cfg(target_os = "android")]
+use platform::{ime_bridge, pointer};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel, typed};
 use settings::{
-    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
-    maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search, settings_ui,
-    storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
+    e2ee_setup_ui, maintenance_ui, move_ui, muted_callers_ui, privacy_hub, privacy_ui,
+    settings_search, settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, catch_up_notice, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,9 +143,14 @@ use stickers::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
-use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
+use style::{
+    brand, covered, focus_keys, front, input_mode, layout, modal, swipe, texture, tokens, widgets,
+};
 #[cfg(test)]
-use ui_tests::{painted_checks, perf_tests, responsive_tests, snapshot_tests};
+use ui_tests::{
+    menu_check, painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
+    support as test_support,
+};
 
 pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
@@ -140,17 +167,29 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform::budget::set_low_memory;
+pub use platform::outward;
+#[cfg(target_os = "android")]
+pub use platform::resume;
+#[cfg(all(test, not(target_os = "android")))]
+pub(crate) use platform::resume;
 pub use settings::auto_backup;
+pub use settings::battery_ui::{PowerState, set_power_reader};
+pub use settings::{move_api, move_prefs};
 pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use speech_ui::Speech;
-pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use storage_job::{
+    CopyGroup, LeftFiles, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
+};
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
+#[cfg(target_arch = "wasm32")]
+pub use web_bridge::{FromPage, ToPage, on_page, send};
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
@@ -192,7 +231,7 @@ impl Default for LaunchOptions {
 /// with.
 ///
 /// The window can close to the tray and come back while the process keeps running
-/// (docs/stage2-ui.md §5). For that, eframe's root viewport is **windowless** where the fork
+/// (docs/architecture.md). For that, eframe's root viewport is **windowless** where the fork
 /// supports it (Wayland, Windows, macOS): the root keeps the event loop, the tray and the shell
 /// logic alive without a window, and the UI is a document viewport whose native window is created
 /// on Show and destroyed on close. Where it is not supported, this uses a windowed root that is
@@ -356,6 +395,7 @@ struct WebApp {
 #[cfg(target_arch = "wasm32")]
 impl eframe::App for WebApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        web_bridge::before_pass(ctx, raw_input);
         self.back.before_pass(&mut self.inner, ctx, raw_input);
     }
 
@@ -370,6 +410,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
+        let (signed_in, unread, chat, shown, takes) = self.inner.web_status(ctx);
+        web_bridge::follow(signed_in, unread, chat, shown, takes);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -437,6 +479,7 @@ pub async fn launch_web(
                     prefs,
                     None,
                 );
+                web_bridge::setup(&cc.egui_ctx);
                 Ok(Box::new(WebApp {
                     inner,
                     model,

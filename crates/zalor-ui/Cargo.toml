@@ -14,6 +14,8 @@ rqrr = { version = "0.11", default-features = false }
 qrcode.workspace = true
 zalor-model.workspace = true
 zalor-export.workspace = true
+# Text in photos, with the system's own engine.
+zalor-ocr.workspace = true
 zalor-audio.workspace = true
 # zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and
 # so cannot build to wasm; it is gated out below and its call sites compiled away on the web.
@@ -100,7 +102,9 @@ android-native-activity = ["eframe/android-native-activity"]
 android-game-activity = ["eframe/android-game-activity"]
 
 [dev-dependencies]
-zalor-model = { workspace = true, features = ["panic-seam", "order-check"] }
+# A decoder zalor leaves off here, to test that a sender cannot reach it.
+image = { workspace = true, features = ["bmp"] }
+zalor-model = { workspace = true, features = ["panic-seam", "mark-probe", "order-check"] }
 tempfile = "3.27"
 qrcode.workspace = true
 zalor-video = { workspace = true, features = ["testing"] }

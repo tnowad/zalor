@@ -171,6 +171,26 @@ impl MessageWindow {
         self.changed();
     }
 
+    /// Gives our unsent message `from` the id `to`. Another one with `from` keeps it.
+    pub(crate) fn rekey_local(&mut self, from: LocalId, to: LocalId) {
+        let Some(&uid) = self.by_local.get(&from) else {
+            return;
+        };
+        let Some(&key) = self.by_uid.get(&uid) else {
+            return;
+        };
+        match self.items.get_mut(&key) {
+            Some(m) if m.server_id.is_none() => m.local_id = Some(to),
+            _ => return,
+        }
+        self.by_local.remove(&from);
+        self.by_local.insert(to, uid);
+        if let Some(other) = self.items.values().rev().find(|m| m.local_id == Some(from)) {
+            self.by_local.insert(from, other.uid);
+        }
+        self.changed();
+    }
+
     pub(crate) fn remove(&mut self, uid: u64) -> Option<Message> {
         let key = *self.by_uid.get(&uid)?;
         let message = self.items.remove(&key)?;

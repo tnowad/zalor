@@ -1,7 +1,7 @@
 //! The client side of the app: a [`Backend`] running on a tokio runtime on its own thread.
 //!
 //! The UI thread stays the eframe/winit main thread and never blocks on the runtime
-//! (docs/stage2-ui.md §4.2). Commands go UI and model → client over an unbounded tokio channel;
+//! (docs/architecture.md). Commands go UI and model → client over an unbounded tokio channel;
 //! events go client → model thread through [`EventSink`] (`zalor_ui::ModelThread` applies them,
 //! then wakes the UI).
 
@@ -60,8 +60,12 @@ impl ClientThread {
     /// Waits up to `timeout` for the client thread to finish. Returns whether it did.
     pub fn join(self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
+        // What the user took back gets longer to reach the disk; past that, the next start
+        // asks before it sends anything.
+        let longest = deadline + Duration::from_secs(20);
         while !self.handle.is_finished() {
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= longest || (now >= deadline && !crate::real::taking_back()) {
                 log::warn!("client thread did not stop within {timeout:?}; leaving it");
                 return false;
             }

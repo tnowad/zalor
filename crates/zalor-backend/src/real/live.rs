@@ -21,7 +21,23 @@ impl<T: Transport + 'static> Live<T> {
             ClientEvent::MessageDeleted { conv, msg } => self.retract_stored(conv, msg, false),
             _ => {}
         }
-        if self.outbox.observe(&event, &self.events, &self.fence) {
+        let (events, fence) = (&self.events, &self.fence);
+        // A message of ours that arrived is told before the queue lets go of it: told after,
+        // the failure of its send's answer could land in between and mark it failed.
+        let arrived = matches!(
+            event,
+            ClientEvent::MessageReceived { .. }
+                | ClientEvent::HistoryLoaded { .. }
+                | ClientEvent::SendAcked { .. }
+        );
+        if arrived {
+            self.fence.send(|| emit_to(events, event.clone()));
+        }
+        if self
+            .outbox
+            .observe(&event, events, fence, &self.attachments)
+            && !arrived
+        {
             self.fence.send(|| emit_to(&self.events, event));
         }
     }

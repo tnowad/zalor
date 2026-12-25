@@ -69,6 +69,17 @@ pub(super) fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, 
     }
 }
 
+/// A mouse drags a file that was downloaded to another app (Android).
+fn drag_out(ui: &Ui, state: &State, conv: &ConvId, url: &str, card: Rect) {
+    if let Some(platform) = crate::platform::get().filter(|p| p.drags_out())
+        && !state.sharing_blocked(conv)
+        && let Some(path) = state.downloaded_path(url)
+        && crate::platform::outward::drag_started(ui, card)
+    {
+        platform.drag_out(crate::platform::outward::Dragged::File(path.into()));
+    }
+}
+
 /// A file or voice-message card: type tile, name, size or duration, and a save button. A click
 /// on the card downloads the file and opens it with the system's app (a voice message plays in
 /// the default player).
@@ -254,6 +265,7 @@ pub(super) fn paint_file_card(
     let Some(url) = &a.url else {
         return actions;
     };
+    drag_out(ui, state, conv, url, rect);
     if voice
         && input_mode::is_touch(ui.ctx())
         && crate::voice_text_ui::offers_button(state, conv, &m.body)

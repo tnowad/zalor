@@ -2,6 +2,7 @@
 
 pub(super) mod attach;
 mod files;
+pub use files::limit_held_media;
 mod stickers;
 mod transfer;
 

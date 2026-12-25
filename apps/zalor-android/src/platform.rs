@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::AndroidApp;
+use zalor_ui::outward::{Dragged, TextAction};
 use zalor_ui::platform::system_config::{self, SystemConfig};
 use zalor_ui::platform::{
     ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri, deliver,
@@ -37,21 +38,25 @@ pub(crate) fn install(app: &AndroidApp) {
     });
 }
 
-/// Whether Android asks to save data or power, asked every half minute, so that videos do not
-/// play by themselves then.
-static SAVING: AtomicBool = AtomicBool::new(false);
+/// How long an answer to "save data or power?" is believed.
 const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Starts asking, and tells the UI where to read the answer.
+/// Tells the UI where to read whether Android asks to save data or power, so that videos do not
+/// play by themselves then. Asked when a frame wants to know and the last answer is old: no
+/// thread wakes the phone for it.
 pub(crate) fn watch_saving() {
-    zalor_ui::set_autoplay_restriction(|| SAVING.load(Ordering::Relaxed));
-    let Some(platform) = PLATFORM.get().cloned() else {
-        return;
-    };
-    let poll = move || {
-        loop {
+    static LAST: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+    zalor_ui::set_autoplay_restriction(|| {
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, saving)) = *last
+            && at.elapsed() < EVERY
+        {
+            return saving;
+        }
+        let mut saving = false;
+        if let Some(platform) = PLATFORM.get() {
             platform.with_files(|env, files| {
-                let saving = env
+                saving = env
                     .call_method(
                         files,
                         jni_str!("savesResources"),
@@ -59,18 +64,32 @@ pub(crate) fn watch_saving() {
                         &[],
                     )?
                     .z()?;
-                SAVING.store(saving, Ordering::Relaxed);
                 Ok(())
             });
-            std::thread::sleep(EVERY);
         }
-    };
-    if let Err(e) = std::thread::Builder::new()
-        .name("zalor-saver".into())
-        .spawn(poll)
-    {
-        log::warn!("cannot watch for power and data saving: {e}");
-    }
+        *last = Some((std::time::Instant::now(), saving));
+        saving
+    });
+}
+
+/// What the battery page shows (`FileActions.powerState`).
+pub(crate) fn watch_power() {
+    zalor_ui::set_power_reader(|| {
+        let mut bits = None;
+        PLATFORM.get()?.with_files(|env, files| {
+            bits = Some(
+                env.call_method(files, jni_str!("powerState"), jni_sig!(() -> jint), &[])?
+                    .i()?,
+            );
+            Ok(())
+        });
+        bits.map(|bits| zalor_ui::PowerState {
+            power_saver: bits & 1 != 0,
+            data_saver: bits & 2 != 0,
+            metered: bits & 4 != 0,
+            unrestricted: bits & 8 != 0,
+        })
+    });
 }
 
 struct Android(AndroidApp);
@@ -180,6 +199,55 @@ impl Platform for Android {
         self.with_path(jni_str!("shareFile"), file);
     }
 
+    fn forget_handed_out(&self) {
+        self.with_files(|env, files| {
+            env.call_method(files, jni_str!("forgetOut"), jni_sig!(() -> void), &[])?;
+            Ok(())
+        });
+    }
+
+    fn drags_out(&self) -> bool {
+        true
+    }
+
+    fn drag_out(&self, what: Dragged) {
+        match what {
+            Dragged::File(path) => self.with_path(jni_str!("dragFile"), &path),
+            Dragged::Text(text) => self.with_string(jni_str!("dragText"), &text),
+        }
+    }
+
+    fn text_actions(&self) -> Vec<TextAction> {
+        let mut found = 0;
+        self.with_files(|env, files| {
+            found = env
+                .call_method(files, jni_str!("textActions"), jni_sig!(() -> jint), &[])?
+                .i()?;
+            Ok(())
+        });
+        let each = [(1, TextAction::Translate), (2, TextAction::Define)];
+        each.iter()
+            .filter(|(bit, _)| found & bit != 0)
+            .map(|(_, action)| *action)
+            .collect()
+    }
+
+    fn text_action(&self, action: TextAction, text: &str) {
+        self.with_files(|env, files| {
+            let text = env.new_string(text)?;
+            env.call_method(
+                files,
+                jni_str!("textAction"),
+                jni_sig!((jint, java.lang.String) -> void),
+                &[
+                    JValue::Int(i32::from(action == TextAction::Define)),
+                    JValue::Object(&text),
+                ],
+            )?;
+            Ok(())
+        });
+    }
+
     fn open_url(&self, url: &str) {
         self.with_string(jni_str!("openUrl"), url);
     }
@@ -265,6 +333,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
     files: JObjectArray<'local, JString<'local>>,
     text: JString<'local>,
     target: JString<'local>,
+    from: JString<'local>,
 ) {
     env.with_env(|env| {
         let target = if target.is_null() {
@@ -278,10 +347,16 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
         } else {
             shared_text(&text.try_to_string(env)?)
         };
+        let from = if from.is_null() {
+            None
+        } else {
+            Some(from.try_to_string(env)?)
+        };
         deliver(Incoming::Share(Share {
             files,
             text,
             target,
+            from,
         }));
         Ok::<_, jni::errors::Error>(())
     })
@@ -370,6 +445,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>
             files,
             text,
             target: crate::notify::active_chat(),
+            from: None,
         }));
         Ok::<_, jni::errors::Error>(())
     })

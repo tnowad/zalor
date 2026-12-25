@@ -15,7 +15,7 @@ use crate::theme;
 const MAX: usize = 4;
 
 /// What can be found: the label on a settings page, and the page.
-const ENTRIES: &[(&str, Page)] = &[
+pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.page_general", Page::General),
     ("settings.language", Page::General),
     ("settings.language_label", Page::General),
@@ -44,6 +44,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.keyring", Page::General),
     ("applock.row", Page::General),
     ("applock.with_screen", Page::General),
+    ("sec_idle.title", Page::General),
     ("applock.biometric", Page::General),
     ("applock.hide_screen", Page::General),
     ("settings.messages", Page::General),
@@ -56,7 +57,11 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.auto_voice_text", Page::General),
     ("settings.open_at_last_seen", Page::General),
     ("settings.detect_qr", Page::General),
+    ("ocr.search_setting", Page::General),
     ("settings.undo_delete", Page::General),
+    ("writing.set_spellcheck", Page::General),
+    ("writing.set_emoji_suggest", Page::General),
+    ("writing.set_ask_mention_all", Page::General),
     ("settings.text_size", Page::General),
     ("settings.avatar_background", Page::General),
     ("settings.foreign_pictures", Page::General),
@@ -65,6 +70,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.autoplay_videos", Page::General),
     ("settings.desktop", Page::General),
     ("settings.desktop_search", Page::General),
+    ("sec_search.previews", Page::General),
     ("settings.sheet_paste", Page::General),
     ("settings.page_notifications", Page::Notifications),
     ("settings.notifications", Page::Notifications),
@@ -119,6 +125,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("leaves.voice", Page::Privacy),
     ("leaves.pictures", Page::Privacy),
     ("leaves.calls", Page::Privacy),
+    ("leaves.move", Page::Privacy),
     ("leaves.update", Page::Privacy),
     ("leaves.browser", Page::Privacy),
     ("leaves.reports", Page::Privacy),
@@ -158,6 +165,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.sync_suggest", Page::Sync),
     ("backup.import_title", Page::Sync),
     ("backup.own_title", Page::Sync),
+    ("move.title", Page::Sync),
     ("backup.with_history", Page::Sync),
     ("autobackup.title", Page::Sync),
     ("autobackup.enabled", Page::Sync),
@@ -165,12 +173,14 @@ const ENTRIES: &[(&str, Page)] = &[
     ("autobackup.charging_only", Page::Sync),
     ("settings.page_help", Page::Help),
     ("help.diagnostics", Page::Help),
+    ("words.features", Page::Help),
     ("help.whats_new", Page::Help),
     ("diag.report", Page::Help),
     ("diag.detailed", Page::Help),
     ("diag.checks", Page::Help),
     ("diag.last_crash", Page::Help),
     ("diag.log", Page::Help),
+    ("diag.vitals", Page::Help),
     ("diag.testers", Page::Help),
     ("live.open", Page::Help),
     ("settings.page_about", Page::About),
@@ -195,8 +205,12 @@ fn drawn_on(key: &str, os: &str) -> bool {
         | "settings.status_on_taskbar" => !matches!(os, "android" | ""),
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
+        "move.title" => !os.is_empty(),
         "leaves.update" => !matches!(os, "android" | ""),
-        "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
+        "applock.with_screen"
+        | "settings.desktop"
+        | "settings.desktop_search"
+        | "sec_search.previews" => os == "linux",
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
         | "settings.notify_lock_screen"

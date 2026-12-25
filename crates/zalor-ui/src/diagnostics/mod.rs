@@ -7,12 +7,15 @@
 
 pub mod checks;
 pub mod crash;
+pub(crate) mod features;
+pub(crate) mod hints;
 pub(crate) mod live;
 pub(crate) mod page;
 pub(crate) mod report;
 pub mod ring;
 #[cfg(test)]
 mod tests;
+pub mod vitals;
 pub(crate) mod welcome;
 
 use std::fs::{self, OpenOptions};

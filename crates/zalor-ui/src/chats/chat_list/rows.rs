@@ -55,6 +55,7 @@ pub(super) fn label_filter(
     filters: Filters,
     tab_row: Rect,
     open: bool,
+    tabs_end: f32,
 ) -> (Option<FilterPick>, f32) {
     let p = theme::palette(ui);
     let mut picked = None;
@@ -88,9 +89,23 @@ pub(super) fn label_filter(
         p.primary
     };
     job.append(&title, 0.0, format(theme::regular(text::BODY), color));
-    let galley = elided(ui, job, room.max(20.0));
-    let width = galley.size().x + space::M + caret.size().x;
+    let mut galley = elided(ui, job, room.max(20.0));
+    // Where the tabs would be cut off, "Labels" is left to the caret; a chosen filter is
+    // shortened instead.
+    let beside_tabs = right - tabs_end - space::M - space::M - caret.size().x;
+    let mut gap = space::M;
+    if tabs_end > 0.0 && galley.size().x > beside_tabs {
+        let mut job = LayoutJob::default();
+        if filters.is_empty() {
+            gap = 0.0;
+        } else {
+            job.append(&title, 0.0, format(theme::regular(text::BODY), color));
+        }
+        galley = elided(ui, job, beside_tabs.max(20.0));
+    }
     let height = input_mode::target(ui.ctx(), 24.0);
+    // Still wide enough for a finger with the caret alone.
+    let width = (galley.size().x + gap + caret.size().x).max(height);
     let area = Rect::from_min_size(
         Pos2::new(right - width, centre_y - height / 2.0),
         vec2(width, height),
@@ -101,13 +116,16 @@ pub(super) fn label_filter(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
     focus_ring(ui, &response, area, radius::SMALL, p.primary);
     ui.painter().galley(
-        Pos2::new(area.min.x, centre_y - galley.size().y / 2.0),
+        Pos2::new(
+            right - galley.size().x - gap - caret.size().x,
+            centre_y - galley.size().y / 2.0,
+        ),
         galley.clone(),
         Color32::PLACEHOLDER,
     );
     ui.painter().galley(
         Pos2::new(
-            area.min.x + galley.size().x + space::M,
+            right - caret.size().x,
             centre_y - caret.size().y / 2.0 + 1.0,
         ),
         caret,
@@ -129,7 +147,12 @@ pub(super) fn label_filter(
 /// The "…" menu: what is done to the list as a whole, and the lists kept out of it.
 fn more_menu(ui: &mut Ui, state: &State, picked: &mut Option<FilterPick>) {
     let mut item = |ui: &mut Ui, label: &str, pick: FilterPick| {
-        if ui.button(label).clicked() {
+        let icon = match &pick {
+            FilterPick::MarkAllRead => crate::icons::CHECKS,
+            FilterPick::ManageFolders => crate::icons::PENCIL_SIMPLE,
+            _ => crate::icons::FOLDER,
+        };
+        if crate::components::menu::entry(ui, icon, label).clicked() {
             *picked = Some(pick);
             ui.close();
         }
@@ -237,7 +260,9 @@ fn filter_menu(ui: &mut Ui, state: &State, filters: Filters, picked: &mut Option
         }
     }
     ui.separator();
-    if ui.button(t("list.manage_labels")).clicked() {
+    if crate::components::menu::entry(ui, crate::icons::PENCIL_SIMPLE, t("list.manage_labels"))
+        .clicked()
+    {
         *picked = Some(FilterPick::ManageLabels);
         ui.close();
     }
@@ -475,7 +500,7 @@ pub(super) fn row(
             Pos2::new(text_left + 7.0, line2),
             Align2::CENTER_CENTER,
             glyph,
-            FontId::proportional(text::BODY),
+            crate::theme::regular(text::BODY),
             color,
         );
         text_left += 20.0;
@@ -485,7 +510,7 @@ pub(super) fn row(
             Pos2::new(text_left + 7.0, line2),
             Align2::CENTER_CENTER,
             icons::ALARM,
-            FontId::proportional(text::BODY),
+            crate::theme::regular(text::BODY),
             p.primary,
         );
         text_left += 20.0;
@@ -576,7 +601,7 @@ pub(super) fn row(
             &format(theme::regular(text::BODY), color),
         );
         if let Some(icon) = icon {
-            job.append(icon, 0.0, format(FontId::proportional(text::BODY), color));
+            job.append(icon, 0.0, format(crate::theme::regular(text::BODY), color));
             job.append(" ", 0.0, format(theme::regular(text::BODY), color));
         }
         crate::emoji_art::append_text(

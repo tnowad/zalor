@@ -1,5 +1,6 @@
 package io.github.tnowad.zalor;
 
+import android.view.View;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -11,6 +12,7 @@ import android.view.ViewGroup;
  * called from the Rust thread (crates/zalor-ui/src/platform/android_ime.rs) and run on the UI thread.
  */
 public class ZalorActivity extends NativeActivity {
+    private static final String PLACE = "zalor.place";
     // NativeActivity loads the library with dlopen, which does not resolve Java's native
     // methods; loading it here as well does.
     static {
@@ -21,6 +23,11 @@ public class ZalorActivity extends NativeActivity {
     private FileActions files;
     private BackupFolder backups;
     private Guard guard;
+    private InputLayer layer;
+    private SystemUi systemUi;
+    private final Fold fold = new Fold();
+    /** Made with the activity: the Rust thread may ask for it before the first frame. */
+    private VoiceControls voiceControls;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -28,11 +35,22 @@ public class ZalorActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         report(getResources().getConfiguration());
+        voiceControls = new VoiceControls(this);
+        fold.watch(this);
         files = new FileActions(this);
         backups = new BackupFolder(this);
         // Before the first frame: the recent apps must not see a locked app's window.
         guard = new Guard(this);
-        if (savedInstanceState == null) {
+        if (savedInstanceState != null) {
+            String place = savedInstanceState.getString(PLACE);
+            if (place != null && !place.isEmpty()) {
+                SystemUi.nativeRestore(place);
+            }
+        }
+        // An intent replayed from the recent apps was carried out when it first came: sharing
+        // it again would send the same files twice.
+        if (savedInstanceState == null
+                && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             files.receive(getIntent());
             link(getIntent());
         }
@@ -42,7 +60,79 @@ public class ZalorActivity extends NativeActivity {
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         // Focused, it hears a hardware keyboard's modifiers (ImeView.onKeyPreIme).
         ime.requestFocus();
+        layer = new InputLayer(this, ime, files);
+        layer.start();
+        systemUi = new SystemUi(this);
+        systemUi.attach();
         Notify.attach(this, savedInstanceState == null);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString(PLACE, SystemUi.nativeResume());
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        SystemUi.nativeTrimMemory();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        layer.show();
+        voiceControls.visible(true);
+    }
+
+    @Override
+    protected void onStop() {
+        layer.hide();
+        voiceControls.visible(false);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        layer.stop();
+        fold.stop();
+        super.onDestroy();
+    }
+
+    /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
+    public void windowState(boolean dark) {
+        runOnUiThread(() -> {
+            if (systemUi != null) {
+                systemUi.update(dark);
+            }
+        });
+    }
+
+    /** Called from the Rust thread (crates/zalor-ui/src/platform/android_a11y.rs). */
+    public void a11yUpdate(int[] ints, String[] strings, int focus) {
+        InputLayer at = layer;
+        if (at != null) {
+            at.update(ints, strings, focus);
+        }
+    }
+
+    /** Called from the Rust thread. */
+    public void a11yAnnounce(String[] said) {
+        InputLayer at = layer;
+        if (at != null) {
+            at.announce(said);
+        }
+    }
+
+    /** Android is short of memory, or zalor is out of sight: the pictures go back. */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            SystemUi.nativeTrimMemory();
+        }
     }
 
     /** The manifest keeps the activity for these changes; the Rust side follows them. */
@@ -78,6 +168,17 @@ public class ZalorActivity extends NativeActivity {
     /** apps/zalor-android/src/platform.rs. */
     private static native void nativeConfiguration(
             float fontScale, boolean dark, String languages, int widthDp, int heightDp);
+
+    /** The view a mouse's events arrive at, which a drag has to start from (Outward.java). */
+    View dragSource() {
+        View mouse = layer.view();
+        return mouse != null ? mouse : getWindow().getDecorView();
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/voice_controls.rs). */
+    public VoiceControls voiceControls() {
+        return voiceControls;
+    }
 
     /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
     public Vault vault() {

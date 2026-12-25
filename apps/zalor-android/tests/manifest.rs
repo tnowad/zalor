@@ -87,8 +87,10 @@ fn only_the_activity_is_exported() {
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".NotificationActionReceiver", false),
+            ("receiver", ".ReminderAlarms", false),
             ("service", ".CallService", false),
             ("service", ".DeliveryService", false),
+            ("service", ".PlaybackService", false),
         ]
     );
     // What a service falls back to when it has nothing to hold (Services.java).

@@ -121,12 +121,10 @@ fn newest(history: &History, budget: usize, pause: Pause) -> io::Result<Option<E
 }
 
 /// Adds the records of `data` to the history of `uid`; lines that cannot be read are skipped.
-/// Returns how many were read.
-pub fn import(data_dir: &Path, uid: &str, data: &[u8]) -> io::Result<usize> {
-    let (Some(history), Some(folder)) = (
-        History::open(data_dir, uid),
-        crate::cache::path_for(data_dir, uid),
-    ) else {
+/// Returns how many were read. It stops at the end of the sign-in `session`
+/// ([`crate::cache::sign_outs`]), also when the account has signed in again since.
+pub fn import(data_dir: &Path, uid: &str, session: u64, data: &[u8]) -> io::Result<usize> {
+    let Some(history) = History::open(data_dir, uid) else {
         return Ok(0);
     };
     let mut records: Vec<Read> = data
@@ -152,7 +150,7 @@ pub fn import(data_dir: &Path, uid: &str, data: &[u8]) -> io::Result<usize> {
             .collect();
         let files = crate::cache::files(data_dir);
         // The account is being removed.
-        if files.signed_out(&folder) {
+        if !files.stands(data_dir, uid, session) {
             break;
         }
         let (done, removed) = files.with_pauses(|pause| history.apply_pausing(&ops, pause));

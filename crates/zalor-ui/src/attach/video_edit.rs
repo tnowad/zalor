@@ -824,3 +824,20 @@ mod tests {
         assert!(edit.preview.as_ref().unwrap().player.is_playing());
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_video_editor_fits() {
+        let mut edit = VideoEdit::new(
+            &zalor_model::ConvId::new("u:2"),
+            vec![std::env::temp_dir().join("zalor-no-such-video.mp4")],
+        );
+        fits_a_finger("zalor-video-editor", |ui| {
+            edit.show(ui.ctx());
+        });
+    }
+}

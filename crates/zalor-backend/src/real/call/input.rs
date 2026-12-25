@@ -138,8 +138,16 @@ impl<A: AudioIo> CallDriver<A> {
                 self.engine.set_muted(muted);
             }
             CallInput::Camera(on) => self.set_camera(on),
+            CallInput::Deafen(on) => self.desk.deafened = on,
+            CallInput::Volume { uid, percent } => self.desk.set_volume(uid, percent),
+            CallInput::Talk(on) => self.talk(on),
+            CallInput::PauseShare(on) => self.pause_share(on),
+            CallInput::ResumeSound => self.desk.output_lost = false,
+            CallInput::TileWidths(widths) => self.tile_widths(&widths, now),
             CallInput::BoostVolume => self.boost_volume(),
             CallInput::TestCamera(on) => self.test_camera(on),
+            #[cfg(test)]
+            CallInput::HoldVideo(on) => self.hold_video(on),
             CallInput::Hold(on) => {
                 self.engine.set_held(on);
             }
@@ -185,7 +193,7 @@ impl<A: AudioIo> CallDriver<A> {
                     connected: false,
                 });
                 if video {
-                    self.start_preview();
+                    self.start_ring_preview();
                 }
                 self.emit(ClientEvent::CallIncoming {
                     call_id: inc.call_id,
@@ -193,6 +201,19 @@ impl<A: AudioIo> CallDriver<A> {
                     peer,
                     peer_name: inc.caller_name.clone(),
                     video,
+                });
+            }
+            CallEvent::Busy(inc) => {
+                log::info!("call {}: missed, another call runs", inc.call_id);
+                self.emit(ClientEvent::CallEnded {
+                    call_id: Some(inc.call_id),
+                    conv: (self.conv_for)(&inc.caller_id),
+                    peer: UserId::new(inc.caller_id.as_str()),
+                    outgoing: false,
+                    video: inc.kind() == CallKind::Video,
+                    outcome: CallOutcome::Missed,
+                    duration_s: 0,
+                    ts: super::super::map::now(),
                 });
             }
             CallEvent::Phase { call_id, phase } => {

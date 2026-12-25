@@ -163,6 +163,11 @@ mod tests {
         let dir = temp_dir("round-trip");
         assert_eq!(load(&dir), Settings::default());
         let settings = Settings {
+            gallery: zalor_ui::GalleryPrefs {
+                notify: true,
+                zoom: 2,
+                ..zalor_ui::GalleryPrefs::default()
+            },
             close_to_tray: false,
             notifications: true,
             show_preview: false,
@@ -193,6 +198,7 @@ mod tests {
             .into(),
             pause_media_in_calls: false,
             lock_with_screen: false,
+            lock_after_idle: 15,
             sticker_suggest: false,
             show_typing: false,
             double_click_reply: false,
@@ -248,6 +254,7 @@ mod tests {
             status_on_taskbar: true,
             sheet_paste: zalor_ui::SheetPaste::Text,
             desktop_search: false,
+            desktop_search_previews: true,
             mutes: {
                 let mut mutes = zalor_ui::MuteList::default();
                 mutes.mute("g1", 1_900_000_000_000);

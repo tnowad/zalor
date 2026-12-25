@@ -7,8 +7,9 @@
 //! passcode itself. The lockout (`Tr`, `vr`, the `verify` body @1396900): the sixth wrong
 //! attempt locks for `multiplier * lockout_base_ms` (the default base is 180000 ms, `S/Yx`
 //! @9666860 in `compact-app-pc`); once a lock expires the attempt count restarts and the
-//! multiplier grows by one; a correct passcode resets both. The lockout lives in memory only
-//! (`lockout_persist` defaults to 0): a restart forgets it.
+//! multiplier grows by one; a correct passcode resets both. The original keeps the lockout in
+//! memory only (`lockout_persist` defaults to 0), so a restart forgets it. zalor keeps it on disk
+//! ([`Kept`]), and therefore bounds the wait ([`MAX_MULTIPLIER`]).
 //!
 //! Everything here is pure: the caller passes the salt and the clock.
 
@@ -26,6 +27,9 @@ pub const MAX_ATTEMPTS: u32 = 6;
 /// The first lockout lasts this long (`lockout_base_ms` default, 3 minutes); the n-th lasts n
 /// times as long.
 pub const LOCKOUT_BASE_MS: i64 = 180_000;
+/// The longest lockout is this many times [`LOCKOUT_BASE_MS`] (30 minutes): a kept count must
+/// never lock anybody out for good.
+pub const MAX_MULTIPLIER: u32 = 10;
 /// PBKDF2 iterations of a new credential.
 pub const ITERATIONS: u32 = 210_000;
 /// Salt length in bytes.
@@ -165,7 +169,16 @@ impl LockEntry {
     }
 }
 
-/// The wrong-attempt counter, in memory.
+/// What of a [`Lockout`] is written down. The wait is the time still to run, not a time of day,
+/// so that setting the clock changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub attempts: u32,
+    pub multiplier: u32,
+    pub wait_ms: u64,
+}
+
+/// The wrong-attempt counter. The times it is given are those of a monotonic clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lockout {
     attempts: u32,
@@ -205,7 +218,7 @@ impl Lockout {
             *self = Self {
                 attempts: 0,
                 locked_until_ms: None,
-                multiplier: self.multiplier + 1,
+                multiplier: (self.multiplier + 1).min(MAX_MULTIPLIER),
             };
         }
     }
@@ -221,21 +234,67 @@ impl Lockout {
         self.multiplier
     }
 
-    /// Checks `passcode` against `entry` at `now_ms`, counting the attempt as `verify` does: the
-    /// attempt is counted (and a lock set at the sixth) before the comparison, and a match clears
-    /// everything, so a correct sixth try still opens. While locked nothing is tried.
-    pub fn verify(&mut self, entry: &LockEntry, passcode: &str, now_ms: i64) -> Verdict {
+    /// What to write down at `now_ms`.
+    pub fn kept(&mut self, now_ms: i64) -> Kept {
+        self.expire(now_ms);
+        let wait = self.locked_until_ms.map_or(0, |until| until - now_ms);
+        Kept {
+            attempts: self.attempts,
+            multiplier: self.multiplier,
+            wait_ms: u64::try_from(wait).unwrap_or(0),
+        }
+    }
+
+    /// The counter that was written down, at `now_ms`: what was left of a wait starts to run
+    /// again. Values out of range are brought into it.
+    pub fn restore(kept: Kept, now_ms: i64) -> Self {
+        let multiplier = kept.multiplier.clamp(1, MAX_MULTIPLIER);
+        let longest = i64::from(MAX_MULTIPLIER) * LOCKOUT_BASE_MS;
+        let wait = i64::try_from(kept.wait_ms).map_or(longest, |w| w.min(longest));
+        let most = if wait > 0 {
+            MAX_ATTEMPTS
+        } else {
+            MAX_ATTEMPTS - 1
+        };
+        Self {
+            attempts: kept.attempts.min(most),
+            locked_until_ms: (wait > 0).then(|| now_ms.saturating_add(wait)),
+            multiplier,
+        }
+    }
+
+    /// A first wait with no tries counted before it: for a record that cannot be read.
+    pub fn waiting(now_ms: i64) -> Self {
+        Self {
+            attempts: MAX_ATTEMPTS,
+            locked_until_ms: Some(now_ms.saturating_add(LOCKOUT_BASE_MS)),
+            multiplier: 1,
+        }
+    }
+
+    /// Counts a try before the passcode is compared (and sets the lock at the sixth).
+    ///
+    /// # Errors
+    ///
+    /// The [`Verdict::Locked`] that holds: nothing may be tried, and nothing was counted.
+    pub fn begin(&mut self, now_ms: i64) -> Result<(), Verdict> {
         if let Some(until_ms) = self.locked_until(now_ms) {
-            return Verdict::Locked {
+            return Err(Verdict::Locked {
                 until_ms,
                 multiplier: self.multiplier,
-            };
+            });
         }
         self.attempts += 1;
         if self.attempts >= MAX_ATTEMPTS {
             self.locked_until_ms = Some(now_ms + i64::from(self.multiplier) * LOCKOUT_BASE_MS);
         }
-        if is_well_formed(passcode) && entry.matches(passcode) {
+        Ok(())
+    }
+
+    /// What the try counted by [`Self::begin`] came to: a match clears everything, so a correct
+    /// sixth try still opens.
+    pub fn settle(&mut self, matched: bool) -> Verdict {
+        if matched {
             *self = Self::default();
             return Verdict::Ok;
         }
@@ -245,6 +304,14 @@ impl Lockout {
                 multiplier: self.multiplier,
             },
             None => Verdict::Wrong,
+        }
+    }
+
+    /// Checks `passcode` against `entry` at `now_ms`, counting the attempt as `verify` does.
+    pub fn verify(&mut self, entry: &LockEntry, passcode: &str, now_ms: i64) -> Verdict {
+        match self.begin(now_ms) {
+            Ok(()) => self.settle(is_well_formed(passcode) && entry.matches(passcode)),
+            Err(locked) => locked,
         }
     }
 }
@@ -372,6 +439,36 @@ mod tests {
                 multiplier: 2
             }
         );
+    }
+
+    #[test]
+    fn a_kept_counter_keeps_the_tries_and_the_wait_and_never_locks_for_good() {
+        let e = entry("1234");
+        let mut l = Lockout::default();
+        for _ in 0..3 {
+            l.verify(&e, "0000", 0);
+        }
+        let mut back = Lockout::restore(l.kept(0), 500);
+        assert_eq!(back, l);
+        for _ in 0..3 {
+            back.verify(&e, "0000", 500);
+        }
+        // Half of the wait ran; a later process, whose clock starts anywhere, runs the rest.
+        let kept = back.kept(90_500);
+        assert_eq!(kept.wait_ms, 90_000);
+        let mut back = Lockout::restore(kept, 7);
+        assert_eq!(back.locked_until(90_006), Some(90_007));
+        assert_eq!(back.locked_until(90_007), None);
+        let wild = Kept {
+            attempts: u32::MAX,
+            multiplier: u32::MAX,
+            wait_ms: u64::MAX,
+        };
+        let longest = i64::from(MAX_MULTIPLIER) * LOCKOUT_BASE_MS;
+        let mut back = Lockout::restore(wild, 0);
+        assert_eq!(back.locked_until(0), Some(longest));
+        assert_eq!(back.locked_until(longest), None);
+        assert_eq!(back.multiplier(), MAX_MULTIPLIER);
     }
 
     #[test]

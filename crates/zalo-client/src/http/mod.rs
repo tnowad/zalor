@@ -21,6 +21,7 @@ mod multipart;
 mod reqwest_transport;
 
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -444,6 +445,7 @@ pub struct ApiClient<T> {
     info: ClientInfo,
     hosts: Mutex<HostMap>,
     on_session_expired: Option<Arc<dyn Fn() + Send + Sync>>,
+    ended: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl<T: Transport> ApiClient<T> {
@@ -453,6 +455,7 @@ impl<T: Transport> ApiClient<T> {
             info,
             hosts: Mutex::new(hosts),
             on_session_expired: None,
+            ended: None,
         }
     }
 
@@ -463,6 +466,21 @@ impl<T: Transport> ApiClient<T> {
     pub fn with_session_expired_hook(mut self, f: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_session_expired = Some(Arc::new(f));
         self
+    }
+
+    /// Sends nothing more once `ended` says so (the account signed out here): whatever task
+    /// still holds this client gets an error instead. `ended` must not block.
+    #[must_use]
+    pub fn with_end_check(mut self, ended: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.ended = Some(Arc::new(ended));
+        self
+    }
+
+    fn check_not_ended(&self) -> Result<()> {
+        if self.ended.as_ref().is_some_and(|ended| ended()) {
+            return Err(TransportError::Connect("signed out".into()).into());
+        }
+        Ok(())
     }
 
     pub fn info(&self) -> &ClientInfo {
@@ -506,6 +524,7 @@ impl<T: Transport> ApiClient<T> {
     pub async fn call_raw(&self, req: &ApiRequest) -> Result<HttpResponse> {
         let url = self.build_url(req, &self.base_for(req)?, &EncodedParams::default())?;
         let http = Self::http_request(req, url, &EncodedParams::default());
+        self.check_not_ended()?;
         Ok(self.transport.send(http).await?)
     }
 
@@ -536,6 +555,7 @@ impl<T: Transport> ApiClient<T> {
                 Target::Url(_) => None,
             };
             let can_retry = attempt < attempts;
+            self.check_not_ended()?;
             match self.transport.send(http).await {
                 Err(TransportError::Connect(msg)) => {
                     let switched = domain.is_some_and(|d| self.hosts().report_failure(d, &base));
@@ -607,6 +627,16 @@ impl<T: Transport> ApiClient<T> {
 /// way and its `data` returned, other JSON is returned as-is, and text that is
 /// not JSON comes back as a string. Any other `data` is returned as-is.
 pub fn parse_envelope(
+    body: &str,
+    codec: Option<&dyn RequestCodec>,
+    encoded: &EncodedParams,
+) -> Result<Value> {
+    // The body is from outside: a panic (an overflow is one) fails this call, nothing more.
+    zalo_redact::catching(AssertUnwindSafe(|| unwrap_envelope(body, codec, encoded)))
+        .unwrap_or_else(|_| Err(Error::Envelope("the response could not be read".into())))
+}
+
+fn unwrap_envelope(
     body: &str,
     codec: Option<&dyn RequestCodec>,
     encoded: &EncodedParams,
@@ -836,6 +866,18 @@ mod tests {
         assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
+    /// A task that outlived the sign-out still holds the client: it sends nothing.
+    #[tokio::test]
+    async fn an_ended_client_sends_nothing() {
+        let t = ScriptedTransport::new();
+        t.push_ok("https://a.chat/", 200, r#"{"error_code":0,"data":1}"#);
+        let c = client(t, chat_hosts()).with_end_check(|| true);
+        let req = ApiRequest::get(DomainType::Chat, "/x").params(Params::new());
+        assert!(c.call(&req, &FakeSession).await.is_err());
+        assert!(c.call_raw(&req).await.is_err());
+        assert!(c.transport().requests().is_empty());
+    }
+
     #[tokio::test]
     async fn expiry_codes_map_to_session_expired() {
         let t = ScriptedTransport::new();
@@ -981,5 +1023,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v, json!("hello"));
+    }
+}
+
+#[cfg(test)]
+mod panic_tests {
+    use super::*;
+    use crate::codec::CodecError;
+
+    struct Panics;
+
+    impl RequestCodec for Panics {
+        fn encode_params(&self, _: &str, _: &str) -> Result<EncodedParams, CodecError> {
+            Ok(EncodedParams::default())
+        }
+        fn decode_response(&self, _: &EncodedParams, _: &str) -> Result<String, CodecError> {
+            panic!("a fault in reading the answer");
+        }
+    }
+
+    #[test]
+    fn a_panic_while_reading_a_response_is_an_error() {
+        let body = r#"{"error_code":0,"data":"x"}"#;
+        let read = parse_envelope(body, Some(&Panics), &EncodedParams::default());
+        assert!(matches!(read, Err(Error::Envelope(_))));
     }
 }

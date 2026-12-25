@@ -21,7 +21,8 @@ use egui::{
 };
 use zalor_model::search::SearchJob;
 use zalor_model::{
-    ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
+    ChatTab, Command, ConnectionState, ConvId, Conversation, ListEntry, MsgId, SendState, State,
+    Timestamp,
 };
 
 use zalor_model::organizer::arrange::{ChatKind, Slot};
@@ -89,6 +90,8 @@ pub struct ChatList {
     /// The tab (or side-list entry) chosen, and the one drawn last (to bring it into view).
     view: Slot,
     shown_view: Slot,
+    /// Where "Focused" and "Other" ended in the last pass; 0 while folders are scrolled.
+    tabs_end: f32,
     counts: view::Counts,
     /// Showing the conversations behind the "Strangers" or "Media Box" line.
     folder: Option<Folder>,
@@ -100,6 +103,8 @@ pub struct ChatList {
     search_filter: zalor_model::search_filter::Filter,
     search_filter_row: crate::search_filter_ui::FilterRow,
     senders: Option<SenderCache>,
+    /// The further pages of results scrolled to.
+    pages: global_search::Pages,
     filters: Filters,
     /// Open the filter menu on the next frame.
     open_filters: bool,
@@ -356,6 +361,11 @@ impl ChatList {
     }
 
     #[cfg(test)]
+    pub(crate) fn open_media_box(&mut self) {
+        self.folder = Some(folder::Folder::MediaBox);
+    }
+
+    #[cfg(test)]
     pub(crate) fn open_snoozed(&mut self) {
         self.folder = Some(folder::Folder::Snoozed);
     }
@@ -440,10 +450,31 @@ impl ChatList {
 
         let rows = self.lines(state);
         if rows.is_empty() && favorite.is_none() {
+            // Only with nothing loaded at all is the list still coming; an empty tab, or a
+            // list that is all archived or snoozed, is not.
+            let nothing_loaded = state.conversations().next().is_none();
+            let offline = state.connection_reported()
+                && !matches!(state.connection(), ConnectionState::Online);
+            let loading = matches!(state.connection(), ConnectionState::Connecting);
             let (said, next) = if !self.filters.is_empty() {
                 (self.filters.nothing_found(), None)
             } else if matches!(self.view, Slot::Folder(_) | Slot::MediaBox) {
                 (t("folders.empty"), None)
+            } else if !nothing_loaded && tab == ChatTab::Other {
+                (t("words.chats_other_empty"), None)
+            } else if !nothing_loaded {
+                (
+                    t("words.chats_none_here"),
+                    Some(t("words.chats_none_here_next")),
+                )
+            } else if loading {
+                crate::components::loading::show(ui, Some(t("words.chats_loading")));
+                return None;
+            } else if offline {
+                (
+                    t("words.chats_offline"),
+                    Some(t("words.chats_offline_next")),
+                )
             } else {
                 (
                     t("chats.no_conversations"),
@@ -457,6 +488,7 @@ impl ChatList {
             empty.show(ui);
             return None;
         }
+        crate::diagnostics::hints::show(ui, crate::diagnostics::hints::Hint::ChatList);
 
         let now = time_fmt::now();
         let snoozed = self.folder == Some(Folder::Snoozed);
@@ -775,6 +807,7 @@ impl ChatList {
     /// The hidden chats, shown while the search field holds the hidden-chat PIN.
     fn show_hidden(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         use crate::hidden_chats::{HiddenAction, show};
+        crate::calls::call_tools::mark_private(ui.ctx());
         let mut open = None;
         for action in show(ui, state) {
             match action {
@@ -814,11 +847,14 @@ impl ChatList {
         {
             self.searching = None;
         }
-        if self
-            .cached
-            .as_ref()
-            .is_some_and(|c| !asked(&c.query, &c.filter, c.revision))
-        {
+        // A further page is the same search: what is shown stays while it is made.
+        let same_search = |f: &zalor_model::search_filter::Filter| {
+            let more = filter.more;
+            zalor_model::search_filter::Filter { more, ..f.clone() } == filter
+        };
+        if self.cached.as_ref().is_some_and(|c| {
+            c.query != query || c.revision.1 != revision.1 || !same_search(&c.filter)
+        }) {
             self.cached = None;
         }
         if self.senders.as_ref().is_some_and(|(k, _)| k.0 != query) {
@@ -836,7 +872,7 @@ impl ChatList {
             }
         }
         if self.searching.is_none() {
-            if let Some(c) = &self.cached {
+            if let Some(c) = self.cached.as_ref().filter(|c| c.filter == filter) {
                 if c.revision.0 == revision.0 {
                     return;
                 }
@@ -1080,6 +1116,16 @@ impl ChatList {
 /// Keeps the list up with the snoozes: a repaint when the next one is due, and where there is
 /// no reminder thread (no notifications) it brings the chats back itself.
 fn wake(ctx: &egui::Context, core: &mut ModelCore) {
+    // Planned messages, where no reminder thread does it (the web).
+    if let Some(at) = core.state().next_planned() {
+        if !core.reminds() {
+            let now = time_fmt::now();
+            let commands = core.state_mut().run_planned(now);
+            core.dispatch_all(commands);
+        }
+        let wait = u64::try_from(at - time_fmt::now().millis()).unwrap_or(0) + 500;
+        ctx.request_repaint_after(std::time::Duration::from_millis(wait.min(60_000)));
+    }
     let Some(at) = core.state().next_snooze() else {
         return;
     };

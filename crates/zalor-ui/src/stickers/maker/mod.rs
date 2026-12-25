@@ -439,7 +439,7 @@ fn chooser(ui: &mut Ui, e: &mut Editing) {
     ui.add(
         egui::Label::new(
             RichText::new(hint)
-                .size(text::SMALL)
+                .size(crate::theme::scaled(text::SMALL))
                 .color(p.text_secondary),
         )
         .wrap(),
@@ -498,7 +498,9 @@ fn controls(ui: &mut Ui, e: &mut Editing) {
             } else {
                 (t("maker.sent_note"), p.text_secondary)
             };
-            let note = RichText::new(words).size(text::SMALL).color(colour);
+            let note = RichText::new(words)
+                .size(crate::theme::scaled(text::SMALL))
+                .color(colour);
             ui.add(egui::Label::new(note).wrap());
         });
     });

@@ -10,7 +10,7 @@
 //! after it decoded the first frame) and keeps them on the CPU, one egui texture per GIF that is
 //! updated when the frame changes. The frames are scaled to at most [`MAX_SIDE`] pixels and a GIF
 //! keeps at most [`MAX_BYTES`] of them (a longer one plays its first part again), so a chat full
-//! of GIFs stays bounded; [`MAX_ANIMATIONS`] of them are kept.
+//! of GIFs stays bounded; how many are kept is in [`crate::platform::budget`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -38,14 +38,6 @@ const TIME_BUDGET: Duration = Duration::from_secs(2);
 /// Frames read from one GIF, however small they are.
 #[cfg(any(not(target_arch = "wasm32"), test))]
 const MAX_FRAMES: usize = 1000;
-/// Frame bytes kept over all animations.
-const MAX_TOTAL_BYTES: usize = if cfg!(target_os = "android") {
-    48 * 1024 * 1024
-} else {
-    128 * 1024 * 1024
-};
-/// Animations kept at most; the least recently shown go first.
-const MAX_ANIMATIONS: usize = 24;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 /// A delay of this many ms or less plays as [`SLOW`]: what browsers do with `0` and `1` cs.
 const MIN_DELAY_MS: u32 = 10;
@@ -323,6 +315,10 @@ pub(crate) fn set_pause(ctx: &Context, choice: Option<bool>) {
 /// Whether GIFs and stickers stay still until pointed at: the person's choice, else "reduce
 /// motion".
 pub(crate) fn paused(ctx: &Context) -> bool {
+    // A battery or data saver stills them whatever was chosen: every frame costs.
+    if crate::media::autoplay::restricted() {
+        return true;
+    }
     ctx.data(|d| d.get_temp::<Pause>(pause_id()))
         .and_then(|p| p.0)
         .unwrap_or_else(|| crate::look::reduced_motion(ctx))
@@ -400,7 +396,16 @@ pub fn after_frame(ctx: &Context) {
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
     store.take_arrived(ctx.input(|i| i.time));
     store.frame += 1;
-    share_room(&mut store, MAX_TOTAL_BYTES, MAX_ANIMATIONS);
+    let (bytes, most) = crate::platform::budget::animations();
+    share_room(&mut store, bytes, most);
+}
+
+/// Drops every animation that has no place on screen.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    let shared = shared(ctx);
+    let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    share_room(&mut store, 0, 0);
 }
 
 /// [`after_frame`] with explicit limits.

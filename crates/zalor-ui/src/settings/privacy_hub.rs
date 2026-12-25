@@ -65,7 +65,9 @@ fn words(ui: &mut Ui, line: &str) {
 
 fn muted(ui: &mut Ui, line: &str) {
     let color = theme::palette(ui).text_secondary;
-    let line = RichText::new(line).size(text::CAPTION).color(color);
+    let line = RichText::new(line)
+        .size(crate::theme::scaled(text::CAPTION))
+        .color(color);
     ui.add(egui::Label::new(line).wrap());
 }
 
@@ -335,3 +337,20 @@ fn confirm(ctx: &egui::Context, page: &mut DataState, actions: &mut Vec<DialogAc
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_deletion_question_fits() {
+        let mut page = DataState {
+            confirm: Some(Kind::Downloads),
+            ..DataState::default()
+        };
+        fits_a_finger("zalor-privacy-delete", |ui| {
+            confirm(ui.ctx(), &mut page, &mut Vec::new());
+        });
+    }
+}

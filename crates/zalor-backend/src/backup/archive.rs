@@ -17,7 +17,9 @@ use base64::engine::general_purpose::STANDARD;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use serde::de::{DeserializeSeed, Deserializer, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
+use std::cell::Cell;
 use zalor_ui::account_prefs::FIELDS;
 
 use super::{
@@ -43,6 +45,12 @@ const ARCHIVE_FILES: &[(&str, Place)] = &[
     (HISTORY_FILE, Place::Data),
     ("settings.json", Place::Config),
 ];
+/// Says that the account had an app lock; the lock itself is never in an archive.
+pub const LOCK_NOTE: &str = "app-lock-note.json";
+/// The settings a move's file takes along (`zalor_ui::move_prefs::Portable`).
+pub const MOVE_PREFS: &str = "move-prefs.json";
+/// The parts a move's file could not take, for the other device to say.
+pub const MOVE_UNREAD: &str = "move-unread.json";
 /// The accounts' own preferences in the config directory.
 const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
 
@@ -50,6 +58,9 @@ const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
 /// written or read, so the session and other secrets in the data directory stay out, and a
 /// hostile archive cannot name a path (a cache name is `chat-cache/<plain id>.json` only).
 pub fn place_of(name: &str) -> Option<Place> {
+    if name == LOCK_NOTE || name == MOVE_PREFS || name == MOVE_UNREAD {
+        return Some(Place::Config);
+    }
     if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
         return Some(*place);
     }
@@ -149,6 +160,159 @@ pub fn read_archive(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError
     Ok(files)
 }
 
+/// [`write_archive`] with one file at a time turned into text, straight into the compressor:
+/// the same format, without a second copy of everything in memory.
+pub fn write_archive_in_pieces(
+    files: impl IntoIterator<Item = io::Result<(String, Vec<u8>)>>,
+    created_ms: i64,
+) -> io::Result<Vec<u8>> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    write!(
+        gz,
+        r#"{{"format":"{ARCHIVE_FORMAT}","version":{ARCHIVE_VERSION},"created_ms":{created_ms},"files":{{"#
+    )?;
+    let mut comma = "";
+    for file in files {
+        let (name, data) = file?;
+        if place_of(&name).is_none() {
+            continue;
+        }
+        let name = serde_json::to_string(&name).map_err(io::Error::other)?;
+        write!(gz, "{comma}{name}:\"")?;
+        let mut text = base64::write::EncoderWriter::new(&mut gz, &STANDARD);
+        text.write_all(&data)?;
+        text.finish()?;
+        drop(text);
+        gz.write_all(b"\"")?;
+        comma = ",";
+    }
+    gz.write_all(b"}}")?;
+    gz.finish()
+}
+
+/// Counts what is read, and stops an entry that grows past its limit before it is all in memory.
+struct Capped<'a, R> {
+    inner: R,
+    since: &'a Cell<u64>,
+    most: u64,
+}
+
+impl<R: Read> Read for Capped<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(out)?;
+        let since = self.since.get() + n as u64;
+        if since > self.most {
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        self.since.set(since);
+        Ok(n)
+    }
+}
+
+/// What takes the files of an archive as they are read.
+pub type Each<'a> = dyn FnMut(&str, Vec<u8>) -> io::Result<()> + 'a;
+
+struct Files<'a, 'b> {
+    each: &'a mut Each<'b>,
+    since: &'a Cell<u64>,
+    part: u64,
+}
+
+impl<'de> DeserializeSeed<'de> for Files<'_, '_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Files<'_, '_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the files")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(name) = map.next_key::<String>()? {
+            self.since.set(0);
+            let text = map.next_value::<String>()?;
+            if place_of(&name).is_none() {
+                continue;
+            }
+            let data = STANDARD.decode(text).map_err(A::Error::custom)?;
+            if data.len() as u64 > self.part {
+                return Err(A::Error::custom("a part is too large"));
+            }
+            (self.each)(&name, data).map_err(A::Error::custom)?;
+        }
+        self.since.set(0);
+        Ok(())
+    }
+}
+
+struct Whole<'a, 'b>(Files<'a, 'b>);
+
+impl<'de> Visitor<'de> for Whole<'_, '_> {
+    type Value = (String, u32);
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a backup")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(String, u32), A::Error> {
+        let (mut format, mut version) = (String::new(), 0);
+        let mut files = Some(self.0);
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "format" => format = map.next_value()?,
+                "version" => version = map.next_value()?,
+                "files" => match files.take() {
+                    Some(files) => map.next_value_seed(files)?,
+                    None => return Err(A::Error::custom("the files twice")),
+                },
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok((format, version))
+    }
+}
+
+/// Unpacks a compressed archive one file at a time, none longer than `part`. What `each` took is
+/// only good once this returns without an error.
+pub fn read_archive_in_pieces(
+    compressed: impl Read,
+    part: u64,
+    each: &mut Each<'_>,
+) -> Result<(), ArchiveError> {
+    let since = Cell::new(0);
+    let unpacked = Capped {
+        inner: flate2::read::GzDecoder::new(compressed).take(MAX_ARCHIVE_BYTES + 1),
+        since: &since,
+        // The text of the longest part, and its name.
+        most: part / 3 * 4 + 16 * 1024,
+    };
+    let mut json = serde_json::Deserializer::from_reader(io::BufReader::new(unpacked));
+    let files = Files {
+        each,
+        since: &since,
+        part,
+    };
+    let (format, version) = (&mut json)
+        .deserialize_map(Whole(files))
+        .map_err(|_| ArchiveError::NotArchive)?;
+    json.end().map_err(|_| ArchiveError::NotArchive)?;
+    if format != ARCHIVE_FORMAT {
+        return Err(ArchiveError::NotArchive);
+    }
+    if version > ARCHIVE_VERSION {
+        return Err(ArchiveError::Newer(version));
+    }
+    Ok(())
+}
+
 /// Where zalor keeps its files.
 #[derive(Clone, Debug)]
 pub struct Dirs {
@@ -191,9 +355,7 @@ pub fn own_settings(bytes: &[u8], uid: &str) -> Option<Vec<u8>> {
     for field in FIELDS {
         fields.remove(field);
     }
-    if let Some(lock) = fields.get_mut("app_lock").and_then(Value::as_object_mut) {
-        lock.retain(|owner, _| owner == uid);
-    }
+    fields.remove("app_lock");
     if let Some(handled) = fields.get_mut("sync_handled").and_then(Value::as_array_mut) {
         handled.retain(|owner| owner.as_str() == Some(uid));
     }
@@ -225,8 +387,10 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
             }
         }
     }
+    let mut locked = zalor_ui::restored_lock::has(uid);
     if let Some(config) = &dirs.config {
         if let Some(bytes) = read_if_there(&config.join("settings.json"))? {
+            locked |= settings_lock(&bytes, uid);
             let own = own_settings(&bytes, uid).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "settings.json cannot be read")
             })?;
@@ -236,6 +400,9 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
         if let Some(bytes) = read_if_there(&config.join(&name))? {
             files.push((name, bytes));
         }
+    }
+    if locked && !files.is_empty() {
+        files.push((LOCK_NOTE.to_owned(), b"true".to_vec()));
     }
     Ok(files)
 }
@@ -264,6 +431,19 @@ fn collect_drafts(
         files.push((format!("{DRAFTS_DIR}/{uid}/{picture}"), png));
     }
     Ok(())
+}
+
+/// Whether `settings.json` holds a lock of `uid`: earlier versions put it into backups.
+fn settings_lock(bytes: &[u8], uid: &str) -> bool {
+    serde_json::from_slice::<Value>(bytes)
+        .is_ok_and(|s| s.get("app_lock").and_then(|l| l.get(uid)).is_some())
+}
+
+/// Whether the backup holding `files` was made where `uid` had an app lock.
+pub fn had_app_lock(files: &[(String, Vec<u8>)], uid: &str) -> bool {
+    files.iter().any(|(name, data)| {
+        name == LOCK_NOTE || (name == "settings.json" && settings_lock(data, uid))
+    })
 }
 
 /// The account's chat cache as one document; `None` when it has none. One that is there and
@@ -310,7 +490,9 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
 pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
     for (name, data) in files {
         // Not a file there: see [`MESSAGES_DIR`].
-        let Some(place) = place_of(name).filter(|_| !name.starts_with(MESSAGES_DIR)) else {
+        let Some(place) = place_of(name)
+            .filter(|_| !name.starts_with(MESSAGES_DIR) && name != LOCK_NOTE && name != MOVE_PREFS)
+        else {
             continue;
         };
         let Some(dir) = dirs.of(place) else {
@@ -414,6 +596,27 @@ impl Key {
 /// Seals `archive` with `password`; `None` if the system cannot.
 pub fn seal(archive: &[u8], password: &str) -> Option<Vec<u8>> {
     Key::new(password)?.seal(archive)
+}
+
+/// [`open`] in the memory the sealed file is in.
+pub fn open_in_place(mut sealed: Vec<u8>, password: &str) -> Option<Vec<u8>> {
+    let salt = sealed.strip_prefix(MAGIC)?.get(..SALT)?.try_into().ok()?;
+    let key = Key::derive(password, salt)?;
+    let start = MAGIC.len() + SALT + NONCE;
+    let end = sealed.len().checked_sub(TAG).filter(|end| *end >= start)?;
+    let nonce: [u8; NONCE] = sealed[MAGIC.len() + SALT..start].try_into().ok()?;
+    let tag: [u8; TAG] = sealed[end..].try_into().ok()?;
+    sealed.truncate(end);
+    key.cipher()
+        .decrypt_inout_detached(
+            &Nonce::from(nonce),
+            MAGIC,
+            (&mut sealed[start..]).into(),
+            &Tag::from(tag),
+        )
+        .ok()?;
+    sealed.drain(..start);
+    Some(sealed)
 }
 
 /// The archive inside `sealed`; `None` for a wrong password or a damaged file.

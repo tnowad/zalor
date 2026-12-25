@@ -8,10 +8,18 @@ use super::{Media, VideoLoad};
 use crate::event::{ClientEvent, Command};
 use crate::system_line::{encode, token};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The most bytes of fetched pictures, voice messages and cards waiting in the model to be
 /// decoded.
 const MAX_HELD_BYTES: usize = 96 * 1024 * 1024;
+
+static HELD_LIMIT: AtomicUsize = AtomicUsize::new(MAX_HELD_BYTES);
+
+/// Lowers [`MAX_HELD_BYTES`] on a device with little memory.
+pub fn limit_held_media(bytes: usize) {
+    HELD_LIMIT.store(bytes.min(MAX_HELD_BYTES), Ordering::Relaxed);
+}
 
 impl State {
     /// Where the picture at `url` is: `None` if nobody asked for it (or its bytes were taken).
@@ -69,12 +77,13 @@ impl State {
             Media::Pending | Media::Failed => 0,
         };
         let mut held: usize = self.media.values().map(size).sum();
-        if held <= MAX_HELD_BYTES {
+        let limit = HELD_LIMIT.load(Ordering::Relaxed);
+        if held <= limit {
             return;
         }
         self.media.retain(|url, m| {
             let n = size(m);
-            let drop = held > MAX_HELD_BYTES && n > 0 && url != newest;
+            let drop = held > limit && n > 0 && url != newest;
             if drop {
                 held -= n;
             }

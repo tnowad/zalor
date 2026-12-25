@@ -51,6 +51,7 @@ fn read_cards(path: &std::path::Path) -> Option<Vec<zalor_model::contacts::Card>
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn save(text: String) -> Receiver<bool> {
     let (done, written) = std::sync::mpsc::channel();
+    let asked = crate::leaving::mark();
     let spawned = std::thread::Builder::new()
         .name("zalor-vcard-save".into())
         .spawn(move || {
@@ -58,7 +59,10 @@ fn save(text: String) -> Receiver<bool> {
             let Some(path) = dialog.save_file() else {
                 return;
             };
-            let result = std::fs::write(path, text);
+            // Nothing of an account that signed out while the dialog was open.
+            let Some(result) = crate::leaving::save(asked, &path, text) else {
+                return;
+            };
             if let Err(e) = &result {
                 log::warn!("cannot write the vCard file: {e}");
             }

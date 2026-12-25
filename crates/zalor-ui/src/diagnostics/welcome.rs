@@ -25,7 +25,7 @@ pub(crate) fn release() -> &'static str {
 
 /// Raised with every change of the notes, so that they are announced once more, also to someone
 /// who updates from one nightly of a release to the next.
-const EDITION: u32 = 2;
+const EDITION: u32 = 3;
 
 /// What is noted as seen: the release and the edition of its notes.
 pub(crate) fn mark() -> String {
@@ -33,12 +33,14 @@ pub(crate) fn mark() -> String {
 }
 
 /// What is new in the release `whatsnew.version` names, in short words for a user.
-const NOTES: [&str; 5] = [
+const NOTES: [&str; 7] = [
+    "whatsnew.note.paste",
+    "whatsnew.note.calls",
+    "whatsnew.note.block",
+    "whatsnew.note.web",
+    "whatsnew.note.catchup",
     "whatsnew.note.offline",
     "whatsnew.note.history",
-    "whatsnew.note.pictures",
-    "whatsnew.note.vanish",
-    "whatsnew.note.export",
 ];
 
 /// The notes about `release`; none when nobody wrote them, and then nothing is said.
@@ -57,6 +59,8 @@ pub(crate) struct Notices {
     /// Where the marks are.
     dir: Option<PathBuf>,
     loaded: bool,
+    /// The hints were readied for this run.
+    hinted: bool,
     welcome: bool,
     whats_new: bool,
     /// The notes are noted as announced.
@@ -119,6 +123,10 @@ impl Notices {
         busy: bool,
     ) -> Option<super::page::View> {
         self.load(true);
+        if let Some(dir) = self.dir.as_deref().filter(|_| !self.hinted) {
+            super::hints::arm(ctx, dir);
+            self.hinted = true;
+        }
         // Signed in from under the sign-in screen's diagnostics: it is not there next time.
         self.help = None;
         let mut open = None;
@@ -237,6 +245,17 @@ fn offer(ui: &mut Ui, words: &str, yes: &str, no: &str) -> Option<bool> {
         .inner
 }
 
+/// What the welcome says. Its warning is three statements that must all stay: zalor is not
+/// Zalo's (`what`), Zalo can lock the account, also for good (`risk`), and only an account that
+/// can be lost should be used (`lose`).
+const LINES: [&str; 5] = [
+    "welcome_start.what",
+    "welcome_start.session",
+    "welcome_start.risk",
+    "welcome_start.lose",
+    "welcome_start.permissions",
+];
+
 /// The widest the welcome's text runs.
 const WIDTH: f32 = 440.0;
 
@@ -269,12 +288,7 @@ fn welcome_screen(ui: &mut Ui, set_language: &mut Option<Lang>) -> bool {
                             .font(theme::semibold(text::HEADLINE))
                             .color(p.text),
                     );
-                    for key in [
-                        "welcome_start.what",
-                        "welcome_start.session",
-                        "welcome_start.risk",
-                        "welcome_start.permissions",
-                    ] {
+                    for key in LINES {
                         ui.label(RichText::new(t(key)).color(p.text));
                     }
                     Button::primary(t("welcome_start.continue"))
@@ -284,4 +298,65 @@ fn welcome_screen(ui: &mut Ui, set_language: &mut Option<Lang>) -> bool {
                 .inner
         })
         .inner
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_crash_offer_fits() {
+        let mut notices = Notices::default();
+        fits_a_finger("zalor-crash-offer", |ui| {
+            notices.offer_crash(ui.ctx());
+        });
+    }
+}
+
+#[cfg(test)]
+mod signed_out_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_diagnostics_before_sign_in_fit() {
+        let mut notices = Notices {
+            dir: Some(std::env::temp_dir().join("zalor-no-such-folder")),
+            help: Some(super::super::page::HelpState::default()),
+            ..Notices::default()
+        };
+        let state = State::new();
+        fits_a_finger("zalor-signed-out-diagnostics", |ui| {
+            notices.signed_out(ui, &state, egui::Color32::BLACK);
+        });
+    }
+}
+
+#[cfg(test)]
+mod warning_tests {
+    use super::*;
+    use crate::i18n::with_lang;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_warning_keeps_its_three_statements() {
+        for key in [
+            "welcome_start.what",
+            "welcome_start.risk",
+            "welcome_start.lose",
+        ] {
+            assert!(LINES.contains(&key), "{key} is not shown");
+            for lang in Lang::ALL {
+                with_lang(lang, || assert_ne!(t(key), key, "{key} has no words"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_welcome_fits() {
+        fits_a_finger("zalor-welcome", |ui| {
+            welcome_screen(ui, &mut None);
+        });
+    }
 }

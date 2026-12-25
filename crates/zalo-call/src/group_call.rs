@@ -419,6 +419,8 @@ pub struct GroupCallEngine {
     out: VecDeque<GroupOutput>,
     stats: (u64, u64),
     last_media_rx: Option<Instant>,
+    /// When somebody last came into the call.
+    last_join: Option<Instant>,
 }
 
 impl GroupCallEngine {
@@ -430,6 +432,7 @@ impl GroupCallEngine {
             out: VecDeque::new(),
             stats: (0, 0),
             last_media_rx: None,
+            last_join: None,
         }
     }
 
@@ -481,6 +484,30 @@ impl GroupCallEngine {
     /// Media arrived (keeps a call whose 12097 fails alive while it flows).
     pub fn note_media(&mut self, now: Instant) {
         self.last_media_rx = Some(now);
+    }
+
+    /// How long nothing has come from anyone, while others are in the call. Somebody who comes
+    /// in gets the full time. Silence alone never ends a call: whether packets come from a
+    /// member who is muted is not known.
+    pub fn silent_for(&self, now: Instant) -> Option<Duration> {
+        let c = self.current.as_ref()?;
+        if !c.members.iter().any(|m| m.state == MemberState::InCall) {
+            return None;
+        }
+        let since = self.last_media_rx.max(self.last_join).max(c.media_since)?;
+        Some(now.saturating_duration_since(since))
+    }
+
+    /// Everybody else in the call is muted.
+    pub fn all_muted(&self) -> bool {
+        self.current.as_ref().is_some_and(|c| {
+            let mut others = c
+                .members
+                .iter()
+                .filter(|m| m.state == MemberState::InCall)
+                .peekable();
+            others.peek().is_some() && others.all(|m| m.muted)
+        })
     }
 
     pub fn poll_timeout(&self) -> Option<Instant> {

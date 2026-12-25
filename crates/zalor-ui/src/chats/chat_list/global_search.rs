@@ -10,9 +10,40 @@ use crate::search_panel::{Keys, SearchPick, Told};
 use crate::tokens::space;
 use crate::typed;
 use egui::{Key, Modifiers, Ui};
-use zalor_model::search_filter::Filter;
+use zalor_model::search_filter::{Filter, MAX_MORE_PAGES};
 use zalor_model::search_syntax::{self, Op};
 use zalor_model::{ConvId, State};
+
+/// How far the results of one search have been scrolled.
+#[derive(Default)]
+pub(super) struct Pages {
+    of: (String, Filter),
+    more: u16,
+    /// The history's answer count when the last page was asked for.
+    asked_at: u64,
+}
+
+impl Pages {
+    /// The further pages wanted of the search for `words` narrowed by `filter`.
+    fn of(&mut self, words: &str, filter: &Filter) -> u16 {
+        if self.of.0 != words || self.of.1 != *filter {
+            self.of = (words.to_owned(), filter.clone());
+            self.more = 0;
+        }
+        self.more
+    }
+
+    /// The end of the results is on screen. Returns whether a further page is asked for: not
+    /// before the history answered for the last one.
+    fn scrolled_to_end(&mut self, answers: u64) -> bool {
+        if self.more >= MAX_MORE_PAGES || (self.more > 0 && answers == self.asked_at) {
+            return false;
+        }
+        self.more += 1;
+        self.asked_at = answers;
+        true
+    }
+}
 
 impl ChatList {
     /// The arrows and Enter go to the results while the search box has text and the cursor; an
@@ -103,6 +134,7 @@ impl ChatList {
             return None;
         }
         let words = parsed.words.trim().to_owned();
+        filter.more = self.pages.of(&words, &filter);
         let asked = (words.clone(), filter.clone());
         if self.stored_for.as_ref() != Some(&asked) {
             self.stored_for = Some(asked);
@@ -141,12 +173,14 @@ impl ChatList {
                 || (scope.is_none() && (!words.is_empty() || filter.is_active())),
             scope,
             asked: self.said(state, &words, &chips),
+            capped: filter.more >= MAX_MORE_PAGES,
         };
         let results = &cached.results;
-        let pick = self
-            .panel
-            .show(ui, state, results, &told, self.result_keys)?;
-        self.open_result(pick)
+        let pick = self.panel.show(ui, state, results, &told, self.result_keys);
+        if self.panel.at_end && self.pages.scrolled_to_end(state.stored_rev()) {
+            ui.ctx().request_repaint();
+        }
+        self.open_result(pick?)
     }
 
     /// The line under the box: what the typed filters were read as, what to offer for the one
@@ -257,6 +291,26 @@ impl ChatList {
 
 #[cfg(test)]
 mod look_tests;
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn one_page_per_answer_up_to_the_cap_and_from_the_start_for_a_new_search() {
+        let mut pages = Pages::default();
+        let filter = Filter::default();
+        assert_eq!(pages.of("a", &filter), 0);
+        assert!(pages.scrolled_to_end(1));
+        assert!(!pages.scrolled_to_end(1), "the history has not answered");
+        assert_eq!(pages.of("a", &filter), 1);
+        for answers in 2..40 {
+            pages.scrolled_to_end(answers);
+        }
+        assert_eq!(pages.of("a", &filter), MAX_MORE_PAGES);
+        assert_eq!(pages.of("b", &filter), 0);
+    }
+}
 
 #[cfg(test)]
 mod gone_tests;

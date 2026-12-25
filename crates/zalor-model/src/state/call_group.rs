@@ -82,6 +82,7 @@ impl State {
                 speaking: false,
             })
             .collect();
+        self.desk = super::CallDesk::default();
         self.call = Some(group_call(
             None,
             conv.clone(),
@@ -115,6 +116,8 @@ impl State {
             .conversations
             .get(&o.conv)
             .map_or_else(|| o.title.clone(), |c| c.name.clone());
+        self.redial = None;
+        self.desk = super::CallDesk::default();
         self.call = Some(group_call(
             Some(call_id),
             o.conv.clone(),
@@ -351,6 +354,7 @@ impl State {
                 }
                 Some(_) => {}
                 None => {
+                    self.desk = super::CallDesk::default();
                     self.call = Some(group_call(
                         Some(call_id),
                         conv,
@@ -381,6 +385,7 @@ impl State {
                     .get(&conv)
                     .map_or(title, |c| c.name.clone());
                 let members = self.named(members);
+                self.desk = super::CallDesk::default();
                 self.call = Some(group_call(
                     Some(call_id),
                     conv,
@@ -414,6 +419,34 @@ impl State {
                     }
                 }
             }
+            CallUpdate::Speaking {
+                call_id,
+                uid: 0,
+                on,
+            } => {
+                if self.call.as_ref().and_then(|c| c.call_id) == Some(call_id)
+                    && let Some(desk) = self.desk_mut()
+                {
+                    desk.peer_speaking = on;
+                }
+            }
+            CallUpdate::TalkingMuted { call_id } => {
+                if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| c.call_id == Some(call_id) && c.muted)
+                    && let Some(desk) = self.desk_mut()
+                {
+                    desk.talking_muted = true;
+                }
+            }
+            CallUpdate::NotesLoaded(notes) => {
+                if self.account().is_some() {
+                    self.notes = notes;
+                    self.notes.sort_by_key(|n| std::cmp::Reverse(n.started));
+                    self.notes.truncate(crate::call::MAX_CALL_NOTES);
+                }
+            }
             CallUpdate::Speaking { call_id, uid, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id))
                     && let Some(g) = &mut c.group
@@ -440,6 +473,39 @@ impl State {
             CallUpdate::PeerHold { call_id, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
                     c.peer_held = on;
+                }
+            }
+            CallUpdate::VideoHeld { call_id, on } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.video_held = on;
+                }
+            }
+            CallUpdate::Figures { call_id, figures } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.figures = Some(figures);
+                }
+            }
+            CallUpdate::CameraLost { call_id } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
+                    c.camera_on = false;
+                }
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.camera_lost = true;
+                }
+            }
+            CallUpdate::Silent { call_id, on } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.silent = on;
+                }
+            }
+            CallUpdate::OutputUnwatched { call_id } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.output_unwatched = true;
+                }
+            }
+            CallUpdate::OutputLost { call_id } => {
+                if let Some(desk) = self.desk_of(call_id) {
+                    desk.output_lost = true;
                 }
             }
             CallUpdate::Link { call_id, link } => {

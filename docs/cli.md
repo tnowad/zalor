@@ -9,15 +9,33 @@ cargo run -p zalor-cli -- whoami           # stored session, no network
 cargo run -p zalor-cli -- chats --unread   # from this device; --online asks Zalo
 cargo run -p zalor-cli -- history --user ID --since 2026-01-01 --contains invoice
 cargo run -p zalor-cli -- search invoice   # every chat on this device
-cargo run -p zalor-cli -- export --group ID -o export.zip   # ZALOR_EXPORT_PASSWORD encrypts
+cargo run -p zalor-cli -- export --group ID -o export.zip --ask-password   # encrypted
 cargo run -p zalor-cli -- sync             # copy history (1-1 too) from the phone; confirm there
 cargo run -p zalor-cli -- tail             # follow realtime events (takes over Web/PC)
 cargo run -p zalor-cli -- logout           # delete the local session
-ZALOR_BACKUP_KEY=... ./target/release/zalor backup decrypt backup.zbak out/
+./target/release/zalor backup decrypt backup.zbak out/  # asks for the key
 ```
 
 `zalor --help` and `zalor <command> --help` list every option (`login --dry-run` prints the
 first request without touching the network).
+
+**Passwords and keys.** The password of an encrypted export and the key of `backup decrypt`
+can be given in four ways:
+
+| | export password | backup key |
+| --- | --- | --- |
+| asked on the terminal, not shown | `--ask-password` (twice) | `--ask-key`, or give nothing |
+| a file (line breaks at its end are dropped) | `--password-file PATH` | `--key-file PATH` |
+| standard input | `--password-file -` | `--key-file -` |
+| environment variable | `ZALOR_EXPORT_PASSWORD` | `ZALOR_BACKUP_KEY` |
+
+`--password` and `--key` still work, with a warning: what is on the command line can be read by
+other programs on the computer and stays in the shell's history. A prompt or a file named on
+the command line is used instead of the variable.
+
+```sh
+pass show zalo-backup-key | zalor backup decrypt backup.zbak out/ --key-file -
+```
 
 **Reading is offline.** `chats`, `history`, `search` and `export` read the app's chat cache,
 the synced history and the downloaded files, and connect only with `--online`. `me`, `friends`,

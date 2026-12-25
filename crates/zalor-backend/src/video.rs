@@ -43,6 +43,12 @@ pub trait CameraIo: Send + 'static {
         frames: FrameSink,
         errors: UnboundedSender<String>,
     ) -> Box<dyn CaptureGuard>;
+
+    /// Whether starting it may put a question of the system's in front of the user, so that only
+    /// something the user did may start it: not a call that somebody else makes ring.
+    fn asks_first(&self) -> bool {
+        false
+    }
 }
 
 /// The default camera through nokhwa.
@@ -50,6 +56,12 @@ pub struct SystemCamera;
 
 #[cfg(feature = "call-camera")]
 impl CameraIo for SystemCamera {
+    #[cfg(target_os = "linux")]
+    fn asks_first(&self) -> bool {
+        use zalo_call_media::video::camera::list_cameras;
+        crate::platform_media::camera().is_none() && list_cameras().is_empty()
+    }
+
     fn start(
         &mut self,
         frames: FrameSink,
@@ -62,32 +74,94 @@ impl CameraIo for SystemCamera {
         let errs = errors.clone();
         // The camera picked in Settings > Calls; the default one when it is not plugged in.
         let wanted = zalor_audio::devices::current().camera;
+        let cameras = list_cameras();
+        #[cfg(target_os = "linux")]
+        if cameras.is_empty() {
+            // The portal, only where no camera can be opened directly (the Flatpak): every
+            // other install opens its camera as before.
+            return open_portal_camera(wanted, frames, errors);
+        }
         let choice = CameraChoice {
-            index: index_of(wanted.as_deref(), &list_cameras()),
+            index: index_of(wanted.as_deref(), &cameras),
             ..CameraChoice::default()
         };
+        let (frames, running) = note_frames(frames);
         match CameraCapture::start(&choice, frames, move |e| {
-            let _ = errs.send(e.to_string());
+            let _ = errs.send(camera_error(&running, &e.to_string()));
         }) {
             Ok(capture) => {
                 log::info!("call video: camera opened");
                 Box::new(capture)
             }
             Err(e) => {
-                let _ = errors.send(format!("cannot open the camera: {e}"));
+                let _ = errors.send(format!("{CAMERA_OPEN_FAILED}: {e}"));
                 Box::new(())
             }
         }
     }
 }
 
+/// How the errors of a camera that does not open begin.
+pub const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
+
+/// A camera that was running stopped giving pictures (unplugged, taken by another program).
+pub const CAMERA_STOPPED: &str = "the camera stopped";
+
+/// A sink that notes that pictures came.
+#[cfg(feature = "call-camera")]
+fn note_frames(mut frames: FrameSink) -> (FrameSink, Arc<AtomicBool>) {
+    let running = Arc::new(AtomicBool::new(false));
+    let seen = running.clone();
+    let sink: FrameSink = Box::new(move |f| {
+        seen.store(true, Ordering::Relaxed);
+        frames(f);
+    });
+    (sink, running)
+}
+
+/// A camera that failed before its first picture did not open; after it, it stopped.
+#[cfg_attr(not(feature = "call-camera"), allow(dead_code))]
+fn camera_error(running: &AtomicBool, e: &str) -> String {
+    if running.load(Ordering::Relaxed) {
+        format!("{CAMERA_STOPPED}: {e}")
+    } else {
+        format!("{CAMERA_OPEN_FAILED}: {e}")
+    }
+}
+
 /// Camera names for the Settings > Calls picker (registered at start-up).
 #[cfg(feature = "call-camera")]
 pub fn camera_names() -> Vec<String> {
-    zalo_call_media::video::camera::list_cameras()
-        .into_iter()
-        .map(|(_, n)| n)
-        .collect()
+    let direct = zalo_call_media::video::camera::list_cameras();
+    #[cfg(target_os = "linux")]
+    if direct.is_empty() {
+        // What was seen when the camera was last switched on: listing does not ask.
+        return zalo_call_media::video::portal::known_cameras();
+    }
+    direct.into_iter().map(|(_, n)| n).collect()
+}
+
+#[cfg(all(target_os = "linux", feature = "call-camera"))]
+fn open_portal_camera(
+    wanted: Option<String>,
+    frames: FrameSink,
+    errors: UnboundedSender<String>,
+) -> Box<dyn CaptureGuard> {
+    use zalo_call_media::video::portal::{DesktopPortal, PortalCapture, Trouble};
+    let report = move |trouble| {
+        let _ = errors.send(match trouble {
+            // The call says it in the user's language, like a phone's refusal.
+            Trouble::Refused => crate::platform_media::CAMERA_DENIED.to_owned(),
+            Trouble::Failed(e) => format!("cannot open the camera: {e}"),
+        });
+    };
+    match PortalCapture::start(DesktopPortal, wanted, frames, report.clone()) {
+        Ok(capture) => Box::new(capture),
+        Err(trouble) => {
+            report(trouble);
+            Box::new(())
+        }
+    }
 }
 
 /// Lean dev build (`cargo dev`): no camera capture is compiled in.
@@ -166,6 +240,63 @@ impl CameraIo for PatternCamera {
     }
 }
 
+/// How long a shared screen's picture is held before it goes anywhere. A pause for something
+/// private throws away what is held, so what was captured before the pause arrived never leaves.
+const SCREEN_HOLD: Duration = Duration::from_millis(200);
+/// Pictures held at most (the hold times any capture rate we ask for, and some).
+const HELD_MAX: usize = 16;
+
+/// What goes on from the capture: the picture itself, an older one, black, or nothing yet.
+#[derive(Default)]
+struct Held {
+    delay: Duration,
+    queue: std::collections::VecDeque<(Instant, I420Frame)>,
+    blank: bool,
+    /// Just resumed: what is captured before this may still show the private thing.
+    clear_at: Option<Instant>,
+}
+
+impl Held {
+    fn new(delay: Duration, blank: bool) -> Self {
+        Self {
+            delay,
+            blank,
+            ..Self::default()
+        }
+    }
+
+    fn pass(&mut self, frame: I420Frame, now: Instant) -> Option<I420Frame> {
+        if self.blank || self.clear_at.is_some_and(|t| now < t) {
+            return Some(I420Frame::new(frame.width(), frame.height()));
+        }
+        if self.delay.is_zero() {
+            return Some(frame);
+        }
+        if self.queue.len() >= HELD_MAX {
+            self.queue.pop_front();
+        }
+        self.queue.push_back((now, frame));
+        let mut ready = None;
+        while self
+            .queue
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= self.delay)
+        {
+            ready = self.queue.pop_front().map(|(_, f)| f);
+        }
+        ready
+    }
+
+    fn set_blank(&mut self, on: bool, now: Instant) {
+        if on {
+            self.queue.clear();
+        } else if self.blank && !self.delay.is_zero() {
+            self.clear_at = Some(now + self.delay);
+        }
+        self.blank = on;
+    }
+}
+
 /// Our camera while it is on: preview into the feed, H.264 frames out.
 pub struct Uplink {
     force_key: Arc<AtomicBool>,
@@ -178,6 +309,8 @@ pub struct Uplink {
     /// Whether the pictures go to the local preview (a camera that runs next to a shared screen
     /// leaves the preview to the screen).
     show: Arc<AtomicBool>,
+    /// Holds back a shared screen, and sends black instead while it is paused.
+    held: Arc<std::sync::Mutex<Held>>,
     capture: Option<Box<dyn CaptureGuard>>,
 }
 
@@ -203,6 +336,34 @@ impl Uplink {
         errors: UnboundedSender<String>,
         preview: bool,
     ) -> Self {
+        let held = Held::new(Duration::ZERO, false);
+        Self::open(camera, cfg, feed, out, errors, preview, held)
+    }
+
+    /// A shared screen: held back a moment (see [`SCREEN_HOLD`]), and black from the first
+    /// picture when `paused`.
+    pub fn start_screen(
+        screen: &mut dyn CameraIo,
+        cfg: SenderConfig,
+        feed: VideoFeed,
+        out: UnboundedSender<EncodedFrame>,
+        errors: UnboundedSender<String>,
+        paused: bool,
+    ) -> Self {
+        let held = Held::new(SCREEN_HOLD, paused);
+        Self::open(screen, cfg, feed, out, errors, true, held)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "the capture thread and its wiring")]
+    fn open(
+        camera: &mut dyn CameraIo,
+        cfg: SenderConfig,
+        feed: VideoFeed,
+        out: UnboundedSender<EncodedFrame>,
+        errors: UnboundedSender<String>,
+        preview: bool,
+        held: Held,
+    ) -> Self {
         log::info!(
             "call video: sending {}x{} at {} fps, {} kb/s, key frame at least every {:?}",
             cfg.width,
@@ -226,7 +387,14 @@ impl Uplink {
         let mut stats_at = Instant::now();
         let mut last = SenderStats::default();
         let mut first = true;
+        let held = Arc::new(std::sync::Mutex::new(held));
+        let holding = held.clone();
         let sink: FrameSink = Box::new(move |frame: I420Frame| {
+            let passed = holding
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pass(frame, Instant::now());
+            let Some(frame) = passed else { return };
             if first {
                 first = false;
                 log::info!(
@@ -235,9 +403,11 @@ impl Uplink {
                     frame.height()
                 );
             }
-            let small = frame.scale_to_fit(PREVIEW_MAX_SIDE);
-            let rgba = small.to_rgba();
-            if let Some(img) = VideoImage::new(rgba.width, rgba.height, rgba.pixels) {
+            // No preview is made while nobody can see it; the picture still goes out.
+            let small = (!preview.unseen()).then(|| frame.scale_to_fit(PREVIEW_MAX_SIDE).to_rgba());
+            if let Some(rgba) = small
+                && let Some(img) = VideoImage::new(rgba.width, rgba.height, rgba.pixels)
+            {
                 let on = live
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -301,6 +471,7 @@ impl Uplink {
             feed,
             alive,
             show,
+            held,
             capture: Some(capture),
         }
     }
@@ -309,6 +480,15 @@ impl Uplink {
     /// the caller's to clear (or replace).
     pub fn set_preview(&self, on: bool) {
         self.show.store(on, Ordering::Relaxed);
+    }
+
+    /// Sends black instead of what is captured, and drops what is held back.
+    pub fn set_blank(&self, on: bool) {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_blank(on, Instant::now());
+        self.request_key();
     }
 
     /// The next encoded frame is a key frame.
@@ -411,6 +591,8 @@ fn decode_loop(
     let mut stats_at = Instant::now();
     let mut shown = 0u64;
     let mut first = true;
+    // Nobody could see the pictures: the decoder starts afresh from a key frame after.
+    let mut asleep = false;
     loop {
         let wait = receiver
             .poll_timeout()
@@ -419,6 +601,17 @@ fn decode_loop(
             });
         match rx.recv_timeout(wait) {
             Ok(p) => {
+                if feed.unseen() {
+                    asleep = true;
+                    continue;
+                }
+                if std::mem::take(&mut asleep) {
+                    let Ok(fresh) = VideoReceiver::new() else {
+                        return;
+                    };
+                    receiver = if svc { fresh.with_svc_filter() } else { fresh };
+                    want_key();
+                }
                 if first {
                     first = false;
                     log::info!(
@@ -436,6 +629,7 @@ fn decode_loop(
         let now = Instant::now();
         receiver.handle_timeout(now);
         while let Some(picture) = receiver.poll_picture() {
+            let picture = zalo_call_media::video::limits::to_show(picture);
             if shown == 0 {
                 log::info!(
                     "call video rx: first picture decoded, {}x{}",
@@ -615,20 +809,35 @@ fn screen_loop(
             }
             log::info!("call video: screen recording started");
             let mut next = Instant::now();
+            // The newest picture, said twice more when the screen goes still: the first time it is
+            // only queued (see `SCREEN_HOLD`), the second releases it.
+            let mut last = None;
+            let mut again = 0u8;
             while !stop.load(Ordering::Relaxed) {
-                match rx.recv_timeout(Duration::from_millis(200)) {
+                match rx.recv_timeout(SCREEN_HOLD + Duration::from_millis(20)) {
                     Ok(frame) => {
                         let now = Instant::now();
-                        if now < next {
-                            continue;
+                        if now >= next {
+                            next = now + period;
+                            if let Some(f) =
+                                I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
+                            {
+                                frames(f);
+                            }
                         }
-                        next = now + period;
-                        if let Some(f) = I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
+                        last = Some(frame);
+                        again = 2;
+                    }
+                    Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                        if again > 0
+                            && let Some(frame) = &last
+                            && let Some(f) =
+                                I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
                         {
                             frames(f);
+                            again -= 1;
                         }
                     }
-                    Err(std_mpsc::RecvTimeoutError::Timeout) => {}
                     Err(std_mpsc::RecvTimeoutError::Disconnected) => {
                         let _ = errors.send("the screen recording stopped".to_owned());
                         break;
@@ -667,5 +876,93 @@ fn screen_loop(
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::{Held, I420Frame, SCREEN_HOLD};
+    use std::time::{Duration, Instant};
+
+    /// Told apart by width.
+    fn shot(width: u32) -> I420Frame {
+        I420Frame::new(width, 16)
+    }
+
+    #[test]
+    fn what_was_captured_before_a_pause_never_leaves() {
+        let (t0, ms) = (Instant::now(), Duration::from_millis(1));
+        let mut held = Held::new(SCREEN_HOLD, false);
+        assert!(held.pass(shot(32), t0).is_none(), "held");
+        let out = held.pass(shot(48), t0 + SCREEN_HOLD);
+        assert_eq!(out.map(|f| f.width()), Some(32));
+        // 64 is the private one; the pause arrives a few milliseconds later.
+        held.pass(shot(64), t0 + SCREEN_HOLD + 10 * ms);
+        held.set_blank(true, t0 + SCREEN_HOLD + 15 * ms);
+        held.set_blank(false, t0 + SCREEN_HOLD + 20 * ms);
+        for n in 1..40u32 {
+            let at = t0 + SCREEN_HOLD + (20 + 50 * n) * ms;
+            let out = held.pass(shot(80), at);
+            assert_ne!(out.map(|f| f.width()), Some(64));
+        }
+    }
+
+    #[test]
+    fn a_share_that_starts_paused_is_black_from_the_first_picture() {
+        let mut held = Held::new(SCREEN_HOLD, true);
+        let private = I420Frame::from_rgba(32, 16, &[200; 32 * 16 * 4]).unwrap();
+        let bright = private.y()[0];
+        let out = held.pass(private, Instant::now()).unwrap();
+        assert!(out.y().iter().all(|&p| p != bright));
+    }
+}
+
+#[cfg(test)]
+mod unseen_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use super::{Downlink, VideoFeed, VideoPacket, VideoSource};
+
+    #[test]
+    fn a_camera_that_does_not_open_is_not_one_that_stopped() {
+        let running = std::sync::atomic::AtomicBool::new(false);
+        let failed = super::camera_error(&running, "busy");
+        assert!(failed.starts_with(super::CAMERA_OPEN_FAILED), "{failed}");
+        running.store(true, Ordering::SeqCst);
+        assert!(super::camera_error(&running, "gone").starts_with(super::CAMERA_STOPPED));
+    }
+
+    #[test]
+    fn nothing_is_decoded_that_nobody_can_see() {
+        let feed = VideoFeed::new();
+        feed.set_unseen(true);
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        let down = Downlink::start_for(
+            feed.clone(),
+            VideoSource::Remote,
+            false,
+            Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap();
+        let packet = |n: u16| VideoPacket {
+            ssrc: 1,
+            pt: 97,
+            index: u64::from(n),
+            ts: u32::from(n) * 3000,
+            marker: true,
+            payload: vec![0x65, 1, 2, 3],
+        };
+        down.push(packet(1));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        // Seen again: a key frame is asked for.
+        feed.set_unseen(false);
+        down.push(packet(2));
+        drop(down);
+        assert!(asked.load(Ordering::SeqCst) >= 1);
     }
 }

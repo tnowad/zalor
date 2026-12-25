@@ -2,6 +2,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::desktop_facts;
+use crate::idle_lock::CHOICES;
 use crate::platform::device::Biometric;
 
 /// What pasting copied spreadsheet cells does.
@@ -92,6 +94,9 @@ fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
             Some(t("settings.autostart_hint")),
             true,
         );
+        if desktop_facts::autostart_refused() {
+            note(ui, t("sec_fp.autostart_refused"));
+        }
         let autostart = prefs.autostart;
         switch::setting(
             ui,
@@ -107,6 +112,9 @@ fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
             Some(t("settings.close_to_tray_hint")),
             true,
         );
+        if !desktop_facts::tray_shown() {
+            note(ui, t("sec_fp.no_tray"));
+        }
         switch::setting(
             ui,
             &mut prefs.status_on_taskbar,
@@ -173,7 +181,10 @@ pub(crate) fn general(
         }
         note(ui, login_status(prefs.login_storage, phone));
         zalo_lock_row(ui, prefs, state);
-        lock_with_screen_row(ui, prefs);
+        lock_with_screen_row(ui, prefs, desktop_facts::screen_lock_watched());
+        // Only Linux follows the screen's lock, and there not on every desktop.
+        let watched = cfg!(target_os = "linux") && desktop_facts::screen_lock_watched();
+        idle_row(ui, prefs, watched);
     });
     messages_card(ui, prefs, state, actions);
     look_card(ui, prefs);
@@ -186,6 +197,17 @@ pub(crate) fn general(
                 t("settings.desktop_search"),
                 Some(t("settings.desktop_search_hint")),
                 true,
+            );
+            if desktop_facts::in_flatpak() {
+                note(ui, t("sec_fp.search"));
+            }
+            let on = prefs.desktop_search;
+            switch::setting(
+                ui,
+                &mut prefs.desktop_search_previews,
+                t("sec_search.previews"),
+                Some(t("sec_search.previews_hint")),
+                on,
             );
         });
     }
@@ -267,6 +289,25 @@ fn messages_card(
             None,
             true,
         );
+        // Only with a text recognition engine; and while on, so that it can be turned off.
+        if prefs.chat.photo_search || crate::ocr::engine(ui.ctx()).is_some() {
+            switch::setting(
+                ui,
+                &mut prefs.chat.photo_search,
+                t("ocr.search_setting"),
+                Some(t("ocr.search_setting_hint")),
+                true,
+            );
+            if prefs.chat.photo_search {
+                photo_search_progress(ui);
+            }
+            // An engine without Vietnamese says so where the setting is.
+            if let Some(words) =
+                crate::ocr::engine(ui.ctx()).and_then(|e| crate::ocr::marks_note(e.info()))
+            {
+                crate::components::note::muted(ui, words);
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         switch::setting(
             ui,
@@ -280,6 +321,38 @@ fn messages_card(
             &mut prefs.chat.undo_delete,
             t("settings.undo_delete"),
             Some(t("settings.undo_delete_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.spellcheck,
+            t("writing.set_spellcheck"),
+            Some(t(
+                if cfg!(any(
+                    target_arch = "wasm32",
+                    target_os = "android",
+                    target_os = "windows"
+                )) {
+                    // No system dictionary to read there.
+                    "writing.set_spellcheck_hint_vi"
+                } else {
+                    "writing.set_spellcheck_hint"
+                },
+            )),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.emoji_suggest,
+            t("writing.set_emoji_suggest"),
+            Some(t("writing.set_emoji_suggest_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.ask_mention_all,
+            t("writing.set_ask_mention_all"),
+            Some(t("writing.set_ask_mention_all_hint")),
             true,
         );
         ui.label(t("settings.text_size"));
@@ -336,9 +409,14 @@ fn messages_card(
 }
 
 /// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
-/// service).
-fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
+/// service). Where neither is there, the row says so and stays off.
+fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs, watched: bool) {
     if cfg!(target_os = "linux") {
+        if !watched {
+            let hint = Some(t("sec_fp.no_screen_lock"));
+            switch::setting(ui, &mut false, t("applock.with_screen"), hint, false);
+            return;
+        }
         switch::setting(
             ui,
             &mut prefs.lock_with_screen,
@@ -346,6 +424,32 @@ fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
             Some(t("applock.with_screen_hint")),
             true,
         );
+    }
+}
+
+/// "Lock after a time without use"; suggested where nothing tells zalor that the screen locked.
+fn idle_row(ui: &mut Ui, prefs: &mut AppPrefs, screen_watched: bool) {
+    let label = t("sec_idle.title");
+    section::setting(ui, label, None, LANGUAGE_WIDTH, |ui| {
+        let options = CHOICES.map(|minutes| (minutes, t(idle_key(minutes))));
+        Dropdown::new("zalor-idle-lock", label)
+            .width(LANGUAGE_WIDTH)
+            .show(ui, &options, &mut prefs.lock_after_idle);
+    });
+    note(ui, t("sec_idle.hint"));
+    if !screen_watched && prefs.lock_after_idle == 0 {
+        note(ui, t("sec_idle.suggest"));
+    }
+}
+
+fn idle_key(minutes: u16) -> &'static str {
+    match minutes {
+        0 => "sec_idle.off",
+        1 => "sec_idle.m1",
+        5 => "sec_idle.m5",
+        15 => "sec_idle.m15",
+        30 => "sec_idle.m30",
+        _ => "sec_idle.h1",
     }
 }
 
@@ -411,3 +515,65 @@ fn phone_lock_rows(ui: &mut Ui, user: &str) {
 }
 
 // ---- notifications ---------------------------------------------------------------------------
+
+/// How far the reading of photos for search is, and its pause.
+fn photo_search_progress(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let (left, looking) = crate::ocr::index::left(&ctx);
+    let paused = crate::ocr::index::paused(&ctx);
+    let words = if paused {
+        t("ocr.search_paused").to_owned()
+    } else if left > 0 || looking {
+        tf("ocr.search_left", &[("n", &left.to_string())])
+    } else {
+        t("ocr.search_idle").to_owned()
+    };
+    crate::components::note::muted(ui, words);
+    let label = if paused {
+        "ocr.search_resume"
+    } else {
+        "ocr.search_pause"
+    };
+    if crate::components::button::Button::text(t(label))
+        .show(ui)
+        .clicked()
+    {
+        crate::ocr::index::set_paused(&ctx, !paused);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod screen_lock_tests {
+    use super::*;
+
+    fn painted(watched: bool) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut prefs = AppPrefs::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            lock_with_screen_row(ui, &mut prefs, watched);
+        });
+        output.textures_delta.clear();
+        assert!(prefs.lock_with_screen, "the stored choice is left alone");
+        let texts = output.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        });
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn the_row_says_when_the_screens_lock_cannot_be_seen() {
+        assert!(painted(true).contains(t("applock.with_screen_hint")));
+        assert!(painted(false).contains("can't tell when this desktop locks"));
+    }
+}

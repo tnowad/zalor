@@ -427,7 +427,7 @@ pub enum NoticeKind {
     Birthday,
     /// A snooze the user set is over: a muted chat does not hold it back.
     Snooze,
-    /// The daily summary of "Catch up" ([`catch_up_notice`]).
+    /// The daily summary of "Catch up" (`catch_up_notice`).
     CatchUp,
 }
 
@@ -493,7 +493,7 @@ pub trait DesktopHooks {
 
     /// The user asked for a backup job (Settings, Sync & backup). Must not block: run it on a
     /// thread and report through [`Self::backup_status`].
-    fn backup_request(&mut self, _request: crate::BackupRequest) {}
+    fn backup_request(&mut self, _request: crate::BackupRequest, _account: Option<String>) {}
 
     /// How the backup job is doing.
     fn backup_status(&mut self) -> crate::BackupStatus {
@@ -529,6 +529,18 @@ pub trait DesktopHooks {
     /// The user closed the window. Return `true` to close it to the tray (the process, tray,
     /// notifier and client keep running) instead of quitting.
     fn close_to_tray(&mut self) -> bool {
+        false
+    }
+
+    /// Whether [`Self::on_this_day`] shows anything.
+    fn notifies_on_this_day(&self) -> bool {
+        false
+    }
+
+    /// Say that the gallery has photos from this day in earlier years. Only when the user
+    /// switched it on; a count alone. Must not block. `false` when this is not the moment
+    /// (do not disturb, busy mode, the night): it is asked again later.
+    fn on_this_day(&mut self, _count: usize, _busy: bool) -> bool {
         false
     }
 

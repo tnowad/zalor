@@ -11,6 +11,7 @@ pub mod pdf;
 mod tests;
 pub mod warp;
 
+pub(crate) use camera::still_camera;
 pub use camera::{CameraFeed, StillCamera, set_still_camera};
 
 use std::collections::VecDeque;
@@ -476,6 +477,20 @@ impl ScanDialog {
         }
     }
 
+    /// "Copy text": of every page, as it looks now.
+    fn copy_text_button(&self, ui: &mut Ui) {
+        if self.pages.is_empty() || crate::ocr::engine(ui.ctx()).is_none() {
+            return;
+        }
+        if Button::secondary(t("ocr.copy_text")).show(ui).clicked() {
+            let pages: Vec<RgbaImage> = self.pages.iter().map(|p| p.flat.clone()).collect();
+            let look = self.look;
+            crate::ocr::dialog::open(ui.ctx(), move || {
+                pages.iter().map(|p| look.apply(p)).collect()
+            });
+        }
+    }
+
     fn pages_step(&mut self, ui: &mut Ui, width: f32) {
         ui.horizontal_wrapped(|ui| {
             if Button::secondary(t("scan.from_file")).show(ui).clicked() && self.picking.is_none() {
@@ -486,6 +501,7 @@ impl ScanDialog {
             {
                 self.open_camera();
             }
+            self.copy_text_button(ui);
         });
         if self.pages.is_empty() {
             ui.add_space(space::M);

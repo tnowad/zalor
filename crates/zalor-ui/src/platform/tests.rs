@@ -230,6 +230,7 @@ fn a_share_waits_only_so_long_for_a_sign_in() {
         files: vec![PathBuf::from(name)],
         text: None,
         target: None,
+        from: None,
     };
     let names = |shares: &[Share]| shares.len();
     // Arrived while signed in (and perhaps locked): it does not expire.

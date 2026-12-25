@@ -227,6 +227,7 @@ impl TrayPresence {
 
     pub fn set(&self, shown: bool) {
         self.0.store(shown, Ordering::Relaxed);
+        zalor_ui::desktop_facts::set_tray_shown(shown);
     }
 }
 

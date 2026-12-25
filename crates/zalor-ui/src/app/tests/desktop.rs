@@ -230,8 +230,12 @@ fn window_lifecycle_reaches_model_and_hooks() {
     rig.app.shell_logic(&h.ctx);
     assert!(rig.app.window_open());
     let status = last_status(&seen);
-    assert_eq!((status.unread, status.active), (2, Some(ConvId::new("b"))));
+    assert_eq!((status.unread, status.active), (6, Some(ConvId::new("b"))));
     assert!(status.visible);
+    // It is read once the window has the keyboard.
+    rig.app.lifecycle.observe(Some(true), Some(false));
+    rig.app.sync();
+    assert_eq!(last_status(&seen).unread, 2);
 
     // Quit from the tray.
     assert!(shell.send(ShellRequest::Quit));
@@ -1012,7 +1016,12 @@ fn picture_in_picture_names_nobody_who_is_hidden_or_behind_the_lock() {
             out.textures_delta.clear();
             format!("{:?}", super::painted_texts(&out.shapes))
         };
+        model.lock().video().set_unseen(true);
         assert!(painted(&mut rig).contains("Quyên"));
+        assert!(
+            !model.lock().video().unseen(),
+            "the small window shows them"
+        );
         if locked {
             let mut store = LockStore::default();
             store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));

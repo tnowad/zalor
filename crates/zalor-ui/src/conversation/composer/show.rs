@@ -13,6 +13,23 @@ impl Composer {
         crate::e2ee::set_search_line(ui.ctx(), !state.may_look_up(conv));
         let mut out = Vec::new();
         self.picker = None;
+        if self.notice_for.as_ref() != Some(conv) {
+            self.notice = None;
+            self.notice_for = Some(conv.clone());
+        }
+        // A picture that waited on the web went into another chat than the one it came in.
+        if let Some(from) = ui.data_mut(|d| d.remove_temp::<ConvId>(crate::front::pasted_from()))
+            && &from != conv
+        {
+            let name = state
+                .conversation(&from)
+                .filter(|_| !state.is_hidden(&from))
+                .map(|c| crate::describe::name(&c.name));
+            self.notice = Some(match name {
+                Some(name) => tf("composer.paste_from", &[("name", &name)]),
+                None => t("composer.paste_from_other").to_owned(),
+            });
+        }
         let group = state
             .conversation(conv)
             .is_some_and(zalor_model::Conversation::is_group);
@@ -23,6 +40,12 @@ impl Composer {
                 let mut queued = Vec::new();
                 self.outbox.show(ui, state, conv, false, &mut queued);
                 out.extend(queued.into_iter().map(ComposerOutput::Outbox));
+                if picture_pasted(ui) {
+                    self.notice = Some(t("composer.paste_locked").to_owned());
+                }
+                if let Some(text) = &self.notice {
+                    ui.label(egui::RichText::new(text).small());
+                }
                 // Only the owner and admins send here: the official composer gives way to a
                 // notice (`STR_LOCK_SEND_MESSAGE_MESSAGE_FULL`).
                 send_locked(ui);
@@ -40,6 +63,9 @@ impl Composer {
                 crate::voice_rec::Outcome::Recording => {}
                 crate::voice_rec::Outcome::Send(r) => out.push(ComposerOutput::Voice(r)),
                 crate::voice_rec::Outcome::Dropped(why) => self.notice = why,
+            }
+            if picture_pasted(ui) {
+                self.notice = Some(t("composer.paste_recording").to_owned());
             }
             if let Some(text) = self.notice.clone() {
                 ui.label(egui::RichText::new(text).small());
@@ -177,8 +203,19 @@ impl Composer {
         let making_sticker = crate::sticker_maker::is_open(&ctx);
         #[cfg(target_arch = "wasm32")]
         let making_sticker = false;
+        let mut tool = None;
         if focused && !composing {
             ui.input_mut(|i| {
+                crate::writing::typing::clean_paste_events(i);
+                if take_key(i, Modifiers::COMMAND, Key::Semicolon) {
+                    tool = Some(writing::Tool::Library);
+                }
+                if trig.is_none()
+                    && self.writing.offering()
+                    && take_key(i, Modifiers::NONE, Key::Escape)
+                {
+                    self.writing.dismiss_offers();
+                }
                 if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
                     self.next_image += 1;
                     draft.attachments.push(PastedImage {
@@ -260,16 +297,30 @@ impl Composer {
                         draft.indent(&sel, 1);
                     }
                 }
-                for e in i.events.iter().filter(|_| !making_sticker) {
-                    if let egui::Event::PasteImage(image) = e {
-                        self.next_image += 1;
-                        draft.attachments.push(PastedImage {
-                            id: self.next_image,
-                            image: Arc::clone(image),
-                        });
-                    }
-                }
             });
+        }
+        // A pasted picture becomes a chip of this chat, with or without the keyboard here, and
+        // leaves only with "Send" or Enter.
+        if !making_sticker && crate::attach::input_reaches_chat(&ctx) {
+            let pictures: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PasteImage(image) => Some(Arc::clone(image)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            if !pictures.is_empty() && !focused {
+                ctx.memory_mut(|m| m.request_focus(super::input_id()));
+            }
+            for image in pictures {
+                self.next_image += 1;
+                draft.attachments.push(PastedImage {
+                    id: self.next_image,
+                    image,
+                });
+            }
         }
         if let (Some(k), Some(t)) = (accept, &trig)
             && let Some(c) = candidates.get(k)
@@ -282,8 +333,7 @@ impl Composer {
                     draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
                 }
                 TriggerKind::Quick => {
-                    let text = suggest::fill_placeholders(state, conv, &c.detail);
-                    draft.replace(t.range.clone(), &text)
+                    writing::insert_quick(&ctx, state, conv, draft, t.range.clone(), &c.detail)
                 }
                 TriggerKind::Emoji => {
                     self.emoji.used(&c.name);
@@ -298,6 +348,7 @@ impl Composer {
             .show(ui, state, conv, draft.is_empty(), &mut queued);
         out.extend(queued.into_iter().map(ComposerOutput::Outbox));
         quote_chip(ui, state, draft);
+        self.writing.line(ui, state, conv);
         urgency::chip(ui, state, conv, &mut out);
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
@@ -326,6 +377,7 @@ impl Composer {
             quick_pick: &mut quick_pick,
             manage_quick: &mut manage_quick,
             record: &mut record,
+            writing: &mut tool,
         }
         .show(ui, state, conv, group);
         if manage_quick {
@@ -348,8 +400,14 @@ impl Composer {
             voice_started(&mut self.recording_shown, &mut self.notice, started);
         }
         if let Some(text) = quick_pick {
-            let text = suggest::fill_placeholders(state, conv, &text);
-            new_caret = Some(draft.replace(target.clone(), &text));
+            new_caret = Some(writing::insert_quick(
+                &ctx,
+                state,
+                conv,
+                draft,
+                target.clone(),
+                &text,
+            ));
         }
         // The focus goes back after the input is drawn: before, the input takes this frame's
         // click as one elsewhere and gives it up again.
@@ -444,7 +502,7 @@ impl Composer {
                             horizontal_arrows: true,
                             vertical_arrows: true,
                             // Escape closes the suggestions instead of leaving the input.
-                            escape: suggesting || shown.is_some(),
+                            escape: suggesting || shown.is_some() || self.writing.offering(),
                         })
                         .desired_width(ui.available_width() - buttons)
                         .layouter(&mut layouter)
@@ -452,6 +510,9 @@ impl Composer {
                 })
                 .inner;
             crate::keyboard::set(&output.response, crate::keyboard::Kind::Message);
+            let mut ops = Vec::new();
+            writing::spelling(ui, state, conv, &output, draft, id, &mut ops);
+            out.extend(ops.into_iter().map(ComposerOutput::Writing));
             crate::emoji_art::paint(ui.painter(), &output.galley, output.galley_pos, p.text);
             styled::paint_markers(
                 ui.painter(),
@@ -504,7 +565,20 @@ impl Composer {
                     .color(Some(p.primary))
                     .show(ui)
             };
-            if liked.clicked() {
+            if !empty {
+                liked.context_menu(|ui| {
+                    for (what, label) in [
+                        (writing::Tool::Later, "writing.send_later"),
+                        (writing::Tool::Editor, "writing.editor_title"),
+                    ] {
+                        if ui.button(t(label)).clicked() {
+                            tool = Some(what);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            if crate::front::one_press(&liked) || (!empty && liked.clicked()) {
                 if empty {
                     like = true;
                 } else if cmd.is_some() {
@@ -548,6 +622,38 @@ impl Composer {
         // Bring styles and mentions in step with what the text edit did.
         if let SyncOutcome::Rewritten { cursor } = draft.sync(&old) {
             new_caret = Some(cursor);
+        }
+        if let Some(caret) = writing::continue_list(&ctx, id, &old, draft) {
+            new_caret = Some(caret);
+        }
+        // Emoji for the typed word, where nothing else is offered.
+        let at_caret = (focused && !composing && !suggesting && shown.is_none() && sel.is_empty())
+            .then(|| {
+                TextEditState::load(&ctx, id)
+                    .filter(|s| s.preedit().is_none())
+                    .and_then(|s| s.cursor.char_range())
+                    .map(|r| r.primary.index.0)
+            })
+            .flatten();
+        if let Some(e) =
+            self.writing
+                .offers(ui, &draft.text, at_caret, &self.emoji.recent, input_rect)
+        {
+            let at = at_caret.unwrap_or_else(|| draft.text.chars().count());
+            let gap = if draft.text.chars().nth(at.wrapping_sub(1)) == Some(' ') {
+                ""
+            } else {
+                " "
+            };
+            new_caret = Some(draft.replace(at..at, &format!("{gap}{e}")));
+            self.emoji.used(e);
+            self.writing.dismiss_offers();
+        }
+        if let Some(tool) = tool {
+            self.writing.run(tool, state, conv, draft);
+        }
+        if self.writing.wants_send(conv) {
+            send = true;
         }
         if let Some(e) = emoji {
             let at = TextEditState::load(&ctx, id)
@@ -598,10 +704,14 @@ impl Composer {
                     TriggerKind::Mention => {
                         draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
-                    TriggerKind::Quick => {
-                        let text = suggest::fill_placeholders(state, conv, &c.detail);
-                        draft.replace(trigger.range.clone(), &text)
-                    }
+                    TriggerKind::Quick => writing::insert_quick(
+                        &ctx,
+                        state,
+                        conv,
+                        draft,
+                        trigger.range.clone(),
+                        &c.detail,
+                    ),
                     TriggerKind::Emoji => {
                         self.emoji.used(&c.name);
                         draft.replace(trigger.range.clone(), &c.name)
@@ -685,6 +795,9 @@ impl Composer {
         if let Some(s) = sticker {
             out.push(ComposerOutput::Sticker(s, self.stickers.take_source()));
         }
+        if send && !draft.is_empty() && self.writing.holds_send(&ctx, state, conv, draft) {
+            send = false;
+        }
         if like {
             out.push(ComposerOutput::Send {
                 text: RichText::plain("👍"),
@@ -702,6 +815,8 @@ impl Composer {
                 out.push(ComposerOutput::Action(ComposerAction::SendImages(images)));
             }
         }
+        self.writing
+            .windows(&ctx, state, conv, draft, crate::time_fmt::now(), &mut out);
         let now = ui.input(|i| i.time);
         self.persist.track(&ctx, &self.drafts, conv, now, &mut out);
         self.emoji.store(&ctx);
@@ -730,4 +845,14 @@ fn older_draft(ui: &mut Ui, older: &StoredDraft) -> Option<bool> {
         }
     });
     choice
+}
+
+/// A picture was pasted and it is this box that would have taken it.
+fn picture_pasted(ui: &Ui) -> bool {
+    crate::attach::input_reaches_chat(ui.ctx())
+        && ui.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PasteImage(_)))
+        })
 }

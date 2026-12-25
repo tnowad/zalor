@@ -82,6 +82,11 @@ fn answer(restricted: bool) -> bool {
     })
 }
 
+/// No answer will ever come (no system bus, as in the Flatpak): nothing is held back.
+fn give_up() {
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 /// Starts asking, and tells the UI where to read the answer.
 pub(crate) fn watch(waker: &zalor_ui::Waker) {
     let waker = waker.clone();
@@ -93,8 +98,12 @@ pub(crate) fn watch(waker: &zalor_ui::Waker) {
         answered: None,
         waited_for: false,
     });
+    let drawn = waker.clone();
     let poll = move || {
         let Ok(bus) = Connection::system() else {
+            give_up();
+            // What was held back may play now.
+            waker.wake();
             return;
         };
         loop {
@@ -111,6 +120,8 @@ pub(crate) fn watch(waker: &zalor_ui::Waker) {
         .spawn(poll)
     {
         log::warn!("cannot watch for power and data saving: {e}");
+        give_up();
+        drawn.wake();
     }
 }
 
@@ -146,6 +157,11 @@ mod tests {
         }
         assert_eq!(pokes.try_iter().count(), 1);
         assert!(super::answer(false), "somebody waits for it");
+        assert!(!super::restricted());
+        // Without a bus there is never an answer: nothing is held back.
+        super::ASKED.lock().unwrap().as_mut().unwrap().answered = None;
+        assert!(super::restricted());
+        super::give_up();
         assert!(!super::restricted());
     }
 

@@ -9,12 +9,13 @@
 //! With a finger a drag scrolls the log, so dragging selects only in the bubble the message
 //! menu's "Select text" opened ([`text_mode`]), which a bar with Copy and Done ends.
 
+use crate::platform::outward::{Dragged, TextAction, pulled};
 use crate::tokens::{radius, text};
 use std::ops::Range;
 use std::sync::Arc;
 
 use egui::epaint::text::cursor::CCursor;
-use egui::{Context, FontId, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
+use egui::{Context, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
 use zalor_model::recall::{MAX_PER_DELETE, MAX_PER_RECALL, MAX_SELECTED};
 use zalor_model::{ConvId, Message, State};
 
@@ -139,8 +140,11 @@ pub(crate) fn text_bar(ctx: &Context, state: &State, messages: &[&Message], area
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(t("msg.select_text"));
+                    if let Some(text) = &selected {
+                        outward_buttons(ui, text);
+                    }
                     let copy =
                         Button::secondary(t("msg.select_text_copy")).enabled(selected.is_some());
                     if ui.add(copy).clicked()
@@ -158,6 +162,36 @@ pub(crate) fn text_bar(ctx: &Context, state: &State, messages: &[&Message], area
                 });
             });
         });
+}
+
+/// Android's Translate and Define on the selection, and a handle that drags it to another app.
+fn outward_buttons(ui: &mut Ui, text: &str) {
+    let Some(platform) = crate::platform::get() else {
+        return;
+    };
+    let id = egui::Id::unique("zalor-text-actions");
+    // Asked once per selection mode: the answer crosses into Java.
+    let actions = ui.data(|d| d.get_temp::<Vec<TextAction>>(id));
+    let actions = actions.unwrap_or_else(|| {
+        let actions = platform.text_actions();
+        ui.data_mut(|d| d.insert_temp(id, actions.clone()));
+        actions
+    });
+    for action in actions {
+        let label = match action {
+            TextAction::Translate => t("msg.system_translate"),
+            TextAction::Define => t("msg.system_define"),
+        };
+        if ui.add(Button::secondary(label)).clicked() {
+            platform.text_action(action, text);
+        }
+    }
+    if platform.drags_out() {
+        let handle = ui.add(Button::secondary(t("msg.drag_out")));
+        if pulled(ui, handle.rect) {
+            platform.drag_out(Dragged::Text(text.to_owned()));
+        }
+    }
 }
 
 /// The source text of the characters of `galley` between `a` and `b` (either order): an emoji
@@ -404,7 +438,7 @@ pub(crate) fn row_overlay(ui: &Ui, uid: u64, rect: Rect, bubble: Rect) {
             centre,
             egui::Align2::CENTER_CENTER,
             icons::CHECK,
-            FontId::proportional(text::BADGE),
+            crate::theme::regular(text::BADGE),
             crate::tokens::overlay::FG,
         );
     } else {

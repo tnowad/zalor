@@ -2,11 +2,11 @@
 
 ## zalor cannot connect
 
-- **No internet connection. Please check your computer connection**: check your network, then
+- **No internet connection. Please check your network**: check your network, then
   press **Reconnect now**.
 - Disconnected because another Zalo Web/PC session took over: close Zalo PC or Zalo Web, then
   press **Reconnect**. Only one can be connected.
-- **Session expired**: press **Log in** and scan the code again.
+- **You have been signed out**: press **Sign in** and scan the code again.
 
 ## Messages are missing
 

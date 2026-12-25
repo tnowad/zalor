@@ -432,11 +432,8 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
             ui.scope_id().with(("option", row.id)),
             if open { Sense::click() } else { Sense::hover() },
         );
-        if open
-            && response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-        {
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if open && crate::front::one_press(&response) {
             action = Some(PollAction::Vote(row.id));
         }
     }
@@ -539,7 +536,7 @@ pub fn reminder_card(
     if group && r.only_me {
         ui.label(
             RichText::new(t("tools.only_me"))
-                .size(text::CAPTION)
+                .size(crate::theme::scaled(text::CAPTION))
                 .color(p.text_secondary),
         );
     }
@@ -620,7 +617,7 @@ pub fn note_row(ui: &mut Ui, state: &State, n: &Note) -> bool {
             });
             ui.label(
                 RichText::new(format!("{by} · {}", when(n.edited)))
-                    .size(text::CAPTION)
+                    .size(crate::theme::scaled(text::CAPTION))
                     .color(p.text_secondary),
             );
         })

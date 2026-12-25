@@ -542,6 +542,154 @@ fn a_stored_backup_key_that_cannot_be_removed_is_tried_again() {
     assert_eq!(present(h.dir.path(), &left), left);
 }
 
+/// `zalor logout` while the app runs: the app signs out as if it had been asked to, and leaves
+/// the stored session, which is now a later login's, alone.
+#[test]
+fn a_sign_out_by_another_process_signs_the_app_out_the_same() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    put(h.dir.path(), &kept_files());
+    put(h.dir.path(), &shared_files());
+    // What the other process does, then a login of its own.
+    zalo_client::session::note_signed_out(h.dir.path(), UID).unwrap();
+    let cleared = h.cleared.load(std::sync::atomic::Ordering::SeqCst);
+    h.run_until("signed out", |s, _| {
+        matches!(s.session(), ModelSession::SignedOut)
+    });
+    wait_for_removal(&mut h);
+    assert_eq!(h.cleared.load(std::sync::atomic::Ordering::SeqCst), cleared);
+    assert!(h.store.lock().unwrap().is_some());
+    assert_signed_out_cleanly(&h);
+}
+
+/// A note of an earlier sign-out that cannot be removed does not sign the new sign-in out, is
+/// said, and does not hide a later sign-out.
+#[cfg(unix)]
+#[test]
+fn a_sign_in_wins_over_an_older_note_that_cannot_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let device = device();
+    let mut notes = PathBuf::new();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |root| {
+            zalo_client::session::note_signed_out(root, UID).unwrap();
+            notes = root.join("signed-out");
+            mode(&notes, 0o500);
+        },
+    );
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    let said = zalor_ui::i18n::t("err.signed_out_note");
+    h.run_until("the warning", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::Error { message } if message == said))
+    });
+    // At least one look of the runner for a sign-out elsewhere.
+    std::thread::sleep(Duration::from_secs(6));
+    while let Ok(event) = h.events.try_recv() {
+        assert!(
+            !matches!(event, ClientEvent::LoggedOut { .. }),
+            "signed out"
+        );
+        h.state.apply(event);
+    }
+    assert!(h.state.account().is_some());
+    // `zalor logout`, once the folder can be written again.
+    mode(&notes, 0o700);
+    zalo_client::session::note_signed_out(h.dir.path(), UID).unwrap();
+    h.run_until("signed out", |s, _| {
+        matches!(s.session(), ModelSession::SignedOut)
+    });
+    wait_for_removal(&mut h);
+}
+
+/// A pasted picture still being copied while the session expires and another account signs in:
+/// logging in again does not wait for it, and it is kept in its own account's queue.
+/// The same when that other account then signs out, which is not a sign-out of the first.
+#[test]
+fn a_copy_under_way_as_another_account_signs_in_is_kept() {
+    for then_signs_out in [false, true] {
+        copy_under_way_as_another_account_signs_in(then_signs_out);
+    }
+}
+
+fn copy_under_way_as_another_account_signs_in(then_signs_out: bool) {
+    use crate::real::stores::outbox_store as store;
+    use zalor_model::{LocalId, MediaSource, OutgoingItem};
+
+    let (mut h, _conn) = restored();
+    let hold = h.dir.path().join("hold-copy");
+    std::fs::write(&hold, b"").unwrap();
+    let data = b"a pasted file".to_vec();
+    h.send(Command::Attach(zalor_model::AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![OutgoingItem {
+            local_id: LocalId(1_800_000_000_900),
+            source: MediaSource::Bytes {
+                data: data.clone().into(),
+                name: "paste.bin".into(),
+            },
+            size: data.len() as u64,
+        }],
+    }));
+    let deadline = Instant::now() + WAIT;
+    while store::load(h.dir.path(), UID).is_empty() {
+        assert!(Instant::now() < deadline, "not queued");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.http
+        .push_ok(&url::<GetGroupRecent>(), 200, &api_error(600));
+    for command in h.state.open_conversation(&g1()) {
+        h.send(command);
+    }
+    h.run_until("the expiry", |s, _| s.session_expired());
+    qr_login_replies(&h.http, OTHER);
+    let command = h.state.log_in_again().expect("expired");
+    h.send(command);
+    h.run_until("the other account", |s, _| {
+        s.account().is_some_and(|a| a.user_id.as_str() == OTHER)
+    });
+    while let Ok(event) = h.events.try_recv() {
+        h.state.apply(event);
+    }
+    if then_signs_out {
+        h.send(Command::Logout);
+        h.run_until("signed out", |s, _| {
+            matches!(s.session(), ModelSession::SignedOut)
+        });
+    }
+    std::fs::remove_file(&hold).unwrap();
+    let copy = h.dir.path().join("outbox/100/1800000000900/paste.bin");
+    let deadline = Instant::now() + WAIT;
+    let kept = || {
+        store::load(h.dir.path(), UID)
+            .iter()
+            .flat_map(|i| i.payload.files())
+            .any(|f| f.path.ends_with("1800000000900/paste.bin"))
+    };
+    while !kept() {
+        assert!(Instant::now() < deadline, "the picture is in no queue");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(std::fs::read(copy).unwrap(), data);
+    // Nothing of its queue was said into the other sign-in.
+    std::thread::sleep(Duration::from_millis(200));
+    while let Ok(event) = h.events.try_recv() {
+        assert!(
+            !matches!(&event, ClientEvent::Outbox(entries) if !entries.is_empty()),
+            "the first account's queue was shown"
+        );
+    }
+}
+
 /// With a secret store: what is there is sealed at sign-in, and after sign-out neither the key
 /// nor a sealed file of the account is left, so that a copy made before can't be read.
 #[test]

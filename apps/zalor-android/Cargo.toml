@@ -19,6 +19,7 @@ demo = []
 [target.'cfg(target_os = "android")'.dependencies]
 zalo-call-media = { path = "../../crates/zalo-call-media" }
 zalo-client.workspace = true
+zalo-realtime.workspace = true
 zalo-redact.workspace = true
 # Voice message playback and recording (cpal, AAudio). Calls and the camera do not use the
 # desktop's cpal and nokhwa features: `src/media` gives the backend Android's own.

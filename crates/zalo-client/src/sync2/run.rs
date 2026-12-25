@@ -293,7 +293,9 @@ async fn list_conversations<I: SyncIo>(
     .await?;
     let mut convs = Conversations::new();
     for chunk in &out.chunks {
-        let decoded = history::parse_conversation_chunk(chunk)
+        // The phone's bytes: a panic fails the sync, which says so.
+        let decoded = zalo_redact::catching(|| history::parse_conversation_chunk(chunk))
+            .map_err(|_| SyncError::Decode("conversation chunk: unreadable".into()))?
             .map_err(|e| SyncError::Decode(format!("conversation chunk: {e}")))?;
         for c in decoded.conversations {
             convs.insert(c.partition(), c);
@@ -326,7 +328,9 @@ fn message_queries(convs: &Conversations, from: u64) -> Vec<Query> {
 fn add_messages(messages: &mut Messages, chunks: &[Vec<u8>]) -> Result<usize, SyncError> {
     let mut count = 0;
     for chunk in chunks {
-        let decoded = history::parse_message_chunk(chunk)
+        // The phone's bytes: a panic fails the sync, which says so.
+        let decoded = zalo_redact::catching(|| history::parse_message_chunk(chunk))
+            .map_err(|_| SyncError::Decode("message chunk: unreadable".into()))?
             .map_err(|e| SyncError::Decode(format!("message chunk: {e}")))?;
         for p in decoded.partitions {
             let entry = messages.entry(p.id).or_default();

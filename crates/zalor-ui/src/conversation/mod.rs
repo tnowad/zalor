@@ -3,6 +3,7 @@
 pub(crate) mod away_bar;
 pub(crate) mod chat_bg;
 pub(crate) mod composer;
+pub(crate) mod date_offer;
 pub(crate) mod e2ee;
 pub(crate) mod history_jump;
 pub(crate) mod info_panel;
@@ -43,6 +44,11 @@ pub enum ConversationAction {
     Log(LogAction),
     /// The user asked to sync the history from the phone (from the empty-chat notice).
     SyncFromPhone,
+    /// Keep a reminder of the message `uid` at `at`, on this device.
+    RemindAt {
+        uid: u64,
+        at: i64,
+    },
     /// The call button of a 1-1 chat.
     Call,
     /// The video call button of a 1-1 chat.
@@ -530,9 +536,13 @@ fn header_buttons(
             crate::components::menu_body(ui, |ui| {
                 for &tool in &tools.more {
                     let look = tool_look(tool, state, direct, restricted, chrome);
-                    let entry = egui::Button::new(format!("{}  {}", look.icon, look.label))
-                        .selected(look.active);
-                    if ui.add_enabled(look.enabled, entry).clicked() {
+                    let clicked = ui
+                        .add_enabled_ui(look.enabled, |ui| {
+                            crate::components::menu::toggle(ui, look.active, look.icon, look.label)
+                                .clicked()
+                        })
+                        .inner;
+                    if clicked {
                         actions.push(tool.action());
                         ui.close();
                     }
@@ -658,6 +668,14 @@ impl ConversationView {
         }
         self.log.set_highlight(self.search.highlight());
         crate::e2ee::notice(ui, state, conv);
+        {
+            use crate::diagnostics::hints::{self, Hint};
+            if hints::armed(ui.ctx(), Hint::Message) {
+                egui::Panel::top("zalor-message-hint")
+                    .show_separator_line(false)
+                    .show(ui, |ui| hints::show(ui, Hint::Message));
+            }
+        }
         if let Some(uid) = self.away.show(ui, state, conv) {
             self.log.jump_to(uid);
         }
@@ -679,6 +697,24 @@ impl ConversationView {
                     PinAction::Unpin(msg) => actions.push(ConversationAction::Unpin(msg)),
                     PinAction::ToTop(msg) => actions.push(ConversationAction::PinToTop(msg)),
                 }
+            }
+        }
+
+        if let Some(offer) = date_offer::wanted(ui.ctx(), state, conv) {
+            let pressed = egui::Panel::top("zalor-date-offer")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::palette(ui).page_bg)
+                        .inner_margin(egui::Margin::symmetric(pad::M, pad::XXS)),
+                )
+                .show(ui, |ui| date_offer::show(ui, conv, offer))
+                .inner;
+            if let date_offer::Pressed::Keep(offer) = pressed {
+                actions.push(ConversationAction::RemindAt {
+                    uid: offer.uid,
+                    at: offer.at,
+                });
             }
         }
 
@@ -875,6 +911,19 @@ impl ConversationView {
     /// The composer's lists and voice recording, for Back.
     pub fn composer(&self) -> &Composer {
         &self.composer
+    }
+
+    /// The server id of the message the log of `conv` is held at, and how far below its top;
+    /// `None` at the newest message.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn place(&self, conv: &ConvId, state: &zalor_model::State) -> Option<(String, f32)> {
+        self.log.place(conv, state)
+    }
+
+    /// Scrolls the log of `conv` there when it is next drawn.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn resume_at(&mut self, conv: &ConvId, message: String, delta: f32) {
+        self.log.resume_at(conv, message, delta);
     }
 
     pub fn composer_mut(&mut self) -> &mut Composer {

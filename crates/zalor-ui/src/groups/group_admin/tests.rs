@@ -1033,6 +1033,41 @@ fn a_member_of_a_send_locked_group_sees_the_notice_instead_of_the_input() {
 }
 
 #[test]
+fn a_picture_pasted_where_only_admins_write_says_so_and_only_in_that_chat() {
+    let ctx = context();
+    let (model, _rx) = rig("me");
+    lock(&model);
+    let core = model.lock();
+    let mut composer = crate::composer::Composer::default();
+    let note = crate::i18n::t("composer.paste_locked");
+    let paste = egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled(
+        [4, 4],
+        egui::Color32::RED,
+    )));
+    let mut shown = |events: Vec<egui::Event>, chat: &ConvId| {
+        let input = egui::RawInput {
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            composer.show(ui, core.state(), chat);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            if let Shape::Text(t) = &clipped.shape {
+                texts.push(t.galley.job.text.clone());
+            }
+        }
+        texts.iter().any(|t| t.contains(&*note))
+    };
+    assert!(!shown(Vec::new(), &conv()));
+    assert!(shown(vec![paste], &conv()));
+    assert!(shown(Vec::new(), &conv()), "it stays in its chat");
+    assert!(!shown(Vec::new(), &ConvId::new("u:7")));
+}
+
+#[test]
 fn highlighted_admin_messages_are_outlined_and_badged() {
     let ctx = context();
     crate::theme::apply(&ctx);
@@ -1074,4 +1109,63 @@ fn highlighted_admin_messages_are_outlined_and_badged() {
     assert_eq!(outlines(&model), 0, "off until the group turns it on");
     lock(&model);
     assert_eq!(outlines(&model), 1, "the owner's message only");
+}
+
+#[test]
+fn every_dialog_fits_a_finger() {
+    for (what, asked) in [
+        ("group-admin-members", Request::Members(conv())),
+        ("group-admin-settings", Request::Settings(conv())),
+        ("group-admin-link", Request::Link(conv())),
+        ("group-admin-join", Request::JoinLink(None)),
+        ("group-admin-confirm", Request::Disband(conv())),
+        ("group-admin-analyzer", Request::Analyzer(conv())),
+        (
+            "group-admin-storage",
+            Request::Storage(conv(), StorageTab::Files),
+        ),
+    ] {
+        let (model, _rx) = rig("o");
+        let mut core = model.lock();
+        core.apply(ClientEvent::GroupAdmin(AdminEvent::Loaded {
+            conv: conv(),
+            description: "Một lời giới thiệu nhóm khá dài để phải xuống dòng".into(),
+            settings: GroupSettings::default(),
+            link: None,
+            pending: Vec::new(),
+            blocked: Vec::new(),
+            profiles: Vec::new(),
+        }));
+        let mut admin = GroupAdminUi::default();
+        admin.open(&mut core, asked);
+        crate::responsive_tests::fits_a_finger(what, |ui| admin.show(ui.ctx(), &mut core));
+    }
+}
+
+/// The group dialog `request` opens, over a history with pictures, files and links.
+fn dialog_of(request: &Request) -> impl FnMut(&mut egui::Ui) + use<> {
+    let (model, commands) = rig("o");
+    with_history(&model, time_fmt::now().millis());
+    let mut admin = GroupAdminUi::default();
+    admin.open(&mut model.lock(), request.clone());
+    move |ui| {
+        let _kept = &commands;
+        admin.show(ui.ctx(), &mut model.lock());
+    }
+}
+
+#[test]
+fn the_menus_of_the_members_fit() {
+    let menus = crate::menu_check::menus_fit("members", 1, || dialog_of(&Request::Members(conv())));
+    crate::menu_check::assert_opens(&menus, "Remove from group");
+}
+
+#[test]
+fn the_menus_of_the_shared_storage_fit() {
+    for tab in [StorageTab::Media, StorageTab::Files, StorageTab::Links] {
+        let menus = crate::menu_check::menus_fit("storage", 1, || {
+            dialog_of(&Request::Storage(conv(), tab))
+        });
+        crate::menu_check::assert_opens(&menus, "Delete for me");
+    }
 }

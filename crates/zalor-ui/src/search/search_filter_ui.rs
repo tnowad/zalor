@@ -447,4 +447,23 @@ mod tests {
         let list = senders_of([UserId::new("b")].iter(), Some(&me), |_| "B".into());
         assert_eq!(list.len(), 1);
     }
+
+    #[test]
+    fn the_menus_of_the_search_filters_fit() {
+        let senders = [
+            (UserId::new("me"), "Me".to_owned()),
+            (UserId::new("2"), "An".to_owned()),
+        ];
+        for (chips, words) in [(Chips::Sender, "Mention"), (Chips::FileType, "PowerPoint")] {
+            let menus = crate::menu_check::menus_fit("search filters", 1, || {
+                let (mut row, mut filter) = (FilterRow::default(), Filter::default());
+                let senders = senders.clone();
+                move |ui: &mut Ui| {
+                    row.show(ui, &mut filter, chips, &senders);
+                }
+            });
+            crate::menu_check::assert_opens(&menus, words);
+            crate::menu_check::assert_opens(&menus, "Yesterday");
+        }
+    }
 }

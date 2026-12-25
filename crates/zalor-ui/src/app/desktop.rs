@@ -251,6 +251,11 @@ impl UiApp {
                 waiting: None,
             });
         }
+        // In the tray or minimised no frame may come: what was shown as deleted goes now.
+        if !self.lifecycle.visible() && self.gallery.has_pending() {
+            let model = self.model.clone();
+            self.gallery_closing(ctx, &mut model.lock());
+        }
         if !self.lock.is_locked() {
             let model = self.model.clone();
             let mut core = model.lock();
@@ -260,6 +265,11 @@ impl UiApp {
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
             self.apply_effects(ctx, effects);
+        }
+        {
+            let model = self.model.clone();
+            let core = model.lock();
+            self.follow_idle(ctx, core.state());
         }
         self.release_unseen_mic();
         self.sync();
@@ -565,8 +575,8 @@ pub(super) fn counted_unread_with(
 /// How many unread conversations the tray menu lists.
 const TRAY_UNREAD_LIST: usize = 5;
 
-/// Sends the peer's current video picture to the call's chat as a photo.
-pub(super) fn send_snapshot(core: &mut ModelCore) {
+/// Puts the peer's current video picture into the message box of the call's chat.
+pub(super) fn keep_snapshot(app: &mut UiApp, core: &mut ModelCore) {
     let Some(conv) = core.state().call().map(|c| c.conv.clone()) else {
         return;
     };
@@ -575,16 +585,10 @@ pub(super) fn send_snapshot(core: &mut ModelCore) {
     };
     let size = [picture.width as usize, picture.height as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
-    let (png, dims) = match crate::attach::pick::color_image_png(&image) {
-        Ok(x) => x,
-        Err(e) => {
-            log::warn!("call: cannot encode the snapshot: {e}");
-            return;
-        }
-    };
-    let photo = crate::attach::pick::photo_from_png("call-snapshot.png", png, dims);
-    let command = core
-        .state_mut()
-        .send_photos(&conv, vec![photo], false, crate::time_fmt::now());
-    core.dispatch_all(command);
+    match app.popouts.composer_of(&conv) {
+        Some(composer) => composer.add_picture(&conv, image),
+        None => app.conversation.composer_mut().add_picture(&conv, image),
+    }
+    app.attach
+        .say(crate::i18n::t("callline.snapshot_kept").to_owned());
 }

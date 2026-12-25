@@ -1,6 +1,6 @@
 //! Pictures from the network (avatars, photos, video posters, stickers) as egui textures.
 //!
-//! The UI does no network I/O (docs/ui-reference.md §5 step 10). Drawing code asks
+//! The UI does no network I/O. Drawing code asks
 //! [`texture`] (or [`full_texture`] for the image viewer) for a URL; if the model has no bytes
 //! for it yet, the URL is noted, and after the frame [`after_frame`] turns the noted URLs into
 //! [`zalor_model::Command::FetchMedia`]. When the bytes arrive
@@ -19,6 +19,12 @@ pub(crate) mod qr_scan;
 pub(crate) mod video_viewer;
 pub(crate) mod voice;
 pub(crate) mod voice_rec;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "read by the Android app only")
+)]
+pub mod voice_remote;
 pub(crate) mod voice_text_ui;
 
 use std::collections::HashMap;
@@ -30,43 +36,30 @@ use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui};
 use zalor_model::{Command, Media, State};
 
 use crate::picture;
+use crate::platform::budget;
 
-/// Textures kept at most; the least recently used go first. This is a hard ceiling on the
-/// number of entries, but [`MAX_CACHE_BYTES`] is what normally binds (see [`evict`]).
-const MAX_TEXTURES: usize = 300;
-/// Approximate bytes of the `Ready` textures kept at most. An uploaded RGBA8 texture costs four
-/// bytes per pixel on the CPU and again on the GPU, so this bounds the cache to about 64 MB of
-/// each; without it, 300 entries of the (old) 1024 px inline size could retain hundreds of MB.
-/// A phone gets half: it has less to give, and shows fewer pictures at once.
-const MAX_CACHE_BYTES: usize = if cfg!(target_os = "android") {
-    32 * 1024 * 1024
-} else {
-    64 * 1024 * 1024
-};
 /// Inline pictures (avatars, chat photos, posters, stickers) fit this many pixels on their longer
 /// side. Chat pictures and avatars are drawn well under 512 logical pixels, so this keeps them
 /// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming
-/// the image viewer uses [`MAX_FULL_SIDE`] instead.
+/// the image viewer uses [`budget::full_side`] instead.
 const MAX_SIDE: u32 = 512;
-/// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
-/// 16 MB rather than the 64 MB a 4096 px picture would cost.
-const MAX_FULL_SIDE: u32 = 2048;
-/// Decoder threads (native only; the web decodes inline, see [`lookup`]).
-#[cfg(not(target_arch = "wasm32"))]
-const DECODERS: usize = 2;
+const MAX_THUMB_SIDE: u32 = 256;
 
 /// How large a texture of a URL is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Size {
     Inline,
     Full,
+    /// A gallery tile: a screenful of them fits the cache.
+    Thumb,
 }
 
 impl Size {
     fn max_side(self) -> u32 {
         match self {
             Self::Inline => MAX_SIDE,
-            Self::Full => MAX_FULL_SIDE,
+            Self::Full => budget::full_side(),
+            Self::Thumb => MAX_THUMB_SIDE,
         }
     }
 }
@@ -131,13 +124,31 @@ struct Cache {
     moved: std::collections::HashMap<String, String>,
     /// URLs whose bytes went to a decoder and can leave the model.
     taken: Vec<String>,
+    /// The encoded bytes of the last full-size pictures, newest last: reading their text
+    /// ([`full_bytes`]) needs no second fetch.
+    full: Vec<(String, Arc<[u8]>)>,
     #[cfg(not(target_arch = "wasm32"))]
     jobs: Option<Sender<Job>>,
     #[cfg(not(target_arch = "wasm32"))]
     done: Done,
 }
 
+/// How many full-size pictures' bytes are kept, and how much they may take together.
+const KEPT_FULL: usize = 3;
+const KEPT_FULL_BYTES: usize = 24 * 1024 * 1024;
+
 impl Cache {
+    fn keep_full(&mut self, url: &str, bytes: &Arc<[u8]>) {
+        self.full.retain(|(u, _)| u != url);
+        self.full.push((url.to_owned(), bytes.clone()));
+        while self.full.len() > 1
+            && (self.full.len() > KEPT_FULL
+                || self.full.iter().map(|(_, b)| b.len()).sum::<usize>() > KEPT_FULL_BYTES)
+        {
+            self.full.remove(0);
+        }
+    }
+
     fn holds(&self, url: &str) -> bool {
         let web = url.split_once("://").is_some_and(|(scheme, _)| {
             scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
@@ -188,7 +199,7 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, picture::Error> {
 fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
     let (tx, rx) = channel::<Job>();
     let rx = Arc::new(Mutex::new(rx));
-    for i in 0..DECODERS {
+    for i in 0..budget::decoders() {
         let (rx, done, ctx) = (rx.clone(), done.clone(), ctx.clone());
         let spawned = std::thread::Builder::new()
             .name(format!("zalor-decode-{i}"))
@@ -372,7 +383,7 @@ pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
     );
     let icon = ui.painter().layout_no_wrap(
         crate::icons::IMAGE.to_owned(),
-        egui::FontId::proportional(crate::tokens::text::HERO),
+        crate::theme::regular(crate::tokens::text::HERO),
         p.text_secondary,
     );
     let font = crate::theme::regular(crate::tokens::text::CAPTION);
@@ -418,9 +429,48 @@ pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ui.ctx(), state, url, Size::Inline)
 }
 
+/// The gallery tile's texture for `url`.
+pub(crate) fn thumb_texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ui.ctx(), state, url, Size::Thumb)
+}
+
 /// The full-size texture for `url` (the image viewer).
 pub fn full_texture(ctx: &Context, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ctx, state, url, Size::Full)
+}
+
+/// The encoded bytes of the picture at `url` that the viewer shows. `None` while they are
+/// fetched again (they are not kept for good), or for a picture that waits for a press.
+pub(crate) fn full_bytes(ctx: &Context, state: &State, url: &str) -> Option<Arc<[u8]>> {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.holds(url) {
+        return None;
+    }
+    if let Some((_, bytes)) = cache.full.iter().find(|(u, _)| u == url) {
+        return Some(bytes.clone());
+    }
+    match state.media(url) {
+        Some(Media::Loaded(bytes)) => {
+            cache.keep_full(url, bytes);
+            cache.taken.push(url.to_owned());
+            Some(bytes.clone())
+        }
+        None => {
+            if !cache.wanted.iter().any(|u| u == url) {
+                cache.wanted.push(url.to_owned());
+            }
+            None
+        }
+        Some(Media::Pending | Media::Failed) => None,
+    }
+}
+
+/// Drops the kept bytes: behind the lock, or signed out.
+pub(crate) fn forget_full(ctx: &Context) {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.full.clear();
 }
 
 /// Whether the picture at `url` failed to load or decode.
@@ -430,7 +480,7 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
     }
     let shared = shared(ctx);
     let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    [Size::Inline, Size::Full].iter().any(|s| {
+    [Size::Inline, Size::Full, Size::Thumb].iter().any(|s| {
         matches!(
             cache.entries.get(&(url.to_owned(), *s)),
             Some(Entry::Broken | Entry::TooLarge(..))
@@ -481,6 +531,10 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
         Some(Media::Pending | Media::Failed) => None,
         Some(Media::Loaded(bytes)) => {
             let bytes = bytes.clone();
+            if size == Size::Full {
+                cache.keep_full(url, &bytes);
+            }
+            crate::ocr::index::seen(ctx, url, &bytes);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let done = cache.done.clone();
@@ -505,7 +559,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
             #[cfg(target_arch = "wasm32")]
             {
                 // There are no worker threads on the web, so the picture is decoded inline. Chat
-                // pictures are small and capped at MAX_SIDE/MAX_FULL_SIDE, so this stays a short,
+                // pictures are small and capped at MAX_SIDE/the viewer's side, so this stays a short,
                 // one-frame hitch rather than a frozen tab.
                 cache.insert(key.clone(), Entry::Decoding);
                 cache.taken.push(url.to_owned());
@@ -585,10 +639,24 @@ fn animate_again(ctx: &Context, cache: &mut Cache, state: &mut State) -> Vec<Com
     commands
 }
 
-/// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]
-/// and [`MAX_TEXTURES`]. `Broken` entries cost no texture and `Decoding` ones are transient.
+/// The system is short of memory: every texture and animation the last frame did not show goes,
+/// to be fetched from the disk cache and decoded again when it is wanted. Any thread.
+#[cfg(target_os = "android")]
+pub(crate) fn trim(ctx: &Context) {
+    {
+        let shared = shared(ctx);
+        let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        evict_to(&mut cache, 0, 0);
+    }
+    crate::gif_anim::trim(ctx);
+    ctx.request_repaint();
+}
+
+/// Evicts least-recently-used `Ready` textures until the cache is under both limits of
+/// [`budget::textures`]. `Broken` entries cost no texture and `Decoding` ones are transient.
 fn evict(cache: &mut Cache) {
-    evict_to(cache, MAX_CACHE_BYTES, MAX_TEXTURES);
+    let (bytes, textures) = budget::textures();
+    evict_to(cache, bytes, textures);
 }
 
 /// [`evict`] with explicit limits, so tests need not allocate megabytes.
@@ -702,7 +770,9 @@ mod tests {
         let image = decode(&png(2048, 512)).unwrap();
         assert_eq!(image.size, [512, 128]);
         assert_eq!(
-            decode_max(&png(4096, 512), MAX_FULL_SIDE).unwrap().size,
+            decode_max(&png(4096, 512), budget::full_side())
+                .unwrap()
+                .size,
             [2048, 256]
         );
         assert!(decode(b"not a picture").is_err());

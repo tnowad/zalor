@@ -262,13 +262,25 @@ pub fn days(items: &[&Item]) -> Vec<NaiveDate> {
     days
 }
 
-/// "December 2026".
-pub fn month_label(month: NaiveDate) -> String {
+/// "December" / "Tháng 12", for a month from 1 to 12.
+pub(crate) fn month_name(month: u32) -> &'static str {
     const KEYS: [&str; 12] = [
         "month.1", "month.2", "month.3", "month.4", "month.5", "month.6", "month.7", "month.8",
         "month.9", "month.10", "month.11", "month.12",
     ];
-    format!("{} {}", t(KEYS[month.month0() as usize % 12]), month.year())
+    // The Vietnamese names carry the comma that stands before the year.
+    t(KEYS[(month.max(1) as usize - 1) % 12]).trim_end_matches(',')
+}
+
+/// "December 2026".
+pub fn month_label(month: NaiveDate) -> String {
+    let name = month_name(month.month());
+    let comma = if crate::i18n::language() == crate::i18n::Lang::Vi {
+        ","
+    } else {
+        ""
+    };
+    format!("{name}{comma} {}", month.year())
 }
 
 /// Biggest first; equal sizes keep their order (newest first).

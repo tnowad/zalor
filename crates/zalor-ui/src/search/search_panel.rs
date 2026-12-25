@@ -68,6 +68,8 @@ pub struct Told {
     pub scope: Option<SearchScope>,
     /// The words and filters, as the user would say them.
     pub asked: String,
+    /// The last page of results is shown: scrolling gets no more.
+    pub capped: bool,
 }
 
 /// Which sections the user expanded, and where the keys are.
@@ -90,6 +92,8 @@ pub struct SearchPanel {
     /// The message results, newest drawn first, and the one opened last: F3 goes on from it.
     messages: Vec<(ConvId, MsgId, Timestamp)>,
     opened: Option<usize>,
+    /// The line under the messages was on screen last frame and there is more to show.
+    pub at_end: bool,
 }
 
 /// The rows of one frame as they are drawn.
@@ -192,10 +196,11 @@ impl SearchPanel {
             self.names(ui, state, results, &mut rows);
         }
         self.message_groups(ui, state, results, &hits, &mut rows);
+        self.at_end = false;
         if told.searching {
             line(ui, t("find.searching"));
-        } else if told.scope.is_some_and(|s| s.more) {
-            line(ui, t("find.more"));
+        } else if !hits.is_empty() {
+            self.at_end = self.count_line(ui, results, hits.len(), told);
         }
         let picked = rows.picked;
         self.rows = drawn;
@@ -295,6 +300,32 @@ impl SearchPanel {
                 rows.drawn(ui, rect, clicked);
             }
         }
+    }
+
+    /// How many messages there are, under them. Returns whether it is on screen with more to
+    /// show.
+    fn count_line(&self, ui: &mut Ui, results: &SearchResults, shown: usize, told: &Told) -> bool {
+        // The type of a file is not in the counts, so the Files tab only knows what it lists.
+        let counted = results.per_conv.iter();
+        let total: usize = counted
+            .filter(|c| self.only.as_ref().is_none_or(|only| only == &c.conv))
+            .map(|c| c.count)
+            .sum();
+        let total = if self.files { shown } else { total.max(shown) };
+        let more = told.scope.is_some_and(|s| s.more);
+        let left = more || shown < total;
+        let key = match (left, told.capped, more) {
+            (false, _, _) => "find.count",
+            (true, true, _) => "find.count_capped",
+            (true, false, true) => "find.count_least",
+            (true, false, false) => "find.count_some",
+        };
+        let at_end = left && !told.capped;
+        let (shown, total) = (shown.to_string(), total.to_string());
+        let top = ui.cursor().top();
+        line(ui, &tf(key, &[("shown", &shown), ("n", &total)]));
+        let drawn = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+        at_end && ui.is_rect_visible(drawn)
     }
 
     /// Remembers which message was opened.
@@ -483,8 +514,12 @@ fn elide(ui: &Ui, mut job: LayoutJob, width: f32) -> std::sync::Arc<egui::Galley
 
 /// A result row, read aloud as `name`; `selected` when the keys are on it.
 fn row_frame(ui: &mut Ui, name: &str, selected: bool) -> (Rect, egui::Response) {
+    // Two lines of text, as tall as they are now.
+    let title = ui.fonts_mut(|f| f.row_height(&theme::regular(text::SUBTITLE)));
+    let second = ui.fonts_mut(|f| f.row_height(&theme::regular(text::BODY)));
+    let height = (13.0 + title + second + 7.0).max(ROW_HEIGHT);
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let p = theme::palette(ui);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let fill = rect.shrink2(vec2(4.0, 2.0));
@@ -607,7 +642,7 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit, selected: bool) -> 
     );
     crate::emoji_art::paint_galley(
         ui.painter(),
-        Pos2::new(left, rect.min.y + 31.0),
+        Pos2::new(left, rect.min.y + 13.0 + title.size().y),
         &snippet,
         p.text_secondary,
     );

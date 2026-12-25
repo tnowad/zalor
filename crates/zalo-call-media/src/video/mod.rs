@@ -5,6 +5,7 @@
 //!   and from RGBA, YUYV and NV12 (cameras) for the screen and the encoder.
 //! - [`codec`] has [`H264Encoder`] and [`H264Decoder`] over `OpenH264` (built from source,
 //!   BSD-2-Clause).
+//! - [`limits`] is what a stream may ask the decoder for; [`H264Decoder`] refuses more.
 //! - [`pipeline`] has [`VideoSender`] (frame rate gate, scaling to the rung, key frames on
 //!   request) and [`VideoReceiver`] (frame assembly, decoding, when to ask the peer for a key
 //!   frame).
@@ -13,12 +14,17 @@
 
 pub mod codec;
 pub mod frame;
+pub mod limits;
 pub mod pattern;
 pub mod pipeline;
 pub mod yuv420;
 
 #[cfg(feature = "camera")]
 pub mod camera;
+#[cfg(all(target_os = "linux", feature = "camera"))]
+pub mod portal;
+#[cfg(feature = "camera")]
+pub mod raw;
 
 pub use codec::{EncodedFrame, EncoderSettings, H264Decoder, H264Encoder, VideoError};
 pub use frame::{I420Frame, RgbaImage};

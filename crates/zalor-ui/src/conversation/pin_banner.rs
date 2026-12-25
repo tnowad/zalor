@@ -201,12 +201,10 @@ fn pin_row(
                 crate::components::menu_body(ui, |ui| {
                     to_top_item(ui, state, conv, pin, &mut actions);
                     // A group may reserve pinning to its owner and admins (`setTopicOnly`).
-                    if ui
-                        .add_enabled(
-                            state.may(conv, zalor_model::group_admin::Action::PinMessage),
-                            egui::Button::new(format!("{} {}", icons::PUSH_PIN, t("info.unpin"))),
-                        )
-                        .on_disabled_hover_text(t("gadmin.err_permission"))
+                    let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
+                    let why = t("gadmin.err_permission");
+                    let unpin = t("info.unpin");
+                    if crate::components::menu::entry_if(ui, may, icons::PUSH_PIN, unpin, why)
                         .clicked()
                     {
                         actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));
@@ -247,10 +245,14 @@ fn to_top_item(
             .is_some_and(|first| first.msg != pin.msg);
     let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
     if movable
-        && ui
-            .add_enabled(may, egui::Button::new(t("pin.to_top")))
-            .on_disabled_hover_text(t("gadmin.err_permission"))
-            .clicked()
+        && crate::components::menu::entry_if(
+            ui,
+            may,
+            icons::CARET_DOUBLE_UP,
+            t("pin.to_top"),
+            t("gadmin.err_permission"),
+        )
+        .clicked()
     {
         actions.push(RowAction::Pin(PinAction::ToTop(pin.msg.clone())));
         ui.close();
@@ -304,7 +306,7 @@ fn paint_pin_text(
             icon,
             0.0,
             egui::TextFormat {
-                font_id: egui::FontId::proportional(text::BODY),
+                font_id: crate::theme::regular(text::BODY),
                 ..text.clone()
             },
         );
@@ -485,5 +487,29 @@ mod tests {
             run(vec![press(false)]),
             vec![PinAction::Open(MsgId::new("2"))]
         );
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_pinned_message_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let pin = PinnedMessage {
+            msg: zalor_model::MsgId::new("m1"),
+            sender: zalor_model::UserId::new("2"),
+            sender_name: crate::test_support::LONG.into(),
+            preview: "Một tin nhắn được ghim, đủ dài để phải xuống dòng".into(),
+            ts: zalor_model::Timestamp(1_700_000_000_000),
+            pinned_at: zalor_model::Timestamp(0),
+            pinned_by: None,
+        };
+        fits_a_finger("zalor-pin-preview", |ui| {
+            show_preview(ui.ctx(), core.state(), &pin);
+        });
     }
 }

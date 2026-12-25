@@ -56,7 +56,7 @@ Android equivalents before the items below can be built there.
 - [ ] Live/animated emoji picker and "live emoji" setting — ❌ — full-screen or animated emoji effects; assets/protocol not traced — M — yes — key:live_emoji_title, live_emoji_setting; layout:live_emoji_picker_view; pref in `uuz`. Note: left: assets and protocol not traced
 
 ### 5. Media viewer and shared media
-- [ ] Text recognition in photos (select, copy, call numbers, open links) — ❌ — Android uses on-device ML Kit; desktop needs an OCR engine — L — yes — key:ocr_button_tooltip_desc; play-services-mlkit-text-recognition. Note: left: needs an OCR engine
+- [ ] Text recognition in photos (select, copy, call numbers, open links) — ❌ — Android uses on-device ML Kit; desktop needs an OCR engine — L — yes — key:ocr_button_tooltip_desc; play-services-mlkit-text-recognition. Note: left: needs an OCR engine. The desktop has one now (docs/ocr.md says why ML Kit was not taken and what would be needed).
 - [x] Minimisable / picture-in-picture video player — ✅ — the player goes to a draggable corner of the window (button or P) with play, restore and close; inside the window only; playback speed 0.5x to 2x (the pitch follows) — M — adapted — layout:draggable_video_view, minimizable_video_player_view
 - [x] Shared media: jump to a specific date, layouts (3/4 columns, by month, highlighted) — ✅ — by month, jump to a day, Auto/3/4 columns, multi-select and largest files, over the loaded history; no highlight layout — M — yes — key:media_store_media_setting_title_jump_to_day, media_store_media_setting_title_photo_layout
 - [ ] Collections / albums (group or My Documents: create, add messages/media/links, rename, delete) — ❌ — server feature, endpoints not traced; some limits may need zCloud — L — yes — key:album_create_new_new, btn_add_item_to_collection, my_docs_empty_collection_desc. Note: left: endpoints not traced
@@ -442,3 +442,18 @@ Socket (binary, little-endian; int=4, short=2, long=8 bytes (`vl20`); header f=3
 - 1799/1 status story: `short 0, int clientVersion, short 0, content, tags, int, long id, ...` (`elp`, `ql20` helpers)
 - trackingSource = `short id, short len, bytes` (`jl20.b`); exact per-field meanings above are read from code, never captured.
 - Other ids: see the lines above. `[I]` = inferred from caller names only.
+
+## Left over from screen reader, large screens and system integration
+
+- Nothing has run on a device: [device-checks.md](device-checks.md).
+- Foldables: no hinge or posture. Telling where the fold is needs Jetpack WindowManager, which
+  brings the Kotlin runtime into an app that has none. An unfolded screen narrower than 720 dp
+  shows one pane.
+- Dragging pictures or text out of zalor into another app.
+- "Translate" and the other system actions on text selected inside zalor: the selection is
+  egui's, and no system toolbar is shown for it.
+- TalkBack does not scroll a list by swiping past its end (the tree has no scroll containers).
+- Voice message controls work only while zalor is visible: the player lives in the UI's frames.
+  No media notification.
+- Android 16 (targetSdk 36) ignores orientation and size limits on large screens: check before
+  raising it.

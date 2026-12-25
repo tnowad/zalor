@@ -7,6 +7,7 @@
 
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
+use crate::composer::Composer;
 use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
@@ -37,6 +38,11 @@ fn viewport_id(conv: &ConvId) -> ViewportId {
 }
 
 impl Popouts {
+    /// Whether a voice message is being spoken in one of the windows.
+    pub(super) fn mic_live(&self) -> bool {
+        self.windows.iter().any(|w| w.view.composer().mic_live())
+    }
+
     /// Gives `conv` a window, or brings the one it has forward. What is typed for it and not
     /// sent moves there from `main`.
     pub fn open(&mut self, conv: &ConvId, main: &mut ConversationView, attach: &AttachUi) {
@@ -53,6 +59,12 @@ impl Popouts {
             edit: None,
             raise: false,
         });
+    }
+
+    /// The message box of `conv`'s own window, if it has one.
+    pub fn composer_of(&mut self, conv: &ConvId) -> Option<&mut Composer> {
+        let window = self.windows.iter_mut().find(|w| w.conv == *conv)?;
+        Some(window.view.composer_mut())
     }
 
     pub fn has(&self, conv: &ConvId) -> bool {

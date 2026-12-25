@@ -6,6 +6,7 @@
 //! by `build-apk.sh` next to this crate.
 #![cfg(target_os = "android")]
 
+mod alarms;
 mod backups;
 mod diagnostics;
 mod gallery;
@@ -16,11 +17,13 @@ mod media;
 mod notify;
 mod platform;
 mod vault;
+mod voice_controls;
 
 use std::time::Duration;
 
 use zalor_backend::cache;
 use zalor_model::{Command, VideoFeed};
+use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
     AndroidApp, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
     launch_android, set_qr_saver,
@@ -52,6 +55,7 @@ extern "Rust" fn android_main(app: AndroidApp) {
     // Panic messages can quote message text: scrubbed, and to logcat (stderr is discarded).
     zalo_redact::install_panic_hook_to(|text| log::error!("{text}"));
     zalor_ui::diagnostics::crash::install_hook();
+    vitals::mark("main");
     let status = match run(app) {
         Ok(()) => {
             zalor_ui::diagnostics::crash::clean_exit();
@@ -124,6 +128,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     platform::install(&app);
+    voice_controls::install(&app);
     guard::install(&app);
     if !live::DEMO {
         diagnostics::install(&app);
@@ -131,6 +136,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     // Trimmed videos go where the other passing copies go.
     zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
     platform::watch_saving();
+    platform::watch_power();
     zalor_ui::export_ui::set_local_data(zalor_backend::real::local_data());
     notify::install_call_hook();
     if !live::DEMO {
@@ -147,12 +153,14 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
         migrate_account_data(app.internal_data_path().as_deref());
     }
 
+    vitals::mark("folders and keys");
     let waker = Waker::new();
     let video = VideoFeed::new();
     let wake = waker.clone();
     video.set_notify(move || wake.wake());
     let (events, events_rx) = event_channel();
     let (client, commands) = live::spawn_client(events, &video)?;
+    vitals::mark("backend started");
     // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
     // login. The fake one waits to be asked.
     let model = SharedModel::new(
@@ -163,6 +171,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             ..ModelOptions::default()
         },
     );
+    voice_controls::watch_model(model.clone());
     notify::apply_file_prefs(&app);
     // The last run's chat list, before the first frame and any network call.
     let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {
@@ -171,7 +180,9 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
             .ok()
     });
+    vitals::mark("chat list from cache");
     backups::install(&app, &model, &waker);
+    alarms::install(&app, &model);
     // A paused app may be ended without another word: save at once.
     notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
     let (desktop, notices) = notify::start(&app, &waker, &model)?;

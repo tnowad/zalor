@@ -17,9 +17,11 @@ use zalo_client::Transport;
 use zalo_client::api::GroupInfo;
 use zalo_client::group_sync;
 use zalo_client::list_cache::{ListCache, MemberEntry};
+use zalo_realtime::ThreadKind;
 
-use super::map::now_ms;
+use super::map::{self, now_ms};
 use super::{Live, group_avatars};
+use zalor_model::ClientEvent;
 
 /// Makes sure one version-check timer runs per session.
 #[derive(Default)]
@@ -124,6 +126,29 @@ fn until_check(due_ms: u64, now_ms: u64, after_check: bool) -> Duration {
     }
 }
 
+/// The check asked for at start-up, ahead of its day: an overdue one is the timer's, which is
+/// about to run it.
+pub(in crate::real) async fn check_if_not_due<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    let due = live.list_cache().next_group_check_ms();
+    if due > now_ms() {
+        check_versions(live).await;
+    }
+}
+
+/// The groups the account is in, as the model is told.
+pub(in crate::real) fn listed<'a>(
+    ids: impl IntoIterator<Item = &'a String>,
+    fresh: bool,
+) -> ClientEvent {
+    let groups = ids
+        .into_iter()
+        .map(|id| map::conv_id(ThreadKind::Group, id));
+    ClientEvent::GroupsListed {
+        groups: groups.collect(),
+        fresh,
+    }
+}
+
 /// The version check: `getlg/v4`, then `getmg-v2` for changed groups only. On a failure the
 /// list time is not moved, so the timer retries after a minute.
 pub(in crate::real) async fn check_versions<T: Transport + 'static>(live: &Arc<Live<T>>) {
@@ -151,6 +176,8 @@ pub(in crate::real) async fn check_versions<T: Transport + 'static>(live: &Arc<L
         current.groups_updated_ms = cache.groups_updated_ms;
     }
     live.save_list_cache();
+    let event = listed(live.list_cache().group_ids.keys(), true);
+    live.emit(event);
     let groups = cached(live, &changed.fetched);
     live.names().learn_groups(&groups);
     group_avatars::spawn(live, &groups);

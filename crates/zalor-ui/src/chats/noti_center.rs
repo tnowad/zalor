@@ -413,16 +413,24 @@ impl NotiCenter {
         }
         response.context_menu(|ui| {
             menu_body(ui, |ui| {
-                if ui.button(t("star.jump")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::CHAT_CIRCLE, t("star.jump"))
+                    .clicked()
+                {
                     self.selected = Some(key.clone());
                     acts.push(RowAct::Open);
                     ui.close();
                 }
-                if r.unread && ui.button(t("noti.mark_read")).clicked() {
+                if r.unread
+                    && crate::components::menu::entry(ui, crate::icons::CHECK, t("noti.mark_read"))
+                        .clicked()
+                {
                     acts.push(RowAct::MarkRead);
                     ui.close();
                 }
-                if r.deletable && ui.button(t("noti.delete")).clicked() {
+                if r.deletable
+                    && crate::components::menu::danger(ui, crate::icons::X, t("noti.delete"))
+                        .clicked()
+                {
                     acts.push(RowAct::Delete);
                     ui.close();
                 }
@@ -624,5 +632,17 @@ mod tests {
             assert_eq!(entry_chips(ui), None);
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_row_menu_fits() {
+        let menus = crate::menu_check::menus_fit("notification centre", 1, || {
+            let state = state();
+            let mut page = NotiCenter::default();
+            move |ui: &mut Ui| {
+                page.show(ui, &state, time_fmt::now());
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Mark as read");
     }
 }

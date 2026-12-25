@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 pub(super) use tasks::*;
 pub(super) use write::*;
+pub(crate) use write::{candidates, safe_name};
 
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -408,6 +409,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         if let Some(kept) = known_file(&live, &url).await
             && live.fence.write(|| std::fs::copy(&kept, &path).is_ok()) == Some(true)
         {
+            zalor_model::origin::mark_received(&path);
             return Ok(path);
         }
         // A fetch cancelled half way drops this guard and takes the partial file with it.
@@ -451,6 +453,8 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
                 return Err(e);
             }
         }
+        // The player can hand this file to the system's player.
+        zalor_model::origin::mark_received(&path);
         partial.keep();
         Ok(path)
     }

@@ -8,7 +8,7 @@
 //!
 //! The process outlives the window: with close-to-tray on, closing the window destroys it (or, on
 //! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.
-//! `launch` returns only when the app quits (docs/stage2-ui.md §5).
+//! `launch` returns only when the app quits (docs/architecture.md).
 //!
 //! Window placement is saved in Settings and restored at startup; a start that never reaches its
 //! window leaves a marker behind, so the next one runs in safe mode ([`startup`]).
@@ -27,11 +27,12 @@ mod notify;
 #[cfg(target_os = "linux")]
 mod saver;
 #[cfg(feature = "call-camera")]
-mod scan_camera;
 mod settings;
 mod speech;
 mod startup;
 mod system;
+#[cfg(all(test, target_os = "linux"))]
+mod test_bus;
 mod tray;
 mod update;
 
@@ -286,7 +287,12 @@ fn main() -> ExitCode {
         .as_deref()
         .map(settings::load)
         .unwrap_or_default();
+    // Wrong tries of the app lock survive a restart.
+    if !fake && let Some(dir) = &config_dir {
+        zalor_ui::app_lock_ui::keep_tries_in(dir);
+    }
     zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
+    let quiet_hours = loaded.app_prefs().notify.dnd;
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.
     zalor_ui::i18n::set_language(loaded.app_prefs().effective_language());
@@ -295,7 +301,7 @@ fn main() -> ExitCode {
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
     #[cfg(feature = "call-camera")]
-    scan_camera::register();
+    zalor_backend::scan_camera::register(|| Ok(()));
     zalor_ui::call_devices_ui::load();
     #[cfg(target_os = "linux")]
     saver::watch(&waker);
@@ -361,6 +367,16 @@ fn main() -> ExitCode {
         }
     };
     let model = SharedModel::new(Box::new(commands), &model_options(fake, &video));
+    model.lock().set_quiet_hours(quiet_hours);
+    // A reminder is not taken as said while its notification would not show.
+    let held = settings.clone();
+    model.lock().set_reminder_hold(move |now| {
+        let s = held.get();
+        !s.notifications
+            || s.paused_at(now)
+            || s.dnd_until_ms > now
+            || notify::silenced_by_system(&s)
+    });
     // Notification "Mark as read" and reply need no frame.
     shell.attach_model(model.clone());
     // The media keys and the shell's now-playing view (MPRIS); the UI feeds the hub.

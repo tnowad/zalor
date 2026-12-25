@@ -51,7 +51,7 @@ log.workspace = true
 env_logger.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Desktop integration (docs/stage2-ui.md §4.4 step 6): single instance, settings, notifications,
+# Desktop integration (docs/architecture.md): single instance, settings, notifications,
 # tray. All pure Rust on Linux (zbus, no libdbus or GTK).
 interprocess = "2.2"
 directories.workspace = true
@@ -177,6 +177,8 @@ section = "net"
 priority = "optional"
 # dpkg-shlibdeps fills in the shared-library dependencies ($auto).
 depends = "$auto, hicolor-icon-theme"
+# Copy text from photos (docs/ocr.md).
+suggests = "tesseract-ocr, tesseract-ocr-vie"
 recommends = "desktop-file-utils, xdg-desktop-portal, gnome-keyring | kwalletmanager, pipewire-alsa | pulseaudio-alsa, libvulkan1, mesa-vulkan-drivers"
 assets = [
     ["target/release/zalor-desktop", "usr/bin/", "755"],

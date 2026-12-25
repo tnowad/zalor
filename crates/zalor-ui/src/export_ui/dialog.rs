@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use chrono::{Datelike, NaiveDate};
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_export::{
     Formats, Include, Options, Progress, Summary, Target, Watch, parse_date, safe_name,
@@ -16,7 +17,7 @@ use zalor_model::storage::FilePrefs;
 use zalor_model::{ConvId, State, UserId};
 
 use super::data::{AppSource, Loaded};
-use super::{LOCAL, UiWords};
+use super::{LOCAL, LocalData, UiWords};
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::radio::Radio;
@@ -55,6 +56,20 @@ pub(super) struct Form {
     pub unencrypted_ok: bool,
 }
 
+/// A day typed as DD/MM/YYYY or YYYY-MM-DD. A year of two digits is not taken for one.
+fn day(text: &str) -> Option<NaiveDate> {
+    let text = text.trim();
+    crate::search_filter_ui::parse_date(text)
+        .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+        .filter(|d| d.year() >= 1000)
+}
+
+/// The start of that day here, or of the day after it.
+fn instant(text: &str, after: bool) -> Option<i64> {
+    let day = day(text)?.format("%Y-%m-%d").to_string();
+    parse_date(&day, after, None)
+}
+
 impl Form {
     pub(super) fn new(single: Option<ConvId>) -> Self {
         Self {
@@ -91,7 +106,23 @@ impl Form {
     fn dates_ok(&self) -> bool {
         [&self.from, &self.to]
             .iter()
-            .all(|d| d.trim().is_empty() || parse_date(d, false, None).is_some())
+            .all(|d| d.trim().is_empty() || day(d).is_some())
+    }
+
+    /// What the two date fields were read as, so that day and month cannot be mistaken.
+    pub(super) fn understood(&self) -> Option<String> {
+        if !self.dates_ok() {
+            return None;
+        }
+        let said = |d: &str| day(d).map(|d| d.format("%d/%m/%Y").to_string());
+        match (said(&self.from), said(&self.to)) {
+            (Some(from), Some(to)) => {
+                Some(tf("words.export_between", &[("from", &from), ("to", &to)]))
+            }
+            (Some(from), None) => Some(tf("words.export_since", &[("from", &from)])),
+            (None, Some(to)) => Some(tf("words.export_until", &[("to", &to)])),
+            (None, None) => None,
+        }
     }
 
     /// Why the export may not start: the key of the line said next to the button.
@@ -130,8 +161,8 @@ impl Form {
             options.include.videos = false;
         }
         options.initials = self.initials;
-        options.from = parse_date(&self.from, false, None);
-        options.to = parse_date(&self.to, true, None);
+        options.from = instant(&self.from, false);
+        options.to = instant(&self.to, true);
         options
     }
 
@@ -159,11 +190,13 @@ struct Prepared {
     total: u64,
 }
 
-struct Writing {
+pub(super) struct Writing {
     cancel: Arc<AtomicBool>,
+    /// Whose sign-in it writes for.
+    who: (String, u64),
     progress: Arc<Mutex<Progress>>,
     total: u64,
-    done: Receiver<Result<Summary, String>>,
+    pub(super) done: Receiver<Result<Summary, String>>,
 }
 
 enum Stage {
@@ -325,8 +358,47 @@ fn prepare(
         .map(|_| rx)
 }
 
+/// Gives the finished files their names, unless the account has signed out.
+fn commit(
+    local: Option<LocalData>,
+    uid: &str,
+    session: u64,
+    publish: &mut zalor_export::Publish<'_>,
+) -> std::io::Result<()> {
+    let Some(local) = local else {
+        return publish();
+    };
+    let mut done = Ok(());
+    if (local.commit)(uid, session, &mut || done = publish()) {
+        done
+    } else {
+        Err(std::io::Error::other("signed out"))
+    }
+}
+
+/// Whether the sign-in `who` still stands.
+fn stands((uid, session): &(String, u64)) -> bool {
+    LOCAL.get().is_none_or(|l| (l.session)(uid) == *session)
+}
+
 fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) -> Option<Writing> {
+    write_with(ctx, loaded, form, path, total, LOCAL.get().copied())
+}
+
+pub(super) fn write_with(
+    ctx: &Context,
+    loaded: Loaded,
+    form: &Form,
+    path: PathBuf,
+    total: u64,
+    local: Option<LocalData>,
+) -> Option<Writing> {
     let cancel = Arc::new(AtomicBool::new(false));
+    let who = (loaded.uid.clone(), loaded.session);
+    // At the sign-out itself: no frame may be drawn for a while.
+    if let Some(local) = local {
+        (local.watch)(&who.0, who.1, &cancel);
+    }
     let progress = Arc::new(Mutex::new(Progress::default()));
     let (tx, done) = mpsc::channel();
     let options = form.options(&loaded);
@@ -344,9 +416,9 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
     std::thread::Builder::new()
         .name("zalor-export".into())
         .spawn(move || {
-            let source = AppSource::new(&loaded, LOCAL.get().copied());
+            let source = AppSource::new(&loaded, local);
             let repaint = ctx.clone();
-            let result = zalor_export::run(
+            let result = zalor_export::run_committed(
                 &source,
                 &words,
                 &loaded.chats,
@@ -359,6 +431,7 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
                         repaint.request_repaint();
                     },
                 },
+                |publish| commit(local, &loaded.uid, loaded.session, publish),
             );
             let _ = tx.send(result.map_err(|e| e.to_string()));
             ctx.request_repaint();
@@ -366,6 +439,7 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
         .ok()
         .map(|_| Writing {
             cancel,
+            who,
             progress,
             total,
             done,
@@ -509,7 +583,8 @@ impl ExportUi {
             Stage::Choosing(chosen) => match chosen.try_recv() {
                 Ok(Some(path)) => {
                     let convs: Vec<ConvId> = dialog.form.selected.iter().cloned().collect();
-                    let loaded = Loaded::take(core.state(), &convs);
+                    let mut loaded = Loaded::take(core.state(), &convs);
+                    loaded.session = LOCAL.get().map_or(0, |l| (l.session)(&loaded.uid));
                     Some(
                         prepare(ctx, loaded, &dialog.form, prefs.clone())
                             .map_or_else(failed, |rx| Stage::Preparing(rx, path)),
@@ -569,7 +644,10 @@ impl ExportUi {
             }
             Stage::Writing(job, path) => match job.done.try_recv() {
                 Ok(Ok(summary)) => {
-                    hand_out(path);
+                    // Not to another app once the account is gone.
+                    if stands(&job.who) {
+                        hand_out(path);
+                    }
                     Some(Stage::Done(done_text(summary, path)))
                 }
                 Ok(Err(error)) => Some(Stage::Done(tf("export.error", &[("e", &error)]))),
@@ -630,7 +708,7 @@ fn caption(ui: &mut Ui, line: &str) {
     ui.add(
         egui::Label::new(
             RichText::new(line)
-                .size(text::CAPTION)
+                .size(crate::theme::scaled(text::CAPTION))
                 .color(p.text_secondary),
         )
         .wrap(),
@@ -643,6 +721,50 @@ fn check(ui: &mut Ui, id: &str, on: &mut bool, label: &str) {
         .clicked()
     {
         *on = !*on;
+    }
+}
+
+/// How long a guess at a password takes, roughly. A zip's key derivation is weak (PBKDF2
+/// with 1000 rounds), so the marks are high.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Strength {
+    Weak,
+    Fair,
+    Strong,
+}
+
+impl Strength {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Weak => "sec_zip.weak",
+            Self::Fair => "sec_zip.fair",
+            Self::Strong => "sec_zip.strong",
+        }
+    }
+}
+
+fn strength(password: &str) -> Strength {
+    let has = |f: fn(char) -> bool| password.chars().any(f);
+    let pool: u32 = [
+        (has(|c| c.is_ascii_lowercase()), 26),
+        (has(|c| c.is_ascii_uppercase()), 26),
+        (has(|c| c.is_ascii_digit()), 10),
+        (has(|c| !c.is_ascii_alphanumeric()), 33),
+    ]
+    .into_iter()
+    .filter_map(|(used, size)| used.then_some(size))
+    .sum();
+    let length = password.chars().count();
+    let distinct = password.chars().collect::<HashSet<_>>().len();
+    // Repeating a few characters adds little.
+    let counted = u32::try_from(length.min(distinct * 2)).unwrap_or(u32::MAX);
+    let bits = f64::from(counted) * f64::from(pool.max(1)).log2();
+    if bits < 60.0 || length < 12 {
+        Strength::Weak
+    } else if bits < 80.0 {
+        Strength::Fair
+    } else {
+        Strength::Strong
     }
 }
 
@@ -717,12 +839,16 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     caption(ui, t("export.range"));
     TextField::new("zalor-export-from", &mut form.from)
         .hint(t("export.from"))
+        .kind(crate::keyboard::Kind::Date)
         .show(ui);
     TextField::new("zalor-export-to", &mut form.to)
         .hint(t("export.to"))
+        .kind(crate::keyboard::Kind::Date)
         .show(ui);
     if !form.dates_ok() {
         caption(ui, t("export.bad_date"));
+    } else if let Some(said) = form.understood() {
+        caption(ui, &said);
     }
     ui.add_space(space::M);
     caption(ui, t("export.formats"));
@@ -770,6 +896,7 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
             .password()
             .show(ui);
         if !form.password.is_empty() {
+            caption(ui, t(strength(&form.password).key()));
             caption(ui, t("export.password_note"));
         }
     }
@@ -785,5 +912,66 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
             &mut form.unencrypted_ok,
             t("export.e2ee_ok"),
         );
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_export_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let mut export = ExportUi::default();
+        export.open(None);
+        fits_a_finger("zalor-export", |ui| {
+            export.show(ui.ctx(), &mut core, &FilePrefs::default());
+        });
+    }
+}
+
+#[cfg(test)]
+mod strength_tests {
+    use super::*;
+
+    #[test]
+    fn the_dialog_shows_the_strength_of_a_zip_password() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let state = State::default();
+        let mut form = Form::new(None);
+        form.zip = true;
+        form.password = "short".into();
+        let mut shown = String::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 2000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| form_ui(ui, &state, &mut form));
+        output.textures_delta.clear();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                shown.push_str(&text.galley.job.text);
+                shown.push('\n');
+            }
+        }
+        assert!(shown.contains("Password strength: weak"), "{shown}");
+    }
+
+    #[test]
+    fn short_and_repeated_passwords_are_weak() {
+        for weak in ["a", "12345678", "Tr0ub4dor&3", "aaaaaaaaaaaaaaaaaaaaaaaa"] {
+            assert_eq!(strength(weak), Strength::Weak, "{weak}");
+        }
+        assert_eq!(strength("lanhuongbien"), Strength::Weak);
+        assert_eq!(strength("lanhuongbienxanh"), Strength::Fair);
+        assert_eq!(strength("four unrelated common words"), Strength::Strong);
     }
 }

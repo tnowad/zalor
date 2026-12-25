@@ -852,6 +852,11 @@ impl Writer {
         if let Some(done) = self.unchanged(model) {
             return done;
         }
+        // Photo search turned off: whoever is signed in, or nobody.
+        let erase = model.lock().state_mut().take_photo_erase();
+        if erase && !super::photo_text::erase(data_dir) {
+            model.lock().state_mut().photo_erase_failed();
+        }
         if !self.read_back(model, data_dir) {
             self.marks.report(model, true);
             return false;
@@ -890,6 +895,7 @@ impl Writer {
             return self.skip(model, changes);
         };
         crate::real::scrub::at_start(data_dir, &account.0);
+        super::photo_text::load_once(model, data_dir, &account);
         // Held from the look to the last file: a removal is before the one or after the other.
         let files = super::files(data_dir);
         if files.signed_out(&folder) {
@@ -916,7 +922,8 @@ impl Writer {
             }
         }
         let history = History::open(data_dir, &account.0);
-        let (changes, look) = {
+        let max_days = crate::real::file_prefs::current().history_keep().max_days;
+        let (changes, look, photos) = {
             let mut core = model.lock();
             let state = core.state_mut();
             let head = state.cache_head().filter(|head| {
@@ -933,8 +940,11 @@ impl Writer {
             if let Some(history) = &history {
                 self.history.take(&account, history, state);
             }
-            (state.changes(), disk.look(state, head))
+            let kept = super::photo_text::not_before(max_days, super::now_ms());
+            let photos = state.take_photo_texts(kept);
+            (state.changes(), disk.look(state, head), photos)
         };
+        let mut photos_done = photos.is_none();
         let mut dropped = 0;
         let unstored = &mut self.history;
         let (written, removed) = disk
@@ -944,12 +954,18 @@ impl Writer {
                 |()| {
                     // The history last: nothing is acknowledged while it or a file fails.
                     disk.write_locked(files, look, |pause| {
+                        if let Some(list) = &photos {
+                            photos_done = super::photo_text::write(data_dir, &account.0, list);
+                        }
                         history
                             .as_ref()
                             .map_or(Ok(()), |history| unstored.write(history, pause))
                     })
                 },
             );
+        if !photos_done {
+            model.lock().state_mut().photo_texts_not_stored();
+        }
         model.lock().state_mut().history_written(self.history.done);
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         tell_losses(model, dropped, damaged);

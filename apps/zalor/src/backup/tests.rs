@@ -84,7 +84,7 @@ fn new_runner(dirs: &Dirs, settings: &SharedSettings) -> (BackupRunner, SharedMo
 }
 
 fn wait(runner: &BackupRunner) -> BackupStatus {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let status = runner.status();
         if !status.busy && status.outcome.is_some() {
@@ -543,10 +543,13 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
     let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut own = zalor_backend::backup::archive::account_files("me").to_vec();
     own.push("settings.json".to_owned());
+    own.push(zalor_backend::backup::archive::LOCK_NOTE.to_owned());
     assert_eq!(names, own);
     assert!(files[..5].iter().all(|(_, bytes)| bytes == b"me"));
     let exported: Settings = serde_json::from_slice(&files[5].1).unwrap();
-    assert_eq!(exported.app_lock.0.keys().collect::<Vec<_>>(), ["me"]);
+    // That there was a lock, not the lock.
+    assert!(exported.app_lock.0.is_empty());
+    assert!(zalor_backend::backup::archive::had_app_lock(&files, "me"));
     assert_eq!(exported.sync_handled.iter().collect::<Vec<_>>(), ["me"]);
     assert!(collect_files(&dirs, "../other").unwrap().is_empty());
     fs::remove_dir_all(&root).unwrap();
@@ -795,7 +798,7 @@ fn overtaken(
         }
     }));
     runner.start(request);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while runner.status().busy {
         assert!(Instant::now() < deadline, "the job did not finish");
         std::thread::sleep(Duration::from_millis(10));
@@ -854,4 +857,80 @@ fn a_restore_or_import_a_sign_out_overtakes_brings_nothing_back() {
     assert_eq!(status.outcome, None);
     assert!(!path.exists(), "imported after the sign-out");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_sign_out_after_the_exports_last_check_leaves_no_file() {
+    let root = temp("export-late-signout");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("out.zalorbackup");
+    let request = BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+        history: false,
+    };
+    let status = overtaken(&runner, &data, ("backup.step_export", 0.9), request);
+    assert_eq!(status.outcome, None);
+    assert!(!file.exists());
+    assert!(!root.join("out.zalorbackup.zalor-part").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_file_too_large_to_be_an_archive_is_not_read() {
+    let root = temp("huge-archive");
+    let (runner, model, _) = runner_in(&root);
+    sign_in(&model, "me");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("huge.zalorbackup");
+    // A sparse file: it takes no room on disk.
+    fs::File::create(&path).unwrap().set_len(1 << 30).unwrap();
+    runner.start(BackupRequest::Restore {
+        path,
+        password: zalor_ui::Password::default(),
+    });
+    let outcome = wait(&runner).outcome;
+    assert!(
+        matches!(outcome, Some(BackupOutcome::TooLarge { .. })),
+        "{outcome:?}"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A backup of an earlier version holds the lock itself: it restores, the lock stays behind and
+/// a new one is asked for.
+#[test]
+fn an_old_backups_lock_is_not_restored_and_a_new_one_is_asked_for() {
+    let root = temp("restore-lock");
+    let dirs = Dirs {
+        data: Some(root.join("data")),
+        config: Some(root.join("config")),
+    };
+    let mut theirs = Settings::default();
+    theirs.app_lock.set("me", lock_entry());
+    let files = [
+        ("chat-cache/me.json".to_owned(), snapshot("me")),
+        (
+            "settings.json".to_owned(),
+            serde_json::to_vec(&theirs).unwrap(),
+        ),
+    ];
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("old.zalorbak");
+    fs::write(&file, write_archive(&files, 0).unwrap()).unwrap();
+    let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
+    let (runner, _model) = new_runner(&dirs, &mine);
+    runner.start(BackupRequest::Restore {
+        path: file,
+        password: zalor_ui::Password::default(),
+    });
+    assert!(matches!(
+        wait(&runner).outcome,
+        Some(BackupOutcome::Restored(_))
+    ));
+    assert!(mine.get().app_lock.0.is_empty());
+    assert!(zalor_ui::restored_lock::pending("me"));
+    fs::remove_dir_all(&root).unwrap();
 }

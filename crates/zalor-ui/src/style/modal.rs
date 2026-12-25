@@ -1,4 +1,4 @@
-//! The shared modal frame (docs/ui-reference.md §5 step 11): a centred card with an 8 px radius
+//! The shared modal frame: a centred card with an 8 px radius
 //! and a soft shadow over a dark scrim, a 48 px header with the title and a close button. In a
 //! window narrower than [`crate::layout::PHONE_DIALOG_BELOW`] it is a full-screen sheet.
 //! Some modals (Settings) own their title and only borrow the close button, at the card's
@@ -234,7 +234,9 @@ fn card<T>(
             }
             result
         });
-    let closed = close_button || (closable && response.should_close());
+    // Under a viewer Escape is the viewer's: asking the dialog would take the key from it.
+    let under = crate::front::viewer_over(ctx, response.response.layer_id);
+    let closed = close_button || (closable && !under && response.should_close());
     (response.inner, closed)
 }
 

@@ -64,6 +64,15 @@ impl<'a> Switch<'a> {
         let title = galley(label, text::BODY, color);
         let said = hint;
         let hint = hint.map(|h| galley(h, text::CAPTION, p.text_secondary));
+        // Enlarged text on a phone held sideways: a line taller than the window could never be
+        // seen whole, so the explanation goes under it, outside what is pressed.
+        let tall = |hint: &std::sync::Arc<egui::Galley>| {
+            title.size().y + hint.size().y > ui.ctx().content_rect().height() / 2.0
+        };
+        let (hint, below) = match hint {
+            Some(hint) if tall(&hint) => (None, Some(hint)),
+            hint => (hint, None),
+        };
         let text_height = title.size().y + hint.as_ref().map_or(0.0, |h| h.size().y + 2.0);
         let height = (text_height + 2.0 * space::S).max(input_mode::target(ui.ctx(), TRACK.y));
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -86,6 +95,10 @@ impl<'a> Switch<'a> {
                 .accesskit_node_builder(id, |node| node.set_description(said));
         }
         crate::components::focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+        if let Some(below) = below {
+            let (at, _) = ui.allocate_exact_size(vec2(width, below.size().y), Sense::hover());
+            ui.painter().galley(at.min, below, p.text_secondary);
+        }
         response
     }
 

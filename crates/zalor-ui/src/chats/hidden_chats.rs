@@ -33,21 +33,39 @@ pub enum HiddenAction {
 pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
     let p = theme::palette(ui);
     let mut out = Vec::new();
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(t("hidden.title"))
-                .font(theme::semibold(text::BODY))
-                .color(p.text),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if Button::text(t("common.close")).show(ui).clicked() {
-                out.push(HiddenAction::Close);
-            }
-            if Button::text(t("hidden.change_pin")).show(ui).clicked() {
-                out.push(HiddenAction::ChangePin);
-            }
+    let font = theme::semibold(text::BODY);
+    let width = |words: &str| {
+        ui.painter()
+            .layout_no_wrap(words.to_owned(), font.clone(), p.text)
+            .size()
+            .x
+    };
+    // Each button is its words and some padding.
+    let needed = width(t("hidden.title"))
+        + width(t("common.close"))
+        + width(t("hidden.change_pin"))
+        + 6.0 * space::L;
+    let title = RichText::new(t("hidden.title"))
+        .font(font.clone())
+        .color(p.text);
+    let mut buttons = |ui: &mut Ui| {
+        if Button::text(t("common.close")).show(ui).clicked() {
+            out.push(HiddenAction::Close);
+        }
+        if Button::text(t("hidden.change_pin")).show(ui).clicked() {
+            out.push(HiddenAction::ChangePin);
+        }
+    };
+    if needed > ui.available_width() {
+        ui.label(title);
+        ui.horizontal_wrapped(&mut buttons);
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(title);
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, &mut buttons);
         });
-    });
+    }
     ui.add_space(space::XS);
     let chats = state.hidden_conversations();
     if chats.is_empty() {

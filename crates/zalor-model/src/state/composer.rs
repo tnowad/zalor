@@ -123,6 +123,7 @@ impl State {
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
             ClientEvent::DraftsRecovered(list) => self.drafts_recovered(list),
             ClientEvent::AtRest(at_rest) => self.at_rest = Some(at_rest),
+            ClientEvent::WritingLoaded(data) => self.writing_read(*data),
             ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
             ClientEvent::SearchWordsLoaded(words) => self.search_words_read(words),
             ClientEvent::ComposerLoadFailed { what, reason } => {

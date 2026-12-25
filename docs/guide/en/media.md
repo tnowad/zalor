@@ -47,13 +47,46 @@ zalor warns before opening a kind of file that could be unsafe. Say no if you di
 Zalo's servers delete files after a while. **File is expired** means it cannot be fetched any
 more: ask the sender again. Save what you want to keep.
 
+## Copy text from a photo
+
+Open the photo and press **Copy text** (the Aa button). Drag over the words to choose them,
+then press **Copy**, or press **Copy all**. A sideways photo is read after you rotate it upright.
+Links, phone numbers and account numbers in the text get buttons of their own. **Done** leaves
+this. The screenshot tool and the document scanner have **Copy text** too.
+
+The picture is read on your computer and is not sent anywhere. The button only shows where the
+system can read text: macOS and Windows can, Linux needs Tesseract with its Vietnamese data
+(packages `tesseract-ocr` and `tesseract-ocr-vie`). Windows alone loses most Vietnamese marks;
+with Tesseract installed it does not. Android and the web do not have this.
+
+To find photos by what is written in them, turn on **Find photos by their text** in
+**Settings** > **General**. zalor then reads photos that are already on your computer, mostly while you are
+not using it; it downloads nothing for this. Small thumbnails are skipped until you open the photo.
+You can pause the reading under the switch.
+
+## Gallery
+
+**Gallery** shows the photos, videos, files, links and voice messages of all your chats in one
+place, by month. It lists what is on this device. Narrow it by kind, chat, sender or date, drag
+the bar at the right to move through the months, and pinch or hold Ctrl while turning the wheel
+to change the picture size.
+
+To pick several, press **Select**, or drag across pictures with the mouse, or press and hold one
+and drag. Then **Save**, **Forward**, **Delete** (for you only) or **Remove from this device**
+(the downloaded files; the messages stay). A deletion can be taken back for a few seconds.
+
+**On this day** brings up photos from the same date in earlier years. Under **On this day…** you
+can switch it off, leave out a chat or a person, or ask to be told once a day with **Notify me**.
+
+**Find similar pictures** compares the downloaded pictures. Nothing is removed until you confirm.
+
 ## Free up space
 
 Open **Settings** > **Data & storage**.
 
 - **Review and clean up** deletes downloaded photos, videos and files of chats you pick.
   Messages are not deleted.
-- **Delete in Privacy** beside the cache opens the page where you delete **Pictures and temporary
+- **Delete in Privacy** beside the temporary files opens the page where you delete **Pictures and temporary
   copies**, and the message history, files from chats and logs.
 - **Download files and voice messages when they arrive** can be turned off.
 - **Save file in folder** chooses where saved files go.

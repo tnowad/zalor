@@ -23,6 +23,9 @@ pub enum Command {
     /// until another account signs in) and show a login QR code.
     LogInAgain,
     LoadConversations,
+    /// Read the group list again if it was not read lately: something cached of a group is to
+    /// be checked against it. Answered by [`ClientEvent::GroupsListed`](crate::ClientEvent::GroupsListed).
+    CheckGroups,
     /// Load a page of history older than `before` (the newest page when `None`).
     LoadHistory {
         conv: ConvId,
@@ -142,6 +145,13 @@ pub enum Command {
     DropOlderDraft {
         conv: ConvId,
     },
+    /// Persist what is kept for writing ([`crate::writing`]); answered by
+    /// [`crate::ClientEvent::WritingSaved`].
+    SaveWriting {
+        data: Box<crate::writing::WritingData>,
+        /// Told back by [`crate::ClientEvent::WritingSaved`].
+        seq: u64,
+    },
     MarkRead {
         conv: ConvId,
         up_to: MsgId,
@@ -222,6 +232,12 @@ pub enum Command {
     FetchMedia {
         url: String,
     },
+    /// A photo's bytes from what is on this device already, for reading its words: the first of
+    /// `urls` (the full picture first, a thumbnail last) the media cache holds. Nothing is
+    /// fetched. Answered with [`ClientEvent::LocalPhoto`](crate::ClientEvent::LocalPhoto).
+    ReadLocalPhoto {
+        urls: Vec<String>,
+    },
     /// The user asked for what `url` sends on to another site
     /// ([`ClientEvent::MediaMoved`](crate::ClientEvent::MediaMoved)): later fetches of it
     /// follow.
@@ -288,6 +304,8 @@ pub enum Command {
     /// Read or set the disappearing-message time ([`crate::vanish`]); send a change through
     /// [`crate::State::set_conv_ttl`].
     Vanish(crate::vanish::VanishCommand),
+    /// The gallery ([`crate::gallery`]).
+    Gallery(crate::gallery::GalleryCommand),
     /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`](crate::ClientEvent::E2eeDowngradeOffer)).
     DisableE2ee(ConvId),
     /// Set this device up for encrypted chats, or ask the phone again; send it through
@@ -373,6 +391,7 @@ zalo_redact::redacted_debug!(
         DeleteImportedHistory,
         LogInAgain,
         LoadConversations,
+        CheckGroups,
         LoadHistory,
         LoadTrimmedHistory,
         LoadHistoryUntil,
@@ -398,6 +417,7 @@ zalo_redact::redacted_debug!(
         SaveRecentSearches,
         SaveDraft,
         DropOlderDraft,
+        SaveWriting,
         MarkRead,
         React,
         PinToTop,
@@ -418,6 +438,7 @@ zalo_redact::redacted_debug!(
         SendTyping,
         LoadLastOnline,
         FetchMedia,
+        ReadLocalPhoto,
         FollowRedirect,
         OpenFile,
         FetchVideo,
@@ -426,6 +447,7 @@ zalo_redact::redacted_debug!(
         CancelDownload,
         Attach,
         Vanish,
+        Gallery,
         DisableE2ee,
         AcknowledgeSecurity,
         E2eeSetup,

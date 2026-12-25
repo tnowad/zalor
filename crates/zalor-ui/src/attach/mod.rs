@@ -13,6 +13,8 @@
 pub mod annotate;
 pub mod capture;
 pub(crate) mod dialogs;
+mod reach;
+pub(crate) use reach::input_reaches_chat;
 mod edit_ops;
 mod editing;
 pub mod editor;
@@ -110,6 +112,8 @@ pub struct AttachUi {
     editing: Option<editing::Editing>,
     /// Files pasted or dropped, waiting for the go-ahead.
     asked: Option<Asked>,
+    /// Answers of file dialogs that came while a question was up.
+    later: std::collections::VecDeque<Asked>,
     #[cfg(not(target_arch = "wasm32"))]
     video_edit: Option<video_edit::VideoEdit>,
     /// Trimmed copies of videos on their way out, removed once nothing is uploading them.
@@ -138,8 +142,18 @@ struct Asked {
     account: Option<zalor_model::UserId>,
     conv: ConvId,
     files: Vec<PathBuf>,
-    /// Dropped on the window, not pasted.
-    dropped: bool,
+    how: How,
+}
+
+/// Where the files of a question came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum How {
+    Pasted,
+    Dropped,
+    /// The system's file dialog, as photos and videos (or a folder).
+    Picked,
+    /// The system's file dialog, as files.
+    PickedFiles,
 }
 
 impl Default for AttachUi {
@@ -165,6 +179,7 @@ impl AttachUi {
             bank: None,
             editing: None,
             asked: None,
+            later: std::collections::VecDeque::new(),
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -197,6 +212,7 @@ impl AttachUi {
             bank: None,
             editing: None,
             asked: None,
+            later: std::collections::VecDeque::new(),
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -210,6 +226,17 @@ impl AttachUi {
             sent: SentCopies::default(),
             show_toolbar: false,
         }
+    }
+
+    /// Whether the question before sending files is up.
+    #[cfg(test)]
+    pub(crate) fn asking_to_send(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// Shows `notice` over the chat.
+    pub(crate) fn say(&mut self, notice: String) {
+        self.notice = Some(notice);
     }
 
     /// Takes over the account and the saved choices of `other`, the other window's.
@@ -234,6 +261,14 @@ impl AttachUi {
         self.bank = None;
         self.editing = None;
         self.scanning = None;
+        // Files picked or a screenshot taken after this are not sent by the next account, which
+        // may have a chat of the same id.
+        self.dialogs.clear();
+        self.shot = (None, Shot::Idle);
+        self.contacts = None;
+        self.docs = None;
+        self.asked = None;
+        self.later.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;
@@ -367,7 +402,8 @@ impl AttachUi {
         self.dialogs_ui(&ctx, core);
     }
 
-    /// Dropped files, pasted images and the screenshot shortcuts.
+    /// Dropped and pasted files and the screenshot shortcuts. A pasted picture is the composer's:
+    /// it becomes a chip there.
     fn input(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
         // The sticker maker takes what is dropped or pasted on it.
         #[cfg(not(target_arch = "wasm32"))]
@@ -381,35 +417,30 @@ impl AttachUi {
             || self.scanning.is_some()
             || self.editing_video()
             || matches!(self.shot.1, Shot::Cropping(_));
+        let reaches = !modal_open && input_reaches_chat(ctx);
+        let in_front = !modal_open && crate::front::pane_has_input(ctx);
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
         let mut copied: Vec<PathBuf> = Vec::new();
-        let (dropped, pasted) = ctx.input_mut(|i| {
-            let dropped: Vec<PathBuf> = i
-                .raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect();
+        let dropped: Vec<PathBuf> = ctx.input_mut(|i| {
             // Files copied in a file manager arrive as a paste of `file://` URIs: attach them
-            // instead of pasting the text.
+            // instead of pasting the text. Elsewhere the text is the field's.
             #[cfg(not(target_arch = "wasm32"))]
             i.events.retain(|e| {
                 let egui::Event::Paste(text) = e else {
                     return true;
                 };
+                if !reaches {
+                    return true;
+                }
                 let files = crate::files::uri::paths_from_paste(text);
                 copied.extend_from_slice(&files);
                 files.is_empty()
             });
-            let pasted: Vec<Arc<egui::ColorImage>> = i
-                .events
+            i.raw
+                .dropped_files
                 .iter()
-                .filter_map(|e| match e {
-                    egui::Event::PasteImage(img) => Some(img.clone()),
-                    _ => None,
-                })
-                .collect();
-            (dropped, pasted)
+                .map(|f| f.path().to_path_buf())
+                .collect()
         });
         // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
         let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
@@ -423,38 +454,27 @@ impl AttachUi {
         } else {
             (dropped, true)
         };
-        if !files.is_empty() {
+        if (reaches || was_dropped && in_front) && !files.is_empty() {
             self.asked = Some(Asked {
                 account: core.state().account().map(|a| a.user_id.clone()),
                 conv: conv.clone(),
                 files,
-                dropped: was_dropped,
+                how: if was_dropped {
+                    How::Dropped
+                } else {
+                    How::Pasted
+                },
             });
         }
-        // A paste into the composer becomes its image chip, sent with the draft
-        // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
-        let composer_focused = ctx.memory(|m| m.has_focus(crate::composer::input_id()));
-        for img in pasted.into_iter().filter(|_| !composer_focused) {
-            match pick::color_image_png(&img) {
-                Ok((png, dims)) => {
-                    let photo = pick::photo_from_png("clipboard.png", png, dims);
-                    let hd = self.prefs.hd_photos;
-                    let cmd = core
-                        .state_mut()
-                        .send_photos(conv, vec![photo], hd, time_fmt::now());
-                    core.dispatch_all(cmd);
-                }
-                Err(e) => self.notice = Some(tf("attach.err_paste", &[("e", e.as_str())])),
-            }
-        }
-        if shot {
+        if crate::front::window_covered(ctx) {
+        } else if shot {
             let hide = self.prefs.hide_window_on_capture;
             self.start_capture(ctx, conv, hide);
         } else if shot_hidden {
             self.start_capture(ctx, conv, true);
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if hovering {
+        if in_front && hovering {
             drop_overlay(ctx);
         }
     }
@@ -478,6 +498,18 @@ impl AttachUi {
         self.send_videos_at(core, conv, looked, videos::Picked::Media);
         if !files.is_empty() {
             let items = files.into_iter().map(pick::file_from_path).collect();
+            let cmd = core.state_mut().send_files(conv, items, now);
+            core.dispatch_all(cmd);
+        }
+    }
+
+    fn send_as_files(&mut self, core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
+        let now = time_fmt::now();
+        let (videos, paths): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|p| needs_a_video_look(p));
+        self.send_videos_at(core, conv, videos, videos::Picked::Files);
+        for batch in paths.chunks(MAX_PER_SEND) {
+            let items = batch.iter().cloned().map(pick::file_from_path).collect();
             let cmd = core.state_mut().send_files(conv, items, now);
             core.dispatch_all(cmd);
         }
@@ -510,21 +542,9 @@ impl AttachUi {
             match kind {
                 PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
                 PickKind::Photos | PickKind::Media | PickKind::Folder => {
-                    self.send_paths(core, &conv, paths.clone());
-                    self.sent.add(&conv, &paths);
+                    self.ask_about(core, conv, paths, How::Picked);
                 }
-                PickKind::Files => {
-                    self.sent.add(&conv, &paths);
-                    let now = time_fmt::now();
-                    let (videos, paths): (Vec<_>, Vec<_>) =
-                        paths.into_iter().partition(|p| needs_a_video_look(p));
-                    self.send_videos_at(core, &conv, videos, videos::Picked::Files);
-                    for batch in paths.chunks(MAX_PER_SEND) {
-                        let items = batch.iter().cloned().map(pick::file_from_path).collect();
-                        let cmd = core.state_mut().send_files(&conv, items, now);
-                        core.dispatch_all(cmd);
-                    }
-                }
+                PickKind::Files => self.ask_about(core, conv, paths, How::PickedFiles),
             }
         }
         if let Shot::Capturing(rx) = &self.shot.1 {
@@ -534,6 +554,19 @@ impl AttachUi {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
+    }
+
+    /// Nothing chosen in a dialog leaves before Send: it waits behind the question.
+    fn ask_about(&mut self, core: &ModelCore, conv: ConvId, files: Vec<PathBuf>, how: How) {
+        if files.is_empty() {
+            return;
+        }
+        self.later.push_back(Asked {
+            account: core.state().account().map(|a| a.user_id.clone()),
+            conv,
+            files,
+            how,
+        });
     }
 
     /// The capture thread's answer: the crop dialog, or a notice and back to idle (a failed,
@@ -629,6 +662,9 @@ impl AttachUi {
     }
 
     fn asked_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        if self.asked.is_none() {
+            self.asked = self.later.pop_front();
+        }
         let Some(asked) = &self.asked else {
             return;
         };
@@ -641,10 +677,11 @@ impl AttachUi {
             .conversation(&asked.conv)
             .map(|c| c.name.clone())
             .unwrap_or_default();
-        let title = if asked.dropped {
-            t("attach.drop_title")
-        } else {
-            t("attach.paste_title")
+        let title = match asked.how {
+            How::Dropped => t("attach.drop_title"),
+            How::Pasted => t("attach.paste_title"),
+            How::Picked => t("attach.pick_title"),
+            How::PickedFiles => t("writing.files_title"),
         };
         let files = &asked.files;
         let (choice, ()) = crate::components::dialog::ConfirmDialog::new(
@@ -673,10 +710,24 @@ impl AttachUi {
         match choice {
             Some(crate::components::dialog::Choice::Confirm) => {
                 if let Some(asked) = self.asked.take() {
-                    self.send_paths(core, &asked.conv, asked.files);
+                    if matches!(asked.how, How::Picked | How::PickedFiles) {
+                        self.sent.add(&asked.conv, &asked.files);
+                    }
+                    if asked.how == How::PickedFiles {
+                        self.send_as_files(core, &asked.conv, asked.files);
+                    } else {
+                        self.send_paths(core, &asked.conv, asked.files);
+                    }
                 }
             }
-            Some(crate::components::dialog::Choice::Cancel) => self.asked = None,
+            Some(crate::components::dialog::Choice::Cancel) => {
+                // Copies a phone's picker made are thrown away with the answer.
+                if let Some(asked) = self.asked.take()
+                    && matches!(asked.how, How::Picked | How::PickedFiles)
+                {
+                    self.sent.add(&asked.conv, &asked.files);
+                }
+            }
             None => {}
         }
     }
@@ -1071,7 +1122,11 @@ mod tests {
         a.prefs.add_account(account("111"));
         a.save_prefs();
         a.bank = Some((ConvId::new("c"), BankDialog::default()));
+        // A file dialog still open: its answer must not be sent by the next account.
+        let (_answer, open) = std::sync::mpsc::channel();
+        a.dialogs.push((ConvId::new("c"), PickKind::Files, open));
         a.set_account(Some("2"));
+        assert!(a.dialogs.is_empty());
         assert!(a.prefs.bank_accounts.is_empty() && a.bank.is_none());
         a.prefs.add_account(account("222"));
         a.save_prefs();

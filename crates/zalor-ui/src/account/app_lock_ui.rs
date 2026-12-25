@@ -17,10 +17,11 @@ use std::time::Duration;
 use egui::{Align, Context, Id, Key, Layout, RichText, Sense, Ui, vec2};
 use zalor_model::State;
 use zalor_model::app_lock::{
-    LockEntry, LockStore, Lockout, PASSCODE_LEN, SALT_LEN, Verdict, countdown_hms, countdown_ms,
+    LockEntry, LockStore, PASSCODE_LEN, SALT_LEN, Verdict, countdown_hms, countdown_ms,
     is_well_formed, remaining_secs,
 };
 
+use super::app_lock_tries::{self as tries, Tries};
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
@@ -30,7 +31,7 @@ use crate::components::toast::Toast;
 use crate::i18n::{t, tf};
 use crate::platform::device::{Biometric, Device};
 use crate::tokens::{space, text};
-use crate::{avatar, brand, input_mode, modal, theme};
+use crate::{avatar, brand, idle_lock, input_mode, modal, theme};
 
 /// Whether the window is locked now. Read by the notifier, the tray and the desktop search to
 /// hide their content; written only by [`AppLock`].
@@ -43,7 +44,32 @@ pub fn is_locked() -> bool {
     if TEST_LOCKED.get() {
         return true;
     }
-    LOCKED.load(Ordering::Relaxed)
+    LOCKED.load(Ordering::Relaxed) || idle_due()
+}
+
+/// When the lock after a time without use is due, 0 for never. Due counts as locked even before
+/// a window has run again: nothing may show what the lock hides.
+#[cfg(not(test))]
+static IDLE_DUE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static IDLE_DUE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+fn idle_due() -> bool {
+    #[cfg(not(test))]
+    let at = IDLE_DUE.load(Ordering::Relaxed);
+    #[cfg(test)]
+    let at = IDLE_DUE.get();
+    at != 0 && idle_lock::now_ms() >= at
+}
+
+fn publish_idle_due(at: i64) {
+    #[cfg(not(test))]
+    IDLE_DUE.store(at, Ordering::Relaxed);
+    #[cfg(test)]
+    IDLE_DUE.set(at);
 }
 
 // Tests share one process: each sees only its own window's lock.
@@ -52,9 +78,36 @@ thread_local! {
     static TEST_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Where the apps said to keep the wrong tries; every window of the process shares it.
+static TRIES: Mutex<Option<(std::path::PathBuf, tries::Shared)>> = Mutex::new(None);
+
+/// Keeps the count of wrong tries in `dir`, so that a restart gives no new ones. Call it before
+/// the window is made; without it (the web, which keeps no passcode either) it is in memory.
+pub fn keep_tries_in(dir: &std::path::Path) {
+    let path = dir.join(tries::FILE);
+    let mut kept = TRIES.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.as_ref().is_none_or(|(at, _)| *at != path) {
+        let opened = Tries::open(path.clone(), tries::now_ms());
+        *kept = Some((path, Arc::new(Mutex::new(opened))));
+    }
+}
+
+fn kept_tries() -> tries::Shared {
+    let kept = TRIES.lock().unwrap_or_else(PoisonError::into_inner);
+    kept.as_ref()
+        .map(|(_, tries)| Arc::clone(tries))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_locked(locked: bool) {
+    TEST_LOCKED.set(locked);
+}
+
 /// Counts a stored passcode as locked before there is a window to say so: for a platform whose
 /// notifications start before its first frame. [`AppLock`] takes over from there.
 pub fn cover_from_start(store: &LockStore) {
+    crate::restored_lock::note_all(store);
     publish(!store.is_empty());
 }
 
@@ -189,9 +242,12 @@ pub struct AppLock {
     /// A passcode was stored when the app started and the account is not known yet.
     awaiting: bool,
     started: Option<f64>,
-    /// Shared with the checking job; the screen keeps its own copy of the end of the lock.
-    lockout: Arc<Mutex<Lockout>>,
+    /// The wrong tries, shared with the checking job; the screen keeps its own copy of the end
+    /// of the wait, on the monotonic clock.
+    tries: tries::Shared,
     locked_out: Option<(i64, u32)>,
+    /// Whose wait `locked_out` is.
+    followed: String,
     input: String,
     /// The red border (`alert` class) and the "wrong passcode" line.
     alert: bool,
@@ -213,6 +269,9 @@ pub struct AppLock {
     prompted: u64,
     /// Whether the signed-in account had a passcode when the device was last told.
     told_passcode: Option<(String, bool)>,
+    /// The lock after a time without use.
+    idle: idle_lock::Shared,
+    idle_listening: bool,
 }
 
 /// The "Do you want to log out?" question, of every way of signing out.
@@ -255,8 +314,9 @@ impl AppLock {
             locked: awaiting,
             awaiting,
             started: None,
-            lockout: Arc::new(Mutex::new(Lockout::default())),
+            tries: kept_tries(),
             locked_out: None,
+            followed: String::new(),
             input: String::new(),
             alert: false,
             wrong: false,
@@ -270,6 +330,8 @@ impl AppLock {
             ticket: 1,
             prompted: 0,
             told_passcode: None,
+            idle: idle_lock::Shared::default(),
+            idle_listening: false,
         };
         publish(lock.locked);
         lock
@@ -310,6 +372,46 @@ impl AppLock {
         true
     }
 
+    /// Locks when zalor was not used for `minutes` (0: never), and asks for one repaint at the
+    /// moment that is due. `busy`: a call runs or a video plays.
+    pub(crate) fn follow_idle(
+        &mut self,
+        ctx: &Context,
+        user: Option<&str>,
+        store: &LockStore,
+        minutes: u16,
+        busy: bool,
+    ) {
+        if !self.idle_listening {
+            self.idle_listening = true;
+            idle_lock::listen(ctx, Arc::clone(&self.idle));
+        }
+        let guarded = !self.locked && user.is_some_and(|u| store.get(u).is_some());
+        let limit = if guarded {
+            i64::from(minutes) * 60_000
+        } else {
+            0
+        };
+        let now = idle_lock::now_ms();
+        let mut watch = idle_lock::locked(&self.idle);
+        let due = watch.follow(now, limit, busy);
+        let (at, hide) = (watch.deadline(), watch.hide_from());
+        drop(watch);
+        if due {
+            log::info!("app lock engaged after a time without use");
+            // Published first: nothing sees it unlocked in between.
+            self.set_locked(true);
+            publish_idle_due(0);
+            idle_lock::locked(&self.idle).follow(now, 0, false);
+            return;
+        }
+        publish_idle_due(hide.unwrap_or(0));
+        if let Some(at) = at {
+            let wait = u64::try_from(at - now).unwrap_or(0);
+            ctx.request_repaint_after_for(Duration::from_millis(wait), egui::ViewportId::ROOT);
+        }
+    }
+
     /// Opens the dialog for the account: remove while a passcode is set, else set.
     pub fn open_dialog(&mut self, user: &str, store: &LockStore) {
         self.dialog = Some(Dialog {
@@ -330,6 +432,9 @@ impl AppLock {
         match who {
             Who::SignedIn(user) => {
                 let has = store.get(user).is_some();
+                if !has {
+                    tries::locked(&self.tries).clear(user, tries::now_ms());
+                }
                 if self.awaiting {
                     self.awaiting = false;
                     self.set_locked(has);
@@ -388,6 +493,8 @@ impl AppLock {
         };
         let state = device.biometric(user);
         if device.take_unlocked() == Some(self.ticket) && state == Biometric::On {
+            tries::locked(&self.tries).clear(user, tries::now_ms());
+            self.locked_out = None;
             self.set_locked(false);
             return state;
         }
@@ -421,19 +528,33 @@ impl AppLock {
 
     // ---- unlocking ----------------------------------------------------------------------
 
+    /// Takes up the wait of `user`, which an earlier run of the app may have started, and writes
+    /// down how much of it is left.
+    fn follow(&mut self, user: &str) {
+        let now = tries::now_ms();
+        let mut kept = tries::locked(&self.tries);
+        let held = kept.locked_until(user, now);
+        if held.is_some() || self.followed != user {
+            self.locked_out = held;
+            user.clone_into(&mut self.followed);
+        }
+        if held.is_some() && kept.due(now) {
+            drop(kept);
+            let tries = Arc::clone(&self.tries);
+            drop(spawn(move || tries::locked(&tries).keep_wait(now)));
+        }
+    }
+
     /// Starts checking the typed passcode (`_handleOnSubmit`).
-    fn submit(&mut self, entry: &LockEntry) {
+    fn submit(&mut self, user: &str, entry: &LockEntry) {
         if self.check.is_some() || self.locked_out.is_some() || !is_well_formed(&self.input) {
             return;
         }
         let entry = entry.clone();
         let passcode = self.input.clone();
-        let lockout = Arc::clone(&self.lockout);
+        let (tries, user) = (Arc::clone(&self.tries), user.to_owned());
         self.check = Some(spawn(move || {
-            lockout
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .verify(&entry, &passcode, now_ms())
+            tries::verify(&tries, &user, &entry, &passcode)
         }));
     }
 
@@ -486,7 +607,10 @@ impl AppLock {
         state: &State,
         entry: Option<&LockEntry>,
     ) -> Option<LockAction> {
-        let now = now_ms();
+        let now = tries::now_ms();
+        if let Some(account) = state.account() {
+            self.follow(account.user_id.as_str());
+        }
         self.poll_check(now);
         let p = theme::palette(ui);
         let mut action = None;
@@ -543,7 +667,8 @@ impl AppLock {
                                     .color(p.text),
                             );
                             ui.add_space(space::XL);
-                            field = self.input_row(ui, entry, secs.is_some());
+                            let user = account.user_id.as_str();
+                            field = self.input_row(ui, user, entry, secs.is_some());
                             ui.add_space(space::M);
                             self.alert_line(ui, secs, p);
                             if let Some(user) = &signed_in {
@@ -562,18 +687,7 @@ impl AppLock {
                 finger_scroll(ui, &scrolled);
             });
         if self.logout_confirm {
-            let unsent = state.outbox().len();
-            let imported = &mut self.logout_imported;
-            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm", unsent, imported) {
-                Some(Choice::Confirm) => {
-                    self.logout_confirm = false;
-                    action = Some(LockAction::Logout {
-                        imported: self.logout_imported,
-                    });
-                }
-                Some(Choice::Cancel) => self.logout_confirm = false,
-                None => {}
-            }
+            action = self.ask_logout(ui.ctx(), state);
         }
         // The field has the keyboard after locking and whenever no control has it; Tab moves
         // between the lock screen's controls, which are all there is to focus.
@@ -591,9 +705,38 @@ impl AppLock {
         action
     }
 
+    /// The lock screen's "Log out?" question; confirmed, the wrong tries go with the passcode.
+    fn ask_logout(&mut self, ctx: &Context, state: &State) -> Option<LockAction> {
+        let unsent = state.outbox().len();
+        let imported = &mut self.logout_imported;
+        match confirm_logout(ctx, "zalor-lock-logout-confirm", unsent, imported)? {
+            Choice::Confirm => {
+                self.logout_confirm = false;
+                if let Some(account) = state.account() {
+                    let user = account.user_id.as_str();
+                    tries::locked(&self.tries).clear(user, tries::now_ms());
+                    self.locked_out = None;
+                }
+                Some(LockAction::Logout {
+                    imported: self.logout_imported,
+                })
+            }
+            Choice::Cancel => {
+                self.logout_confirm = false;
+                None
+            }
+        }
+    }
+
     /// The passcode field with the "Unlock" button beside it. Returns the field's id while it
     /// takes input.
-    fn input_row(&mut self, ui: &mut Ui, entry: &LockEntry, locked_out: bool) -> Option<Id> {
+    fn input_row(
+        &mut self,
+        ui: &mut Ui,
+        user: &str,
+        entry: &LockEntry,
+        locked_out: bool,
+    ) -> Option<Id> {
         let busy = self.check.is_some();
         let enabled = !locked_out && !busy;
         let mut submit = false;
@@ -633,7 +776,7 @@ impl AppLock {
             },
         );
         if submit {
-            self.submit(entry);
+            self.submit(user, entry);
         }
         id
     }
@@ -676,7 +819,10 @@ impl AppLock {
     }
 
     fn show_dialog(&mut self, ctx: &Context, user: &str, store: &mut Arc<LockStore>, time: f64) {
-        let now = now_ms();
+        let now = tries::now_ms();
+        if self.dialog.as_ref().is_some_and(|d| d.remove) {
+            self.follow(user);
+        }
         let Some(dialog) = self.dialog.as_mut() else {
             return;
         };
@@ -775,14 +921,9 @@ impl AppLock {
             }
             let entry = entry.clone();
             let passcode = dialog.first.clone();
-            let lockout = Arc::clone(&self.lockout);
+            let (tries, user) = (Arc::clone(&self.tries), user.to_owned());
             dialog.job = Some(spawn(move || {
-                Job::Checked(
-                    lockout
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .verify(&entry, &passcode, now_ms()),
-                )
+                Job::Checked(tries::verify(&tries, &user, &entry, &passcode))
             }));
         } else {
             if !is_well_formed(&dialog.first) || !is_well_formed(&dialog.again) {
@@ -929,7 +1070,7 @@ impl Dialog {
         let p = theme::palette(ui);
         ui.label(
             RichText::new(label)
-                .size(text::CAPTION)
+                .size(crate::theme::scaled(text::CAPTION))
                 .color(p.text_secondary),
         );
         let value = if index == 0 {

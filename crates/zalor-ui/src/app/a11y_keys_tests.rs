@@ -8,8 +8,7 @@ use egui::{Event, Id, Key, Modifiers};
 use super::back::Layer;
 use super::back::tests::{CONV, Screen};
 use crate::dialogs::{Dialog, Page};
-
-const SYSTEMS: [OperatingSystem; 2] = [OperatingSystem::Nix, OperatingSystem::Mac];
+use crate::responsive_tests::SYSTEMS;
 
 fn screen(os: OperatingSystem, width: f32) -> Screen {
     let mut s = Screen::new(width);

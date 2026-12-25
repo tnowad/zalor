@@ -14,9 +14,10 @@ use std::fs::{File, TryLockError};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::MutexGuard;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 use super::{E2ee, E2eeStore, OsRng, PoisonError, REPLACED, RngCore, SetupStep, Vault};
 
@@ -34,6 +35,11 @@ const READS: u32 = 5;
 const READ_AGAIN: Duration = Duration::from_millis(10);
 /// The wait when the store is opened: the other process may be asking the keyring.
 pub(in crate::real) const WAIT_OPEN: Duration = Duration::from_secs(10);
+
+/// A test's other process that is to write however slow the machine is: it waits as long as it
+/// takes, where the app gives up after [`WAIT`].
+#[cfg(test)]
+static PATIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The lock file of one store.
 #[derive(Default)]
@@ -60,6 +66,12 @@ impl Gate {
             }
         };
         let wait = if self.stuck { WAIT_AGAIN } else { wait };
+        #[cfg(test)]
+        let wait = if PATIENT.load(Ordering::SeqCst) {
+            Duration::MAX
+        } else {
+            wait
+        };
         if let Some(since) = self.released.take() {
             std::thread::sleep(GAP.saturating_sub(since.elapsed()));
         }
@@ -131,6 +143,42 @@ impl Gate {
         self.wrote.set(true);
         file.seek(SeekFrom::Start(0))?;
         file.write_all(&stamp.to_le_bytes())
+    }
+}
+
+/// Tells when another process lets go of a store's lock, so that what waits for it goes at
+/// once. A thread of its own sleeps in the lock call: nothing polls, and a runtime that shuts
+/// down does not wait for it (it ends when the lock is free, or with the process).
+#[derive(Default)]
+pub(super) struct Release {
+    pub(super) freed: Arc<Notify>,
+    waiting: Arc<AtomicBool>,
+}
+
+impl Release {
+    /// Waits for the lock of the store at `path` to be free: at once if it is already. One
+    /// wait at a time.
+    pub(super) fn wait_for(&self, path: &Path) {
+        if self.waiting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let path = path.with_extension("lock");
+        let (freed, waiting) = (self.freed.clone(), self.waiting.clone());
+        let spawned = std::thread::Builder::new()
+            .name("e2ee-release".into())
+            .spawn(move || {
+                // Let go of at once: it was taken only to know that it is free.
+                let free = open_lock(&path).and_then(|file| file.lock().and(file.unlock()));
+                waiting.store(false, Ordering::SeqCst);
+                match free {
+                    Ok(()) => freed.notify_one(),
+                    Err(e) => log::debug!("e2ee: cannot wait for the key store: {}", e.kind()),
+                }
+            });
+        if let Err(e) = spawned {
+            self.waiting.store(false, Ordering::SeqCst);
+            log::debug!("e2ee: no thread to wait for the key store: {}", e.kind());
+        }
     }
 }
 

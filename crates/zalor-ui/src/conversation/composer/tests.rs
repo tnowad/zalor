@@ -8,6 +8,7 @@ use zalor_model::{
 };
 
 use super::*;
+use crate::responsive_tests::{SYSTEMS, command};
 
 struct Rig {
     ctx: egui::Context,
@@ -16,6 +17,12 @@ struct Rig {
 }
 
 impl Rig {
+    fn on(os: egui::os::OperatingSystem) -> Self {
+        let rig = Self::new();
+        rig.ctx.set_os(os);
+        rig
+    }
+
     fn new() -> Self {
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
@@ -133,40 +140,44 @@ fn sent(out: &[ComposerOutput]) -> Option<(&RichText, &Option<Quote>)> {
 
 #[test]
 fn enter_sends_and_shift_enter_adds_a_line() {
-    let mut rig = Rig::new();
-    rig.type_text("u:2", "xin");
-    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::SHIFT)]);
-    assert!(sent(&out).is_none());
-    rig.type_text("u:2", "chào");
-    assert_eq!(rig.text("u:2"), "xin\nchào");
-    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
-    let (text, quote) = sent(&out).expect("sent");
-    assert_eq!(text.text, "xin\nchào");
-    assert!(text.is_plain());
-    assert!(quote.is_none());
-    assert_eq!(rig.text("u:2"), "", "the draft is cleared");
-    // Enter on an empty draft sends nothing.
-    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
-    assert!(sent(&out).is_none());
+    for os in SYSTEMS {
+        let mut rig = Rig::on(os);
+        rig.type_text("u:2", "xin");
+        let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::SHIFT)]);
+        assert!(sent(&out).is_none());
+        rig.type_text("u:2", "chào");
+        assert_eq!(rig.text("u:2"), "xin\nchào");
+        let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+        let (text, quote) = sent(&out).expect("sent");
+        assert_eq!(text.text, "xin\nchào");
+        assert!(text.is_plain());
+        assert!(quote.is_none());
+        assert_eq!(rig.text("u:2"), "", "the draft is cleared");
+        // Enter on an empty draft sends nothing.
+        let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(sent(&out).is_none());
+    }
 }
 
 #[test]
 fn with_enter_sends_off_enter_adds_a_line_and_ctrl_enter_sends() {
-    let mut rig = Rig::new();
-    crate::chat_prefs::set(
-        &rig.ctx,
-        crate::ChatPrefs {
-            enter_sends: false,
-            ..crate::ChatPrefs::default()
-        },
-    );
-    rig.type_text("u:2", "xin");
-    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
-    assert!(sent(&out).is_none());
-    rig.type_text("u:2", "chào");
-    assert_eq!(rig.text("u:2"), "xin\nchào");
-    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::COMMAND)]);
-    assert_eq!(sent(&out).expect("sent").0.text, "xin\nchào");
+    for os in SYSTEMS {
+        let mut rig = Rig::on(os);
+        crate::chat_prefs::set(
+            &rig.ctx,
+            crate::ChatPrefs {
+                enter_sends: false,
+                ..crate::ChatPrefs::default()
+            },
+        );
+        rig.type_text("u:2", "xin");
+        let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(sent(&out).is_none());
+        rig.type_text("u:2", "chào");
+        assert_eq!(rig.text("u:2"), "xin\nchào");
+        let out = rig.frame("u:2", vec![key(Key::Enter, command(os))]);
+        assert_eq!(sent(&out).expect("sent").0.text, "xin\nchào");
+    }
 }
 
 fn preedit(t: &str) -> Event {
@@ -259,15 +270,17 @@ fn no_mentions_in_one_to_one_chats() {
 
 #[test]
 fn ctrl_b_styles_what_is_typed_next() {
-    let mut rig = Rig::new();
-    rig.type_text("u:2", "a ");
-    rig.frame("u:2", vec![key(Key::B, Modifiers::COMMAND)]);
-    rig.type_text("u:2", "đậm");
-    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
-    let (text, _) = sent(&out).unwrap();
-    assert_eq!(text.styles.len(), 1);
-    assert_eq!(text.styles[0].kind, StyleKind::Bold);
-    assert_eq!((text.styles[0].start, text.styles[0].len), (2, 3));
+    for os in SYSTEMS {
+        let mut rig = Rig::on(os);
+        rig.type_text("u:2", "a ");
+        rig.frame("u:2", vec![key(Key::B, command(os))]);
+        rig.type_text("u:2", "đậm");
+        let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+        let (text, _) = sent(&out).unwrap();
+        assert_eq!(text.styles.len(), 1);
+        assert_eq!(text.styles[0].kind, StyleKind::Bold);
+        assert_eq!((text.styles[0].start, text.styles[0].len), (2, 3));
+    }
 }
 
 #[test]
@@ -339,12 +352,14 @@ fn quick_message_slash_inserts_its_text() {
 
 #[test]
 fn undo_restores_text_and_styles() {
-    let mut rig = Rig::new();
-    rig.type_text("u:2", "ab cd");
-    rig.frame("u:2", vec![key(Key::Z, Modifiers::COMMAND)]);
-    assert_eq!(rig.text("u:2"), "ab");
-    rig.frame("u:2", vec![key(Key::Y, Modifiers::COMMAND)]);
-    assert_eq!(rig.text("u:2"), "ab cd");
+    for os in SYSTEMS {
+        let mut rig = Rig::on(os);
+        rig.type_text("u:2", "ab cd");
+        rig.frame("u:2", vec![key(Key::Z, command(os))]);
+        assert_eq!(rig.text("u:2"), "ab");
+        rig.frame("u:2", vec![key(Key::Y, command(os))]);
+        assert_eq!(rig.text("u:2"), "ab cd");
+    }
 }
 
 #[test]
@@ -753,32 +768,34 @@ fn a_draft_keeps_pasted_pictures_and_style_changes() {
 
 #[test]
 fn the_format_buttons_show_over_a_selection_but_not_while_composing() {
-    let mut rig = Rig::new();
-    rig.type_text("u:2", "xin chao");
-    let bold = |rig: &mut Rig, events| {
-        rig.ctx.enable_accesskit();
-        let input = RawInput {
-            events,
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(800.0, 600.0),
-            )),
-            ..RawInput::default()
+    for os in SYSTEMS {
+        let mut rig = Rig::on(os);
+        rig.type_text("u:2", "xin chao");
+        let bold = |rig: &mut Rig, events| {
+            rig.ctx.enable_accesskit();
+            let input = RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..RawInput::default()
+            };
+            let mut full = rig.ctx.run_ui(input, |ui| {
+                rig.composer.show(ui, &rig.state, &ConvId::new("u:2"));
+            });
+            full.textures_delta.clear();
+            let update = full.platform_output.accesskit_update.expect("a tree");
+            let name = crate::i18n::t("composer.fmt_bold");
+            update.nodes.iter().any(|(_, n)| n.label() == Some(name))
         };
-        let mut full = rig.ctx.run_ui(input, |ui| {
-            rig.composer.show(ui, &rig.state, &ConvId::new("u:2"));
-        });
-        full.textures_delta.clear();
-        let update = full.platform_output.accesskit_update.expect("a tree");
-        let name = crate::i18n::t("composer.fmt_bold");
-        update.nodes.iter().any(|(_, n)| n.label() == Some(name))
-    };
-    assert!(!bold(&mut rig, vec![]));
-    let all = key(Key::A, Modifiers::COMMAND);
-    rig.frame("u:2", vec![all]);
-    assert!(bold(&mut rig, vec![]));
-    bold(&mut rig, vec![preedit("ơ")]);
-    assert!(!bold(&mut rig, vec![]), "the input method is composing");
+        assert!(!bold(&mut rig, vec![]));
+        let all = key(Key::A, command(os));
+        rig.frame("u:2", vec![all]);
+        assert!(bold(&mut rig, vec![]));
+        bold(&mut rig, vec![preedit("ơ")]);
+        assert!(!bold(&mut rig, vec![]), "the input method is composing");
+    }
 }
 
 /// Vietnamese input composes over a `:name` the user has put away: it stays put away.
@@ -810,6 +827,8 @@ fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
     assert_eq!(first[0].1.id(), again[0].1.id());
     assert!(thumbnails(&ctx, &ConvId::new("u:1"), &[]).is_empty());
 }
+
+mod writing_flows;
 
 #[test]
 fn a_draft_opened_late_is_offered_and_added_after_what_was_typed() {

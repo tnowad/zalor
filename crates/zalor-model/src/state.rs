@@ -3,6 +3,8 @@
 mod apply;
 mod arrange;
 pub use arrange::DueSnooze;
+mod call_desk;
+pub use call_desk::CallDesk;
 pub(crate) use unlisted::Unlisted;
 mod calls;
 pub mod catchup;
@@ -10,15 +12,19 @@ mod chat;
 mod chat_order;
 mod composer;
 mod conversations;
+mod gallery;
 mod group;
 mod guard;
+pub use gallery::GALLERY_MAX_ACT;
 mod history_log;
 mod history_query;
 mod media;
+pub use media::limit_held_media;
 mod message;
 mod messaging;
 #[cfg(test)]
 mod order_random_tests;
+mod photo_text;
 #[cfg(test)]
 mod scale_tests;
 mod settings;
@@ -29,6 +35,8 @@ mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
 mod organizer;
+mod planner;
+pub use planner::{AgendaItem, AgendaRef, AgendaUndo, PlannerDue};
 pub(crate) mod presence;
 mod revised;
 mod snapshot;
@@ -65,6 +73,7 @@ pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
+pub use photo_text::{LocalPhoto, MAX_PHOTOS, PhotoText};
 use presence::Presence;
 
 /// Messages requested per history page.
@@ -153,6 +162,8 @@ zalo_redact::redacted_debug!(
 #[derive(Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // unrelated facts, not one state
 pub struct State {
+    /// The groups the account is in, once the service has listed them in this run.
+    groups_listed: Option<std::collections::BTreeSet<ConvId>>,
     session: Session,
     connection: ConnectionState,
     /// Whether the client has said anything about the connection: until then, "offline" is
@@ -200,6 +211,10 @@ pub struct State {
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
     pub(crate) call_problem: Option<crate::call::CallProblem>,
+    /// The running call's own switches ([`State::call_desk`]).
+    pub(crate) desk: call_desk::CallDesk,
+    /// What was written down about past calls ([`State::call_notes`]).
+    pub(crate) notes: Vec<crate::call::CallNote>,
     /// The call (by its id) that may not use the microphone ([`State::microphone_off`]).
     pub(crate) microphone_off: Option<u32>,
     media: HashMap<String, Media>,
@@ -239,7 +254,9 @@ pub struct State {
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
+    gallery: crate::gallery::Gallery,
     history_queries: history_query::HistoryQueries,
+    photo_texts: photo_text::PhotoTexts,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     /// Ends of live locations whose message is not here yet, oldest first.
@@ -252,6 +269,8 @@ pub struct State {
     /// Whether what is kept on this device is encrypted; `None` where that is not a question
     /// (the web) or not yet known.
     pub(crate) at_rest: Option<crate::event::AtRest>,
+    /// What is kept for writing ([`crate::writing`]).
+    pub(crate) writing: crate::writing::Writing,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
     pub(crate) search_words: crate::recent_search::SearchWords,
@@ -273,9 +292,9 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
-    group_admin: crate::group_admin::GroupAdmin,
+    pub(crate) group_admin: crate::group_admin::GroupAdmin,
     invites: crate::group_invite::Invites,
-    contacts: crate::contacts::Contacts,
+    pub(crate) contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
     pub(crate) security: crate::account_security::Security,
     translator: crate::translate::Translator,

@@ -41,7 +41,7 @@ runtime_version=20251108
 fetch() {
     if [[ ! -f $3 ]]; then
         echo "downloading ${1##*/}"
-        curl -fsSL --retry 3 -o "$3.part" "$1"
+        curl -fsSL --retry 5 --retry-all-errors -o "$3.part" "$1"
         mv "$3.part" "$3"
     fi
     if ! echo "$2  $3" | sha256sum --check --status; then

@@ -1,4 +1,4 @@
-//! `MessageLog`: the virtualised, bottom-pinned message list (docs/stage2-ui.md §3), laid out
+//! `MessageLog`: the virtualised, bottom-pinned message list laid out
 //! after the official client's message view (docs/ui-message-view.md).
 //!
 //! - Built on `ScrollArea::vertical().stick_to_bottom(true).show_viewport(..)`; only rows that
@@ -66,9 +66,11 @@ use zalor_model::ConvId;
 use zalor_model::LocalId;
 use zalor_model::group_tools::PollId;
 
+pub(crate) use crate::time_fmt::human_size;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use menu::file_icon;
 pub(crate) use metrics::FILE_CARD_WIDTH;
 pub(crate) use text::{find_links, link_url};
-pub(crate) use zalor_model::human_size;
 
 /// What the user asked for while the log was shown.
 #[derive(Clone, PartialEq, Eq)]
@@ -291,6 +293,9 @@ pub struct MessageLog {
     flash: Option<(u64, f64)>,
     /// "Pick up where you left off" was clicked: go there on the next frame.
     to_last_pos: bool,
+    /// The message to hold the view at when its conversation is drawn, after the system ended
+    /// the app.
+    resume: Option<(ConvId, String, f32)>,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
     /// The buttons to the first unread message, mentions and reactions.
@@ -327,6 +332,20 @@ fn seek_id() -> egui::Id {
 const FLASH_SECS: f64 = 2.0;
 
 impl MessageLog {
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn place(&self, conv: &ConvId, state: &zalor_model::State) -> Option<(String, f32)> {
+        let view = self.views.get(conv).filter(|v| !v.at_bottom)?;
+        let anchor = view.anchor?;
+        let message = state.messages(conv)?.iter().find(|m| m.uid == anchor.uid)?;
+        let id = message.server_id.as_ref()?;
+        Some((id.as_str().to_owned(), anchor.delta))
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn resume_at(&mut self, conv: &ConvId, message: String, delta: f32) {
+        self.resume = Some((conv.clone(), message, delta));
+    }
+
     /// Whether the newest message of `conv` is what the view follows: not scrolled up.
     pub(crate) fn at_newest(&self, conv: &ConvId) -> bool {
         self.views

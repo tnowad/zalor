@@ -20,7 +20,6 @@ use crate::theme;
 use crate::tokens::size;
 use crate::tokens::text;
 use egui::Align2;
-use egui::FontId;
 use egui::Pos2;
 use egui::Rect;
 use egui::Sense;
@@ -111,7 +110,7 @@ pub(super) fn menu_button(
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(text::TITLE),
+        crate::theme::regular(text::TITLE),
         color,
     );
     response

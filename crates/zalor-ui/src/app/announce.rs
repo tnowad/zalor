@@ -250,6 +250,18 @@ impl crate::app::UiApp {
             .then(|| core.state().active().cloned())
             .flatten()
     }
+
+    /// Whether the open chat's messages can be read: no other page instead of them, and no
+    /// viewer, call or (where it fills the window) dialog or drawer over them. A small dialog
+    /// leaves them in sight.
+    pub(super) fn chat_in_view(&self, ctx: &egui::Context, core: &ModelCore) -> bool {
+        let messages = matches!(
+            self.section,
+            Section::Messages | Section::Starred | Section::Todo
+        );
+        let filled = self.mode.single_pane() && (self.dialog.is_some() || self.info_drawer);
+        messages && !filled && !viewer_open(ctx) && !self.video.takes_window(core.state().call())
+    }
 }
 
 /// The picture or video viewer is over the window.
@@ -258,21 +270,6 @@ fn viewer_open(ctx: &egui::Context) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     let open = open || crate::video_viewer::is_open();
     open
-}
-
-/// A screen reader, and any other program that reads the tree, gets only what can be seen: the
-/// window's content leaves the tree while a viewer, or a page as large as the window, is over
-/// it. `root` is the node of the content.
-pub(super) fn hide_covered(ctx: &egui::Context, root: Id) {
-    let window = ctx.content_rect();
-    let page_over = ctx.memory(|m| {
-        let top = m.top_modal_layer()?;
-        m.area_rect(top.id)
-    });
-    let page_over = page_over.is_some_and(|r| r.expand(1.0).contains_rect(window));
-    if viewer_open(ctx) || page_over {
-        ctx.accesskit_node_builder(root, egui::accesskit::Node::set_hidden);
-    }
 }
 
 fn region(ui: &mut Ui, id: &str, live: Live, text: &str) {

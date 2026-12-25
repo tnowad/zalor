@@ -197,8 +197,14 @@ impl StarredList {
         out: &mut Vec<StarAction>,
     ) {
         let p = theme::palette(ui);
+        // Title, two lines of the message and the chat it is in, as tall as the text is now.
+        let small = ui.fonts_mut(|f| f.row_height(&theme::regular(text::SMALL)));
+        let caption = ui.fonts_mut(|f| f.row_height(&theme::regular(text::CAPTION)));
+        let body_top = 12.0 + small.max(18.0);
+        let foot_top = body_top + 2.0 * small + 2.0;
+        let height = (foot_top + caption + 6.0).max(ROW_HEIGHT);
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let key = (item.conv.clone(), item.server_id.clone());
         let selected = self.selected.as_ref() == Some(&key);
         if selected {
@@ -242,14 +248,18 @@ impl StarredList {
         job.wrap.break_anywhere = true;
         job.wrap.overflow_character = Some('\u{2026}');
         let body = painter.layout_job(job);
-        painter.galley(egui::pos2(left, rect.min.y + 30.0), body, p.text);
-        let foot = painter.layout(
+        painter.galley(egui::pos2(left, rect.min.y + body_top), body, p.text);
+        let mut foot = LayoutJob::single_section(
             footer(conv),
-            theme::regular(text::CAPTION),
-            p.text_secondary,
-            width,
+            TextFormat::simple(theme::regular(text::CAPTION), p.text_secondary),
         );
-        painter.galley(egui::pos2(left, rect.max.y - 22.0), foot, p.text_secondary);
+        foot.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let foot = painter.layout_job(foot);
+        painter.galley(
+            egui::pos2(left, rect.max.y - caption - 6.0),
+            foot,
+            p.text_secondary,
+        );
 
         let unstarred = unstar_button(ui, rect, &response);
         if unstarred {
@@ -264,16 +274,21 @@ impl StarredList {
         }
         response.context_menu(|ui| {
             menu_body(ui, |ui| {
-                if ui.button(t("star.jump")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::CHAT_CIRCLE, t("star.jump"))
+                    .clicked()
+                {
                     self.selected = Some(key.clone());
                     out.push(StarAction::Jump(item.conv.clone(), item.server_id.clone()));
                     ui.close();
                 }
-                if ui.button(t("collections.add")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::FOLDER, t("collections.add"))
+                    .clicked()
+                {
                     out.push(StarAction::Collect(Box::new(item.clone())));
                     ui.close();
                 }
-                if ui.button(t("msg.unstar")).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::STAR, t("msg.unstar")).clicked()
+                {
                     out.push(StarAction::Unstar(
                         item.conv.clone(),
                         item.server_id.clone(),
@@ -499,5 +514,17 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn the_row_menu_fits() {
+        let menus = crate::menu_check::menus_fit("starred", 1, || {
+            let state = starred_state(3);
+            let mut list = StarredList::default();
+            move |ui: &mut Ui| {
+                list.show(ui, &state);
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Unstar");
     }
 }

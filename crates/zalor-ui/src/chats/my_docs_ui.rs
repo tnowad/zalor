@@ -226,11 +226,19 @@ impl MyDocs {
         );
         ui.add_space(space::S);
         let gap = 12.0;
-        // Four in a row, two rows of two when narrow.
-        let per_row = if ui.available_width() < 520.0 {
+        // Four in a row, two rows of two when narrow, one under the other where a name does
+        // not fit half of the width.
+        let widest = DocKind::MEDIA.iter().fold(0.0_f32, |widest, kind| {
+            let font = theme::semibold(text::SMALL);
+            let name = t(kind_key(*kind)).to_owned();
+            widest.max(ui.painter().layout_no_wrap(name, font, p.text).size().x)
+        });
+        let per_row = if ui.available_width() >= 520.0 {
+            4.0
+        } else if widest + 28.0 <= (ui.available_width() - gap) / 2.0 {
             2.0
         } else {
-            4.0
+            1.0
         };
         let width = ((ui.available_width() - (per_row - 1.0) * gap) / per_row).floor();
         ui.horizontal_wrapped(|ui| {
@@ -265,7 +273,7 @@ impl MyDocs {
                         rect.left_top() + vec2(14.0, 40.0),
                         Align2::LEFT_CENTER,
                         size_text(bytes),
-                        egui::FontId::proportional(text::CAPTION),
+                        crate::theme::regular(text::CAPTION),
                         p.text_secondary,
                     );
                 }
@@ -505,7 +513,7 @@ impl MyDocs {
             let cy = rect.center().y;
             let mut job = egui::text::LayoutJob::simple_singleline(
                 file_name(item),
-                egui::FontId::proportional(text::SMALL),
+                crate::theme::regular(text::SMALL),
                 p.text,
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 12.0);
@@ -521,14 +529,14 @@ impl MyDocs {
                 } else {
                     String::new()
                 },
-                egui::FontId::proportional(text::SMALL),
+                crate::theme::regular(text::SMALL),
                 p.text,
             );
             x += size_w;
             if conv_w > 0.0 {
                 let conv = ui.painter().layout(
                     conv_name.to_owned(),
-                    egui::FontId::proportional(text::SMALL),
+                    crate::theme::regular(text::SMALL),
                     p.text_secondary,
                     conv_w - 12.0,
                 );
@@ -542,7 +550,7 @@ impl MyDocs {
                     egui::pos2(x + date_w - 12.0, cy),
                     Align2::RIGHT_CENTER,
                     date_text(item),
-                    egui::FontId::proportional(text::SMALL),
+                    crate::theme::regular(text::SMALL),
                     p.text_secondary,
                 );
             }
@@ -585,7 +593,7 @@ impl MyDocs {
                     );
                     let label = ui.painter().layout(
                         file_name(item),
-                        egui::FontId::proportional(text::BADGE),
+                        crate::theme::regular(text::BADGE),
                         p.text,
                         rect.width() - 12.0,
                     );
@@ -759,5 +767,19 @@ mod tests {
         assert!(s.contains(&3));
         toggle(&mut s, 3);
         assert!(s.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_documents_fits() {
+        let mut docs = MyDocs::default();
+        fits_a_finger("my-docs-delete", |ui| {
+            docs.confirm(ui, &[], &mut Vec::new());
+        });
     }
 }

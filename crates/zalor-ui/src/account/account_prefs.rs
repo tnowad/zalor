@@ -51,6 +51,8 @@ pub struct AccountPrefs {
     pub translate_allowed: BTreeSet<String>,
     /// Chats with a background of their own.
     pub backdrops: crate::look::ChatBackdrops,
+    /// The gallery's choices.
+    pub gallery: crate::gallery::GalleryPrefs,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
     /// What waited for an owner when this account said it was not theirs: it is not asked
@@ -77,6 +79,7 @@ impl AccountPrefs {
         self.mutes.is_empty()
             && self.translate_allowed.is_empty()
             && self.backdrops.is_empty()
+            && self.gallery == crate::gallery::GalleryPrefs::default()
             && !self.claimable()
     }
 

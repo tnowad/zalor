@@ -20,12 +20,14 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` (the default for new installs) follows the OS and its changes: on Linux the colour scheme and accent colour come from the xdg-desktop-portal Settings interface (`org.freedesktop.appearance` `color-scheme`, `accent-color`) and follow the `SettingChanged` signal live (`apps/zalor/src/system/mod.rs`); the accent recolours links and text selection. Without a portal the windowing system's own report is used. |
 | Zoom | `ui_zoom_percent` | Also `Ctrl +`, `Ctrl -`, `Ctrl 0`. |
 | Start zalor when I log in | `autostart` | See Start at login. |
-| Lock zalor with the screen | `lock_with_screen` (default on) | Linux only. When the desktop locks the screen (logind or elogind, or the screen saver service), the app lock engages, if a passcode is set. See [linux.md](linux.md). |
+| Lock zalor with the screen | `lock_with_screen` (default on) | Linux only. When the desktop locks the screen (logind or elogind, or the screen saver service), the app lock engages, if a passcode is set. Where neither is there the switch is off and says so. See [linux.md](linux.md). |
+| Lock after a time without use | `lock_after_idle` (minutes, default 0: off) | Every system. 1, 5, 15, 30 or 60 minutes without a key, pointer or touch in any zalor window, sleep included; needs a passcode. A call or playing video counts as use. A restored backup never makes it later. |
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
 | (desktop action only) | `muted_until_ms` | "Mute notifications for 1 hour" from the launcher's right-click menu (`zalor-desktop --toggle-mute`); see `launch.md`. |
 | Close to the tray | `close_to_tray` | |
 | Keep my sign-in in the system password store | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
+| Show last messages in desktop search | `desktop_search_previews` | Off (default), Linux only. Any program in the session can ask the search. |
 
 ## Damaged files
 
@@ -39,6 +41,10 @@ own file is damaged the copy is used. Damaged settings still count where the loc
 read in full, so that a file that says there is no passcode does not lock zalor. If neither can
 say, zalor stays locked: the lock screen says the file is damaged, and "Log out" is the way
 out. A passcode that an older copy (`.tmp`, `.bad`, `.bad2`) still holds opens its own account.
+
+Wrong passcodes are counted in `app_lock_tries.json` there, so that restarting zalor gives no
+new tries. The wait after six of them (3 minutes, longer each time, at most 30) runs only while
+zalor runs, whatever the system time says.
 
 ## Data & storage
 
@@ -517,8 +523,8 @@ forgotten. Without one the file is readable by anyone who has it, so keep it som
   Case and Vietnamese diacritics are ignored ("gia dinh" finds "Nhóm Gia Đình"). Better matches
   rank first, then the most recent conversation. Conversations hidden behind the PIN are never
   listed.
-- A result shows the name, the last message (or "Group · N members") and the cached avatar, else
-  the app icon.
+- A result shows the name, "Group · N members" and the cached avatar, else the app icon. With
+  "Show last messages in desktop search" on, the last message is shown too.
 - Activating a result shows and focuses the window on that conversation (the same request a
   notification click sends). A friend with no conversation yet opens an empty one.
 - With zalor not running there is no owner of the name, so the shells show nothing from it.

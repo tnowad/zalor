@@ -10,7 +10,7 @@ Offsets are characters into `app/pc-dist/compact-app-pc.6ed8ac72dac5ca3df561.js`
 | Set / remove passcode | yes | Settings > Security > "Zalo Lock" (row at pc @8656739); popup class `S` (pc @4152500). |
 | Lock on start | yes | `_initAppLock(e, 0)` (pc @5688600) from `componentDidMount` (pc @5689400) and `_initPassCode` (pc @5686300) once the account is known. |
 | Lock by shortcut | yes | `CmdOrCtrl + L` (`J.CmdOrCtrl+J.K_L`, pc @5688700); with no passcode it opens the set dialog (`SHOW_SET_PASS_CODE`). Text `SET_SETTINGS_LOCK_CONTENT`, `STR_PASS_CODE_INSTALL`. |
-| Lock after N idle minutes | **no** | No idle timer, no setting, no string. `LOCK_SCREEN` / `RESUME` in the active-deactive manager (pc @14644800) are OS power events for keep-alive pings, they do not lock. |
+| Lock after N idle minutes | **no** | No idle timer, no setting, no string. `LOCK_SCREEN` / `RESUME` in the active-deactive manager (pc @14644800) are OS power events for keep-alive pings, they do not lock. zalor adds one of its own (below). |
 | Hide in tray menu, desktop search | **no** | The bundles have no tray or launcher-search code that reads the lock; only notifications. zalor hides both anyway (see below). |
 | Notifications | yes | pc @5705500: while `status.isAppLock`, `createNotify("Zalo", STR_PASS_CODE_NOTIFY_MESSAGE, ...)`; the sound still plays (`allowedToPlaySound`, `h=...||this.props.status.isAppLock`, pc @5708309). Clicking focuses the passcode field (`_onNotiClicked`). |
 | Forgot passcode | partly | Only "Log out" at the bottom of the lock screen (`_showLogOut`, pc @14720800+): confirm `STR_LOGOUT_CONFIRM` with the "delete chat history" option, then `logout()`. No reset by phone or password. |
@@ -51,12 +51,24 @@ Offsets are characters into `app/pc-dist/compact-app-pc.6ed8ac72dac5ca3df561.js`
 
 ## Where zalor differs
 
+* The wrong tries are kept on disk, by account, in `app_lock_tries.json` beside the settings, and
+  written before the passcode is compared, so a restart or a killed app gives no new ones. The
+  wait is kept as the time still to run and counts on the monotonic clock only: changing the
+  system time does nothing, and time with zalor closed does not count. Since the count is kept,
+  the wait is capped at 30 minutes; a damaged file costs one 3-minute wait. A correct passcode,
+  removing the passcode or signing out from the lock screen clears it.
 * The credential is a `LockStore` (user id -> salt, iterations, hash) in `settings.json`, which is
   written `0600`. The original encrypts the hash with the OS keyring; zalor does not (a 4-character
   passcode is brute-forceable offline from the hash, as it would be from the original's file if the
   keyring key leaked). Moving the hash into the keyring is a later step.
 * "Log out" on the lock screen also drops that account's passcode (the original's logout path does
   not clear it visibly; without this a forgotten passcode would come back after logging in again).
+* "Lock after a time without use" (off by default; 1, 5, 15, 30 minutes, 1 hour) is zalor's own:
+  the original has no idle lock. Keys, pointer and touch in any of its windows are use
+  (`account/idle_lock.rs`); a call, or a video playing in the viewer, puts it off and starts the
+  time anew. The wall clock counts, so sleep counts, and a timer more than a minute late locks
+  even during a call. From the due moment `is_locked()` is true for notifications, tray and
+  search even if no window has run yet. Setting the clock back restarts the count, no more.
 * The tray menu lists no conversations, the desktop search returns nothing, and notification
   actions (reply, mark read, picture) are off while locked: the original does not do these (it has
   no tray menu content to hide), the brief asks for them.

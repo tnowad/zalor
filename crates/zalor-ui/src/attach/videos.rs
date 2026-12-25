@@ -429,6 +429,26 @@ mod native {
             }
         }
     }
+    #[cfg(test)]
+    mod screen_tests {
+        use super::*;
+        use crate::responsive_tests::fits_a_finger;
+
+        #[test]
+        fn asking_about_the_details_fits() {
+            let (model, _commands) = crate::test_support::chats();
+            let mut core = model.lock();
+            let mut attach = AttachUi::default();
+            attach.asking.push(Asking {
+                conv: ConvId::new("u:2"),
+                files: vec![PathBuf::from("một-tên-video-rất-dài-để-xuống-dòng.mov")],
+                folder: None,
+            });
+            fits_a_finger("zalor-send-with-details", |ui| {
+                attach.ask(ui.ctx(), &mut core);
+            });
+        }
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

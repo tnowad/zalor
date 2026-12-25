@@ -27,7 +27,7 @@ fn asked(account: &str, dropped: bool) -> (AttachUi, crate::SharedModel) {
         files: (0..8)
             .map(|n| PathBuf::from(format!("/nowhere/báo cáo tài chính quý {n}.xlsx")))
             .collect(),
-        dropped,
+        how: if dropped { How::Dropped } else { How::Pasted },
     };
     let ui = AttachUi {
         asked: Some(asked),
@@ -99,7 +99,54 @@ fn a_dropped_file_asks_first() {
     let mut out = ctx.run_ui(input, |ui| attach.input(ui.ctx(), &mut model.lock(), &conv));
     out.textures_delta.clear();
     let asked = attach.asked.as_ref().expect("a question");
-    assert!(asked.dropped);
+    assert_eq!(asked.how, How::Dropped);
     assert_eq!(asked.conv, conv);
     assert!(commands.try_recv().is_err(), "nothing was sent");
+}
+
+/// What was chosen in the system's file dialog waits behind the question.
+#[test]
+fn files_picked_in_a_dialog_are_asked_about_before_they_are_sent() {
+    let (tx, commands) = std::sync::mpsc::channel();
+    let model = crate::SharedModel::new(Box::new(tx), &crate::model::ModelOptions::default());
+    model
+        .lock()
+        .apply(ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+    commands.try_iter().for_each(drop);
+    let conv = ConvId::new("u:1");
+    let file = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    for kind in [
+        PickKind::Photos,
+        PickKind::Media,
+        PickKind::Files,
+        PickKind::Folder,
+    ] {
+        let mut attach = AttachUi::default();
+        let (answer, rx) = std::sync::mpsc::channel();
+        attach.dialogs.push((conv.clone(), kind, rx));
+        answer.send(vec![file.clone()]).unwrap();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut core = model.lock();
+                attach.poll(ui.ctx(), &mut core);
+                attach.asked_ui(ui.ctx(), &mut core);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(attach.asked.is_some(), "{kind:?}");
+        let sent: Vec<_> = commands.try_iter().collect();
+        assert!(
+            !sent
+                .iter()
+                .any(|c| matches!(c, zalor_model::Command::Attach(_))),
+            "{kind:?} {sent:?}"
+        );
+    }
 }

@@ -80,7 +80,7 @@ impl Persist {
             return;
         };
         let existing = drafts.get(conv);
-        if existing.is_some_and(|d| !d.text.is_empty() || !d.attachments.is_empty()) {
+        if existing.is_some_and(|d| !d.text.is_empty()) {
             return;
         }
         let mut d = Draft::from_rich(&stored.text, stored.quote.clone());
@@ -89,8 +89,10 @@ impl Persist {
         {
             d.quote.clone_from(&old.quote);
         }
+        let added = existing.map(|d| d.attachments.clone()).unwrap_or_default();
         self.attach(&mut d, stored, next_image);
         self.saved.insert(conv.clone(), fingerprint(&d));
+        d.attachments.extend(added);
         drafts.insert(conv.clone(), d);
     }
 

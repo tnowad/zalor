@@ -159,7 +159,7 @@ impl CommandStrip {
                                 for gif in &gifs {
                                     let size = vec2(gifs::TILE.x, CELL.y);
                                     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                                    if gifs::tile(ui, state, gif, rect).clicked() {
+                                    if crate::front::one_press(&gifs::tile(ui, state, gif, rect)) {
                                         pick = Some(Pick::Gif((*gif).clone()));
                                     }
                                 }
@@ -177,7 +177,8 @@ impl CommandStrip {
                                         Play::Auto,
                                         r.hovered(),
                                     );
-                                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if crate::front::one_press(&r) {
                                         pick = Some(Pick::Sticker((*s).clone()));
                                     }
                                 }

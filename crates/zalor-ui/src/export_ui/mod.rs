@@ -2,7 +2,8 @@
 //! `zalor-export` off the UI thread.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 use zalor_export::Words;
 use zalor_model::{ConvId, IncomingMessage, MessageBody};
@@ -32,6 +33,13 @@ pub struct LocalData {
     pub locked: fn(&str, &str) -> bool,
     /// A private folder for a zip that the system's picker copies out (Android).
     pub temp: fn() -> Option<PathBuf>,
+    /// `uid`: the sign-in an export is made for. Does not block.
+    pub session: fn(&str) -> u64,
+    /// `(uid, session, stop)`: sets `stop` at the sign-out that ends that sign-in, at once.
+    pub watch: fn(&str, u64, &Arc<AtomicBool>),
+    /// `(uid, session, write)`: runs `write` unless that sign-in has ended; false then. A
+    /// sign-out comes before or after it, never during. Not with the model locked.
+    pub commit: fn(&str, u64, &mut dyn FnMut()) -> bool,
 }
 
 static LOCAL: OnceLock<LocalData> = OnceLock::new();

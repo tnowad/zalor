@@ -6,17 +6,17 @@
 #![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 
 use std::f64::consts::PI;
-use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use zalo_call::call::MediaParams;
-use zalo_call::relay::{RelayConfig, RelayEvent, RelaySession};
-use zalo_call::signal::{CallKind, RelayServer};
-use zalo_call::zrtp::{self, ControlHeader, Packet, Role, command, msg_type};
+use zalo_call::relay::{RelayEvent, RelaySession};
+use zalo_call::zrtp::{self, Packet, Role, msg_type};
 use zalo_call_media::codec::{Decoder, Encoder, EncoderConfig};
 use zalo_call_media::device::FakeDevice;
 use zalo_call_media::jitter::JitterConfig;
 use zalo_call_media::{AudioReceiver, AudioSender, FRAME_SAMPLES, Frame, PcmQueue, SAMPLE_RATE};
+
+mod fake_relay;
+use fake_relay::{connect, relay_addr, session};
 
 fn tone_frame(hz: f64, start: usize, rate: u32, n: usize, amp: f64) -> Vec<f64> {
     (start..start + n)
@@ -111,70 +111,6 @@ fn muted_sender_sends_silence() {
         let pcm = dec.decode(&pkt).unwrap();
         assert!(pcm.iter().all(|&x| x.abs() < 64));
     }
-}
-
-const SESS: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
-const CALL_ID: u32 = 1_234_567_890;
-
-fn relay_addr() -> SocketAddr {
-    "203.0.113.7:4200".parse().unwrap()
-}
-
-fn session(role: Role, local: u32, peer: u32) -> RelaySession {
-    let p = MediaParams {
-        role,
-        call_id: CALL_ID,
-        kind: CallKind::Voice,
-        local_uid: local,
-        peer_uid: peer,
-        sess_id: SESS.into(),
-        alt_sess_ids: vec![],
-        servers: vec![RelayServer {
-            rtp_addr: relay_addr().to_string(),
-            rtcp_addr: relay_addr().to_string(),
-            ..RelayServer::default()
-        }],
-        zrtc_config: serde_json::Value::Null,
-        peer_p2p: vec![],
-        muted: false,
-    };
-    RelaySession::new(&p, RelayConfig::default(), 1000, 0).unwrap()
-}
-
-/// Answer `InitZRTP` with a token; `None` for anything else.
-fn init_answer(data: &[u8], token: u32) -> Option<Vec<u8>> {
-    let Some(Packet::Control(cp)) = zrtp::unwrap_packet(data) else {
-        return None;
-    };
-    if cp.header.cmd != command::INIT_CALL_CALLER && cp.header.cmd != command::INIT_CALL_CALLEE {
-        return None;
-    }
-    let mut b = ControlHeader {
-        msg_type: msg_type::SERVER_REPLY,
-        ..ControlHeader::new(cp.header.cmd)
-    }
-    .build()
-    .to_vec();
-    b.extend_from_slice(&0u32.to_le_bytes());
-    b.extend_from_slice(&CALL_ID.to_le_bytes());
-    b.extend_from_slice(&token.to_le_bytes());
-    b.extend_from_slice(&0u16.to_le_bytes());
-    Some(b)
-}
-
-fn connect(s: &mut RelaySession, token: u32, now: Instant) {
-    s.prepare(now);
-    while let Some(t) = s.poll_transmit() {
-        if let Some(reply) = init_answer(&t.data, token) {
-            s.handle_datagram(relay_addr(), &reply, now);
-        }
-    }
-    assert!(matches!(
-        s.poll_event(),
-        Some(RelayEvent::Prepared(Some(_)))
-    ));
-    s.start(None, now);
-    while s.poll_transmit().is_some() {}
 }
 
 #[test]

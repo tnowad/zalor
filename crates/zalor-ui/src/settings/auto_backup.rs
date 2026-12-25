@@ -250,7 +250,7 @@ fn hint(ui: &mut Ui, words: &str) {
     let p = theme::palette(ui);
     ui.label(
         RichText::new(words)
-            .size(text::CAPTION)
+            .size(crate::theme::scaled(text::CAPTION))
             .color(p.text_secondary),
     );
 }
@@ -428,7 +428,7 @@ fn schedule_rows(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
     }
     let size = view.history_bytes;
     let estimate = (size > 0).then(|| {
-        let size = zalor_model::human_size(size);
+        let size = crate::time_fmt::human_size(size);
         tf("autobackup.history_size", &[("size", &size)])
     });
     switch::setting(

@@ -16,6 +16,8 @@ use super::LocalData;
 #[derive(Default)]
 pub(super) struct Loaded {
     pub uid: String,
+    /// [`LocalData::session`] of the sign-in these were read under.
+    pub session: u64,
     /// Pictures and videos stay out: where sharing is blocked could not be read.
     pub media_held: bool,
     pub names: HashMap<UserId, String>,

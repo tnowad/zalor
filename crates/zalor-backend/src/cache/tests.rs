@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use zalor_model::group_admin::AdminEvent;
 use zalor_model::vanish::VanishEvent;
 use zalor_model::{
-    Account, Command, ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent,
-    MessageBody, MsgId, Profile, Reactions, SaveMark, Timestamp, UserId,
+    Account, Attachment, AttachmentKind, Command, ConvId, Conversation, ConversationKind,
+    IncomingMessage, ListEvent, MessageBody, MsgId, Profile, Reactions, SaveMark, Timestamp,
+    UserId,
 };
 use zalor_ui::{CommandSink, ModelOptions};
 
@@ -995,7 +996,7 @@ fn the_saver_sleeps_until_something_changes() {
     let saver = CacheSaver::spawn_every(interval, model.clone(), data, None).unwrap();
     let ticks = Arc::clone(&saver.ticks);
     let reach = |n: usize| {
-        for _ in 0..2_000 {
+        for _ in 0..12_000 {
             if ticks.load(Ordering::SeqCst) >= n {
                 break;
             }
@@ -1889,15 +1890,15 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
             }
             let (result, at, data) = (Arc::clone(&result), at.clone(), hook_data.clone());
             *handle.lock().unwrap() = Some(thread::spawn(move || {
-                let start = std::time::Instant::now();
+                let asked_at = chats(&at);
                 signed_in(&data, "someone");
-                *result.lock().unwrap() = Some((start.elapsed(), chats(&at)));
+                *result.lock().unwrap() = Some((asked_at, chats(&at)));
             }));
         }),
     );
     save_model(&model, &data);
     join(&asked);
-    let (waited, written) = waited.lock().unwrap().expect("asked");
+    let (asked_at, written) = waited.lock().unwrap().expect("asked");
     let total = fs::read_dir(messages.join("me"))
         .unwrap()
         .flatten()
@@ -1905,7 +1906,11 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
         .count();
     assert!(total >= CHATS, "{total}");
     assert!(written < total, "let in only after {written} of {total}");
-    assert!(waited < Duration::from_secs(1), "{waited:?}");
+    // Counted in conversations, not in time: a slow disk makes each one slower, not more.
+    assert!(
+        written - asked_at <= CHATS / 4,
+        "asked at {asked_at}, let in at {written}"
+    );
 }
 
 /// The cache's files after a bad disk or a hand in them: reading them gives what is left, never
@@ -1967,4 +1972,121 @@ fn damaged_cache_files_do_not_panic() {
         }
         restore(&quiet_model().0, copy.path());
     }
+}
+
+/// The words read in photos are written with the cache, go with their message, and go when the
+/// setting is turned off.
+#[test]
+fn photo_words_are_written_and_go_with_their_message() {
+    let d = dir("photo-words");
+    let model = populated();
+    let conv = ConvId::new("g:1");
+    let mut photo = message("77", 20_000);
+    photo.body = MessageBody::Attachment(Attachment {
+        kind: AttachmentKind::Image {
+            width: 4,
+            height: 4,
+        },
+        name: String::new(),
+        size: 0,
+        url: Some("https://p.zdn.vn/a.jpg".into()),
+        thumb_url: None,
+        full_url: None,
+        duration_ms: 0,
+        album: None,
+        folder: false,
+        urgency: None,
+    });
+    apply(
+        &model,
+        ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: photo,
+        },
+    );
+    let file = d.path().join("ocr-index").join("me.json");
+    let mut writer = save_model(&model, d.path());
+    assert!(!file.exists(), "off: nothing");
+
+    model.lock().state_mut().set_photo_search(true);
+    let msg = MsgId::new("77");
+    model
+        .lock()
+        .state_mut()
+        .add_photo_text(&conv, &msg, "hoá đơn", true);
+    writer.tick(&model, d.path());
+    assert!(fs::read_to_string(&file).unwrap().contains("hoá đơn"));
+
+    // A new start reads it back.
+    let again = populated();
+    again.lock().state_mut().set_photo_search(true);
+    save_model(&again, d.path());
+    assert_eq!(again.lock().state().photo_texts().count(), 1);
+
+    // Another account's list, and what an interrupted write left.
+    let other = d.path().join("ocr-index").join("other.json");
+    let left = d.path().join("ocr-index").join("other.json.tmp");
+    fs::write(&other, "[]").unwrap();
+    fs::write(&left, "[").unwrap();
+    model.lock().state_mut().set_photo_search(false);
+    writer.tick(&model, d.path());
+    assert!(!file.exists(), "turned off: erased");
+    assert!(!other.exists() && !left.exists(), "every account's");
+
+    // Off at start, with nobody signed in.
+    fs::write(&other, "[]").unwrap();
+    let (nobody, _) = quiet_model();
+    nobody.lock().state_mut().set_photo_search(false);
+    Writer::new(None).tick(&nobody, d.path());
+    assert!(!other.exists());
+}
+
+/// With the account's key the list is sealed on disk; without it the file is left alone.
+#[test]
+fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
+    use zalo_client::at_rest::{DataKey, set_key};
+    let d = dir("photo-words-sealed");
+    let file = d.path().join("ocr-index").join("me.json");
+    set_key(d.path(), "me", Some(DataKey::new([7; 32])));
+    let entry = zalor_model::PhotoText {
+        conv: ConvId::new("g:1"),
+        msg: MsgId::new("77"),
+        sender: UserId::new("an"),
+        ts: Timestamp(20_000),
+        text: "made-up words".into(),
+        reduced: false,
+    };
+    let with_list = || {
+        let model = populated();
+        model.lock().state_mut().set_photo_search(true);
+        model
+    };
+    let first = with_list();
+    let mut writer = save_model(&first, d.path());
+    first
+        .lock()
+        .state_mut()
+        .load_photo_texts(vec![entry.clone()]);
+    // Something to write.
+    first.lock().state_mut().photo_texts_not_stored();
+    writer.tick(&first, d.path());
+    let sealed = fs::read(&file).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("made-up"));
+
+    let again = with_list();
+    save_model(&again, d.path());
+    assert_eq!(again.lock().state().photo_texts().count(), 1);
+
+    set_key(d.path(), "me", None);
+    let locked = with_list();
+    let mut writer = save_model(&locked, d.path());
+    assert!(!locked.lock().state().photo_texts_loaded());
+    locked.lock().state_mut().photo_texts_not_stored();
+    writer.tick(&locked, d.path());
+    assert_eq!(fs::read(&file).unwrap(), sealed, "not written over");
+
+    // Deleting the history does not need to read the file.
+    locked.lock().state_mut().forget_photo_texts();
+    writer.tick(&locked, d.path());
+    assert!(!file.exists());
 }

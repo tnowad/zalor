@@ -5,8 +5,9 @@
 //! The decisions are plain functions of [`zalor_model::Transfer`], so they are tested without a
 //! window; the painters are small.
 
+use crate::time_fmt::human_size;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
-use zalor_model::{State, Transfer, human_size};
+use zalor_model::{State, Transfer};
 
 use crate::i18n::{t, tf};
 

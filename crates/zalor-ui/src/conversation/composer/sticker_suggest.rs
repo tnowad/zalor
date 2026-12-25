@@ -202,10 +202,9 @@ impl StickerSuggest {
                                         Play::Auto,
                                         response.hovered(),
                                     );
-                                    if response
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
+                                    let response =
+                                        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if crate::front::one_press(&response) {
                                         clicked = Some(s.clone());
                                     }
                                 }

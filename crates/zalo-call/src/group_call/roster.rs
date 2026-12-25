@@ -5,7 +5,8 @@ use super::{
     GroupOutput, GroupPhase, Member, MemberOutcome, MemberState, Ongoing, Share, State,
 };
 use crate::group::{
-    GroupControl, GroupInfo, GroupInvite, GroupRequestCallResponse, GroupSignal, MemberStateWire,
+    GroupControl, GroupInfo, GroupInvite, GroupRequestCallResponse, GroupSignal, MemberInfo,
+    MemberStateWire,
 };
 use crate::signal::CallKind;
 use std::time::{Duration, Instant};
@@ -174,6 +175,9 @@ impl GroupCallEngine {
         }
         let joined = now_in && was.state != MemberState::InCall;
         let changed = c.members[idx] != was;
+        if joined {
+            self.last_join = Some(now);
+        }
         if joined && c.state == State::Connected && !c.greeted.contains(&uid) {
             c.greeted.push(uid);
             c.greet.push((uid, now + self.config.greet_repeat));
@@ -437,6 +441,7 @@ impl GroupCallEngine {
             self.media(GroupMediaCommand::Stop);
         }
         self.last_media_rx = None;
+        self.last_join = None;
         self.stats = (0, 0);
         self.out.push_back(GroupOutput::Event(GroupEvent::Ended {
             call_id: c.call_id,
@@ -451,6 +456,21 @@ impl GroupCallEngine {
     /// Ends the call and keeps it joinable (a call we did not take, or could not join).
     pub(super) fn finish_rejoinable(&mut self, reason: GroupEndReason, now: Instant) {
         if let Some(invite) = self.finish(reason, false, now) {
+            self.offer(invite, now);
+        }
+    }
+
+    /// The call is lost to us. With others in it, it goes on without us: it is offered to be
+    /// joined again, rather than everybody rung anew.
+    pub(super) fn lost(&mut self, now: Instant) {
+        let again = self.current.as_ref().and_then(|c| {
+            c.members
+                .iter()
+                .any(|m| m.state == MemberState::InCall)
+                .then(|| c.invite.clone().unwrap_or_else(|| Box::new(own_invite(c))))
+        });
+        self.finish(GroupEndReason::PingFailed, true, now);
+        if let Some(invite) = again {
             self.offer(invite, now);
         }
     }
@@ -472,5 +492,35 @@ impl GroupCallEngine {
         } else {
             self.finish(reason, true, now);
         }
+    }
+}
+
+/// The invite to a call we started ourselves, to join it again after losing it.
+fn own_invite(c: &Current) -> GroupInvite {
+    GroupInvite {
+        call_id: c.call_id,
+        host_call: c.host_call,
+        group_id: c.group_id.to_string(),
+        receiver_uid: c.local_uid,
+        kind: c.kind,
+        setting: c.setting.clone(),
+        members: c
+            .members
+            .iter()
+            .filter_map(|m| {
+                Some(MemberInfo {
+                    uid: m.uid?,
+                    name: m.name.clone(),
+                    avatar: m.avatar.clone(),
+                    in_call: m.state == MemberState::InCall,
+                    muted: m.muted,
+                    camera_on: m.camera_on,
+                })
+            })
+            .collect(),
+        ping_interval_ms: u64::try_from(c.ping_every.as_millis()).ok(),
+        group_name: c.info.name.clone(),
+        group_avatar: c.info.avatar.clone(),
+        inviter_name: String::new(),
     }
 }

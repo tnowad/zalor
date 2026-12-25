@@ -124,6 +124,18 @@ impl Deck {
         })
     }
 
+    /// The audio of what [`Deck::now_playing`] offers, for another thread.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn remote(&self) -> Option<zalor_audio::Remote> {
+        self.now_playing().and(self.player.remote())
+    }
+
+    /// The address of the message in the player, and the chat it was started from.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn playing_from(&self) -> Option<(&str, Option<&zalor_model::ConvId>)> {
+        Some((self.active.as_deref()?, self.origin.as_ref()))
+    }
+
     /// Pauses what plays (a call started).
     pub fn pause(&mut self) {
         // Nor does one still being fetched start by itself later.
@@ -296,6 +308,21 @@ impl Deck {
         }
     }
 
+    /// Lets go of decoded messages past `most`, but the one in the player.
+    fn keep_decoded(&mut self, most: usize) {
+        let spare: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(url, e)| {
+                matches!(e, Entry::Ready { .. }) && self.active.as_ref() != Some(*url)
+            })
+            .map(|(url, _)| url.clone())
+            .collect();
+        for url in spare.iter().take(spare.len().saturating_sub(most)) {
+            self.entries.remove(url);
+        }
+    }
+
     /// Takes finished decodes in, starting the ones that were clicked. Returns whether
     /// anything changed.
     pub fn poll(&mut self) -> bool {
@@ -459,6 +486,11 @@ pub fn after_frame(
         for url in taken {
             state.take_media(&url);
         }
+        // What ended while nobody drew does not lead on to the next now.
+        #[cfg(any(target_os = "android", test))]
+        if crate::voice_remote::take_left() {
+            deck.was_playing = None;
+        }
         if let Some(ended) = deck.take_ended()
             && crate::chat_prefs::get(ctx).play_voices_in_sequence
             && let Some(next) = next_voice(state, deck.origin.as_ref(), &ended)
@@ -468,6 +500,7 @@ pub fn after_frame(
             deck.click(&next);
             ctx.request_repaint();
         }
+        deck.keep_decoded(crate::platform::budget::decoded_voices());
         if deck.poll() {
             ctx.request_repaint();
         } else if deck.is_busy() {

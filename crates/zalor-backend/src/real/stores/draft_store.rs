@@ -265,6 +265,22 @@ pub(crate) fn export(root: &Path, uid: &str) -> io::Result<Option<Exported>> {
     Ok(Some((serde_json::to_vec(&stored.map)?, pictures)))
 }
 
+/// The stored drafts as JSON, `None` when there are none; an error when there is a file and it
+/// gives nothing.
+pub(in crate::real) fn as_json(root: &Path, uid: &str) -> io::Result<Option<Vec<u8>>> {
+    let Loaded { map, unreadable } = load(root, uid);
+    if unreadable {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !map.is_empty() {
+        return serde_json::to_vec(&map).map(Some).map_err(io::Error::other);
+    }
+    match path(root, uid) {
+        Some(file) if file.exists() => Err(io::ErrorKind::InvalidData.into()),
+        _ => Ok(None),
+    }
+}
+
 pub(in crate::real) fn save(root: &Path, uid: &str, drafts: &Map, beside: bool) {
     let Some(path) = path(root, uid) else {
         return;

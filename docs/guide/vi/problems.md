@@ -2,7 +2,7 @@
 
 ## zalor không kết nối được
 
-- **Không có kết nối internet. Vui lòng kiểm tra lại kết nối của máy tính**: kiểm tra mạng rồi
+- **Không có kết nối internet. Vui lòng kiểm tra lại mạng**: kiểm tra mạng rồi
   bấm **Kết nối lại ngay**.
 - Mất kết nối vì một phiên Zalo Web/PC khác đã thay thế: đóng Zalo PC hoặc Zalo Web rồi bấm
   **Kết nối lại**. Mỗi lúc chỉ một nơi được kết nối.

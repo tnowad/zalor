@@ -1,4 +1,4 @@
-//! Status strips at the top of the chat-list column (docs/ui-reference.md §2 S2, §5 step 7):
+//! Status strips at the top of the chat-list column (docs/ui-reference.md §2 S2):
 //! the connection when it is not online (with a "Reconnect now" button and the countdown to the
 //! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
 //! They replace the old top status bar.
@@ -6,7 +6,7 @@
 use crate::i18n::{t, tf};
 use crate::time_fmt::Duration;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{ConnectionState, State, SyncPhase, SyncStatus, Timestamp};
 
@@ -426,7 +426,7 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
             icon_center,
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(text::SUBTITLE),
+            crate::theme::regular(text::SUBTITLE),
             fg,
         );
     } else {

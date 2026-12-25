@@ -147,7 +147,7 @@ fn grid(ui: &mut Ui) -> Option<Pick> {
             ui.spacing_mut().item_spacing.x = space::XXS;
             for emoji in row {
                 let cell = emoji_cell(ui, emoji, t("react.pick_hint"));
-                if cell.clicked() {
+                if crate::front::one_press(&cell) {
                     pick = Some(Pick::Icon((*emoji).to_owned()));
                 }
                 if cell.secondary_clicked() {
@@ -194,10 +194,10 @@ fn row(ui: &mut Ui, has_mine: bool, more: Option<Id>) -> Option<Pick> {
             ui.spacing_mut().item_spacing.x = space::XXS;
             for entry in line {
                 if let Some(emoji) = entry {
-                    if emoji_cell(ui, emoji, t("react.react")).clicked() {
+                    if crate::front::one_press(&emoji_cell(ui, emoji, t("react.react"))) {
                         pick = Some(Pick::Icon((*emoji).to_owned()));
                     }
-                } else if remove_cell(ui, side).clicked() {
+                } else if crate::front::one_press(&remove_cell(ui, side)) {
                     pick = Some(Pick::Remove);
                 }
             }
@@ -292,7 +292,7 @@ pub fn react_button(
     crate::components::focus_ring(ui, &button, rect, CornerRadius::same(u8::MAX), p.primary);
 
     let mut pick = None;
-    if button.clicked() {
+    if crate::front::one_press(&button) {
         pick = Some(Pick::Icon(current.unwrap_or(&quick).to_owned()));
     }
     if open {
@@ -397,7 +397,9 @@ impl WhoReacted {
             ui.add_space(space::L);
             let all = tf("react.all", &[("n", &count_text(r.total()))]);
             ui.spacing_mut().interact_size.y = input_mode::target(ui.ctx(), TAB_HEIGHT);
-            if ui.selectable_label(self.tab.is_none(), all).clicked() {
+            let target = input_mode::target(ui.ctx(), TAB_HEIGHT);
+            let all = egui::Button::selectable(self.tab.is_none(), all);
+            if ui.add(all.min_size(vec2(target, target))).clicked() {
                 self.tab = None;
             }
             for (emoji, n) in &summary {
@@ -525,7 +527,7 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
     let p = theme::palette(ui);
     let text = ui.painter().layout_no_wrap(
         count.to_owned(),
-        FontId::proportional(text::BODY),
+        crate::theme::regular(text::BODY),
         if selected { p.primary } else { p.text },
     );
     let height = input_mode::target(ui.ctx(), TAB_HEIGHT);
@@ -786,5 +788,45 @@ mod tests {
         }
         // The dialog closes itself when the message has no reactions.
         assert!(dialog.show(&ctx, &s));
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn who_reacted_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        let conv = zalor_model::ConvId::new("g:1");
+        let mut reactions = zalor_model::Reactions::default();
+        reactions.add("👍", &zalor_model::UserId::new("2"), 1);
+        core.apply(zalor_model::ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("r1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("me"),
+                ts: zalor_model::Timestamp(1_700_000_100_000),
+                body: zalor_model::MessageBody::Text("vui quá".into()),
+                reactions,
+            },
+        });
+        let uid = core
+            .state()
+            .messages(&conv)
+            .and_then(|w| w.last())
+            .expect("a message")
+            .uid;
+        let mut who = WhoReacted {
+            conv,
+            uid,
+            tab: None,
+        };
+        fits_a_finger("zalor-who-reacted", |ui| {
+            who.show(ui.ctx(), core.state());
+        });
     }
 }

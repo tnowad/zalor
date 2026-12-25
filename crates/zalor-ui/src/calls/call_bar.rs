@@ -60,6 +60,8 @@ pub enum CallAction {
     },
     /// Send a picture of the peer's video to the chat.
     Snapshot,
+    /// Open the "Sound and notes" panel.
+    OpenTools,
 }
 
 // Without whom a member action names.
@@ -85,6 +87,7 @@ zalo_redact::redacted_debug!(
         PopOut,
         Silence,
         Snapshot,
+        OpenTools,
     }
 );
 
@@ -180,7 +183,7 @@ pub(crate) fn shown(state: &State, mut call: Call) -> Call {
 }
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
-/// as a top panel of `ui` (docs/ui-reference.md §5 step 0).
+/// as a top panel of `ui`.
 pub fn show(
     ui: &mut Ui,
     state: &State,
@@ -191,7 +194,7 @@ pub fn show(
     let action = if call.phase == CallPhase::Incoming {
         incoming(ui.ctx(), state, call, now, preview)
     } else {
-        bar(ui, call, now)
+        bar(ui, call, now, crate::calls::call_tools::state_words(state))
     };
     // The duration (and the ringing state) change without client events.
     ui.ctx()
@@ -268,7 +271,18 @@ fn pop_out_button(ui: &mut Ui, action: &mut Option<CallAction>) {
 }
 
 /// The in-call bar: accent fill, white text, mute and hang up.
-fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+/// What beside the status says how the call is: the call tools' word, and that we share.
+fn state_marks(ui: &mut Ui, call: &Call, note: Option<&str>, on: egui::Color32) {
+    if let Some(note) = note {
+        ui.label(RichText::new(note).color(on));
+    }
+    if call.sharing {
+        sending_mark(ui, Sending::Screen);
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "the bar's buttons in order")]
+fn bar(ui: &mut Ui, call: &Call, now: Timestamp, note: Option<&str>) -> Option<CallAction> {
     let mut action = None;
     let p = theme::palette(ui);
     strip(ui, "zalor-call-bar", |ui, narrow| {
@@ -304,6 +318,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     });
                 }
                 ui.label(RichText::new(status).color(on));
+                state_marks(ui, call, note, on);
                 if call.peer_muted && call.phase == CallPhase::Connected {
                     ui.label(
                         RichText::new(format!("{} {}", icons::MICROPHONE_SLASH, t("call.muted")))
@@ -330,6 +345,12 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     speaker_button(ui);
                 }
                 pop_out_button(ui, &mut action);
+                if ui
+                    .add(call_button(ui, t("calltools.title"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::OpenTools);
+                }
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
                         (t("call.resume"), overlay::CONTROL_BG)
@@ -440,6 +461,10 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
                     );
                 }
                 if let Some(what) = sending(call) {
+                    // A box does not wrap as words do: give it a line of its own.
+                    if theme::text_scale() > 1.0 {
+                        ui.end_row();
+                    }
                     sending_mark(ui, what);
                 }
             },
@@ -549,7 +574,12 @@ fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: imp
         ui.horizontal_wrapped(text);
         let row = egui::vec2(ui.available_width(), input_mode::target(ui.ctx(), 30.0));
         let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
-        ui.allocate_ui_with_layout(row, layout, buttons);
+        // Enlarged text: right to left wraps past the edge, so the buttons go left to right.
+        if theme::text_scale() > 1.0 {
+            ui.horizontal_wrapped(buttons);
+        } else {
+            ui.allocate_ui_with_layout(row, layout, buttons);
+        }
     } else {
         // The buttons first: the words have what they leave, and are cut to it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -560,6 +590,57 @@ fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: imp
             });
         });
     }
+}
+
+/// Accept, decline and the like: a row, or one above another where the words of one do not
+/// fit its share of the row (large text in a narrow window).
+fn answer_buttons(
+    ui: &mut Ui,
+    buttons: Vec<(&str, egui::Color32, CallAction)>,
+) -> Option<CallAction> {
+    let count = f32::from(u8::try_from(buttons.len()).unwrap_or(1));
+    // A narrow window squeezes the three of a video call, inside a margin.
+    let room = ui.available_width() - 24.0;
+    let gap = if room < count * 96.0 + (count - 1.0) * 16.0 {
+        8.0
+    } else {
+        16.0
+    };
+    let each = ((room - (count - 1.0) * gap) / count).min(96.0);
+    let font = theme::semibold(text::BODY);
+    let fits = buttons.iter().all(|(words, ..)| {
+        let galley = ui.painter().layout_no_wrap(
+            (*words).to_owned(),
+            font.clone(),
+            egui::Color32::PLACEHOLDER,
+        );
+        galley.size().x + 2.0 * ui.spacing().button_padding.x <= each
+    });
+    let height = input_mode::target(ui.ctx(), 32.0);
+    let mut pressed = None;
+    let draw = |ui: &mut Ui, size: egui::Vec2| {
+        for (words, fill, action) in buttons {
+            let mut response = ui.add(filled(words, fill).min_size(size));
+            if action == CallAction::AnswerVoiceOnly {
+                response = response.on_hover_text(t("call.voice_only_tip"));
+            }
+            if response.clicked() {
+                pressed = Some(action);
+            }
+        }
+    };
+    if fits {
+        ui.horizontal(|ui| {
+            let width = count * each + (count - 1.0) * gap;
+            ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
+            ui.spacing_mut().item_spacing.x = gap;
+            draw(ui, vec2(each, height));
+        });
+    } else {
+        ui.spacing_mut().item_spacing.y = space::S;
+        draw(ui, vec2(room, height));
+    }
+    pressed
 }
 
 /// The incoming-call prompt: who calls (for a group call: the group, who invites and who is in
@@ -606,6 +687,10 @@ fn incoming(
                         let k =
                             (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                         egui::Image::from_texture(tex)
+                            .uv(egui::Rect::from_min_max(
+                                egui::pos2(1.0, 0.0),
+                                egui::pos2(0.0, 1.0),
+                            ))
                             .corner_radius(radius::CARD)
                             .paint_at(ui, egui::Rect::from_center_size(rect.center(), size * k));
                     }
@@ -653,41 +738,25 @@ fn incoming(
                     ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
                 }
                 ui.add_space(space::PAGE);
-                ui.horizontal(|ui| {
-                    let buttons = if call.video { 3.0 } else { 2.0 };
-                    // A narrow window squeezes the three of a video call, inside a margin.
-                    let room = ui.available_width() - 24.0;
-                    let gap = if room < buttons * 96.0 + (buttons - 1.0) * 16.0 {
-                        8.0
-                    } else {
-                        16.0
-                    };
-                    let each = ((room - (buttons - 1.0) * gap) / buttons).min(96.0);
-                    let width = buttons * each + (buttons - 1.0) * gap;
-                    ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
-                    ui.spacing_mut().item_spacing.x = gap;
-                    let size = vec2(each, input_mode::target(ui.ctx(), 32.0));
-                    let button = |text: &str, fill| filled(text, fill).min_size(size);
-                    if ui.add(button(t("call.decline"), status::DECLINE)).clicked() {
-                        action = Some(CallAction::Decline);
-                    }
-                    if call.video
-                        && ui
-                            .add(button(t("call.voice_only"), status::NEUTRAL))
-                            .on_hover_text(t("call.voice_only_tip"))
-                            .clicked()
-                    {
-                        action = Some(CallAction::AnswerVoiceOnly);
-                    }
-                    let accept = if call.group.is_some() {
-                        t("group_call.join")
-                    } else {
-                        t("call.accept")
-                    };
-                    if ui.add(button(accept, status::ACCEPT)).clicked() {
-                        action = Some(CallAction::Answer);
-                    }
-                });
+                let accept = if call.group.is_some() {
+                    t("group_call.join")
+                } else {
+                    t("call.accept")
+                };
+                let buttons: Vec<(&str, _, CallAction)> = [
+                    Some((t("call.decline"), status::DECLINE, CallAction::Decline)),
+                    call.video.then(|| {
+                        let words = t("call.voice_only");
+                        (words, status::NEUTRAL, CallAction::AnswerVoiceOnly)
+                    }),
+                    Some((accept, status::ACCEPT, CallAction::Answer)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if let Some(pressed) = answer_buttons(ui, buttons) {
+                    action = Some(pressed);
+                }
                 ui.add_space(space::PAGE);
             });
         },
@@ -772,6 +841,19 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
     } else {
         t("call.not_answered")
     };
+    // A group call that goes on without us is joined again; only when there is none is
+    // everybody rung.
+    let running = state.ongoing_group_call(&r.conv).map(|o| o.call_id);
+    let again = if running.is_some() {
+        t("call.rejoin")
+    } else if state
+        .conversation(&r.conv)
+        .is_some_and(zalor_model::Conversation::is_group)
+    {
+        t("call.call_everyone")
+    } else {
+        t("call.call_again")
+    };
     let mut action = None;
     let p = theme::palette(ui);
     strip(ui, "zalor-call-redial", |ui, narrow| {
@@ -786,11 +868,14 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
             {
                 action = Some(CallAction::LeaveVoiceMessage);
             }
-            if ui
-                .add(call_button(ui, t("call.call_again"), status::ACCEPT))
-                .clicked()
-            {
-                action = Some(CallAction::CallAgain);
+            if ui.add(call_button(ui, again, status::ACCEPT)).clicked() {
+                action = Some(match running {
+                    Some(call_id) => CallAction::Join {
+                        call_id,
+                        video: r.video,
+                    },
+                    None => CallAction::CallAgain,
+                });
             }
         };
         let label = egui::Label::new(RichText::new(what).color(p.on_primary));
@@ -866,15 +951,22 @@ pub fn outcomes(ui: &mut Ui, state: &State) -> Option<CallAction> {
 // ([`zalor_model::CallProblem`]), as Zalo PC's `STR_CALL_NO_*` / `STR_CALL_CRASH` alerts.
 
 fn problem_text(problem: CallProblem) -> &'static str {
-    t(match problem {
+    t(problem_key(problem, crate::desktop_facts::in_flatpak()))
+}
+
+fn problem_key(problem: CallProblem, flatpak: bool) -> &'static str {
+    match problem {
         CallProblem::NoMicrophone => "call.no_mic",
         CallProblem::NoSpeaker => "call.no_speaker",
         CallProblem::NoMicrophoneNorSpeaker => "call.no_mic_speaker",
+        // In the Flatpak the camera comes from the system, which may have none to give.
+        CallProblem::NoCamera if flatpak => "sec_fp.camera",
         CallProblem::NoCamera => "call.no_camera",
         CallProblem::DeviceFailed => "call.device_failed",
         CallProblem::MicrophoneDenied => "call.mic_denied",
-        CallProblem::CameraDenied => "call.camera_denied",
-    })
+        CallProblem::CameraDenied if cfg!(target_os = "android") => "call.camera_denied",
+        CallProblem::CameraDenied => "sec_fp.camera_denied",
+    }
 }
 
 /// Draws the dialog. Returns whether the user closed it.
@@ -892,7 +984,7 @@ pub(crate) fn show_problem(ctx: &Context, problem: CallProblem) -> bool {
                 ui.label(RichText::new(problem_text(problem)).color(p.text));
                 ui.add_space(space::XL);
                 let ok = ui
-                    .add(filled(t("call.problem_ok"), status::ACCEPT))
+                    .add(call_button(ui, t("call.problem_ok"), status::ACCEPT))
                     .clicked();
                 ui.add_space(space::XL);
                 ok
@@ -940,5 +1032,64 @@ mod tests {
             "Incoming call"
         );
         assert_eq!(status_text(&call(CallPhase::Connected), now), "1:05");
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_call_problem_fits() {
+        fits_a_finger("zalor-call-problem", |ui| {
+            show_problem(ui.ctx(), zalor_model::CallProblem::DeviceFailed);
+        });
+    }
+}
+
+#[cfg(test)]
+mod incoming_screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_incoming_call_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let call = Call {
+            call_id: Some(1),
+            conv: zalor_model::ConvId::new("u:2"),
+            peer: zalor_model::UserId::new("2"),
+            peer_name: crate::test_support::LONG.into(),
+            outgoing: false,
+            video: true,
+            phase: zalor_model::CallPhase::Ringing,
+            connected_at: None,
+            muted: false,
+            peer_muted: false,
+            camera_on: false,
+            peer_camera_on: false,
+            held: false,
+            peer_held: false,
+            link: zalor_model::CallLink::default(),
+            sharing: false,
+            group: None,
+        };
+        fits_a_finger("zalor-incoming-call", |ui| {
+            incoming(ui.ctx(), core.state(), &call, Timestamp(2_000), None);
+        });
+    }
+}
+
+#[cfg(test)]
+mod sandbox_camera_tests {
+    use super::*;
+
+    #[test]
+    fn the_flatpak_says_where_its_camera_comes_from() {
+        assert_eq!(problem_key(CallProblem::NoCamera, true), "sec_fp.camera");
+        assert_eq!(problem_key(CallProblem::NoCamera, false), "call.no_camera");
+        assert!(crate::i18n::t("sec_fp.camera").contains("camera portal"));
     }
 }

@@ -14,5 +14,6 @@ pub mod search_text;
 pub mod segments;
 pub mod starred;
 pub mod vanish;
+pub mod writing;
 
 use crate::window;

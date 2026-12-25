@@ -21,10 +21,18 @@ pub struct ChatPrefs {
     pub open_at_last_seen: bool,
     /// Look for QR codes in the photo shown in the viewer, and offer what they say.
     pub detect_qr: bool,
+    /// Search finds photos by their words (`crate::ocr::index`). Off unless turned on.
+    pub photo_search: bool,
     /// Videos on screen play by themselves, without sound (`crate::media::autoplay`).
     pub autoplay_videos: bool,
     /// A deleted conversation can be taken back for a few seconds (`crate::undo_delete`).
     pub undo_delete: bool,
+    /// Underline misspelled words while writing (on this device only).
+    pub spellcheck: bool,
+    /// Offer emoji for the typed word.
+    pub emoji_suggest: bool,
+    /// Ask before `@All` in a large group.
+    pub ask_mention_all: bool,
     /// The size of message text: an index into `TEXT_SIZES`.
     pub text_size: u8,
 }
@@ -54,8 +62,12 @@ impl Default for ChatPrefs {
             auto_voice_text: false,
             open_at_last_seen: false,
             detect_qr: true,
+            photo_search: false,
             autoplay_videos: false,
             undo_delete: false,
+            spellcheck: true,
+            emoji_suggest: true,
+            ask_mention_all: true,
             text_size: 1,
         }
     }
@@ -76,6 +88,12 @@ fn off_id() -> Id {
 /// Hands the preferences to the widgets (each frame, before they are drawn).
 pub(crate) fn set(ctx: &Context, prefs: ChatPrefs) {
     ctx.data_mut(|d| d.insert_temp(id(), prefs));
+}
+
+/// How large message text is drawn against its normal size: the user's choice, and what a
+/// phone's font size asks beyond the zoom (`platform::system_config`).
+pub(crate) fn message_scale(ctx: &egui::Context) -> f32 {
+    get(ctx).text_scale() * crate::layout::system_text_rest(ctx)
 }
 
 pub(crate) fn get(ctx: &Context) -> ChatPrefs {

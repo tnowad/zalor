@@ -126,6 +126,7 @@ impl State {
     /// The answer to [`Self::delete_queued`], or word that what was taken back had left.
     pub(crate) fn outbox_removed(&mut self, local_id: LocalId, removed: bool) {
         if removed {
+            self.say_if_unconfirmed(local_id);
             self.drop_queued(local_id);
             return;
         }
@@ -173,7 +174,23 @@ impl State {
             let taken = (conv, text.clone(), quote.clone());
             self.outbox.taken.push(taken);
         }
+        self.say_if_unconfirmed(local_id);
         self.drop_queued(local_id);
+    }
+
+    /// What is taken out of the queue while nobody knows whether it was sent is not claimed
+    /// to be gone for the others.
+    fn say_if_unconfirmed(&mut self, local_id: LocalId) {
+        let unconfirmed = self
+            .outbox_entry(local_id)
+            .is_some_and(|e| e.state == OutboxState::Unconfirmed);
+        if unconfirmed {
+            self.set_info(encode(
+                "It may have arrived all the same. If it has, recall it.",
+                "outbox.maybe_arrived",
+                &[],
+            ));
+        }
     }
 
     /// The text taken out of `conv`'s queue that waits for its input.
@@ -263,6 +280,9 @@ impl State {
             })
             .count();
         self.outbox.done += gone;
+        // New ids start above what the queue holds, whatever the clock says.
+        let ids = entries.iter().flat_map(|e| &e.rows).map(|r| r.local_id.0);
+        self.last_local_id = ids.fold(self.last_local_id, u64::max);
         self.outbox.entries = entries;
         if self.outbox_queued() == 0 {
             self.outbox.done = 0;
@@ -271,6 +291,35 @@ impl State {
             self.outbox.ask = None;
         }
         self.show_outbox();
+    }
+
+    pub(crate) fn outbox_not_saved(&mut self) {
+        self.set_error(encode(
+            "The disk could not be written. The message is kept and will not be sent by itself.",
+            "outbox.not_saved",
+            &[],
+        ));
+    }
+
+    /// The queue gave the newest message of `conv` with the id `from` the id `to`.
+    pub(crate) fn local_id_changed(&mut self, conv: &ConvId, from: LocalId, to: LocalId) {
+        self.last_local_id = self.last_local_id.max(to.0);
+        if let Some(window) = self.windows.get_mut(conv) {
+            window.rekey_local(from, to);
+        }
+        if self.uploads.get(&from).is_some_and(|u| u.conv == *conv)
+            && let Some(mut upload) = self.uploads.remove(&from)
+        {
+            upload.local_id = to;
+            self.uploads.insert(to, upload);
+        }
+        if let Some(quote) = self.pending_quotes.remove(&from) {
+            self.pending_quotes.insert(to, quote);
+        }
+        if let Some(sticker) = self.pending_stickers.remove(&from) {
+            self.pending_stickers.insert(to, sticker);
+        }
+        self.mark_changed();
     }
 
     /// Gives every queued message its row. Run again when conversations arrive.
