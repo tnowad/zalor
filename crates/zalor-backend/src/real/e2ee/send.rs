@@ -177,6 +177,8 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
         live.outbox.note_unsent(id);
     }
     prepared?;
+    // Asked before the store is taken: the times' lock comes before it (`lock_order`).
+    let ttl = live.ttl_of(ThreadKind::User, peer);
     let list = {
         let mut store = live.e2ee.store();
         let ours = store.local.as_ref().map(|l| l.registration_id);
@@ -193,7 +195,6 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
         );
         targets.retain(|a| store.has_session(a));
         let mut entries = Vec::new();
-        let ttl = live.ttl_of(ThreadKind::User, peer);
         for addr in &targets {
             let remote = store.remote_registration_id(addr).unwrap_or(0);
             let ext = protocol::E2eeExt {
