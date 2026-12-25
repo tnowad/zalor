@@ -353,6 +353,8 @@
 
 ### Fixed
 
+- With push to talk, a Space that closed a dialog or pressed a button no longer opens the
+  microphone while it is held on: release it and press again to talk.
 - With push to talk on, holding Space over a dialog, menu or viewer no longer opens the
   microphone. Ctrl+Tab, Ctrl+1 to 9 and the other global keys no longer act behind a dialog or a
   viewer, and the keys of the picture and video viewers no longer act under a dialog.
