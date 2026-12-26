@@ -219,6 +219,27 @@ fn full_screen_calls(ui: &mut Ui) {
     }
 }
 
+/// A phone's own call handling, where it has one.
+fn system_calls(ui: &mut Ui) {
+    let Some(handling) = crate::calls::system_call_handling() else {
+        return;
+    };
+    let Some(mut on) = (handling.enabled)() else {
+        return;
+    };
+    let was = on;
+    switch::setting(
+        ui,
+        &mut on,
+        t("settings.system_calls"),
+        Some(t("settings.system_calls_hint")),
+        true,
+    );
+    if on != was {
+        (handling.set)(on);
+    }
+}
+
 /// The first card of the Notifications page.
 fn notification_switches(
     ui: &mut Ui,
@@ -302,6 +323,7 @@ fn notification_switches(
         true,
     );
     full_screen_calls(ui);
+    system_calls(ui);
     ui.separator();
     switch::setting(
         ui,
