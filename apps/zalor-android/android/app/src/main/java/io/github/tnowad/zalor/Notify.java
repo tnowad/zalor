@@ -148,9 +148,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             // What a previous process left behind cannot be replied to any more.
             instance.manager.cancelAll();
             instance.forgetPictures(null);
+            // Once for the process, which outlives its activities: a second registration
+            // would report everything twice.
+            activity.getApplication().registerActivityLifecycleCallbacks(instance);
         }
         instance.activity = activity;
-        activity.getApplication().registerActivityLifecycleCallbacks(instance);
         // Before nativeAttach, which may answer with calls into all three.
         instance.calls.attach();
         instance.home.attach();
@@ -938,11 +940,6 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityDestroyed(Activity a) {
-        // The callbacks are the whole application's: a bubble closing must not end them.
-        if (!(a instanceof ZalorActivity)) {
-            return;
-        }
-        a.getApplication().unregisterActivityLifecycleCallbacks(this);
         synchronized (this) {
             if (activity == a) {
                 activity = null;
