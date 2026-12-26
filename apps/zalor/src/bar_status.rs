@@ -58,7 +58,7 @@ impl BarStatus {
     /// sees a made-up "signed out". `None` where there is no session bus to serve on (not Linux,
     /// or no thread).
     pub fn spawn(shell: ShellSender) -> Option<Self> {
-        let (updates, rx) = std::sync::mpsc::channel();
+        let (updates, rx) = std::sync::mpsc::channel::<String>();
         #[cfg(target_os = "linux")]
         {
             std::thread::Builder::new()

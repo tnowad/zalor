@@ -668,6 +668,7 @@ mod imp {
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
+    #[cfg(all(unix, not(target_os = "macos")))]
     use super::Caps;
 
     #[cfg(all(unix, not(target_os = "macos")))]
