@@ -798,3 +798,168 @@ fn a_surface_loads_the_emoji_sheet_as_the_window_does() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+/// A sheet of one cell, counting the decodes running at once.
+fn counted_sheet(
+    running: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    most: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> ClientEvent {
+    use std::sync::atomic::Ordering::SeqCst;
+    let cells = std::collections::HashMap::from([(":d".to_owned(), (0, 0))]);
+    let sheet = zalor_model::EmojiSheet {
+        width: 2,
+        height: 2,
+        rgba: vec![200; 16].into(),
+        columns: 1,
+        cells: std::sync::Arc::new(cells),
+    };
+    let (running, most) = (running.clone(), most.clone());
+    ClientEvent::EmojiSheetLoaded(zalor_model::EmojiSheetSource::new(move || {
+        most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        running.fetch_sub(1, SeqCst);
+        Ok(sheet.clone())
+    }))
+}
+
+fn until(what: &str, surface: &mut Surface, done: impl Fn(&mut Surface) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done(surface) {
+        assert!(
+            std::time::Instant::now() < end,
+            "timed out waiting for {what}"
+        );
+        surface.frame(Vec::new(), true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_surface_gives_its_emoji_sheet_back_and_loads_it_again_one_at_a_time() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let (running, most) = (std::sync::Arc::default(), std::sync::Arc::default());
+    model.lock().apply(counted_sheet(&running, &most));
+    let host = published(&AppPrefs::default());
+    let mut first = surface(&model, &host);
+    let mut second = surface(&model, &host);
+    let loaded = |s: &mut Surface| crate::emoji_art::installed(&s.ctx).is_some();
+    // Both ask before either has it.
+    first.frame(Vec::new(), true);
+    second.frame(Vec::new(), true);
+    until("the first's sheet", &mut first, loaded);
+    until("the second's sheet", &mut second, loaded);
+    assert_eq!(most.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let texture = crate::emoji_art::installed(&first.ctx)
+        .unwrap()
+        .texture_id();
+    // What the render thread does when the surface leaves the screen.
+    first.core.out_of_sight();
+    crate::emoji_art::forget(&first.ctx);
+    let delta = first.ctx.tex_manager().write().take_delta();
+    assert!(delta.free.contains(&texture), "the sheet was not freed");
+    let mut delta = delta;
+    delta.clear();
+    assert!(!loaded(&mut first));
+    until("the sheet again", &mut first, loaded);
+}
+
+#[test]
+fn back_asks_about_a_kept_recording_while_a_call_runs() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    surface
+        .core
+        .app()
+        .composer_mut()
+        .click_record_for_test(&big_conv());
+    surface.frame(Vec::new(), true);
+    model.lock().state_mut().start_call(&big_conv());
+    assert!(model.lock().state().call().is_some());
+    surface.frame(Vec::new(), true);
+    assert!(!surface.core.app().composer_mut().mic_live());
+    assert!(surface.core.can_go_back(), "nothing for Back");
+    let ctx = surface.ctx.clone();
+    surface.core.back(&ctx);
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        shown = surface.frame(Vec::new(), true).1;
+    }
+    let asked = crate::i18n::t("voice_rec.discard_title");
+    assert!(shown.iter().any(|t| t == asked), "{shown:?}");
+}
+
+#[test]
+fn text_typed_on_a_surface_is_not_saved_into_another_account_s_draft() {
+    says_unlocked();
+    let (model, _commands) = model();
+    model.lock().apply(ClientEvent::DraftsLoaded(Vec::new()));
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    surface.types("secret");
+    model.lock().apply(ClientEvent::LoggedOut { reason: None });
+    model
+        .lock()
+        .apply(ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: UserId::new("other"),
+            display_name: "Other".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+    surface.core.out_of_sight();
+    assert!(!saved(&model).contains("secret"), "{}", saved(&model));
+}
+
+#[test]
+fn back_on_a_surface_has_nothing_to_close_just_because_a_video_call_runs() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    model.lock().state_mut().start_video_call(&big_conv());
+    assert!(model.lock().state().call().is_some());
+    surface.frame(Vec::new(), true);
+    surface.frame(Vec::new(), true);
+    assert!(!surface.core.can_go_back());
+}
+
+#[test]
+fn a_collapsed_surface_gives_up_its_video_player_and_makes_it_again() {
+    use crate::video_viewer;
+    use zalor_video::testing::{TempClip, sample_clip};
+    says_unlocked();
+    video_viewer::use_output(|| Box::new(zalor_audio::FakeOutput::default()));
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    let url = "https://v.example/a";
+    {
+        let mut core = model.lock();
+        let before = core.state_mut().swap_active(Some(big_conv()));
+        drop(video_viewer::open(
+            &surface.ctx,
+            core.state_mut(),
+            url,
+            "a.mp4",
+        ));
+        core.state_mut().swap_active(before);
+    }
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    model.lock().apply(ClientEvent::VideoReady {
+        url: url.into(),
+        path: clip.path().display().to_string(),
+    });
+    let player = |_: &mut Surface| video_viewer::with_player(|_| ()).is_some();
+    until("a player", &mut surface, player);
+    surface.core.out_of_sight();
+    assert!(
+        video_viewer::with_player(|_| ()).is_none(),
+        "the player stayed"
+    );
+    assert!(clip.path().exists(), "the file went");
+    until("a player again", &mut surface, player);
+    assert!(!surface.core.sounds());
+}

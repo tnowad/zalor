@@ -10,6 +10,7 @@ use super::{SurfaceChange, handoff};
 use crate::app::{Layer, UiApp};
 use crate::app_lock_ui;
 use crate::app_prefs::AppPrefs;
+use crate::model::ModelCore;
 use crate::model::SharedModel;
 
 /// Why a surface shows nothing of its chat.
@@ -311,9 +312,22 @@ impl SurfaceCore {
         // No notification controls a bubble's sound: it does not go on unseen.
         self.silence();
         let model = self.model.clone();
+        // Its player and decoder too: the video goes on from there when it is shown again.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::video_viewer::release_from(&self.conv);
         let mut core = model.lock();
         core.set_watched_by(self.id, None);
-        self.app.surface_rest(&mut core, self.id, &self.conv);
+        self.rest(&mut core);
+    }
+
+    /// Saves what was typed, unless the account is another one by now.
+    fn rest(&mut self, core: &mut ModelCore) {
+        let now = core.state().account().map(|a| a.user_id.as_str());
+        if now == self.account.as_deref() {
+            self.app.surface_rest(core, self.id, &self.conv);
+        } else {
+            self.app.surface_drop_recording();
+        }
     }
 
     fn gate(&self, state: &State) -> Result<(String, u64, std::sync::Arc<AppPrefs>), Blocked> {
@@ -354,9 +368,6 @@ impl Drop for SurfaceCore {
             core.dispatch(command);
         }
         core.forget_surface(self.id);
-        let now = core.state().account().map(|a| a.user_id.as_str());
-        if now == self.account.as_deref() {
-            self.app.surface_rest(&mut core, self.id, &self.conv);
-        }
+        self.rest(&mut core);
     }
 }

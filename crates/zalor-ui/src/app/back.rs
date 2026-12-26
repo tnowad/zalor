@@ -202,7 +202,13 @@ impl UiApp {
         core.state_mut().swap_active(before);
         layers
             .into_iter()
-            .find(|layer| !matches!(layer, Layer::Conversation | Layer::Section))
+            // The call's stage is the main window's: closing it shows nothing here.
+            .find(|layer| {
+                !matches!(
+                    layer,
+                    Layer::Conversation | Layer::Section | Layer::CallStage
+                )
+            })
     }
 
     /// Back on a surface: closes `top`. True when it is to be given to what is open as Escape.

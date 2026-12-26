@@ -452,3 +452,62 @@ fn a_video_that_arrives_during_a_call_does_not_start_playing() {
     });
     assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
 }
+
+/// Plays the clip in the main window and returns the file it plays from.
+fn playing_clip(bench: &mut Bench) -> TempClip {
+    open_by_click(bench);
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    apply(
+        bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    until(bench, "the first picture", first_picture);
+    clip
+}
+
+#[test]
+fn a_video_stops_when_its_message_is_recalled_or_deleted() {
+    let gone: [fn() -> ClientEvent; 2] = [
+        || ClientEvent::MessageRecalled {
+            conv: ConvId::new("u:lan"),
+            msg: MsgId::new("v1"),
+        },
+        || ClientEvent::MessageDeleted {
+            conv: ConvId::new("u:lan"),
+            msg: MsgId::new("v1"),
+        },
+    ];
+    for event in gone {
+        let (mut bench, _commands, _out) = setup();
+        let _clip = playing_clip(&mut bench);
+        apply(&bench, event());
+        frames(&mut bench, 2);
+        assert!(!video_viewer::of(&ConvId::new("u:lan")));
+        assert!(!video_viewer::is_open());
+    }
+}
+
+#[test]
+fn a_video_whose_player_was_given_up_goes_on_from_its_place() {
+    let (mut bench, _commands, _out) = setup();
+    let clip = playing_clip(&mut bench);
+    video_viewer::with_player(|p| {
+        p.pause();
+        p.seek_ms(250);
+    });
+    frames(&mut bench, 2);
+    video_viewer::release_from(&ConvId::new("u:lan"));
+    assert!(
+        video_viewer::with_player(|_| ()).is_none(),
+        "the player stayed"
+    );
+    assert!(clip.path().exists(), "the file went");
+    until(&mut bench, "the picture again", first_picture);
+    let (at, playing) =
+        video_viewer::with_player(|p| (p.position_ms(), p.is_playing())).expect("a player");
+    assert!(!playing, "it started to sound by itself");
+    assert!((200..=300).contains(&at), "at {at}");
+}
