@@ -6,6 +6,7 @@ use egui::{Context, Ui};
 use zalor_model::{ConvId, Session, State, SurfaceId};
 
 use super::HostPrefs;
+use super::SurfaceChange;
 use crate::app::UiApp;
 use crate::app_lock_ui;
 use crate::app_prefs::AppPrefs;
@@ -102,6 +103,8 @@ pub struct SurfaceCore {
     prefs: HostPrefs,
     /// The revision of the settings in effect, and whose view of them.
     applied: Option<(u64, String)>,
+    /// The settings as given, to tell what the surface changed in them.
+    given: Option<std::sync::Arc<AppPrefs>>,
     /// Whose chat this is, once shown.
     account: Option<String>,
     prepared: bool,
@@ -129,6 +132,7 @@ impl SurfaceCore {
             conv,
             prefs,
             applied: None,
+            given: None,
             account,
             prepared: false,
         }
@@ -170,6 +174,7 @@ impl SurfaceCore {
                     let mut own = (*prefs).clone();
                     own.switch_account(Some(&now.1));
                     self.app.surface_prefs(&ctx, &now.1, own);
+                    self.given = Some(std::sync::Arc::new(self.app.app_prefs().clone()));
                     self.account = Some(now.1.clone());
                     self.applied = Some(now);
                     // This pass's `Ui` still has the style of before the settings, and new
@@ -186,9 +191,17 @@ impl SurfaceCore {
                 }
                 self.app
                     .surface_draw(ui, &mut core, self.id, &self.conv, in_front);
+                let change = self
+                    .given
+                    .as_deref()
+                    .and_then(|given| SurfaceChange::between(given, self.app.app_prefs()));
                 // The lock can fall due with nothing else to draw: look again then.
                 if let Some(wait) = app_lock_ui::idle_wait() {
                     ctx.request_repaint_after(wait);
+                }
+                drop(core);
+                if let Some(change) = change {
+                    self.keep(&change);
                 }
                 Shown::Chat
             }
@@ -213,6 +226,15 @@ impl SurfaceCore {
     #[cfg(test)]
     pub(crate) fn app(&mut self) -> &mut UiApp {
         &mut self.app
+    }
+
+    /// A setting changed in this surface: the others see it, and the owner saves it.
+    fn keep(&mut self, change: &SurfaceChange) {
+        if let Some(given) = &mut self.given {
+            change.apply(std::sync::Arc::make_mut(given));
+        }
+        self.prefs.amend(change);
+        self.prefs.changed(change);
     }
 
     /// The surface left the screen: nothing on it is being read.

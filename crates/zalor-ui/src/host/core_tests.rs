@@ -637,3 +637,38 @@ fn a_surface_frame_leaves_the_window_its_background_audio_signals() {
     }
     panic!("the surface took what is the window's");
 }
+
+#[test]
+fn what_is_picked_in_a_surface_reaches_the_owner_of_the_settings() {
+    use std::sync::{Arc, Mutex};
+    says_unlocked();
+    let (model, _commands) = model();
+    let settings = AppPrefs::default();
+    let host = published(&settings);
+    let saved: Arc<Mutex<Vec<crate::host::SurfaceChange>>> = Arc::default();
+    let into = Arc::clone(&saved);
+    host.on_change(move |change| into.lock().unwrap().push(change.clone()));
+    let mut surface = surface(&model, &host);
+    surface.settled();
+    assert_eq!(saved.lock().unwrap().len(), 0, "nothing was picked");
+    crate::reactions::choose_quick(&surface.ctx, "/-heart");
+    for _ in 0..3 {
+        surface.frame(Vec::new(), true);
+    }
+    let changes = saved.lock().unwrap();
+    assert_eq!(changes.len(), 1, "saved once");
+    // Only what changed travels: the owner's newer theme stays.
+    let mut owner = AppPrefs {
+        theme: ThemeChoice::Dark,
+        ..settings
+    };
+    changes[0].apply(&mut owner);
+    assert_eq!(owner.quick_reaction, "/-heart");
+    assert_eq!(owner.theme, ThemeChoice::Dark);
+    let (_, published) = host.read().unwrap();
+    assert_eq!(published.quick_reaction, "/-heart", "the other surfaces");
+    // And it is in what the phone writes to its file.
+    let stored = crate::mobile_notify::StoredPrefs::from_prefs(&owner, false);
+    assert_eq!(stored.to_prefs().quick_reaction, "/-heart");
+    assert!(stored.to_prefs().sticker_suggest);
+}
