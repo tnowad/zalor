@@ -19,7 +19,7 @@ pub mod rt;
 mod todo;
 
 pub use backend::Backend;
-pub use fake::{FakeBackend, FakeScript};
+pub use fake::{FakeBackend, FakeScript, set_connection_log};
 
 #[cfg(feature = "calls")]
 pub use fake::{CallVideo, CallVideoFactory};

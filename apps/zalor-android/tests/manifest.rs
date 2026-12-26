@@ -83,12 +83,15 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            // Spike S3/S4: a second launcher icon.
+            ("activity", ".SpikeLogActivity", true),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
             ("receiver", ".NotificationActionReceiver", false),
             ("receiver", ".ReminderAlarms", false),
+            ("receiver", ".SpikeAlarm", false),
             ("service", ".CallService", false),
             ("service", ".DeliveryService", false),
             ("service", ".PlaybackService", false),

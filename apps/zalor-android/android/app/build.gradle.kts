@@ -12,6 +12,8 @@ android {
 
     defaultConfig {
         applicationId = "io.github.tnowad.zalor"
+        // Spike S3/S4: installs beside the user's zalor.
+        applicationIdSuffix = ".spike"
         minSdk = 26
         // 36 needs a look at the large-screen rules first (orientation and size limits ignored).
         targetSdk = 35

@@ -10,7 +10,7 @@
             android:action="android.intent.action.VIEW"
             android:data="zalor://new"
             android:targetClass="io.github.tnowad.zalor.ZalorActivity"
-            android:targetPackage="io.github.tnowad.zalor" />
+            android:targetPackage="io.github.tnowad.zalor.spike" />
     </shortcut>
     <shortcut
         android:shortcutId="new_group"
@@ -21,7 +21,7 @@
             android:action="android.intent.action.VIEW"
             android:data="zalo://creategroup"
             android:targetClass="io.github.tnowad.zalor.ZalorActivity"
-            android:targetPackage="io.github.tnowad.zalor" />
+            android:targetPackage="io.github.tnowad.zalor.spike" />
     </shortcut>
     <share-target android:targetClass="io.github.tnowad.zalor.ZalorActivity">
         <data android:mimeType="*/*" />

@@ -1,0 +1,27 @@
+--- a/src/event_loop.rs
++++ b/src/event_loop.rs
+@@ -115,7 +115,8 @@
+     pub fn build(&mut self) -> Result<EventLoop<T>, EventLoopError> {
+         let _span = tracing::debug_span!("winit::EventLoopBuilder::build").entered();
+ 
+-        if EVENT_LOOP_CREATED.swap(true, Ordering::Relaxed) {
++        // Android starts `android_main` again in the same process for a new activity.
++        if EVENT_LOOP_CREATED.swap(true, Ordering::Relaxed) && !cfg!(target_os = "android") {
+             return Err(EventLoopError::RecreationAttempt);
+         }
+ 
+--- a/src/platform_impl/android/mod.rs
++++ b/src/platform_impl/android/mod.rs
+@@ -287,9 +287,9 @@
+                     warn!("TODO: forward onStop notification to application");
+                 },
+                 MainEvent::Destroy => {
+-                    // XXX: maybe exit mainloop to drop things before being
+-                    // killed by the OS?
+-                    warn!("TODO: forward onDestroy notification to application");
++                    // android-activity's `onDestroy` blocks the Java main thread until
++                    // `android_main` returns, so the loop has to end here.
++                    self.window_target.p.exit();
+                 },
+                 MainEvent::InsetsChanged { .. } => {
+                     // XXX: how to forward this state to applications?

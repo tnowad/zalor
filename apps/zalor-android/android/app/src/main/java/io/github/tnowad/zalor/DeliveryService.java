@@ -18,6 +18,7 @@ public final class DeliveryService extends Service {
         Notify notify = Notify.get();
         if (notify == null) {
             // A new process: the activity that held the connection is gone.
+            SpikeLog.add(this, "delivery service started in a process with no runtime");
             Services.giveUp(this, Notify.ID_SERVICE);
             return START_NOT_STICKY;
         }
@@ -36,11 +37,13 @@ public final class DeliveryService extends Service {
             startForeground(Notify.ID_SERVICE, notification);
         }
         notify.serviceStarted();
+        SpikeLog.add(this, "delivery service in the foreground");
         return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        SpikeLog.add(this, "delivery service destroyed");
         Notify notify = Notify.get();
         if (notify != null) {
             notify.serviceStopped();

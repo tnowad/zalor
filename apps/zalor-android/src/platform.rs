@@ -102,12 +102,14 @@ impl Android {
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<(), jni::errors::Error>,
     ) {
+        // The newest activity's `FileActions`: the one kept here may be destroyed.
+        let app = crate::runtime::current_app(&self.0);
         // SAFETY: the VM pointer is the process's Java VM.
-        let vm = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
             // SAFETY: the activity is a global reference that outlives `android_main`; a
             // `JObject` does not delete it.
-            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
             let done = env
                 .call_method(
                     &activity,

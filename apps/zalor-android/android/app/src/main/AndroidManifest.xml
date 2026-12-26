@@ -40,13 +40,19 @@
         </intent>
     </queries>
 
+    <!-- Spike S4: the scheduled alarms fire on time. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+
     <application
+        android:name=".SpikeApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="zalor"
+        android:label="zalor spike runtime"
         android:localeConfig="@xml/locales"
         android:theme="@style/Theme.Zalor">
         <!-- Tells where a hinge is, on the phones that have one (Fold.java). -->
@@ -107,6 +113,22 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Spike S3/S4: the journal, with an icon and a task of its own. -->
+        <activity
+            android:name=".SpikeLogActivity"
+            android:exported="true"
+            android:label="zalor spike log"
+            android:taskAffinity="io.github.tnowad.zalor.spikelog"
+            android:theme="@android:style/Theme.DeviceDefault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".SpikeAlarm"
+            android:exported="false" />
 
         <receiver
             android:name=".ChatsWidget"

@@ -124,6 +124,22 @@ impl FakeScript {
     }
 }
 
+static CONNECTIONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CONNECTION_LOG: std::sync::OnceLock<fn(u32, bool)> = std::sync::OnceLock::new();
+
+/// Spike S3: tells each "connection" (one run of the backend) of this process as it opens
+/// (`true`) and closes, numbered from 1.
+pub fn set_connection_log(log: fn(u32, bool)) {
+    let _ = CONNECTION_LOG.set(log);
+}
+
+fn connection(number: u32, open: bool) {
+    log::info!("fake backend: connection {number} open={open}");
+    if let Some(log) = CONNECTION_LOG.get() {
+        log(number, open);
+    }
+}
+
 pub struct FakeBackend {
     script: FakeScript,
     #[cfg(feature = "calls")]
@@ -204,6 +220,8 @@ fn abort(task: &mut Option<rt::Task>) {
 impl Backend for FakeBackend {
     #[expect(clippy::too_many_lines, reason = "one arm per command")]
     async fn run(self, mut commands: UnboundedReceiver<Command>, events: EventSink) {
+        let number = CONNECTIONS.fetch_add(1, Ordering::SeqCst) + 1;
+        connection(number, true);
         let shared = Arc::new(Shared {
             script: self.script,
             events,
@@ -637,6 +655,7 @@ impl Backend for FakeBackend {
         abort(&mut login);
         abort(&mut pinger);
         abort(&mut sync);
+        connection(number, false);
     }
 }
 

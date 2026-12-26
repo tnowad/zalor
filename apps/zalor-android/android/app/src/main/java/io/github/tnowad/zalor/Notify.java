@@ -135,7 +135,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             instance.manager.cancelAll();
         }
         instance.activity = activity;
-        activity.getApplication().registerActivityLifecycleCallbacks(instance);
+        // Once: the activities come and go, this stays.
+        if (first) {
+            activity.getApplication().registerActivityLifecycleCallbacks(instance);
+        }
         nativeAttach(instance);
         if (first) {
             instance.watchSystem();
@@ -343,6 +346,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             builder.addAction(reply.build()).addAction(read.build());
         }
         manager.notify(conv, ID_MESSAGE, builder.build());
+        spikeShown(texts, alert, silent);
         Notification summary = base(CHANNEL_QUIET)
                 .setGroup(GROUP)
                 .setGroupSummary(true)
@@ -352,6 +356,30 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build();
         manager.notify(ID_SUMMARY, summary);
         BubbleActivity.changed(conv);
+    }
+
+    private final java.util.Set<String> spikeSeen = new java.util.HashSet<>();
+
+    /** Spike S4: when each scheduled message ("spike TAG @DUE") reached a notification. */
+    private synchronized void spikeShown(String[] texts, boolean alert, boolean silent) {
+        for (String line : texts) {
+            int at = line.indexOf("spike ");
+            int due = line.lastIndexOf('@');
+            if (at < 0 || due < at || !spikeSeen.add(line)) {
+                continue;
+            }
+            long wanted;
+            try {
+                wanted = Long.parseLong(line.substring(due + 1).trim());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            SpikeLog.add(context, "NOTIFIED " + line.substring(at + 6, due).trim() + " due="
+                    + wanted + " late=" + (System.currentTimeMillis() - wanted) / 1000
+                    + "s alert=" + alert + " silent=" + silent
+                    + " allowed=" + manager.areNotificationsEnabled()
+                    + " " + SpikeAlarm.state(context));
+        }
     }
 
     @TargetApi(30)
@@ -760,6 +788,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityResumed(Activity a) {
+        if (a instanceof SpikeLogActivity) {
+            return;
+        }
         synchronized (this) {
             activity = a;
             resumed = true;
@@ -772,6 +803,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityPaused(Activity a) {
+        if (a instanceof SpikeLogActivity) {
+            return;
+        }
         synchronized (this) {
             resumed = false;
         }
@@ -780,7 +814,6 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityDestroyed(Activity a) {
-        a.getApplication().unregisterActivityLifecycleCallbacks(this);
         synchronized (this) {
             if (activity == a) {
                 activity = null;

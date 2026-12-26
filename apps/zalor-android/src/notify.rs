@@ -1172,8 +1172,11 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeOpen<'local>(
             }
             sender
         });
-        if let Some(sender) = now {
-            sender.send(ShellRequest::OpenConversation(conv));
+        // Refused between two activities: the next one opens it.
+        if let Some(sender) = now
+            && !sender.send(ShellRequest::OpenConversation(conv.clone()))
+        {
+            hub(|h| h.open = Some(conv));
         }
     });
 }

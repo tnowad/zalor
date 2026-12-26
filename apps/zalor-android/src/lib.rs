@@ -17,18 +17,15 @@ mod live;
 mod media;
 mod notify;
 mod platform;
+mod runtime;
+mod spike;
 mod vault;
 mod voice_controls;
 
-use std::time::Duration;
+use std::sync::Once;
 
-use zalor_backend::cache;
-use zalor_model::{Command, VideoFeed};
 use zalor_ui::diagnostics::vitals;
-use zalor_ui::{
-    AndroidApp, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
-    launch_android, set_qr_saver,
-};
+use zalor_ui::{AndroidApp, LaunchOptions, launch_android};
 
 /// The library's entry point, looked up by name by the activity glue.
 #[expect(
@@ -37,38 +34,54 @@ use zalor_ui::{
 )]
 #[unsafe(no_mangle)]
 extern "Rust" fn android_main(app: AndroidApp) {
-    // The libraries that log payloads or cookies are capped, as on the desktop.
-    let mut filter = String::from("info");
-    for target in zalo_redact::QUIET_TARGETS {
-        filter.push(',');
-        filter.push_str(target);
-        filter.push_str("=warn");
-    }
-    let logger = android_logger::AndroidLogger::new(
-        android_logger::Config::default()
-            .with_tag("zalor")
-            .with_max_level(log::LevelFilter::Info)
-            .with_filter(android_logger::FilterBuilder::new().parse(&filter).build()),
-    );
-    // Also kept on the phone, where the user cannot read logcat. A second activity in the
-    // same process finds the logger already set.
-    zalor_ui::diagnostics::ring::RingLogger::init(Box::new(logger), log::LevelFilter::Info);
-    // Panic messages can quote message text: scrubbed, and to logcat (stderr is discarded).
-    zalo_redact::install_panic_hook_to(|text| log::error!("{text}"));
-    zalor_ui::diagnostics::crash::install_hook();
+    static ONCE: Once = Once::new();
+    let mut dirs = Ok(());
+    ONCE.call_once(|| {
+        // The libraries that log payloads or cookies are capped, as on the desktop.
+        let mut filter = String::from("info");
+        for target in zalo_redact::QUIET_TARGETS {
+            filter.push(',');
+            filter.push_str(target);
+            filter.push_str("=warn");
+        }
+        let logger = android_logger::AndroidLogger::new(
+            android_logger::Config::default()
+                .with_tag("zalor")
+                .with_max_level(log::LevelFilter::Info)
+                .with_filter(android_logger::FilterBuilder::new().parse(&filter).build()),
+        );
+        // Also kept on the phone, where the user cannot read logcat.
+        zalor_ui::diagnostics::ring::RingLogger::init(Box::new(logger), log::LevelFilter::Info);
+        // Panic messages can quote message text: scrubbed, and to logcat (stderr is discarded).
+        zalo_redact::install_panic_hook_to(|text| log::error!("{text}"));
+        zalor_ui::diagnostics::crash::install_hook();
+        // First: nothing may look for a directory, or start a thread, before this.
+        dirs = live::use_private_dirs(&app);
+        log::info!(
+            "zalor Android starting ({} backend)",
+            if live::DEMO { "fake" } else { "live" }
+        );
+    });
     vitals::mark("main");
-    let status = match run(app) {
-        Ok(()) => {
+    spike::journal("android_main: a new activity's thread");
+    let status = match dirs
+        .map_err(Box::<dyn std::error::Error>::from)
+        .and_then(|()| run(app))
+    {
+        // Returning lets `onDestroy` go on; the process stays.
+        Ok(true) => return,
+        Ok(false) => {
             zalor_ui::diagnostics::crash::clean_exit();
             0
         }
         Err(e) => {
             log::error!("zalor stopped: {e}");
+            spike::journal("zalor stopped with an error");
             1
         }
     };
-    // winit allows one event loop per process, and Android reuses the process for the next
-    // activity: end it, so that the next start is a fresh one.
+    // As before the spike: a quit ends the process.
+    spike::journal("process exit (quit)");
     end_process(status);
 }
 
@@ -113,99 +126,28 @@ fn migrate_account_data(files: Option<&std::path::Path>) {
     }
 }
 
-fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
-    // First: nothing may look for a directory, or start a thread, before this.
-    live::use_private_dirs(&app)?;
-    log::info!(
-        "zalor Android starting ({} backend)",
-        if live::DEMO { "fake" } else { "live" }
-    );
-    // From the locale set above; what the activity reports counts more.
-    zalor_ui::i18n::set_language(zalor_ui::i18n::detect_system());
-    zalor_ui::prewarm();
-    let gallery_app = app.clone();
-    set_qr_saver(Box::new(move |png| gallery::save_png(&gallery_app, png)));
-    if let Err(e) = media::install(&app) {
-        log::error!("audio and camera are unavailable: {e}");
-    }
-
-    platform::install(&app);
-    voice_controls::install(&app);
-    check::install(&app);
-    guard::install(&app);
-    if !live::DEMO {
-        diagnostics::install(&app);
-    }
-    // Trimmed videos go where the other passing copies go.
-    zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
-    platform::watch_saving();
-    platform::watch_power();
-    zalor_ui::export_ui::set_local_data(zalor_backend::real::local_data());
-    notify::install_call_hook();
-    if !live::DEMO {
-        // Before anything reads a secret. Without it the files stay plain in the app's own
-        // directory, and sealed ones ask for a new sign-in.
-        match vault::install(&app) {
-            Ok(()) => {
-                diagnostics::KEYSTORE.store(true, std::sync::atomic::Ordering::Relaxed);
-                zalo_client::seal::seal_key_files();
-            }
-            Err(e) => log::error!("the Android Keystore is unavailable: {e}"),
-        }
-        // Before the client starts, which removes what earlier sign-outs left.
-        migrate_account_data(app.internal_data_path().as_deref());
-    }
-
-    vitals::mark("folders and keys");
-    let waker = Waker::new();
-    let video = VideoFeed::new();
-    let wake = waker.clone();
-    video.set_notify(move || wake.wake());
-    let (events, events_rx) = event_channel();
-    let (client, commands) = live::spawn_client(events, &video)?;
-    vitals::mark("backend started");
-    // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
-    // login. The fake one waits to be asked.
-    let model = SharedModel::new(
-        Box::new(commands),
-        &ModelOptions {
-            auto_start_login: live::DEMO,
-            video,
-            ..ModelOptions::default()
-        },
-    );
-    voice_controls::watch_model(model.clone());
-    notify::apply_file_prefs(&app);
-    // The last run's chat list, before the first frame and any network call.
-    let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {
-        let restored = cache::restore(&model, &dir);
-        cache::CacheSaver::spawn(model.clone(), dir, restored)
-            .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
-            .ok()
-    });
-    vitals::mark("chat list from cache");
-    backups::install(&app, &model, &waker);
-    alarms::install(&app, &model);
-    // A paused app may be ended without another word: save at once.
-    notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
-    let (desktop, notices) = notify::start(&app, &waker, &model)?;
-    let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), Some(notices))?;
-
+/// One activity's UI. `Ok(true)` when Android destroyed the activity and the process goes on.
+fn run(app: AndroidApp) -> Result<bool, Box<dyn std::error::Error>> {
+    let attached = runtime::attach(&app)?;
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
         prefs: notify::layout_prefs(&app),
         ..LaunchOptions::default()
     };
-    let result = launch_android(&options, &waker, model.clone(), app, Some(desktop));
-    notify::stop();
-    notify::on_pause(None);
-
-    model.lock().dispatch(Command::Shutdown);
-    client.join(Duration::from_secs(3));
-    model_thread.join(Duration::from_secs(1));
-    if let Some(saver) = cache_saver {
-        saver.finish();
+    let result = launch_android(
+        &options,
+        &attached.waker,
+        attached.model,
+        app,
+        Some(attached.desktop),
+    );
+    let destroyed = zalor_ui::platform::detaching();
+    zalor_ui::platform::set_detaching(false);
+    if destroyed {
+        spike::journal("UI detached (activity destroyed, runtime stays)");
+    } else {
+        runtime::shutdown();
     }
     result?;
-    Ok(())
+    Ok(destroyed)
 }

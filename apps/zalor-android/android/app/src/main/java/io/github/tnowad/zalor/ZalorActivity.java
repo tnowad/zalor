@@ -33,6 +33,7 @@ public class ZalorActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SpikeLog.add(this, "activity create (restored=" + (savedInstanceState != null) + ")");
         super.onCreate(savedInstanceState);
         report(getResources().getConfiguration());
         voiceControls = new VoiceControls(this);
@@ -97,7 +98,13 @@ public class ZalorActivity extends NativeActivity {
     protected void onDestroy() {
         layer.stop();
         fold.stop();
+        SpikeLog.add(this, "activity destroy begin");
+        long began = android.os.SystemClock.uptimeMillis();
+        nativeDestroying();
+        // Blocks until the Rust thread of this activity has returned from android_main.
         super.onDestroy();
+        SpikeLog.add(this, "activity destroy end after "
+                + (android.os.SystemClock.uptimeMillis() - began) + " ms");
     }
 
     /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
@@ -164,6 +171,9 @@ public class ZalorActivity extends NativeActivity {
     }
 
     private static native void nativeLink(String link);
+
+    /** apps/zalor-android/src/spike.rs. */
+    private static native void nativeDestroying();
 
     /** apps/zalor-android/src/platform.rs. */
     private static native void nativeConfiguration(

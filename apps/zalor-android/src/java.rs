@@ -15,6 +15,8 @@ pub(crate) fn with_object<T>(
     class: &str,
     call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> Option<T> {
+    // Not the activity a once-per-process install kept, which may be destroyed.
+    let app = &crate::runtime::current_app(app);
     // SAFETY: the VM pointer is the process's Java VM.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let done = vm.attach_current_thread(|env| -> jni::errors::Result<T> {

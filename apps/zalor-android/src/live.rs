@@ -53,7 +53,11 @@ pub(crate) fn spawn_client(
     {
         // The fake's pictures of calls need its `calls` feature, which this build leaves out.
         let _ = video;
-        let backend = zalor_fake::FakeBackend::new(zalor_fake::FakeScript::default());
+        // Spike S4: without the group's message every 40 s, only the scheduled ones notify.
+        let backend = zalor_fake::FakeBackend::new(zalor_fake::FakeScript {
+            ping_every: std::time::Duration::from_secs(u64::from(u32::MAX)),
+            ..zalor_fake::FakeScript::default()
+        });
         ClientThread::spawn(backend, events)
     }
     #[cfg(not(feature = "demo"))]
