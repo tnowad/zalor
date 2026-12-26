@@ -111,6 +111,10 @@
   or for a hidden chat.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
+- A playing video goes on in a small window over other apps when you leave, or at the player's
+  picture-in-picture button, with rewind, play or pause, forward and close. Settings > General
+  has "Keep video playing when I leave". It never does for a hidden chat or a disappearing
+  message, closes when the app locks or the message is recalled, and gives way to a call.
 - A voice message goes on when you leave zalor and on the lock screen, under media controls
   (play, pause, seek, speed up to 2x, next, stop) that name no chat or person and go away by
   themselves. With "play voice messages in turn" on, the next one not yet played follows. It

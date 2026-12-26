@@ -161,6 +161,8 @@ pub(crate) fn general(
             Some(t("settings.pause_media_calls_hint")),
             true,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::video_viewer::float::settings_row(ui);
     });
     sticker_card(ui, prefs);
     // Autostart and the tray are a desktop's.

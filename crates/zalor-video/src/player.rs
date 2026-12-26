@@ -208,6 +208,12 @@ impl VideoPlayer {
         lock(&self.shared.error).clone()
     }
 
+    /// The sound, for whoever must stop it where no frame is drawn ([`Feed::hush`]); none for
+    /// a picture without sound.
+    pub fn sound(&self) -> Option<Arc<Feed>> {
+        self.feed.clone()
+    }
+
     /// Call every UI frame: stops the sound when the video ended.
     pub fn poll(&mut self) {
         // The sound device went away: the picture stops with the sound, and play resumes both.

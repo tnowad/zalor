@@ -98,6 +98,19 @@ Shown where `zalor_ui::call_controls()` is `Some`, which is Android:
 - "Switch camera" in the stage's control row or its overflow menu, and a tap on your own picture
   (the group call's own tile does not switch on a tap).
 
+## Floating video
+
+A video of the player goes into the system's picture in picture when the user leaves while it
+plays (setting "Keep video playing when I leave", on) or presses the player's button.
+`media/video_viewer/float.rs` says what may float: the app unlocked, no call, and the message
+loaded, not disappearing, not recalled, in a chat that is not hidden. A video whose message is not
+loaded (an old one from the media list) does not float. `VideoFloat.java` holds the audio focus and
+`Pip.java` the window, which it shares with calls: a call always has it.
+
+A video makes no media session, and there is no playback in the background: when the window goes
+out of sight (closed, screen off, left with the setting off) the video pauses, and the player is
+where it was on return. Playing in a chat head is not done (it needs the second render surface).
+
 ## To confirm on a device
 
 None of the Java has run on a device or emulator. A refused microphone or camera during a call
@@ -109,3 +122,9 @@ in mid-call (Android 12 and older versions differ); the screen at the ear; music
 a call; camera orientation for front and back in each rotation; pausing and resuming with the
 camera on; a headset plugged or unplugged during voice or video message playback (it should pause,
 and resume on the next tap).
+
+- A playing video and Home: the small window has the video's shape and grows out of the picture.
+  Its buttons work; closing it stops the sound; expanding returns to the player.
+- A call arriving while a video floats, a passcode locking the app, and the sender recalling the
+  video: the window goes and the sound stops.
+- Music playing before the video stops for it; a voice message and the video never sound together.

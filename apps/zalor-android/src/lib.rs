@@ -22,6 +22,7 @@ mod platform;
 mod runtime;
 mod stopped;
 mod vault;
+mod video_float;
 mod voice_controls;
 
 use lifecycle::{Closed, Next};

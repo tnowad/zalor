@@ -29,6 +29,7 @@ public class ZalorActivity extends NativeActivity {
     private final Fold fold = new Fold();
     /** Made with the activity: the Rust thread may ask for it before the first frame. */
     private VoiceControls voiceControls;
+    private VideoFloat video;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -41,6 +42,7 @@ public class ZalorActivity extends NativeActivity {
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         report(getResources().getConfiguration());
         voiceControls = new VoiceControls(this);
+        video = new VideoFloat(this);
         fold.watch(this);
         files = new FileActions(this);
         backups = new BackupFolder(this);
@@ -102,6 +104,7 @@ public class ZalorActivity extends NativeActivity {
     protected void onStop() {
         layer.hide();
         voiceControls.visible(false);
+        video.stopped();
         StoppedNotice.shown(this, false);
         super.onStop();
     }
@@ -114,6 +117,7 @@ public class ZalorActivity extends NativeActivity {
         backups.detach();
         Permissions.detach(this);
         MediaBridge.detach(this);
+        video.release();
         // Before super: it waits there for the Rust side to close the window, which has to
         // know by then that only the window goes.
         nativeDestroying(isFinishing());
@@ -196,6 +200,11 @@ public class ZalorActivity extends NativeActivity {
     View dragSource() {
         View mouse = layer.view();
         return mouse != null ? mouse : getWindow().getDecorView();
+    }
+
+    /** apps/zalor-android/src/video_float.rs calls it. */
+    public VideoFloat videoFloat() {
+        return video;
     }
 
     /** Called from the Rust thread (apps/zalor-android/src/voice_controls.rs). */
