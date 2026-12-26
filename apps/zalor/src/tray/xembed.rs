@@ -29,15 +29,18 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
 
+use super::super::icon_with_count_from;
 use super::menu::{self, Menu};
 use super::text::Canvas;
-use super::{TrayActions, TrayModel, icon_rgba_status};
+use super::{TrayActions, TrayModel};
 
 const REQUEST_DOCK: u32 = 0;
 /// `_XEMBED_INFO`'s "map me" flag.
 const XEMBED_MAPPED: u32 = 1;
 /// The size before the tray gives the icon one.
 const SIZE: u16 = 24;
+/// The smallest icon that still carries the number of unread.
+const COUNT_FROM: u32 = 14;
 /// How long the start waits for a tray to take the icon in.
 const DOCK_WAIT: Duration = Duration::from_secs(1);
 
@@ -531,7 +534,8 @@ impl State {
             return Ok(());
         }
         let (left, top) = ((width - side) / 2, (height - side) / 2);
-        let rgba = icon_rgba_status(u32::from(side), self.model.badge(), self.model.busy_dot());
+        let (badge, dot) = (self.model.badge(), self.model.busy_dot());
+        let rgba = icon_with_count_from(COUNT_FROM, u32::from(side), badge, dot);
         // Runs of one colour as rectangles: no image formats or byte orders to care about.
         let mut runs: Vec<([u8; 3], Vec<Rectangle>)> = Vec::new();
         for (y, row) in (0..side).zip(rgba.chunks_exact(usize::from(side) * 4)) {
