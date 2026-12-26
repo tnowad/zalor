@@ -117,8 +117,6 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
     private final List<Window> shown = new ArrayList<>();
     /** The opened head's window, or null while all are collapsed. */
     private HeadWindow opened;
-    /** A picker or another screen of the trampoline's is up. */
-    private boolean aside;
     /** Whose chats the heads are. */
     private String account;
     /** As notify/heads.rs lists them. */
@@ -270,15 +268,18 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
         }
     }
 
-    /** The trampoline's screen is up, or gone: the opened chat makes way for it. */
-    static void standAside(boolean on) {
+    /**
+     * The trampoline's screens came or went: the opened chat makes way while one is up. Read from
+     * the screens themselves, so that nothing can leave the chat set aside.
+     */
+    static void standAside() {
         ChatHeads it = running();
         if (it != null) {
             it.main.post(() -> {
-                it.aside = on;
                 if (it.opened != null) {
-                    it.opened.aside(HeadWindow.PICKER, on);
+                    it.opened.aside(HeadWindow.PICKER, HeadTrampolineActivity.up());
                 }
+                it.sync();
             });
         }
     }
@@ -333,11 +334,11 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
                 opened.heads(heads, labels);
                 // Over the call screen the panel waits.
                 opened.aside(HeadWindow.CALL, inFront);
-                takeDown();
-                return;
             }
         }
-        if (!HeadRules.shows(enabled, permitted, passcode, inFront) || heads.isEmpty()) {
+        // While a picker is up the small heads stay: a tap on one is the way back.
+        if (HeadRules.panelCoversHeads(opened != null, HeadTrampolineActivity.up(), inFront)
+                || !HeadRules.shows(enabled, permitted, passcode, inFront) || heads.isEmpty()) {
             takeDown();
             return;
         }
@@ -437,6 +438,14 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
     /** Opens conv's chat under the heads; in the app where that cannot be done. */
     @Override
     public void open(String conv) {
+        // A picker left behind (Home) is given up: its chat comes back, or makes way for this one.
+        boolean waiting = HeadTrampolineActivity.up();
+        HeadTrampolineActivity.abandon();
+        if (waiting && opened != null && opened.conv.equals(conv)) {
+            opened.aside(HeadWindow.PICKER, false);
+            sync();
+            return;
+        }
         release();
         HeadWindow window = new HeadWindow(windowContext, windows, conv, this);
         if (!window.show(account)) {
@@ -444,7 +453,6 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
             return;
         }
         opened = window;
-        window.aside(HeadWindow.PICKER, aside);
         sync();
     }
 
@@ -462,6 +470,7 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
             HeadWindow window = opened;
             opened = null;
             window.release();
+            HeadTrampolineActivity.abandon();
         }
     }
 

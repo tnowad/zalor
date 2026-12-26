@@ -7,6 +7,9 @@ import android.os.Bundle;
 import android.util.Log;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -20,13 +23,18 @@ public final class HeadTrampolineActivity extends Activity {
     private static final String TAG = "zalor-heads";
     /** Whether an answer is waited for, across a recreation. */
     private static final String PICKING = "picking";
+    private static final String CODE = "code";
 
     /** What the activity being started is to do. Main thread. */
     private static final ArrayDeque<Consumer<FileActions>> WAITING = new ArrayDeque<>();
 
+    /** The screens the opened chat is set aside for. Main thread. */
+    private static final Set<HeadTrampolineActivity> UP = new LinkedHashSet<>();
+
     private FileActions files;
     private boolean picking;
     private boolean left;
+    private int code;
 
     /** Main thread. */
     static void run(Context context, Consumer<FileActions> what) {
@@ -42,6 +50,28 @@ public final class HeadTrampolineActivity extends Activity {
         }
     }
 
+    /** Whether the opened chat is to stand aside. Main thread. */
+    static boolean up() {
+        return !UP.isEmpty();
+    }
+
+    /**
+     * Gives up every picker still waiting, such as one left behind with Home: its request is
+     * answered with nothing. Main thread.
+     */
+    static void abandon() {
+        for (HeadTrampolineActivity it : new ArrayList<>(UP)) {
+            UP.remove(it);
+            it.left = false;
+            if (it.picking) {
+                it.picking = false;
+                it.finishActivity(it.code);
+                it.files.onResult(it.code, RESULT_CANCELED, null);
+            }
+            it.finish();
+        }
+    }
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -52,14 +82,19 @@ public final class HeadTrampolineActivity extends Activity {
         }
         files = new FileActions(this);
         picking = saved != null && saved.getBoolean(PICKING);
+        code = saved == null ? 0 : saved.getInt(CODE);
         Consumer<FileActions> what = saved == null ? WAITING.poll() : null;
         if (what == null) {
             if (!picking) {
                 finish();
+                return;
             }
+            UP.add(this);
+            ChatHeads.standAside();
             return;
         }
-        ChatHeads.standAside(true);
+        UP.add(this);
+        ChatHeads.standAside();
         what.accept(files);
         files.whenIdle(() -> {
             if (!picking) {
@@ -73,6 +108,7 @@ public final class HeadTrampolineActivity extends Activity {
         super.startActivityForResult(intent, code, options);
         if (code >= 0) {
             picking = true;
+            this.code = code;
         } else {
             left = true;
         }
@@ -92,16 +128,17 @@ public final class HeadTrampolineActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putBoolean(PICKING, picking);
+        out.putInt(CODE, code);
     }
 
     @Override
     protected void onDestroy() {
-        if (isFinishing()) {
-            // After another app was opened the panel must not come back over it.
-            if (left) {
-                ChatHeads.collapsePanel();
-            }
-            ChatHeads.standAside(false);
+        // After another app was opened the panel must not come back over it.
+        if (isFinishing() && left) {
+            ChatHeads.collapsePanel();
+        }
+        if (UP.remove(this)) {
+            ChatHeads.standAside();
         }
         if (files != null) {
             files.release();

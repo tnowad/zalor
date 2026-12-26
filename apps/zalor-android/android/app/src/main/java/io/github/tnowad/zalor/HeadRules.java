@@ -12,6 +12,14 @@ final class HeadRules {
         return replacesBubbles(enabled, permitted, passcode) && !inFront;
     }
 
+    /**
+     * The opened chat hides the small heads, unless it stands aside for a picker alone: then
+     * they are the way back to it.
+     */
+    static boolean panelCoversHeads(boolean opened, boolean picker, boolean callScreen) {
+        return opened && (!picker || callScreen);
+    }
+
     /** While heads can show, notifications carry no bubble: one chat is never both. */
     static boolean replacesBubbles(boolean enabled, boolean permitted, boolean passcode) {
         return enabled && permitted && !passcode;

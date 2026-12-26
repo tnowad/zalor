@@ -46,6 +46,10 @@ public final class HeadRulesTest {
         assert HeadRules.badge(0).isEmpty();
         assert HeadRules.badge(7).equals("7");
         assert HeadRules.badge(100).equals("99+");
+        assert HeadRules.panelCoversHeads(true, false, false);
+        assert !HeadRules.panelCoversHeads(true, true, false) : "set aside: heads lead back";
+        assert HeadRules.panelCoversHeads(true, true, true) : "nothing over the call screen";
+        assert !HeadRules.panelCoversHeads(false, false, false);
         System.out.println("HeadRules: ok");
     }
 }
