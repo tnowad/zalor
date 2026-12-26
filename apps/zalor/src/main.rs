@@ -17,6 +17,7 @@
 //! in-app backup ([`backup`]) are described in docs/settings.md.
 
 mod backup;
+mod bar_status;
 mod desktop;
 mod diagnostics;
 mod fake;
@@ -449,11 +450,16 @@ fn main() -> ExitCode {
             notifier.update_available(version);
         }
     });
+    // Waybar, Polybar and i3blocks read the unread count from the session bus (`zalor bar`).
+    let bar = bar_status::BarStatus::spawn(shell.clone());
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());
     if !fake {
         integration = integration.with_launcher_badge();
+    }
+    if let Some(bar) = bar {
+        integration = integration.with_bar_status(bar);
     }
     if let Some(keys) = global_keys {
         integration = integration.with_global_keys(keys);

@@ -8242,6 +8242,7 @@ dependencies = [
  "zalor-export",
  "zalor-model",
  "zalor-ui",
+ "zbus 5.19.0",
 ]
 
 [[package]]

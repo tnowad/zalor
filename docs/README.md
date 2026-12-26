@@ -5,6 +5,7 @@
 - [guide/](guide/README.md): the user guide, in English and Vietnamese.
 - [cli.md](cli.md): the `zalor` command line tool.
 - [export.md](export.md): exporting chats.
+- [bars.md](bars.md): the unread count in Waybar, Polybar, i3blocks and other status bars.
 
 ## Following the project
 

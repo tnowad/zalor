@@ -4,6 +4,7 @@ use cli::{BackupCmd, Cli, Command};
 
 mod account;
 mod act;
+mod bar;
 mod chat;
 mod cli;
 mod contacts;
@@ -61,6 +62,7 @@ fn run() -> anyhow::Result<()> {
         Command::Logout(args) => account::logout(args.remove)?,
         Command::Whoami => account::whoami()?,
         Command::Accounts => account::list()?,
+        Command::Bar(args) => bar::run(&args)?,
         Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,
         Command::Friends(out) => runtime()?.block_on(chat::friends(&chat::Ctx::open()?, &out))?,
         Command::Contacts(args) => {

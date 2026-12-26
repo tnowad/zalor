@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Linux status bars (Polybar, i3blocks and i3status not tried)
+
+- `zalor bar` shows the running app's unread count in Waybar, Polybar, i3blocks and other
+  status bars, follows it live and shows or hides the window on a click ([docs/bars.md](docs/bars.md)).
+
 ### Zalo's emoji in every window
 
 - Zalo's emoji no longer turn into zalor's stand-in pictures in a window opened after the first
