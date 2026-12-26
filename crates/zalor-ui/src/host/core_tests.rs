@@ -743,7 +743,10 @@ fn where_the_microphone_cannot_be_asked_for_recording_opens_the_app() {
     surface.frame(Vec::new(), true);
     assert!(surface.core.take_open_app());
     let account = model.lock().state().account().unwrap().user_id.clone();
-    let want = handoff::take(account.as_str());
+    // A window of another core, signed in to the same account, leaves it alone.
+    let mut other = Bench::new(self::model().0, vec2(1280.0, 800.0));
+    other.settle(5);
+    let want = model.lock().wishes.take(account.as_str());
     assert_eq!(want, Some(handoff::Want::Chat(big_conv())));
 }
 
