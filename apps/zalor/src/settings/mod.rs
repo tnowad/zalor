@@ -203,6 +203,8 @@ impl Settings {
                 preview_groups: self.preview_groups,
                 reactions: self.notify_reactions,
                 birthdays: self.notify_birthdays,
+                // Android only.
+                simple_bubble: false,
             },
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
