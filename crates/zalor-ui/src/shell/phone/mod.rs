@@ -84,8 +84,8 @@ enum Unname {
 fn unnamed(state: &State, passcode: bool) -> Option<Unname> {
     match state.session() {
         Session::QrLogin(_) => Some(Unname::All),
-        // The stored session is not restored yet.
-        Session::SignedOut => None,
+        // Or the stored session is not restored yet.
+        Session::SignedOut => documents::signed_out(state).then_some(Unname::All),
         Session::SignedIn(_) if passcode => Some(Unname::All),
         Session::SignedIn(_) if !state.hidden_known() => None,
         Session::SignedIn(_) => Some(Unname::Chats(

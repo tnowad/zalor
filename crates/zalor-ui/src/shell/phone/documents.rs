@@ -41,11 +41,48 @@ fn key(state: &State) -> Option<Key> {
     }
     Some(Key {
         account: account.user_id.as_str().to_owned(),
-        withheld: state
-            .conversations()
-            .filter(|c| state.is_hidden(&c.id) || state.sharing_blocked(&c.id))
-            .map(|c| c.id.clone())
-            .collect(),
+        withheld: withheld(state),
+    })
+}
+
+fn withheld(state: &State) -> BTreeSet<ConvId> {
+    state
+        .conversations()
+        .filter(|c| state.is_hidden(&c.id) || state.sharing_blocked(&c.id))
+        .map(|c| c.id.clone())
+        .collect()
+}
+
+/// Whether nobody is signed in any more. Before the stored session is restored nobody is
+/// either, and that is not this.
+pub(super) fn signed_out(state: &State) -> bool {
+    state.account().is_none()
+        && (matches!(state.session(), Session::QrLogin(_)) || state.data_epoch() > 0)
+}
+
+/// Whether it was the user who signed out, or a new sign-in is asked for: the setting goes.
+fn forget_setting(state: &State) -> bool {
+    matches!(state.session(), Session::QrLogin(_)) || state.signed_out_by_user().is_some()
+}
+
+/// What the index was made for, kept beside it: a process started without a screen must know
+/// when what it finds is out of date.
+fn made_text(key: &Key) -> String {
+    key.withheld
+        .iter()
+        .fold(format!("{}\n", key.account), |mut out, conv| {
+            out.push_str(conv.as_str());
+            out.push('\n');
+            out
+        })
+}
+
+fn read_made(dir: &Path) -> Option<Key> {
+    let text = std::fs::read_to_string(dir.join("made")).ok()?;
+    let mut lines = text.lines();
+    Some(Key {
+        account: lines.next()?.to_owned(),
+        withheld: lines.map(ConvId::new).collect(),
     })
 }
 
@@ -292,16 +329,21 @@ pub(crate) struct Documents {
 impl Documents {
     pub(crate) fn new(files: &Path, bridge: Arc<dyn Bridge>) -> Self {
         let dir = files.join("documents");
-        let ids = std::fs::read_to_string(dir.join("index"))
-            .map(|i| ids_of(&i))
-            .unwrap_or_default();
+        // What an earlier process left listed.
+        let mut inner = Inner::default();
+        if let Ok(index) = std::fs::read_to_string(dir.join("index")) {
+            inner.made_for = read_made(&dir);
+            if inner.made_for.is_some() {
+                inner.ids = ids_of(&index);
+                inner.on = Some(true);
+            } else {
+                let _ = std::fs::remove_file(dir.join("index"));
+            }
+        }
         Self {
             dir,
             bridge,
-            inner: Arc::new(Mutex::new(Inner {
-                ids,
-                ..Inner::default()
-            })),
+            inner: Arc::new(Mutex::new(inner)),
             local: None,
             inline: false,
         }
@@ -374,13 +416,13 @@ impl Documents {
     }
 
     pub(crate) fn frame(&self, state: &mut State, passcode: bool) -> Option<Command> {
+        if forget_setting(state) {
+            let _ = std::fs::remove_file(self.dir.join("on"));
+        }
         // Not restored yet: nothing can be said, and nothing is listed.
-        if matches!(state.session(), Session::SignedOut) {
+        if state.account().is_none() && !signed_out(state) {
             self.unlist(&mut self.lock());
             return None;
-        }
-        if matches!(state.session(), Session::QrLogin(_)) {
-            let _ = std::fs::remove_file(self.dir.join("on"));
         }
         let account = state.account().map(|a| a.user_id.as_str().to_owned());
         let wanted = {
@@ -468,8 +510,12 @@ impl Documents {
             .collect();
         let gone: Vec<String> = gone.iter().filter_map(|p| inner.ids.remove(p)).collect();
         let index = render(&files, &mut inner.ids);
+        let Some(made) = inner.made_for.as_ref().map(made_text) else {
+            return;
+        };
         let part = self.dir.join("index.part");
         let written = std::fs::create_dir_all(&self.dir)
+            .and_then(|()| std::fs::write(self.dir.join("made"), made))
             .and_then(|()| std::fs::write(&part, index))
             .and_then(|()| std::fs::rename(&part, self.dir.join("index")));
         if written.is_err() {
@@ -485,22 +531,20 @@ impl Documents {
     /// take the list away at once.
     pub(crate) fn model_changed(&self, state: &State) {
         let mut inner = self.lock();
-        if matches!(state.session(), Session::QrLogin(_)) {
-            let _ = std::fs::remove_file(self.dir.join("on"));
+        if signed_out(state) {
+            if forget_setting(state) {
+                let _ = std::fs::remove_file(self.dir.join("on"));
+            }
             self.off(&mut inner);
             return;
         }
-        let account = state.account().map(|a| a.user_id.as_str());
-        let Some(made_for) = &inner.made_for else {
-            // Nothing is listed, but a sign-out still takes the grants.
-            if account.is_none() && inner.on == Some(true) {
-                self.off(&mut inner);
-            }
+        let (Some(account), Some(made_for)) = (state.account(), &inner.made_for) else {
             return;
         };
-        if account != Some(made_for.account.as_str()) {
+        if account.user_id.as_str() != made_for.account {
             self.off(&mut inner);
-        } else if key(state).as_ref() != Some(made_for) {
+        } else if state.hidden_known() && !withheld(state).is_subset(&made_for.withheld) {
+            // More is to be kept back than the list was made with.
             self.unlist(&mut inner);
         }
     }

@@ -368,3 +368,47 @@ fn leaving_the_app_lists_what_was_just_downloaded() {
     rig.frame(false);
     assert_eq!(rig.names(), ["a.pdf", "b.pdf"]);
 }
+
+#[test]
+fn signing_out_without_the_sign_in_screen_takes_it_away_too() {
+    let mut rig = Rig::new("loggedout");
+    let a = rig.file("a.pdf");
+    rig.send("u:2", &[&a]);
+    rig.turn_on();
+    let id = rig.id_of("a.pdf");
+    rig.told.take();
+    rig.state.apply(ClientEvent::LoggedOut { reason: None });
+    rig.documents.model_changed(&rig.state);
+    assert_eq!(rig.index(), "");
+    assert_eq!(rig.told.take(), [(false, vec![id])]);
+}
+
+#[test]
+fn a_process_without_a_screen_withdraws_what_an_earlier_one_listed() {
+    let mut rig = Rig::new("headless");
+    let a = rig.file("a.pdf");
+    rig.send("u:2", &[&a]);
+    rig.turn_on();
+    let headless = Documents::new(&rig.root, rig.told.clone());
+    // Not restored yet, then as it was: the list stays.
+    headless.model_changed(&State::new());
+    headless.model_changed(&rig.state);
+    assert_eq!(rig.names(), ["a.pdf"]);
+    rig.state
+        .apply(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+            "u:2",
+        )])));
+    headless.model_changed(&rig.state);
+    assert_eq!(rig.index(), "");
+}
+
+#[test]
+fn a_list_nothing_is_known_about_is_removed() {
+    let mut rig = Rig::new("orphan");
+    let a = rig.file("a.pdf");
+    rig.send("u:2", &[&a]);
+    rig.turn_on();
+    std::fs::remove_file(rig.root.join("documents/made")).unwrap();
+    let _fresh = Documents::new(&rig.root, rig.told.clone());
+    assert_eq!(rig.index(), "");
+}
