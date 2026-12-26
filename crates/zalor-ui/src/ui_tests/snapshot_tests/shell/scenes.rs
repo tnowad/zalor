@@ -18,7 +18,9 @@ fn trust(conv: &str, notice: zalor_model::e2ee::SecurityNotice, size: [usize; 2]
             core.apply(ClientEvent::Unencrypted {
                 msgs: vec![MsgId::new("s2"), MsgId::new("s4")],
             });
-            let base = day_at(0, 9, 10);
+            // Just arrived: unread messages some hours old would bring the "While you were away"
+            // bar, which pushes the first one out of view.
+            let base = chrono::Local::now().timestamp_millis() - 10 * 60_000;
             let text = |t: &str| MessageBody::Text(t.into());
             core.apply(ClientEvent::HistoryLoaded {
                 conv: id.clone(),
