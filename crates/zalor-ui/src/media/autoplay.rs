@@ -70,6 +70,11 @@ pub(crate) fn tile(ui: &Ui, url: &str, size: u64, rect: Rect) -> Option<TextureI
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use player::sweep;
 
+/// For a surface, which starts no players: lets go of what [`tile`] noted on this thread.
+pub(crate) fn discard_wanted() {
+    WANTED.with(|w| w.borrow_mut().clear());
+}
+
 #[cfg(target_arch = "wasm32")]
 mod player {
     pub(super) fn picture(_url: &str) -> Option<egui::TextureId> {

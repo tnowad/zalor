@@ -280,6 +280,9 @@ impl SurfaceCore {
             super::mark_surface(ctx);
             crate::fonts::install(ctx);
             crate::theme::apply(ctx);
+            if crate::platform::budget::low_memory() {
+                crate::look::set_light(ctx);
+            }
         }
     }
 }

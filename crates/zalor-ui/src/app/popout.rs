@@ -362,6 +362,15 @@ impl UiApp {
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
+        // Cards' layouts are asked for and parsed by the thread that draws them.
+        let widgets = crate::widget_card::revision();
+        let fetches = crate::widget_card::after_frame(core.state_mut());
+        if widgets != crate::widget_card::revision() {
+            ctx.request_repaint();
+        }
+        core.dispatch_all(fetches);
+        // Videos do not play by themselves here: what the log noted is let go.
+        crate::media::autoplay::discard_wanted();
     }
 
     /// Something drawn on this surface opened another chat: the main window shows that one, and
