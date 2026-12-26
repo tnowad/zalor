@@ -26,7 +26,8 @@
 
 - Optional chat heads over other apps (Settings, Notifications, off by default): up to three
   chats float as small buttons with their unread count; drag them, drop one on the cross to
-  close it, tap to open the chat in zalor. None with an app passcode or for hidden chats. While
+  close it, tap to open the chat right there, over the other app, with the keyboard and the file
+  pickers; back, a tap beside it or the screen turning off closes it. None with an app passcode or for hidden chats. While
   on, notifications do not open as bubbles.
 
 ### Android home screen and Quick Settings (not tried on a device)

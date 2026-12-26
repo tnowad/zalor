@@ -214,6 +214,15 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:turnScreenOn="true" />
 
+        <!-- Pickers and other screens for the panel of a chat head: see-through, a task of
+             its own, only zalor starts it. -->
+        <activity
+            android:name=".HeadTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -154,13 +154,21 @@ Settings, Notifications, "Chat heads over other apps". Use an install from the A
 | H3 | Have that chat message you; float three more chats | The count appears; three heads at most, the oldest gone; a muted chat shows no count. |
 | H4 | Drag the column around and let go; fling it sideways; turn the phone; fold and unfold | It follows, snaps to an edge and keeps its edge and height; nothing ends up off screen. |
 | H5 | Drag one head onto the cross | Only that chat's head goes. |
-| H6 | Tap a head | zalor opens on that chat; the heads hide until you leave it. |
+| H6 | Over another app, tap a head | The chat opens under the row of heads, over that app; its unread count goes. zalor's own window does not come forward. The button beside the name opens the chat in zalor. |
 | H7 | With TalkBack: focus a head, open its actions | It reads the name and count; open, remove and move to the other side work. |
 | H8 | Turn on "A head for new direct messages"; get a direct and a group message | Only the direct chat gets a head. |
 | H9 | With the switch on and a notification showing as a bubble before it | The bubble goes, the notification stays; new messages make no bubble. Off again: the next message can bubble. |
 | H10 | With heads showing: hide a floated chat; set a passcode; sign out or switch account; press "Disconnect" | The hidden one's head goes; then all heads go each time, and none come back by themselves. |
 | H11 | Get a call with the phone locked, and one while another app is open | No head over the call screen or the lock screen. |
 | H12 | Take the permission away in system settings while heads show | They go, and the switch in zalor turns off. |
+| H13 | In an opened head, type and send, with the keyboard up; turn the phone; fold and unfold | The box stays above the keyboard; on a low screen the heads and name make way. The draft is kept. |
+| H14 | With a head open: press Back; tap beside the chat; go Home by button and by gesture; press the power button, then unlock | Each closes it, leaving the small heads. With "Close an opened chat head when the screen turns off" off, it is still open after unlocking. |
+| H15 | While a head is closed, use the app under it next to the head | Touches beside the head reach that app. |
+| H16 | From an opened head, attach a photo, then a file; cancel a third picker | The picker opens without zalor's window; on return the chat is open with the upload going. After cancel, the chat is as before. |
+| H17 | From an opened head, save a picture, open a file, share one, tap a link | Each works. After another app opens, the head is closed, not over it. |
+| H18 | With a head open, have that chat and another message you; then close it and have it message you again | Only the open chat is read, and only while it is in front. |
+| H19 | With a head open: get a call | The head's chat makes way for the call screen and returns after it. |
+| H20 | With a head open: hide that chat on another device, set a passcode, switch account, or take the permission away | The chat closes at once. |
 
 ## Sending back a report
 
