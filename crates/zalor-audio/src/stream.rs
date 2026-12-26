@@ -118,10 +118,14 @@ impl Feed {
         }
     }
 
-    /// Plays a stream faster or slower (the pitch follows). The clock stays in media time.
+    /// Plays faster or slower. The pitch of a stream follows, and its clock stays in media time;
+    /// a decoded file (speech) keeps its pitch.
     pub fn set_speed(&self, speed: f32) {
         if let Some(mut b) = self.stream_buf() {
             b.speed = Some(speed.clamp(0.25, 4.0));
+        } else {
+            let speed = speed.clamp(0.5, 3.0).to_bits();
+            self.speed.store(speed, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

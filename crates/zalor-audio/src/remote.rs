@@ -47,6 +47,37 @@ impl Remote {
         }
     }
 
+    /// Audio of its own, stopped at the start: the message after the one that ended while no
+    /// frame was drawn, which no [`crate::Player`] holds yet.
+    pub fn of(pcm: crate::Pcm) -> Self {
+        let mut player = crate::Player::new(Box::new(crate::player::NullOutput));
+        player.load(pcm);
+        // Loaded just now, and not a stream.
+        let feed = player.take_feed().expect("loaded");
+        Self::new(feed)
+    }
+
+    pub(crate) fn feed(&self) -> &Arc<Feed> {
+        &self.feed
+    }
+
+    /// How fast it plays, the pitch kept.
+    pub fn set_speed(&self, speed: f32) {
+        self.feed.set_speed(speed);
+    }
+
+    /// The sample rate of the audio.
+    pub fn rate(&self) -> u32 {
+        self.feed.pcm.rate
+    }
+
+    /// Takes the samples for an output of the caller's own (the earpiece): whatever else is
+    /// open on this audio hears silence until the tap is dropped.
+    pub fn tap(&self) -> Tap {
+        self.feed.tapped.store(true, Ordering::SeqCst);
+        Tap(self.feed.clone())
+    }
+
     /// Goes on. Where no device pulls it any more (closed after a pause, headphones pulled
     /// out), another is opened.
     pub fn play(&self) {
@@ -136,6 +167,24 @@ impl Remote {
     }
 }
 
+/// See [`Remote::tap`].
+#[derive(Debug)]
+pub struct Tap(Arc<Feed>);
+
+impl Tap {
+    /// The next samples, mono, at the audio's own rate; silence while paused.
+    pub fn fill(&self, out: &mut [f32]) {
+        out.fill(0.0);
+        self.0.render(out, self.0.pcm.rate, 1);
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        self.0.tapped.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Pulls `feed` through an output of its own until it has been paused for a while, unless a
 /// device already does. `false` when there is nothing to go round again for.
 fn carry(feed: &Arc<Feed>, make: &Maker) -> bool {
@@ -214,6 +263,45 @@ mod tests {
         assert_eq!(remote.position_ms(), 1999);
         remote.stop();
         assert_eq!((remote.position_ms(), remote.duration_ms()), (0, 2000));
+    }
+
+    #[test]
+    fn a_tap_takes_the_samples_from_the_output() {
+        let out = FakeOutput::default();
+        let mut player = loaded(&out);
+        player.play().expect("an output");
+        let tap = player.remote().expect("loaded").tap();
+        assert!(out.pull(100, 1000, 1).iter().all(|s| *s == 0.0));
+        assert_eq!(player.position_ms(), 0);
+        let mut heard = [0.0; 100];
+        tap.fill(&mut heard);
+        assert!(heard.iter().all(|s| *s > 0.0));
+        assert_eq!(player.position_ms(), 100);
+        // The routing changed under the output: what is heard is not it.
+        player.feed().expect("loaded").lose_output();
+        assert!(player.is_playing());
+        drop(tap);
+        assert!(out.pull(100, 1000, 1).iter().all(|s| *s > 0.0));
+    }
+
+    #[test]
+    fn a_player_takes_up_what_was_carried_on_without_it() {
+        let remote = Remote::of(Pcm {
+            rate: 1000,
+            channels: 1,
+            samples: vec![0.5; 2000],
+        });
+        remote.seek_ms(700);
+        let out = FakeOutput::default();
+        let mut player = loaded(&out);
+        player.play().expect("an output");
+        player.adopt(&remote);
+        assert_eq!(player.position_ms(), 700);
+        assert!(!player.is_playing() && !out.is_open());
+        remote.set_speed(2.0);
+        player.play().expect("an output");
+        out.pull(100, 1000, 1);
+        assert_eq!(remote.position_ms(), 900);
     }
 
     #[test]
