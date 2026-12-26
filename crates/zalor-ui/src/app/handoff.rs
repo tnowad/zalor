@@ -147,6 +147,9 @@ impl UiApp {
                 core.state_mut().start_call(&conv)
             };
             core.dispatch_all(command);
+        } else if choice.is_some() {
+            // Not wanted after all: the chat may go back to its window.
+            self.kept_here = None;
         }
         if choice.is_some() {
             self.asking_call = None;

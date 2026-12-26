@@ -255,7 +255,7 @@ public class ZalorActivity extends NativeActivity {
 
     /** Called from apps/zalor-android/src/chat_windows.rs, on any thread. */
     public boolean hasChatWindows() {
-        return ChatWindowActivity.any();
+        return ChatWindowActivity.any(this);
     }
 
     /** Called from apps/zalor-android/src/chat_windows.rs, on any thread. */

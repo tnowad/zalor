@@ -13,6 +13,7 @@ use crate::host::handoff::Want;
 use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
+use super::leave::Leave;
 use super::*;
 use zalor_model::SurfaceId;
 
@@ -200,7 +201,14 @@ impl UiApp {
         if let Some((conv, arrived)) = &mut self.kept_here {
             if core.state().active() == Some(conv) {
                 *arrived = true;
-            } else if *arrived {
+            } else if *arrived
+                // Refused, or a question on the way there was cancelled: nothing opens it now.
+                || !self
+                    .leaving
+                    .iter()
+                    .chain(&self.gated)
+                    .any(|to| matches!(to, Leave::Chat { conv: of, .. } if of == conv))
+            {
                 self.kept_here = None;
             }
         }

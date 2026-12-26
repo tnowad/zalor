@@ -193,8 +193,12 @@ fn handle(raw: i64) -> u64 {
     raw as u64
 }
 
-fn geometry(width: i32, height: i32, density: f32) -> Geometry {
+fn geometry(width: i32, height: i32, density: f32, screen: (i32, i32)) -> Geometry {
     Geometry {
+        screen: (
+            u32::try_from(screen.0).unwrap_or(0),
+            u32::try_from(screen.1).unwrap_or(0),
+        ),
         width: u32::try_from(width).unwrap_or(0).max(1),
         height: u32::try_from(height).unwrap_or(0).max(1),
         density: if density > 0.0 { density } else { 1.0 },
@@ -223,6 +227,23 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpenInApp<
         Ok::<_, jni::errors::Error>(())
     })
     .resolve::<Quiet>();
+}
+
+/// Whether a chat window that cannot draw its chat may not hand it to the app either.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeRefused<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    account: JString<'local>,
+    conv: JString<'local>,
+) -> bool {
+    env.with_env(|env| {
+        let account = account.try_to_string(env)?;
+        let conv = conv.try_to_string(env)?;
+        Ok::<_, jni::errors::Error>(host::refused(&conv, &account))
+    })
+    .resolve::<Quiet>()
 }
 
 /// The system's font size changed, which a chat view hears of with no activity of the app's.
@@ -274,13 +295,19 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeAttach<'lo
     width: i32,
     height: i32,
     density: f32,
+    screen_width: i32,
+    screen_height: i32,
 ) {
     env.with_env(|env| {
         // SAFETY: a live `android.view.Surface` on the thread of this call.
         let window =
             unsafe { NativeWindow::from_surface(env.get_raw().cast(), surface.as_raw().cast()) };
         match window {
-            Some(window) => host::attach(handle(id), window, geometry(width, height, density)),
+            Some(window) => host::attach(
+                handle(id),
+                window,
+                geometry(width, height, density, (screen_width, screen_height)),
+            ),
             None => log::warn!("surface: no window behind the view"),
         }
         Ok::<_, jni::errors::Error>(())
@@ -297,8 +324,13 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeResize<'lo
     width: i32,
     height: i32,
     density: f32,
+    screen_width: i32,
+    screen_height: i32,
 ) {
-    host::resize(handle(id), geometry(width, height, density));
+    host::resize(
+        handle(id),
+        geometry(width, height, density, (screen_width, screen_height)),
+    );
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
