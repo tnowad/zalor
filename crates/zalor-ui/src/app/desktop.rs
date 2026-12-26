@@ -484,6 +484,7 @@ impl UiApp {
             );
             let call = core.state_mut().start_call(&conv);
             core.dispatch_all(call);
+            self.shortcut_confirmed();
         }
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);

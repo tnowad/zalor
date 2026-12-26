@@ -709,6 +709,25 @@ fn asked_for_a_call_the_window_asks_before_ringing() {
 }
 
 #[test]
+fn a_confirmed_call_shortcut_leaves_no_second_call_question() {
+    use crate::host::handoff::Want;
+    says_unlocked();
+    let (model, commands) = model();
+    let mut window = crate::app::UiApp::follower(model.clone());
+    window.take_up(
+        &mut model.lock(),
+        Want::Call {
+            conv: big_conv(),
+            video: false,
+        },
+    );
+    assert!(window.asks_call());
+    window.shortcut_confirmed();
+    assert!(!window.asks_call());
+    drop(commands);
+}
+
+#[test]
 fn back_closes_what_is_open_in_the_chat_and_never_the_chat() {
     says_unlocked();
     let (model, _commands) = model();

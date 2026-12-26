@@ -141,6 +141,7 @@ Nobody has tried any of these on a phone yet.
 | N10 | Have a message read aloud during a voice message, then during a call | The voice message pauses and goes on; nothing is read during a call. |
 | N11 | Add both widgets and both Quick Settings tiles; mute with the tile and have someone message you | No message text in widgets unless switched on; no notification while muted, also with zalor closed. |
 | N12 | Long press the zalor icon, "Scan QR" | The camera opens to scan; with an app lock, only after unlocking. |
+| N13 | Play a voice message and a video in a chat bubble (and a chat head) with headphones on, then pull them out | It pauses; nothing comes out of the loudspeaker. |
 
 ## Sending back a report
 
