@@ -267,6 +267,8 @@ pub struct UiApp {
     asking_logout: bool,
     /// A surface asked for a call in this chat (video or not).
     asking_call: Option<(ConvId, bool)>,
+    /// The chat handed to the app by a chat view, and whether it has been on screen.
+    kept_here: Option<(ConvId, bool)>,
     /// What this app's surface wants of the main window.
     surface_want: Option<crate::host::handoff::Want>,
     /// The box of the sign-out question: the imported messages go too.
@@ -466,6 +468,7 @@ impl UiApp {
             expired_logout: false,
             asking_logout: false,
             asking_call: None,
+            kept_here: None,
             surface_want: None,
             logout_imported: false,
             open_gate: crate::storage_ui::OpenGate::default(),

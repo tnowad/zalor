@@ -130,8 +130,8 @@ pub fn open(
         return None;
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    if window {
-        super::windows::holds(id, &conv);
+    if let Some(account) = account.filter(|_| window) {
+        super::windows::holds(id, account, &conv);
     }
     let msg = Msg::Open {
         id,

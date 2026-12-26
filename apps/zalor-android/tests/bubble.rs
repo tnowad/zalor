@@ -64,3 +64,17 @@ fn a_bubble_without_its_process_opens_the_chat_of_its_account_only() {
     assert!(activity.contains("ZalorSurfaceView.openInApp(account, conv)"));
     assert!(!activity.contains("Notify.openChat(this, conv));\n            finish"));
 }
+
+/// A window is not recreated for anything the app's own activity is not recreated for.
+#[test]
+fn a_chat_window_keeps_through_the_changes_the_app_keeps_through() {
+    let changes = |name: &str| {
+        MANIFEST
+            .split(&format!("android:name=\"{name}\""))
+            .nth(1)
+            .and_then(|rest| rest.split("android:configChanges=\"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .expect("configChanges")
+    };
+    assert_eq!(changes(".ChatWindowActivity"), changes(".ZalorActivity"));
+}

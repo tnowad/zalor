@@ -3,9 +3,9 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use jni::objects::{JObject, JValue};
+use jni::objects::{JClass, JObject, JValue};
 use jni::refs::Global;
-use jni::{Env, JavaVM, jni_sig, jni_str};
+use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::AndroidApp;
 use zalor_ui::host::ChatWindows;
 
@@ -61,17 +61,65 @@ impl ChatWindows for Windows {
         .unwrap_or(false)
     }
 
-    fn open(&self, account: &str, conv: &str) {
+    fn open(&self, account: &str, conv: &str) -> bool {
         with(|env, activity| {
             let account = env.new_string(account)?;
             let conv = env.new_string(conv)?;
             env.call_method(
                 activity,
                 jni_str!("openChatWindow"),
-                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
                 &[JValue::Object(&account), JValue::Object(&conv)],
-            )?;
-            Ok(())
-        });
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
+}
+
+/// Whether any chat has a window now.
+pub(crate) fn any_open() -> bool {
+    with(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("hasChatWindows"),
+            jni_sig!(() -> jboolean),
+            &[],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Closes every chat window, as the process is about to end: Android would otherwise bring one
+/// back, and the app with it. Safe on any thread.
+pub(crate) fn close_all() {
+    with(|env, activity| {
+        env.call_method(activity, jni_str!("closeChatWindows"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// Another account, or none: a window left from before is not followed into it.
+pub(crate) fn account_changed() {
+    with(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("forgetChatWindows"),
+            jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    });
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ChatWindowActivity_nativeLastClosed<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    if let Err(e) = zalo_redact::catching(crate::runtime::windows_closed) {
+        log::error!("chat windows: {e:?}");
     }
 }

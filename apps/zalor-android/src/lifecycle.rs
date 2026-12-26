@@ -15,12 +15,14 @@ pub struct Held {
     /// The server ended the session, or the connection was taken over: the account is still
     /// shown, but nothing more arrives until the user acts in the window.
     pub revoked: bool,
+    /// Chats have windows of their own on screen or in recents.
+    pub windows: bool,
 }
 
 impl Held {
     /// Whether the user swiping zalor away leaves it running.
     fn outlives_a_swipe(self) -> bool {
-        !self.revoked && (self.in_call || (self.delivery && self.signed_in))
+        !self.revoked && (self.windows || self.in_call || (self.delivery && self.signed_in))
     }
 }
 

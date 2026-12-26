@@ -249,8 +249,23 @@ public class ZalorActivity extends NativeActivity {
     }
 
     /** Called from the Rust thread (apps/zalor-android/src/chat_windows.rs). */
-    public void openChatWindow(String account, String conv) {
-        runOnUiThread(() -> ChatWindowActivity.open(this, account, conv));
+    public boolean openChatWindow(String account, String conv) {
+        return ChatWindowActivity.open(this, account, conv);
+    }
+
+    /** Called from apps/zalor-android/src/chat_windows.rs, on any thread. */
+    public boolean hasChatWindows() {
+        return ChatWindowActivity.any();
+    }
+
+    /** Called from apps/zalor-android/src/chat_windows.rs, on any thread. */
+    public void closeChatWindows() {
+        ChatWindowActivity.closeAll(this);
+    }
+
+    /** Called from apps/zalor-android/src/chat_windows.rs. */
+    public void forgetChatWindows() {
+        ChatWindowActivity.forget(this);
     }
 
     /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */

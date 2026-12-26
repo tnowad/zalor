@@ -175,8 +175,8 @@ impl UiApp {
         // Android's is a window of the system's, which draws the chat itself.
         if crate::host::windows::offered() {
             if let zalor_model::Session::SignedIn(account) = core.state().session() {
-                crate::host::windows::open(account.user_id.as_str(), conv);
-                if core.state().active() == Some(conv) {
+                let opened = crate::host::windows::open(account.user_id.as_str(), conv);
+                if opened && core.state().active() == Some(conv) {
                     core.state_mut().close_conversation();
                 }
             }
@@ -195,12 +195,25 @@ impl UiApp {
     /// A conversation with a window of its own that was opened in the main one (the list, a
     /// notification, the palette): its window comes forward instead.
     pub(crate) fn keep_popouts_apart(&mut self, core: &mut ModelCore) {
+        // A chat handed to the app stays in it until the user leaves it there, so that
+        // whatever it was handed for, a question or a sync, is done where it was asked.
+        if let Some((conv, arrived)) = &mut self.kept_here {
+            if core.state().active() == Some(conv) {
+                *arrived = true;
+            } else if *arrived {
+                self.kept_here = None;
+            }
+        }
         // A chat window of Android's: the same, it has the chat's one message box.
         if let Some(conv) = core.state().active().cloned()
-            && crate::host::windows::has(&conv)
+            && self
+                .kept_here
+                .as_ref()
+                .is_none_or(|(kept, _)| *kept != conv)
             && let zalor_model::Session::SignedIn(account) = core.state().session()
+            && crate::host::windows::has(account.user_id.as_str(), &conv)
+            && crate::host::windows::open(account.user_id.as_str(), &conv)
         {
-            crate::host::windows::open(account.user_id.as_str(), &conv);
             core.state_mut().close_conversation();
         }
         if let Some(conv) = core.state().active().cloned()

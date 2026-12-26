@@ -56,7 +56,10 @@ impl UiApp {
             return;
         };
         let account = account.user_id.as_str().to_owned();
-        if let Some(want) = core.wishes.take(&account) {
+        // Which chats are hidden is known first: none of them is opened for a wish.
+        if core.state().hidden_known()
+            && let Some(want) = core.wishes.take(&account)
+        {
             self.take_up(core, want);
             ctx.request_repaint();
         }
@@ -65,6 +68,12 @@ impl UiApp {
 
     pub(crate) fn take_up(&mut self, core: &mut ModelCore, want: Want) {
         let chat = |conv| Leave::chat(conv, None, Some(Section::Messages));
+        if let Want::Chat(conv) | Want::Sync(conv) | Want::Call { conv, .. } = &want {
+            if core.state().is_hidden(conv) || core.state().hidden_withheld() {
+                return;
+            }
+            self.kept_here = Some((conv.clone(), false));
+        }
         match want {
             Want::Chat(conv) => self.leave(core, chat(conv)),
             Want::Sync(conv) => {
