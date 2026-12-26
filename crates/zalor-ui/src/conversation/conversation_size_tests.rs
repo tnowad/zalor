@@ -740,7 +740,9 @@ fn a_stored_match_and_an_old_pin_are_loaded_from_this_device() {
 
     screen.view.close_search();
     screen.actions.clear();
-    screen.view.open_pin(&screen.state, &conv, &MsgId::new("8"));
+    screen
+        .view
+        .open_pin(&screen.state, &conv, &MsgId::new("8"), &mut Vec::new());
     screen.frames(2);
     let pinned = zalor_model::HistoryTarget::Message(MsgId::new("8"));
     assert!(loads(&screen).contains(&&pinned));

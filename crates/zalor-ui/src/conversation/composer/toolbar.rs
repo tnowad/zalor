@@ -72,16 +72,28 @@ const PRIORITY: [Tool; 10] = [
 ];
 
 /// The tools with their own button on a bar `width` wide of `side`-wide buttons, in bar order.
-/// Voice and sticker always have one; the More button is not in the list.
-pub(super) fn visible(width: f32, side: f32) -> Vec<Tool> {
+/// Voice and sticker always have one; the More button is not in the list. Without a screen to
+/// `capture` there is no screenshot.
+pub(super) fn visible(width: f32, side: f32, capture: bool) -> Vec<Tool> {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a handful of buttons"
     )]
     let slots = ((width - 2.0 * EDGE + MIN_GAP) / (side + MIN_GAP)).max(0.0) as usize;
-    let keep = &PRIORITY[..slots.saturating_sub(1).clamp(2, PRIORITY.len())];
-    ORDER.into_iter().filter(|t| keep.contains(t)).collect()
+    let priority: Vec<Tool> = offered(&PRIORITY, capture).collect();
+    let keep = &priority[..slots.saturating_sub(1).clamp(2, priority.len())];
+    offered(&ORDER, capture)
+        .filter(|t| keep.contains(t))
+        .collect()
+}
+
+/// `tools` less what this build cannot do.
+fn offered(tools: &[Tool], capture: bool) -> impl Iterator<Item = Tool> {
+    tools
+        .iter()
+        .copied()
+        .filter(move |t| capture || *t != Tool::Screenshot)
 }
 
 /// What the toolbar changes and reports.
@@ -111,7 +123,8 @@ impl Toolbar<'_> {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_size(egui::vec2(width, height));
-                let tools = visible(width, side);
+                let capture = crate::attach::capture_shown(ui.ctx());
+                let tools = visible(width, side, capture);
                 #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
                 let count = (tools.len() + 1) as f32;
                 let gap = ((width - 2.0 * EDGE - count * side) / (count - 1.0))
@@ -129,7 +142,9 @@ impl Toolbar<'_> {
                     .thin(GLYPH)
                     .show(ui);
                 self.quick_popup(state, quick.as_ref(), &more);
-                let hidden: Vec<Tool> = ORDER.into_iter().filter(|t| !tools.contains(t)).collect();
+                let hidden: Vec<Tool> = offered(&ORDER, capture)
+                    .filter(|t| !tools.contains(t))
+                    .collect();
                 self.more_menu(&more, state, conv, group, &hidden);
             },
         );
@@ -505,9 +520,9 @@ mod tests {
 
     #[test]
     fn a_narrow_bar_keeps_the_most_used_tools() {
-        assert_eq!(visible(1000.0, 32.0), ORDER);
+        assert_eq!(visible(1000.0, 32.0, true), ORDER);
         for (width, side) in [(360.0, 32.0), (360.0, 44.0), (320.0, 44.0), (100.0, 44.0)] {
-            let shown = visible(width, side);
+            let shown = visible(width, side, true);
             assert!(shown.contains(&Tool::Voice) && shown.contains(&Tool::Sticker));
             // With More, everything fits.
             #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
@@ -519,7 +534,7 @@ mod tests {
             assert!(shown.len() < ORDER.len());
         }
         assert_eq!(
-            visible(360.0, 44.0),
+            visible(360.0, 44.0, true),
             [
                 Tool::Sticker,
                 Tool::Photos,
@@ -529,5 +544,16 @@ mod tests {
                 Tool::Quick
             ]
         );
+    }
+
+    #[test]
+    fn a_build_that_cannot_capture_offers_no_screenshot() {
+        for width in [360.0, 800.0, 1000.0] {
+            let shown = visible(width, 44.0, false);
+            assert!(!shown.contains(&Tool::Screenshot), "{width}");
+        }
+        // More takes what is left out of `offered`, not of `ORDER`.
+        assert!(offered(&ORDER, false).all(|t| t != Tool::Screenshot));
+        assert_eq!(offered(&ORDER, false).count(), ORDER.len() - 1);
     }
 }

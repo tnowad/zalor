@@ -57,7 +57,24 @@ impl Requests {
     }
 }
 
+/// What kind of error `e` is, with a code at most: nothing of what was asked or answered.
+fn kind(e: &zalo_client::Error) -> String {
+    use zalo_client::Error as E;
+    match e {
+        E::Transport(_) => "transport".to_owned(),
+        E::Http { status, .. } => format!("HTTP {status}"),
+        E::Api { code, .. } => format!("Zalo error {}", code.code()),
+        E::SessionExpired { .. } => "session expired".to_owned(),
+        E::Envelope(_) | E::Json(_) | E::Codec(_) => "unreadable answer".to_owned(),
+        E::NoHost(_) => "no host for the service".to_owned(),
+        _ => "other".to_owned(),
+    }
+}
+
 fn outcome(r: VoiceTextResult) -> VoiceText {
+    if r.error != 0 {
+        log::warn!("voice to text: conversion error {}", r.error);
+    }
     if r.error == 0 && !r.text.is_empty() {
         VoiceText::Done {
             text: r.text,
@@ -75,6 +92,10 @@ fn emit<T: Transport + 'static>(live: &Live<T>, url: String, state: VoiceText) {
 
 pub(in crate::real) fn request<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
     tokio::spawn(async move {
+        // A message still being sent, or that failed, has no URL the server could read.
+        if zalor_model::local_voice_id(&url).is_some() {
+            return emit(&live, url, VoiceText::Failed { retry: true });
+        }
         // The server cannot read an end-to-end encrypted file.
         if !matches!(super::e2ee::media_target(&url), Ok((_, None))) {
             return emit(&live, url, VoiceText::Failed { retry: false });
@@ -83,7 +104,7 @@ pub(in crate::real) fn request<T: Transport + 'static>(live: Arc<Live<T>>, url: 
         let id = match live.api.call_api(&call, &live.codec).await {
             Ok(ticket) => ticket.req_id.as_str().to_owned(),
             Err(e) => {
-                log::debug!("voice to text: {e}");
+                log::warn!("voice to text request failed: {}", kind(&e));
                 String::new()
             }
         };

@@ -107,6 +107,9 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
     apply_synced(&live, &result).await;
     live.note_sync_keys(&result.sender_keys);
     live.sync_progress(SyncPhase::Done, done_text(&result, saved));
+    // The rows above are bare: the chat list's load gives them pictures and members, and
+    // names the senders of their last lines, in its own batches.
+    tokio::spawn(load_conversations(live));
 }
 
 /// What the line under the sync says when it is over.
@@ -247,6 +250,16 @@ pub(in crate::real) async fn apply_synced<T: Transport + 'static>(
             histories.push((conv, messages));
         }
     }
+    // Counts only: what the list does not get, by why.
+    log::info!(
+        "synced: left out {} conversation(s) whose id did not resolve, {} one-to-one without messages",
+        result.unresolved(),
+        result
+            .conversations
+            .iter()
+            .filter(|c| c.thread_id.is_some() && !c.group && c.messages.is_empty())
+            .count()
+    );
     log::debug!(
         "synced: {} conversation(s), {} with messages",
         discovered.len(),

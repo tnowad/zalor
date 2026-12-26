@@ -572,3 +572,122 @@ fn a_paged_disappearing_message_still_vanishes() {
     h.state.sweep_vanished(now + 7_200_000);
     assert!(!held(&h.state), "it kept no disappearing time");
 }
+
+/// What the phone sends for two groups the chat list has no message of: `g7` with its own
+/// picture and a last line by somebody unknown, `g8` without a picture.
+fn bare_groups() -> (Vec<u8>, Vec<u8>) {
+    use zalo_sync::history::{self, ConvType, Conversation, ConversationChunk, MessageChunk};
+    let ids = ["GSEVEN", "GEIGHT"];
+    let conversations = ids.map(|id| Conversation {
+        conv_id: id.into(),
+        conv_type: ConvType::Group as i32,
+        last_ts: 1_700_000_000_800,
+        ..Conversation::default()
+    });
+    let partitions = ids.map(|id| history::Partition {
+        id: format!("group/{id}"),
+        messages: vec![history::Message {
+            sender_id: "GOTHER".into(),
+            client_id: 1801,
+            msg_status: 3,
+            msg_type: 1,
+            timestamp: 1_700_000_000_800,
+            global_id: 801,
+            content: "nhóm cũ".into(),
+            meta: None,
+        }],
+    });
+    (
+        history::encode_chunk(&ConversationChunk {
+            platform: 1,
+            conversations: conversations.into(),
+        }),
+        history::encode_chunk(&MessageChunk {
+            platform: 1,
+            partitions: partitions.into(),
+        }),
+    )
+}
+
+/// The conversations a phone sync adds get their pictures and sender names at once, not at the
+/// next start.
+#[test]
+fn synced_rows_get_pictures_and_sender_names() {
+    let device = device();
+    let session = stored_session(&device);
+    let mut h = Harness::start(Some(session), &device, |http| {
+        me_reply(http);
+        http.route(&url::<ListHidden>(), |_| {
+            Ok(reply(encrypted(&json!({"pin": null, "threads": []}))))
+        });
+        http.route(&url::<GetGroupList>(), |_| {
+            Ok(reply(ok(
+                &json!({"version": "1", "gridVerMap": {"g7": "1", "g8": "1"}}),
+            )))
+        });
+        http.route(&url::<GetGroupInfo>(), |_| {
+            Ok(reply(ok(&json!({"gridInfoMap": {
+                "g7": {"groupId": "g7", "name": "Bảy", "totalMember": 3,
+                    "avt": "https://ava.test/g7.jpg"},
+                "g8": {"groupId": "g8", "name": "Tám", "totalMember": 3,
+                    "memVerList": ["u7_1"]},
+            }}))))
+        });
+        http.route(&url::<GetLastMsgs>(), |_| {
+            Ok(reply(ok(&json!({"groupMsgs": [], "msgs": []}))))
+        });
+        http.push_ok(
+            &url::<GetFriends>(),
+            200,
+            &ok(&json!([{"userId": "u9", "displayName": "Chín",
+                "avatar": "https://ava.test/u9.jpg"}])),
+        );
+        http.route(&url::<DecryptGlobalIds>(), |req| {
+            let asked = params(req)["globalUids"].as_str().unwrap().to_owned();
+            let known = json!({"GPEER": "u9", "GSELF": UID, "GOTHER": "u7",
+                "GG1": "g1", "GSEVEN": "g7", "GEIGHT": "g8"});
+            let found: serde_json::Map<_, _> = known
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(gid, _)| asked.contains(gid.as_str()))
+                .map(|(gid, id)| (gid.clone(), id.clone()))
+                .collect();
+            Ok(reply(ok(&json!({"data": found}))))
+        });
+        http.route(&url::<GetMiniProfiles>(), |_| {
+            Ok(reply(ok(
+                &json!({"u7": {"userId": "u7", "zaloName": "Bảy Lạ"}}),
+            )))
+        });
+    });
+    let mut conn = h.accept();
+    h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
+    let command = h.state.start_sync().unwrap();
+    h.send(command);
+    // Zstd frames and protobuf messages both concatenate.
+    let (groups, lines) = bare_groups();
+    let conversations = [phone::conversations(), groups].concat();
+    let messages = [phone::messages(), lines].concat();
+    for payload in [conversations, messages] {
+        let req = take_request(&h, &mut conn, 590);
+        phone::answer(&conn, &h.http, &req, &payload);
+        take_request(&h, &mut conn, 591);
+    }
+
+    let g7 = ConvId::new("g:g7");
+    let g8 = ConvId::new("g:g8");
+    let u9 = ConvId::new("u:u9");
+    h.run_until("the pictures and names", |s, _| {
+        let picture = |id| {
+            s.conversation(id)
+                .and_then(|c| c.avatar_url.as_deref())
+                .map(str::to_owned)
+        };
+        picture(&u9).as_deref() == Some("https://ava.test/u9.jpg")
+            && picture(&g7).as_deref() == Some("https://ava.test/g7.jpg")
+            && s.conversation(&g8)
+                .is_some_and(|c| !c.top_members.is_empty())
+            && s.display_name(&UserId::new("u7")) == "Bảy Lạ"
+    });
+}

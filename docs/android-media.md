@@ -18,6 +18,11 @@ play their sound through the same output as voice messages.
 - **Voice messages and video messages** play through cpal (AAudio), as before.
 - **Recording** asks for `RECORD_AUDIO` on the first tap of the microphone button. The composer
   says to allow it and record again; once Android stops asking, it says where to turn it on.
+  It captures with `AudioRecord` (`media/mic.rs`: `MIC` source, mono 16-bit, 44.1 kHz), not
+  cpal. cpal's AAudio stream cannot choose the input preset, which is then "voice recognition";
+  a Lenovo TB320FC (Android 15) opened it, failed every read inside its HAL and handed the app
+  silence. A recording of pure silence is refused instead of sent. Each recording logs one line
+  of numbers (`voice recording ...`) when the microphone closes.
 - **Calls** use `CallAudio.java`, not cpal: `MODE_IN_COMMUNICATION`, transient audio focus, the
   `VOICE_COMMUNICATION` capture source and `AcousticEchoCanceler`, 16 kHz mono both ways. The
   software echo canceller of `zalo-call-media` still runs after the platform's.

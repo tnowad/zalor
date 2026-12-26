@@ -1,8 +1,10 @@
 //! Message reactions, after Zalo PC (docs/re/reactions-and-pins.md §1):
 //!
-//! - The react button beside a hovered bubble shows the account's latest icon (a like when it
-//!   has none). A click reacts with that icon once more; hovering opens the palette of six icons,
-//!   plus an × that takes all the own reactions back once there are some.
+//! - The react button beside a hovered bubble shows the account's latest icon; before the
+//!   account has reacted, the default one, the built-in heart as an outline (zalor's choice, as
+//!   in the phone app; PC's default is a like). A click reacts with that icon once more;
+//!   hovering opens the palette of six icons, plus an × that takes all the own reactions back
+//!   once there are some.
 //! - The summary chip on the bubble's corner shows the three most used icons and the total
 //!   (999, then 1k, 1k+, … 9k+). Hovering names who reacted; a click opens the dialog.
 //! - The "who reacted" dialog has an "All" tab and one tab per icon, most used first; each row
@@ -25,7 +27,7 @@ use crate::{avatar, icons, input_mode, modal, theme};
 /// The palette, in Zalo's order: haha, angry, cry, like, wow, heart.
 pub const PALETTE: [&str; 6] = ["😆", "😡", "😢", "👍", "😮", "❤"];
 /// The quick reaction when the account has not reacted yet.
-pub const QUICK: &str = "👍";
+pub const QUICK: &str = "❤";
 /// Icons shown in the summary chip.
 const CHIP_ICONS: usize = 3;
 /// Icons shown per person in the dialog.
@@ -121,7 +123,7 @@ fn quick_choice_id() -> Id {
     Id::unique("zalor-quick-reaction-chosen")
 }
 
-/// Publishes the user's default reaction (empty: a like).
+/// Publishes the user's default reaction (empty: a heart).
 pub(crate) fn set_quick(ctx: &egui::Context, emoji: &str) {
     ctx.data_mut(|d| d.insert_temp(quick_id(), emoji.to_owned()));
 }
@@ -286,7 +288,18 @@ pub fn react_button(
     painter.circle_filled(rect.center(), r + 1.0, p.bubble_halo);
     painter.circle_filled(rect.center() + egui::vec2(0.0, 1.0), r, p.bubble_shadow);
     painter.circle_filled(rect.center(), r, p.reaction_bg);
-    crate::emoji_art::reaction(ui, current.unwrap_or(&quick), rect, 17.0);
+    if current.is_none() && quick == QUICK {
+        // Not reacted yet: the heart is only an outline.
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icons::HEART,
+            theme::regular(size::ICON),
+            p.text_secondary,
+        );
+    } else {
+        crate::emoji_art::reaction(ui, current.unwrap_or(&quick), rect, 17.0);
+    }
 
     button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("react.react")));
     crate::components::focus_ring(ui, &button, rect, CornerRadius::same(u8::MAX), p.primary);
@@ -330,8 +343,8 @@ pub fn react_button(
     }
     let _ = button.on_hover_text(match current {
         Some(_) => t("react.again"),
-        None if quick != QUICK => t("react.react"),
-        None => t("react.like"),
+        None if quick == "👍" => t("react.like"),
+        None => t("react.react"),
     });
     pick
 }
@@ -706,6 +719,27 @@ mod tests {
             );
             assert_eq!(emoji.chars().count(), 1);
         }
+    }
+
+    #[test]
+    fn the_button_is_an_outline_heart_until_reacted() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let outlined = |current: Option<&str>| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::splat(24.0));
+                react_button(ui, 1, rect, rect, current, false);
+            });
+            out.textures_delta.clear();
+            out.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == icons::HEART),
+            )
+        };
+        assert!(outlined(None));
+        assert!(!outlined(Some(QUICK)));
+        set_quick(&ctx, "😆");
+        assert!(!outlined(None));
     }
 
     #[test]

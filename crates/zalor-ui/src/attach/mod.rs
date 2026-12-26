@@ -129,6 +129,8 @@ pub struct AttachUi {
     trimmed: crate::platform::SentCopies,
     scanning: Option<(ConvId, scan::ScanDialog)>,
     notice: Option<String>,
+    /// The chat drawn last: its notice goes when another is.
+    shown_for: Option<ConvId>,
     /// Videos being looked into before they are sent.
     #[cfg(not(target_arch = "wasm32"))]
     probing: Vec<videos::Probe>,
@@ -198,6 +200,7 @@ impl AttachUi {
             trimmed: crate::platform::SentCopies::default(),
             scanning: None,
             notice: None,
+            shown_for: None,
             #[cfg(not(target_arch = "wasm32"))]
             probing: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -235,6 +238,7 @@ impl AttachUi {
             trimmed: crate::platform::SentCopies::default(),
             scanning: None,
             notice: None,
+            shown_for: None,
             #[cfg(not(target_arch = "wasm32"))]
             probing: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -424,6 +428,11 @@ impl AttachUi {
     pub fn show(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
         let ctx = ui.ctx().clone();
         publish_hd(&ctx, self.prefs.hd_photos);
+        publish_capture(&ctx, self.capture.available());
+        // As the composer's notices: another chat does not inherit this one's.
+        if self.shown_for.as_ref() != Some(conv) && self.shown_for.replace(conv.clone()).is_some() {
+            self.notice = None;
+        }
         self.input(&ctx, core, conv);
         self.poll(&ctx, core);
         self.strip(ui, core, conv);
@@ -498,7 +507,7 @@ impl AttachUi {
                 },
             });
         }
-        if crate::front::window_covered(ctx) {
+        if crate::front::window_covered(ctx) || !self.capture.available() {
         } else if shot {
             let hide = self.prefs.hide_window_on_capture;
             self.start_capture(ctx, conv, hide);
@@ -672,6 +681,9 @@ impl AttachUi {
                                 AttachRequest::Screenshot,
                             ),
                         ] {
+                            if r == AttachRequest::Screenshot && !self.capture.available() {
+                                continue;
+                            }
                             if IconButton::new(icon, hint).size(28.0).show(ui).clicked() {
                                 request = Some(r);
                             }
@@ -1025,6 +1037,19 @@ pub(crate) fn hd_shown(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(hd_id())).unwrap_or(false)
 }
 
+fn capture_id() -> egui::Id {
+    egui::Id::unique("zalor-screen-capture")
+}
+
+fn publish_capture(ctx: &Context, available: bool) {
+    ctx.data_mut(|d| d.insert_temp(capture_id(), available));
+}
+
+/// Whether the screen can be captured, as last published by [`AttachUi::show`].
+pub(crate) fn capture_shown(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(capture_id())).unwrap_or(true)
+}
+
 /// The progress chips of `conv`'s uploads; returns a cancel command when one's × is clicked.
 /// Public so the composer can draw them where it wants.
 pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
@@ -1113,6 +1138,27 @@ mod tests {
     fn capturing(ui: &mut AttachUi) {
         let (_tx, rx) = mpsc::channel();
         ui.shot = (Some(ConvId::new("c")), Shot::Capturing(rx));
+    }
+
+    /// The error under the composer is about the chat it showed in.
+    #[test]
+    fn a_notice_is_gone_in_another_chat() {
+        let mut a = ui();
+        let (model, _commands) = crate::test_support::chats();
+        let ctx = Context::default();
+        let frame = |a: &mut AttachUi, conv: &str| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                a.show(ui, &mut model.lock(), &ConvId::new(conv));
+            });
+            out.textures_delta.clear();
+        };
+        a.say("Screenshot failed: x".into());
+        frame(&mut a, "g:1");
+        frame(&mut a, "g:1");
+        assert!(a.notice.is_some());
+        frame(&mut a, "u:2");
+        assert_eq!(a.notice, None);
+        assert!(!capture_shown(&ctx));
     }
 
     /// A failed (portal cancelled) or empty capture ends in a notice, never in a crop dialog

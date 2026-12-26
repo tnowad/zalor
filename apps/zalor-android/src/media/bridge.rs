@@ -84,6 +84,13 @@ fn with<T>(
         .map_err(|e: jni::errors::Error| e.to_string())
 }
 
+/// Runs `call` on the current thread, attached to the Java VM.
+pub(super) fn with_env(
+    call: impl FnOnce(&mut Env<'_>) -> jni::errors::Result<()>,
+) -> Result<(), String> {
+    with(|env, _| call(env))
+}
+
 /// Calls a method that takes nothing and returns an `int`.
 pub(super) fn call_int(method: &str) -> Result<i32, String> {
     with(|env, bridge| {

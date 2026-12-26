@@ -10,7 +10,7 @@
 
 #![allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
 
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use audio2mp3_core::{Bitrate, EncoderConfig, Mp3Encoder};
 
@@ -43,6 +43,9 @@ pub enum RecordError {
     /// Shorter than [`MIN_DURATION_MS`].
     #[error("the recording is too short")]
     TooShort,
+    /// Every sample is zero: the microphone gave nothing.
+    #[error("the microphone recorded only silence")]
+    Silent,
     #[error("cannot encode the recording: {0}")]
     Encode(String),
     /// The platform is asking the user for the microphone (Android, first use).
@@ -66,6 +69,36 @@ struct Inner {
     full: bool,
     /// The stream failed (the device was unplugged).
     error: Option<String>,
+    source: Source,
+    stats: Stats,
+}
+
+/// What the samples come from, for the log: never a device's name.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    pub kind: &'static str,
+    pub format: &'static str,
+    pub channels: usize,
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Self {
+            kind: "unknown",
+            format: "unknown",
+            channels: 1,
+        }
+    }
+}
+
+/// Numbers about what arrived, never the audio itself.
+#[derive(Default)]
+struct Stats {
+    callbacks: u64,
+    /// Largest absolute mono level, 0.0..=1.0.
+    peak: f32,
+    sum_squares: f64,
+    errors: u32,
 }
 
 /// The samples captured so far, shared between the audio thread and the UI.
@@ -79,6 +112,13 @@ impl Capture {
         c
     }
 
+    /// Says what the samples come from.
+    #[must_use]
+    pub fn from_source(self, source: Source) -> Self {
+        self.lock().source = source;
+        self
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -88,6 +128,7 @@ impl Capture {
     pub fn push(&self, data: &[f32], channels: usize) {
         let channels = channels.max(1);
         let mut g = self.lock();
+        g.stats.callbacks += 1;
         let max = usize::try_from(MAX_DURATION_MS * u64::from(g.rate) / 1000).unwrap_or(usize::MAX);
         let window = usize::try_from(BAR_MS * u64::from(g.rate) / 1000)
             .unwrap_or(1)
@@ -100,6 +141,8 @@ impl Capture {
             let mono = frame.iter().sum::<f32>() / channels as f32;
             let mono = mono.clamp(-1.0, 1.0);
             g.samples.push((mono * f32::from(i16::MAX)) as i16);
+            g.stats.peak = g.stats.peak.max(mono.abs());
+            g.stats.sum_squares += f64::from(mono) * f64::from(mono);
             g.window_peak = g.window_peak.max(mono.abs());
             g.window_count += 1;
             if g.window_count >= window {
@@ -114,9 +157,44 @@ impl Capture {
         }
     }
 
+    /// [`Self::push`] of 16-bit samples.
+    pub fn push_i16(&self, data: &[i16], channels: usize) {
+        let data: Vec<f32> = data
+            .iter()
+            .map(|s| f32::from(*s) / f32::from(i16::MAX))
+            .collect();
+        self.push(&data, channels);
+    }
+
     /// Notes a stream failure (the device went away).
     pub fn fail(&self, reason: impl Into<String>) {
-        self.lock().error = Some(reason.into());
+        let mut g = self.lock();
+        g.stats.errors += 1;
+        g.error = Some(reason.into());
+    }
+
+    /// The log line about this recording: numbers only.
+    fn summary(&self, how: &str) -> String {
+        let g = self.lock();
+        let rms = (g.stats.sum_squares / g.samples.len().max(1) as f64).sqrt();
+        format!(
+            "voice recording {how}: source={} format={} rate={} channels={} callbacks={} \
+             samples={} peak={:.4} rms={rms:.4} errors={} last_error={}",
+            g.source.kind,
+            g.source.format,
+            g.rate,
+            g.source.channels,
+            g.stats.callbacks,
+            g.samples.len(),
+            g.stats.peak,
+            g.stats.errors,
+            g.error.as_deref().unwrap_or("none"),
+        )
+    }
+
+    /// Logs one line when the microphone is done with; `how` is how the recording ended.
+    pub fn log_end(&self, how: &str) {
+        log::info!("{}", self.summary(how));
     }
 
     /// What was recorded so far, for the bar.
@@ -139,6 +217,10 @@ impl Capture {
             let g = self.lock();
             (g.samples.clone(), g.rate)
         };
+        let long_enough = samples.len() as u64 * 1000 / u64::from(rate.max(1)) >= MIN_DURATION_MS;
+        if long_enough && samples.iter().all(|s| *s == 0) {
+            return Err(RecordError::Silent);
+        }
         encode(&samples, rate)
     }
 }
@@ -179,10 +261,26 @@ impl Recorder {
     }
 }
 
+/// A platform's own microphone, where cpal's will not do.
+pub type MicOpener = fn() -> Result<Recorder, RecordError>;
+
+static OPENER: OnceLock<MicOpener> = OnceLock::new();
+
+/// Installs the platform's microphone for voice messages; call it once, at start-up. It takes
+/// no device: the platform routes the input.
+pub fn set_mic_opener(opener: MicOpener) {
+    if OPENER.set(opener).is_err() {
+        log::warn!("the platform's microphone was already set");
+    }
+}
+
 /// Starts recording from the input device called `device` (`None`: the default one). Without
 /// the `cpal` feature there is no microphone: [`RecordError::NoDevice`].
 pub fn start_recording(device: Option<&str>) -> Result<Recorder, RecordError> {
     crate::mic_access::check()?;
+    if let Some(open) = OPENER.get() {
+        return open();
+    }
     #[cfg(feature = "cpal")]
     {
         crate::cpal_in::start(device)
@@ -350,6 +448,33 @@ mod tests {
         let c = Capture::new(8000);
         c.fail("device unplugged");
         assert_eq!(c.snapshot().error.as_deref(), Some("device unplugged"));
+    }
+
+    #[test]
+    fn pure_silence_is_refused_but_a_faint_signal_is_not() {
+        let c = Capture::new(16_000);
+        c.push_i16(&vec![0; 32_000], 1);
+        assert_eq!(c.finish(), Err(RecordError::Silent));
+        c.push_i16(&[1], 1);
+        assert!(c.finish().is_ok());
+        assert_eq!(Capture::new(16_000).finish(), Err(RecordError::TooShort));
+    }
+
+    #[test]
+    fn the_log_line_counts_what_arrived() {
+        let c = Capture::new(8000).from_source(Source {
+            kind: "test",
+            format: "i16",
+            channels: 2,
+        });
+        c.push_i16(&[i16::MAX, i16::MAX, 0, 0], 2);
+        c.push_i16(&[0, 0], 2);
+        c.fail("gone");
+        assert_eq!(
+            c.summary("failed"),
+            "voice recording failed: source=test format=i16 rate=8000 channels=2 callbacks=2 \
+             samples=3 peak=1.0000 rms=0.5774 errors=1 last_error=gone"
+        );
     }
 
     #[test]

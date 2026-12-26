@@ -72,7 +72,7 @@ pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
 pub use history_log::HistoryOp;
 pub use history_query::HistoryTarget;
-pub use media::attach::{PickedPhoto, PickedVideo};
+pub use media::attach::{PickedPhoto, PickedVideo, local_voice_id, local_voice_url};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
 pub use photo_text::{LocalPhoto, MAX_GONE, MAX_PHOTOS, PhotoGone, PhotoText};

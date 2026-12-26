@@ -171,7 +171,9 @@ reactions that arrive in realtime (or through 610/611) are shown.
 ## 2. Pinned messages ("pin topics")
 
 A pinned message is a board **topic** of type 2 (`MSG_TOPIC`) [seen]. The other topic types are
-text/note 0, link 1, poll 3 and reminder 4; these are not shown as pinned messages.
+text/note 0, link 1, poll 3 and reminder 4. PC's pin board shows every type; zalor shows
+messages, polls, notes and links, not reminders. A poll's `params` carry `pollId`. Error 265
+("up to date") to `board/pin/list` with `boardVersion` 0 is an empty board.
 
 ### 2.1 Topic `params` (`getTopicDataFromMessage`) [seen]
 
@@ -305,13 +307,17 @@ Notes on these calls:
 
 - **Banner** (`PIN_TOPIC_BANNER`). It sits under the chat header and shows the first (newest)
   topic.
+  - A photo, doodle, video or link pin shows an 18 px picture from `params.thumb` before its
+    text.
   - Message topics use a blue "message" icon.
   - The banner shows the sender's name (`senderUid` → name, else `senderName`) and the topic
     title.
   - It can be expanded into the full list.
 - **Clicking a pin** jumps to the message, looked up by `global_msg_id` then `client_msg_id`.
   PC logs separately whether the message was loaded (`JT_PIN_MSG`) or not
-  (`JT_PIN_MSG_NOT_AT_LOCAL`).
+  (`JT_PIN_MSG_NOT_AT_LOCAL`). A message that cannot be found is shown in a dialog built from
+  `params`, with `thumb` as its picture (`getViewNoticeMsgDataFromPinMsg`). A photo pin's
+  `params` carry no other URL.
 - **Row menu**: put on top (reorder), copy, edit, unpin.
 - **Message context menu**: "Pin message" / "Unpin".
 - **Chat notice**: pinning and unpinning add an info line to the chat ("X pinned a message").
@@ -347,6 +353,10 @@ Notes on these calls:
 
 - `zalor-ui/src/reactions.rs`: the react button (click and hover palette, with ×), the chip
   (three icons and the total), and the "who reacted" dialog (tabs, rows, counts).
+- **Default quick reaction: a heart, on purpose.** PC's built-in default is a like (§1.4).
+  zalor follows the phone app: before the account reacts, the button shows an outline heart,
+  and a click sends `/-heart` (rType 5). A default the user picked in the extended picker
+  replaces it. The server override (`reaction_setting.default_reaction`) is not read.
 - `message_log/` uses them, and its context menu has the palette and Pin/Unpin.
 
 ### 3.2 Pins
@@ -381,6 +391,8 @@ Notes on these calls:
 - Clicking a pin jumps to the message (`MessageLog::jump_to` scrolls to it and highlights it for
   2 s).
 - If the message is not loaded, a dialog shows the pin's own copy instead.
+- A pinned photo, GIF or video shows `thumb` in the banner row and in that dialog; a tap there
+  opens a photo in the picture viewer, at a larger URL when the pin names one, else at `thumb`.
 
 ## 4. Live test checklist
 

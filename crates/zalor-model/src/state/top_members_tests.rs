@@ -117,3 +117,70 @@ fn a_cache_written_before_member_avatars_still_loads() {
     fresh.apply(ClientEvent::Restored(Box::new(snapshot)));
     assert!(members(&fresh, "g:1").is_empty());
 }
+
+fn avatar<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    s.profile(&UserId::new(id))?.avatar_url.as_deref()
+}
+
+fn profile(id: &str, url: Option<&str>) -> Profile {
+    Profile {
+        user_id: UserId::new(id),
+        display_name: format!("name {id}"),
+        avatar_url: url.map(str::to_owned),
+    }
+}
+
+fn roster(s: &mut State, profiles: Vec<Profile>) {
+    s.apply(ClientEvent::GroupMembersLoaded {
+        conv: ConvId::new("g:1"),
+        members: GroupMembers::default(),
+        profiles,
+    });
+}
+
+#[test]
+fn the_roster_gives_a_sender_known_by_name_their_picture() {
+    let mut s = state_with(vec![group("g:1", 6)]);
+    // A message's `dName` comes first, without a picture.
+    s.apply(ClientEvent::ProfilesLoaded(vec![profile("1", None)]));
+    roster(&mut s, vec![profile("1", Some("https://cdn.test/1.jpg"))]);
+    assert_eq!(avatar(&s, "1"), Some("https://cdn.test/1.jpg"));
+}
+
+#[test]
+fn a_record_without_a_picture_never_erases_one() {
+    let mut s = state_with(vec![group("g:1", 6)]);
+    roster(&mut s, vec![profile("1", Some("https://cdn.test/1.jpg"))]);
+    s.apply(ClientEvent::ProfilesLoaded(vec![profile("1", None)]));
+    s.apply(ClientEvent::ProfilesLoaded(vec![profile("1", Some(""))]));
+    assert_eq!(avatar(&s, "1"), Some("https://cdn.test/1.jpg"));
+    s.apply(ClientEvent::ProfilesLoaded(vec![profile(
+        "1",
+        Some("https://cdn.test/new.jpg"),
+    )]));
+    assert_eq!(avatar(&s, "1"), Some("https://cdn.test/new.jpg"));
+}
+
+#[test]
+fn the_composite_pictures_are_the_members_pictures() {
+    let mut s = state_with(vec![group("g:1", 6)]);
+    s.apply(ClientEvent::ProfilesLoaded(vec![profile("1", None)]));
+    s.apply(ClientEvent::GroupTopMembers(vec![(
+        ConvId::new("g:1"),
+        vec![
+            top("1", Some("https://cdn.test/1.jpg")),
+            top("2", Some("https://cdn.test/2.jpg")),
+        ],
+    )]));
+    assert_eq!(avatar(&s, "1"), Some("https://cdn.test/1.jpg"));
+    assert_eq!(avatar(&s, "2"), Some("https://cdn.test/2.jpg"));
+    // A later lookup that found no picture keeps the known one.
+    s.apply(ClientEvent::GroupTopMembers(vec![(
+        ConvId::new("g:1"),
+        vec![top("1", None)],
+    )]));
+    assert_eq!(
+        members(&s, "g:1")[0].avatar_url.as_deref(),
+        Some("https://cdn.test/1.jpg")
+    );
+}
