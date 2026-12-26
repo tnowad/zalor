@@ -760,7 +760,10 @@ fn where_the_microphone_cannot_be_asked_for_recording_opens_the_app() {
     surface.frame(Vec::new(), true);
     assert!(surface.core.take_open_app());
     let account = model.lock().state().account().unwrap().user_id.clone();
-    let want = handoff::take(account.as_str());
+    // A window of another core, signed in to the same account, leaves it alone.
+    let mut other = Bench::new(self::model().0, vec2(1280.0, 800.0));
+    other.settle(5);
+    let want = model.lock().wishes.take(account.as_str());
     assert_eq!(want, Some(handoff::Want::Chat(big_conv())));
 }
 
@@ -907,6 +910,21 @@ fn back_asks_about_a_kept_recording_while_a_call_runs() {
     }
     let asked = crate::i18n::t("voice_rec.discard_title");
     assert!(shown.iter().any(|t| t == asked), "{shown:?}");
+}
+
+#[test]
+fn a_call_stops_the_preview_of_a_kept_recording() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    let composer = surface.core.app().composer_mut();
+    composer.click_record_for_test(&big_conv());
+    composer.play_preview_for_test();
+    assert!(composer.preview_playing());
+    model.lock().state_mut().start_call(&big_conv());
+    surface.frame(Vec::new(), true);
+    assert!(!surface.core.app().composer_mut().preview_playing());
 }
 
 #[test]

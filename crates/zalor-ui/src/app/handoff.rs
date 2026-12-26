@@ -8,7 +8,7 @@ use super::leave::Leave;
 use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::contacts::ContactsAction;
 use crate::conversation::ConversationAction;
-use crate::host::handoff::{self, Want};
+use crate::host::handoff::Want;
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::rail::Section;
@@ -90,7 +90,7 @@ impl UiApp {
             return;
         };
         let account = account.user_id.as_str().to_owned();
-        if let Some(want) = handoff::take(&account) {
+        if let Some(want) = core.wishes.take(&account) {
             self.take_up(core, want);
             ctx.request_repaint();
         }

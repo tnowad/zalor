@@ -115,11 +115,16 @@ impl VoiceRecorder {
         }
     }
 
+    /// Whether a kept recording is being listened to.
+    pub fn preview_playing(&self) -> bool {
+        let player = self.preview.as_ref().and_then(|p| p.player.as_ref());
+        player.is_some_and(Player::is_playing)
+    }
+
     /// Whether the microphone is on, a preview is playing or "discard?" is open: what
     /// [`Self::hold`] ends.
     pub fn needs_the_bar(&self) -> bool {
-        let playing = self.preview.as_ref().and_then(|p| p.player.as_ref());
-        self.active.is_some() || self.confirming || playing.is_some_and(Player::is_playing)
+        self.active.is_some() || self.confirming || self.preview_playing()
     }
 
     /// Opens the microphone picked in Settings > Calls (the default one when none, or when it

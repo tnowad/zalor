@@ -56,6 +56,7 @@ fn client() -> Option<(SharedModel, Waker)> {
 
 /// What surfaces draw. The window that owns the client says it when it starts.
 pub(crate) fn set_client(model: SharedModel, waker: &Waker) {
+    super::handoff::attach(&model);
     waker.also(super::poke);
     *CLIENT.lock().unwrap_or_else(PoisonError::into_inner) = Some((model, waker.clone()));
 }
@@ -475,6 +476,12 @@ fn apply(gpu: &Gpu, slot: &mut Slot, textures: &egui::TexturesDelta) {
         upload(state, renderer, textures);
         for texture in &textures.free {
             renderer.free_texture(texture);
+        }
+        // Nothing may be drawn for a long time: the device lets the memory go when polled.
+        if !textures.free.is_empty()
+            && let Err(e) = state.device.poll(wgpu::PollType::Poll)
+        {
+            log::debug!("surface: the device was not polled: {e}");
         }
     }
 }
