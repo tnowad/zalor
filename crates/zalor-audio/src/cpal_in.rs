@@ -6,7 +6,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream};
 
-use crate::record::{Capture, RecordError, Recorder, classify_device_error};
+use crate::record::{Capture, RecordError, Recorder, Source, classify_device_error};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -31,17 +31,32 @@ pub(crate) fn input_devices() -> Vec<String> {
 pub(crate) fn start(device: Option<&str>) -> Result<Recorder, RecordError> {
     let host = cpal::default_host();
     // A device that is no longer plugged in falls back to the default one.
-    let dev = device
-        .and_then(|want| {
-            host.input_devices()
-                .ok()?
-                .find(|d| name(d).as_deref() == Some(want))
-        })
+    let picked = device.and_then(|want| {
+        host.input_devices()
+            .ok()?
+            .find(|d| name(d).as_deref() == Some(want))
+    });
+    let kind = if picked.is_some() {
+        "picked input"
+    } else {
+        "default input"
+    };
+    let dev = picked
         .or_else(|| host.default_input_device())
         .ok_or(RecordError::NoDevice)?;
     let cfg = dev.default_input_config().map_err(dev_err)?;
-    let capture = Capture::new(cfg.sample_rate());
     let channels = usize::from(cfg.channels());
+    let capture = Capture::new(cfg.sample_rate()).from_source(Source {
+        kind,
+        format: match cfg.sample_format() {
+            SampleFormat::F32 => "f32",
+            SampleFormat::I16 => "i16",
+            SampleFormat::I32 => "i32",
+            SampleFormat::U16 => "u16",
+            _ => "other",
+        },
+        channels,
+    });
     let stream = match cfg.sample_format() {
         SampleFormat::F32 => build::<f32>(&dev, &cfg.config(), channels, &capture),
         SampleFormat::I16 => build::<i16>(&dev, &cfg.config(), channels, &capture),

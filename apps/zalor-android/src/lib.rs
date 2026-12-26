@@ -10,6 +10,7 @@ mod alarms;
 mod backups;
 mod check;
 mod diagnostics;
+mod ending;
 mod gallery;
 mod guard;
 mod java;
@@ -37,6 +38,7 @@ use zalor_ui::{
 )]
 #[unsafe(no_mangle)]
 extern "Rust" fn android_main(app: AndroidApp) {
+    let _watch = ending::PanicWatch;
     // The libraries that log payloads or cookies are capped, as on the desktop.
     let mut filter = String::from("info");
     for target in zalo_redact::QUIET_TARGETS {
@@ -69,18 +71,7 @@ extern "Rust" fn android_main(app: AndroidApp) {
     };
     // winit allows one event loop per process, and Android reuses the process for the next
     // activity: end it, so that the next start is a fresh one.
-    end_process(status);
-}
-
-/// Ends the process without the C library's exit handlers: they destroy globals that the
-/// system's threads (rendering, binder, ours in Java) may still be using, which aborts on some
-/// phones. Everything zalor writes is on disk by now.
-#[expect(unsafe_code, reason = "_exit is a C function")]
-fn end_process(status: i32) -> ! {
-    unsafe extern "C" {
-        safe fn _exit(status: i32) -> !;
-    }
-    _exit(status)
+    ending::end_process(status);
 }
 
 /// Gives what earlier versions stored for every account together to its owner, or sets it
@@ -191,21 +182,27 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     let (desktop, notices) = notify::start(&app, &waker, &model)?;
     let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), Some(notices))?;
 
+    // Run when the event loop returns, or when the activity is destroyed under it (ending.rs).
+    let ending_model = model.clone();
+    ending::on_end(move || {
+        notify::stop();
+        notify::on_pause(None);
+
+        ending_model.lock().dispatch(Command::Shutdown);
+        client.join(Duration::from_secs(3));
+        model_thread.join(Duration::from_secs(1));
+        if let Some(saver) = cache_saver {
+            saver.finish();
+        }
+    });
+
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
         prefs: notify::layout_prefs(&app),
         ..LaunchOptions::default()
     };
     let result = launch_android(&options, &waker, model.clone(), app, Some(desktop));
-    notify::stop();
-    notify::on_pause(None);
-
-    model.lock().dispatch(Command::Shutdown);
-    client.join(Duration::from_secs(3));
-    model_thread.join(Duration::from_secs(1));
-    if let Some(saver) = cache_saver {
-        saver.finish();
-    }
+    ending::wind_up();
     result?;
     Ok(())
 }

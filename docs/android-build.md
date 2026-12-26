@@ -253,6 +253,10 @@ winit still reports no IME events (§4 item 4), so the activity is now `ZalorAct
 `NativeActivity` subclass with one invisible view (`ImeView`) that the keyboard types into. No
 winit or egui change, no GameActivity, no androidx.
 
+The keyboard stays down at launch: `ZalorActivity.onCreate` sets `stateHidden|adjustResize` on the
+window after `super.onCreate`, because `NativeActivity` sets a mode with no state there and so
+replaces the manifest's `windowSoftInputMode`.
+
 - `ImeView` holds a real `Editable` copy of the focused field, so composing (Telex, VNI),
   autocorrect and swipe typing have what they need. After each change it sends the whole text and
   selection over JNI.
@@ -362,6 +366,12 @@ zalor uses `specialUse`. The service is started only from the foreground (Androi
 background starts), takes no wake lock and is not restarted after a reboot. It cannot outlive
 the activity, which owns the connection: swiping zalor away from recents ends delivery. Back on
 the chat list therefore moves the app to the background instead of quitting.
+
+The process ends with the activity, however that is destroyed: `ZalorActivity.onDestroy` stops
+the client, writes the chat cache and exits (`ending.rs`), and the next start is a fresh
+process. It cannot stay: winit ignores the destroy, and the glue's `onDestroy` would block the
+main thread until `android_main` returns. That also ends a running call, and delivery when the
+system destroys the activity on its own.
 
 `Notify.java` posts what `apps/zalor-android/src/notify.rs` decides. The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden

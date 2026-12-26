@@ -1,6 +1,8 @@
 //! What the manifest and its resources must keep saying, checked without an Android SDK.
 
 const MANIFEST: &str = include_str!("../android/app/src/main/AndroidManifest.xml");
+const ACTIVITY: &str =
+    include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorActivity.java");
 const RULES: &str = include_str!("../android/app/src/main/res/xml/data_extraction_rules.xml");
 
 #[test]
@@ -58,6 +60,23 @@ fn configuration_changes_do_not_recreate_the_activity() {
     ] {
         assert!(handled.contains(&change), "{change}");
     }
+}
+
+/// NativeActivity.onCreate replaces the manifest's soft input mode, so the activity sets it again
+/// afterwards; without the hidden state the keyboard opens at launch.
+#[test]
+fn the_keyboard_stays_down_at_launch() {
+    let created = ACTIVITY
+        .split_once("super.onCreate(savedInstanceState);")
+        .expect("onCreate")
+        .1;
+    let call = created
+        .split_once("getWindow().setSoftInputMode(")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .expect("setSoftInputMode after super.onCreate")
+        .0;
+    assert!(call.contains("SOFT_INPUT_STATE_HIDDEN"));
+    assert!(call.contains("SOFT_INPUT_ADJUST_RESIZE"));
 }
 
 /// Every component the manifest declares, with whether other apps can reach it: only the
