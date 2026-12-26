@@ -95,6 +95,8 @@ pub struct Geometry {
     pub width: u32,
     pub height: u32,
     pub density: f32,
+    /// The screen the surface is on, in pixels; (0, 0) where not known.
+    pub screen: (u32, u32),
 }
 
 #[expect(clippy::struct_excessive_bools, reason = "independent switches")]
@@ -309,7 +311,13 @@ impl Session {
         let system = crate::platform::system_config::current();
         #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
         let width_dp = geometry.width as f32 / geometry.density;
-        crate::platform::system_config::zoom_surface(&self.ctx, system, self.core.zoom(), width_dp);
+        #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
+        let display = (
+            geometry.screen.0 as f32 / geometry.density,
+            geometry.screen.1 as f32 / geometry.density,
+        );
+        let zoom = self.core.zoom();
+        crate::platform::system_config::zoom_surface(&self.ctx, system, zoom, width_dp, display);
         let zoomed = geometry.density * self.ctx.zoom_factor();
         #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
         let size = egui::vec2(geometry.width as f32, geometry.height as f32) / zoomed;

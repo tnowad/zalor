@@ -100,6 +100,22 @@ pub fn simple_bubble() -> bool {
         .is_some_and(|(_, settings)| settings.notify.simple_bubble)
 }
 
+/// Whether `account`'s chat `conv` may not be shown at all: hidden, locked, or another account's.
+/// False where this process does not know.
+pub fn refused(conv: &str, account: &str) -> bool {
+    let Some((model, _)) = client() else {
+        return false;
+    };
+    let Some((_, settings)) = HostPrefs::shared().read() else {
+        return false;
+    };
+    let may = super::core::may_show(model.lock().state(), &settings, &ConvId::new(conv), true);
+    match may {
+        Ok(user) => user != account,
+        Err(why) => why.closes(),
+    }
+}
+
 /// A surface for `conv`, or nothing: then something else is to be shown.
 /// `window`: a chat window of the app, which a set app lock does not forbid.
 pub fn open(
@@ -354,6 +370,7 @@ fn handle(gpu: &mut Gpu, slots: &mut HashMap<u64, Slot>, tx: &Sender<Msg>, msg: 
                 width: 1,
                 height: 1,
                 density: 1.0,
+                screen: (0, 0),
             };
             slots.insert(
                 id,

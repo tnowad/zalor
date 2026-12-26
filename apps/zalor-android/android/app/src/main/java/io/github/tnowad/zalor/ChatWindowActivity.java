@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.Toast;
 
 import java.util.ArrayList;
@@ -23,33 +25,70 @@ import java.util.Set;
  */
 public final class ChatWindowActivity extends BubbleActivity {
     private static final List<ChatWindowActivity> WINDOWS = new ArrayList<>();
-    /** The chats this process has a window for, also one Android destroyed and will remake. */
-    private static final Set<String> OPENED = new HashSet<>();
+    /** Chats whose window was asked for and is not created yet: no task says so. */
+    private static final Set<String> STARTING = new HashSet<>();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** How often a window without an activity is looked for again: nothing reports its end. */
+    private static final long LOOK_AGAIN = 15_000;
     /**
      * Each window holds a surface's buffers and its own textures, the emoji sheet alone 34 MB:
      * four is what fits beside the app on a tablet, and more do not fit a screen side by side.
      */
     static final int MOST = 4;
 
-    /** Android brought this window back in a process that had not opened it. */
-    private boolean restored;
-
     private static native void nativeLastClosed();
 
     /** Opens the chat's window, or brings it forward; false when there are too many. */
     static boolean open(Activity from, String account, String conv) {
-        String key = key(account, conv);
+        String key = intent(from, account, conv).getDataString();
         synchronized (WINDOWS) {
-            if (!OPENED.contains(key) && OPENED.size() >= MOST) {
-                from.runOnUiThread(() -> Toast.makeText(
-                        from, R.string.chat_windows_full, Toast.LENGTH_LONG).show());
-                return false;
+            Set<String> chats = chats(from);
+            if (!chats.contains(key)) {
+                if (chats.size() >= MOST) {
+                    from.runOnUiThread(() -> Toast.makeText(
+                            from, R.string.chat_windows_full, Toast.LENGTH_LONG).show());
+                    return false;
+                }
+                STARTING.add(key);
             }
-            OPENED.add(key);
         }
         preferences(from).edit().putString("account", account).apply();
         from.runOnUiThread(() -> from.startActivity(intent(from, account, conv)));
         return true;
+    }
+
+    /** The tasks of the chat windows, also of those whose activity Android has destroyed. */
+    private static List<ActivityManager.AppTask> tasks(Context context) {
+        String name = ChatWindowActivity.class.getName();
+        List<ActivityManager.AppTask> windows = new ArrayList<>();
+        for (ActivityManager.AppTask task
+                : context.getSystemService(ActivityManager.class).getAppTasks()) {
+            try {
+                ComponentName of = task.getTaskInfo().baseIntent.getComponent();
+                if (of != null && name.equals(of.getClassName())) {
+                    windows.add(task);
+                }
+            } catch (IllegalArgumentException gone) {
+                // Removed since the list was made.
+            }
+        }
+        return windows;
+    }
+
+    /** The chats that have a window now: the tasks there are, and those being started. */
+    private static Set<String> chats(Context context) {
+        Set<String> chats = new HashSet<>();
+        synchronized (WINDOWS) {
+            chats.addAll(STARTING);
+        }
+        for (ActivityManager.AppTask task : tasks(context)) {
+            try {
+                chats.add(String.valueOf(task.getTaskInfo().baseIntent.getDataString()));
+            } catch (IllegalArgumentException gone) {
+                // Removed since the list was made.
+            }
+        }
+        return chats;
     }
 
     /** Beside the app where the system can. One window per chat: the data tells them apart. */
@@ -64,29 +103,21 @@ public final class ChatWindowActivity extends BubbleActivity {
                         | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
     }
 
-    private static String key(String account, String conv) {
-        return account + "/" + conv;
-    }
-
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences("chat_windows", Context.MODE_PRIVATE);
     }
 
-    static boolean any() {
-        synchronized (WINDOWS) {
-            return !OPENED.isEmpty();
-        }
+    static boolean any(Context context) {
+        return !chats(context).isEmpty();
     }
 
     /** Takes every window's task away, from any thread. */
     static void closeAll(Context context) {
-        String name = ChatWindowActivity.class.getName();
-        for (ActivityManager.AppTask task
-                : context.getSystemService(ActivityManager.class).getAppTasks()) {
-            ComponentName of = task.getTaskInfo().baseIntent.getComponent();
-            if (of != null && name.equals(of.getClassName())) {
-                task.finishAndRemoveTask();
-            }
+        synchronized (WINDOWS) {
+            STARTING.clear();
+        }
+        for (ActivityManager.AppTask task : tasks(context)) {
+            task.finishAndRemoveTask();
         }
     }
 
@@ -107,10 +138,9 @@ public final class ChatWindowActivity extends BubbleActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // Before anything of the chat can be drawn.
         protect();
-        String key = windowKey();
         synchronized (WINDOWS) {
             WINDOWS.add(this);
-            restored = key != null && OPENED.add(key);
+            STARTING.remove(getIntent().getDataString());
         }
         super.onCreate(savedInstanceState);
     }
@@ -126,25 +156,24 @@ public final class ChatWindowActivity extends BubbleActivity {
         return true;
     }
 
-    private String windowKey() {
-        String conv = getIntent().getStringExtra(Notify.EXTRA_CONV);
-        String account = getIntent().getStringExtra(Notify.EXTRA_ACCOUNT);
-        return conv == null || account == null ? null : key(account, conv);
-    }
-
     /**
-     * No plain view, and the app is not started by a window that may not show. One brought back
-     * after its process died has the app open its chat, which the app does for that account
-     * only and never for a hidden chat.
+     * No plain view: the app is started on the chat instead. Not while a passcode is set, nor
+     * for a hidden chat or an account other than the one windows were last opened for.
      */
     @Override
     void noChat() {
         String conv = getIntent().getStringExtra(Notify.EXTRA_CONV);
         String account = getIntent().getStringExtra(Notify.EXTRA_ACCOUNT);
-        if (restored && account.equals(preferences(this).getString("account", null))) {
-            ZalorSurfaceView.openInApp(account, conv);
-            startActivity(new Intent(this, ZalorActivity.class).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        try {
+            if (!Guard.locks(this)
+                    && account.equals(preferences(this).getString("account", null))
+                    && !ZalorSurfaceView.refused(account, conv)) {
+                ZalorSurfaceView.openInApp(account, conv);
+                startActivity(new Intent(this, ZalorActivity.class).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            }
+        } catch (UnsatisfiedLinkError e) {
+            // Nothing of zalor runs here; the window just closes.
         }
         gone();
     }
@@ -180,18 +209,50 @@ public final class ChatWindowActivity extends BubbleActivity {
 
     @Override
     protected void onDestroy() {
-        boolean last = false;
+        boolean none;
         synchronized (WINDOWS) {
             WINDOWS.remove(this);
-            // Not one Android destroyed to remake later: its chat still has its window.
-            if (isFinishing() && windowKey() != null) {
-                last = OPENED.remove(windowKey()) && OPENED.isEmpty();
-            }
+            none = WINDOWS.isEmpty();
         }
         super.onDestroy();
-        if (last) {
-            System.loadLibrary("zalor_android");
-            nativeLastClosed();
+        if (!none) {
+            return;
         }
+        Context app = getApplicationContext();
+        Set<String> left = chats(app);
+        if (isFinishing()) {
+            // Its own task may still be listed.
+            left.remove(getIntent().getDataString());
+        }
+        if (left.isEmpty()) {
+            lastClosed();
+        } else {
+            lookAgain(app);
+        }
+    }
+
+    /**
+     * Android destroyed a window's activity and kept its task: swiping that away from the
+     * recent apps reports nothing, so the tasks are looked at until a window is back or none is.
+     */
+    private static void lookAgain(Context app) {
+        MAIN.removeCallbacksAndMessages(null);
+        MAIN.postDelayed(() -> {
+            synchronized (WINDOWS) {
+                if (!WINDOWS.isEmpty()) {
+                    return;
+                }
+            }
+            if (any(app)) {
+                lookAgain(app);
+            } else {
+                lastClosed();
+            }
+        }, LOOK_AGAIN);
+    }
+
+    private static void lastClosed() {
+        System.loadLibrary("zalor_android");
+        nativeLastClosed();
     }
 }

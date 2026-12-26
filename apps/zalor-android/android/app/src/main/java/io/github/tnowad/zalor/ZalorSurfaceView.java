@@ -10,6 +10,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -58,9 +59,11 @@ final class ZalorSurfaceView extends FrameLayout {
     private static native boolean nativeSimpleBubble();
 
     private static native void nativeAttach(
-            long handle, Surface surface, int width, int height, float density);
+            long handle, Surface surface, int width, int height, float density,
+            int screenWidth, int screenHeight);
 
-    private static native void nativeResize(long handle, int width, int height, float density);
+    private static native void nativeResize(long handle, int width, int height, float density,
+            int screenWidth, int screenHeight);
 
     private static native void nativeDetach(long handle);
 
@@ -119,6 +122,14 @@ final class ZalorSurfaceView extends FrameLayout {
     }
 
     private static native void nativeOpenInApp(String account, String conv);
+
+    /** Whether this account's chat is hidden, locked or not the one signed in, where known. */
+    static boolean refused(String account, String conv) {
+        System.loadLibrary("zalor_android");
+        return nativeRefused(account, conv);
+    }
+
+    private static native boolean nativeRefused(String account, String conv);
 
     private static native void nativeFontScale(float fontScale);
 
@@ -312,18 +323,27 @@ final class ZalorSurfaceView extends FrameLayout {
         }
 
         @Override
+        // getRealMetrics: what replaces it starts at API 30.
+        @SuppressWarnings("deprecation")
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             if (handle == 0) {
                 return;
             }
             float density = getResources().getDisplayMetrics().density;
+            // The screen this view is on, whatever size the app's own window has.
+            DisplayMetrics screen = new DisplayMetrics();
+            if (getDisplay() != null) {
+                getDisplay().getRealMetrics(screen);
+            }
             if (attached) {
-                nativeResize(handle, width, height, density);
+                nativeResize(handle, width, height, density,
+                        screen.widthPixels, screen.heightPixels);
                 return;
             }
             attached = true;
             nativeFontScale(getResources().getConfiguration().fontScale);
-            nativeAttach(handle, holder.getSurface(), width, height, density);
+            nativeAttach(handle, holder.getSurface(), width, height, density,
+                    screen.widthPixels, screen.heightPixels);
             reader.start();
         }
 

@@ -67,6 +67,7 @@ const GEOMETRY: Geometry = Geometry {
     width: 1080,
     height: 1800,
     density: 2.5,
+    screen: (0, 0),
 };
 
 fn session() -> (Session, HostPrefs, Sink) {
@@ -266,6 +267,7 @@ fn a_small_surface_at_twice_the_size_keeps_its_message_box() {
         width: 800,
         height: 900,
         density: 2.5,
+        screen: (0, 0),
     };
     box_in_view(&mut session, &mut sink, small);
     crate::layout::set_system_text_rest(&session.ctx().clone(), 2.0);

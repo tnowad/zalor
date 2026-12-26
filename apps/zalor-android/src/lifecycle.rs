@@ -17,8 +17,9 @@ pub struct Held {
     pub revoked: bool,
     /// Chats have windows of their own on screen or in recents.
     pub windows: bool,
-    /// A bubble is open or there are chat heads. A swipe does not stay for these; a process
-    /// that stayed for a chat window does not end under them when the window closes.
+    /// A bubble is open, there are chat heads, or a message or video is playing. A swipe does
+    /// not stay for these; a process that stayed for a chat window does not end under them
+    /// when the window closes.
     pub views: bool,
 }
 

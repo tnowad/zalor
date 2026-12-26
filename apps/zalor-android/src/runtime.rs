@@ -17,7 +17,7 @@ use jni::sys::jboolean;
 use zalor_backend::backend::ClientThread;
 use zalor_backend::cache;
 use zalor_backend::real::TAKEN_OVER;
-use zalor_model::{Command, ConvId, MsgId, VideoFeed};
+use zalor_model::{Command, ConvId, MsgId, VideoFeed, media_hub};
 use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
     AndroidApp, CallNotice, CallTone, Desktop, EventSink, MessageNotice, ModelOptions, ModelThread,
@@ -87,7 +87,8 @@ fn held() -> Held {
         delivery: mobile_notify::background_delivery(),
         in_call: notify::in_call(),
         windows: crate::chat_windows::any_open(),
-        views: crate::chat_windows::other_views(),
+        views: crate::chat_windows::other_views()
+            || media_hub::hub().now().is_some_and(|now| now.playing),
     }
 }
 
