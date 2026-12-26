@@ -148,7 +148,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor-android/src/ending.rs` | 2 | The activity's destroy, and the limit on winding up after it | Stops the client, writes the chat cache | Nothing of an account is added | Ends the process | Same |
 | `apps/zalor-android/src/guard.rs` | 2 | App lock changes | Lock state | Not of an account | - | - |
 | `apps/zalor-android/src/notify.rs` | 14 | Notification buttons, replies, network, wake | Requests to the model | Notifications cancelled (`mobile_notify`); a request for a chat the model no longer has does nothing | Service stopped with the process | Same |
-| `apps/zalor-android/src/platform.rs` | 8 | Power watcher; picked, shared, pasted and dropped files | Copies in the app cache | Held shares dropped (`follow_account`); copies removed | Copies removed at start | Dropped with the account |
+| `apps/zalor-android/src/platform.rs` | 11 | Power watcher; picked, shared, pasted and dropped files; keyboard and clipboard content; where a drag from another app is | Copies in the app cache | Held shares dropped (`follow_account`); copies removed | Copies removed at start | Dropped with the account |
 | `apps/zalor-android/src/voice_controls.rs` | 3 | Media controls of a voice message behind another app, and the thread that follows it | Play, pause and seek in the player | Playback is stopped when the account leaves (`UiApp`) | Ends with the process | Same |
 | `apps/zalor-android/src/media/audio.rs` | 3 | Call audio frames | To the call | Ends with the call | - | - |
 | `apps/zalor-android/src/media/mic.rs` | 1 | Reads the microphone for a voice message | Samples of the recording, in memory | Ends when the recording is dropped; the drop waits for it | Ends with the process | - |
@@ -177,8 +177,9 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/conversation/chat_bg.rs` | 1 | Loads a chat background | Memory | View reset | - | Same |
 | `crates/zalor-ui/src/gallery/worker.rs` | 1 | Makes the gallery's lists | Lists in memory | A list for another account is not shown | Ends with the process | Same |
 | `crates/zalor-ui/src/groups/todo_ui/agenda/files.rs` | 1 | Calendar file save dialog | The user's file | The text was made at the click | - | Same |
+| `crates/zalor-ui/src/messages/send_to.rs` | 1 | Previews of the pictures about to be sent | Textures of the dialog | Dialog dropped | Lost | Dialog dropped |
 | `crates/zalor-ui/src/media/mod.rs` | 1 | Picture decoders | Textures in memory, by URL | Shown only where the model asks | - | Same |
-| `crates/zalor-ui/src/media/qr_scan.rs` | 1 | Scans a picture or screen for a code | Result to the scanner view | View reset | - | Same |
+| `crates/zalor-ui/src/media/qr_scan.rs` | 1 | Scans a picture or screen for a code (the phone's camera is read on the frame, and closed at a lock) | Result to the scanner view | View reset | - | Same |
 | `crates/zalor-ui/src/media/voice.rs` | 1 | Voice recorder | Recording in memory | `drop_recording` | Lost | Same |
 | `crates/zalor-ui/src/platform/android_a11y.rs` | 3 | TalkBack and mouse input from Android | Input to the window; reads only what is drawn | Follows the views | Ends with the process | Same |
 | `crates/zalor-ui/src/platform/android_window.rs` | 8 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
