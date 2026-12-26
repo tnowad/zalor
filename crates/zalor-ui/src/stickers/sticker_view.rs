@@ -11,6 +11,11 @@
 //! - With animations paused (the person's choice, else "reduce motion") every sticker behaves
 //!   as in the panel. Nothing is redrawn for a sticker off screen or in a hidden window.
 //!
+//! The picture asked for suits the screen: PC always asks for 130 px, which is soft or blocky
+//! when a point is two or more pixels, so [`sized_url`] asks Zalo's sticker service for a larger
+//! one where that is drawn, and 130 stays the fallback. Only what is fetched to be drawn
+//! changes; the sticker's own addresses (and what is sent) do not.
+//!
 //! The frame maths is [`zalor_model::sticker::Sprite`]. This module only keeps when each
 //! animation started (in the egui context, so it survives the row being scrolled away briefly)
 //! and notes the stickers whose detail a message still lacks, for [`after_frame`].
@@ -25,16 +30,22 @@
 use crate::tokens::radius;
 use std::time::Duration;
 
-use egui::{Context, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Context, Id, Rect, Sense, TextureHandle, Ui, Vec2, pos2, vec2};
 use zalor_model::sticker::{LOOPS, Sprite};
 use zalor_model::{Command, State, StickerInfo};
 
 use crate::media;
+use crate::platform::budget;
 
 /// The side of a sticker in a conversation (`thumbSize: 130`).
 pub const MESSAGE_SIDE: f32 = 130.0;
 /// The side of a sticker in the panel (`thumbSize: 65`).
 pub const PANEL_SIDE: f32 = 65.0;
+
+/// The sides Zalo's sticker service really has; another `size` answers the 240 one.
+const SIDES: [u32; 3] = [130, 240, 360];
+/// A picture is stretched this far before the next side is fetched.
+const STRETCH: f32 = 1.15;
 
 /// Stickers per row (`getStickerPerRow`, 4 in the popup).
 pub const COLUMNS: usize = 4;
@@ -84,6 +95,8 @@ pub fn paint(
 ) -> bool {
     want_kept(ui.ctx());
     let sprite = Sprite::of(sticker).filter(|_| ui.is_rect_visible(rect));
+    let drawn = rect.width().min(rect.height()) * ui.ctx().pixels_per_point();
+    let side = source_side(drawn, budget::low_memory());
     let now = ui.input(|i| i.time);
     let beat = (now / BEAT).floor() * BEAT;
     let pass = ui.ctx().cumulative_pass_nr();
@@ -122,7 +135,7 @@ pub fn paint(
         run.seen = pass;
         if want
             && let Some(url) = sticker.sprite_url.as_deref()
-            && let Some(sheet) = media::full_texture(ui.ctx(), state, url)
+            && let Some(sheet) = sheet_texture(ui.ctx(), state, url, sprite.frames, side)
             && let Some(started) = run.started
         {
             let elapsed = elapsed_ms(now, started);
@@ -152,7 +165,7 @@ pub fn paint(
             if let Some(texture) = sticker
                 .url
                 .as_deref()
-                .and_then(|u| media::texture(ui, state, u))
+                .and_then(|u| still_texture(ui, state, u, side))
             {
                 let [w, h] = texture.size();
                 let target = fit(rect, w as f32 / h.max(1) as f32);
@@ -163,6 +176,121 @@ pub fn paint(
         }
     }
     running
+}
+
+/// The side to fetch for a sticker drawn `drawn` pixels wide. A device short of memory goes
+/// no further than 240.
+fn source_side(drawn: f32, low_memory: bool) -> u32 {
+    let most = if low_memory { 240 } else { 360 };
+    SIDES
+        .into_iter()
+        .find(|&s| drawn <= s as f32 * STRETCH)
+        .unwrap_or(most)
+        .min(most)
+}
+
+/// The frame side to fetch for a sheet of `frames`: `want`, or less where the strip would be
+/// wider than the GPU takes or heavier than `max_bytes`.
+fn sheet_side(want: u32, frames: u32, max_width: usize, max_bytes: usize) -> u32 {
+    let fits = |side: u32| {
+        let (side, frames) = (side as usize, frames as usize);
+        let width = side.saturating_mul(frames);
+        width <= max_width && width.saturating_mul(side * 4) <= max_bytes
+    };
+    SIDES
+        .into_iter()
+        .rev()
+        .find(|&s| s <= want && fits(s))
+        .unwrap_or(SIDES[0])
+}
+
+/// The address of the `side` px picture of the sticker picture at `url`, when `url` is a
+/// 130 px one of Zalo's sticker service and `side` is larger. The size is part of the address,
+/// so neither cache answers it with the 130 px file.
+fn sized_url(url: &str, side: u32) -> Option<String> {
+    if side <= SIDES[0] || !zalor_model::links::is_zalo_media(url) {
+        return None;
+    }
+    let (base, query) = url.split_once('?')?;
+    let service = ["/api/emoticon/sticker/webpc", "/api/emoticon/sprite"];
+    if !service.iter().any(|path| base.ends_with(path))
+        || !query.split('&').any(|p| p == "size=130")
+    {
+        return None;
+    }
+    let query: Vec<String> = query
+        .split('&')
+        .map(|p| {
+            if p == "size=130" {
+                format!("size={side}")
+            } else {
+                p.to_owned()
+            }
+        })
+        .collect();
+    Some(format!("{base}?{}", query.join("&")))
+}
+
+/// The larger picture at `larger` if it can be had, else the one at `url`: while the larger
+/// one is on its way nothing is returned, and once it failed or `usable` turns it down, `url`
+/// is asked for.
+fn sharp_or(
+    ctx: &Context,
+    state: &State,
+    url: &str,
+    larger: Option<String>,
+    load: impl Fn(&str) -> Option<TextureHandle>,
+    usable: impl Fn(&TextureHandle) -> bool,
+) -> Option<TextureHandle> {
+    if let Some(larger) = larger {
+        let texture = load(&larger);
+        // Looked at after the load, which is what finds a picture that does not decode.
+        if texture.is_none() && !media::failed(ctx, state, &larger) {
+            return None;
+        }
+        if let Some(texture) = texture.filter(|t| usable(t)) {
+            return Some(texture);
+        }
+    }
+    load(url)
+}
+
+/// The still picture of the sticker at `url`, for a sticker drawn from a `side` px source.
+fn still_texture(ui: &Ui, state: &State, url: &str, side: u32) -> Option<TextureHandle> {
+    sharp_or(
+        ui.ctx(),
+        state,
+        url,
+        sized_url(url, side),
+        |u| media::texture(ui, state, u),
+        |_| true,
+    )
+}
+
+/// The sprite sheet at `url` of `frames` pictures, from a source of at most `side` px a frame.
+fn sheet_texture(
+    ctx: &Context,
+    state: &State,
+    url: &str,
+    frames: u32,
+    side: u32,
+) -> Option<TextureHandle> {
+    let max_width = ctx.input(|i| i.max_texture_side);
+    let side = sheet_side(side, frames, max_width, budget::sheet_bytes());
+    sharp_or(
+        ctx,
+        state,
+        url,
+        sized_url(url, side),
+        |u| media::sheet_texture(ctx, state, u),
+        |sheet| is_strip(sheet.size(), frames),
+    )
+}
+
+/// Whether a picture of this size is a strip of `frames` square pictures. The service answers a
+/// still picture for some stickers, which must not be cut into frames.
+fn is_strip([w, h]: [usize; 2], frames: u32) -> bool {
+    (w as f32 / h.max(1) as f32 - frames as f32).abs() < 0.5
 }
 
 /// The sticker's place before its picture arrives: a faint rounded square, as the panel's
@@ -304,6 +432,91 @@ mod tests {
         let tall = fit(r, 0.5);
         assert_eq!((tall.width(), tall.height()), (50.0, 100.0));
         assert_eq!(fit(r, 0.0), r);
+    }
+
+    #[test]
+    fn the_side_fetched_suits_the_pixels_drawn() {
+        let side = |points: f32, ppp: f32| source_side(points * ppp, false);
+        assert_eq!(side(MESSAGE_SIDE, 1.0), 130);
+        assert_eq!(side(MESSAGE_SIDE, 1.5), 240);
+        assert_eq!(side(MESSAGE_SIDE, 2.0), 240);
+        assert_eq!(side(MESSAGE_SIDE, 2.125), 360);
+        assert_eq!(side(MESSAGE_SIDE, 3.0), 360);
+        // The panel's small cells stay small until the screen is very dense.
+        assert_eq!(side(PANEL_SIDE, 2.125), 130);
+        assert_eq!(side(PANEL_SIDE, 3.0), 240);
+        assert_eq!(source_side(MESSAGE_SIDE * 3.0, true), 240);
+    }
+
+    #[test]
+    fn a_long_sheet_takes_a_smaller_side() {
+        let mib = 1024 * 1024;
+        assert_eq!(sheet_side(360, 10, 16_384, 8 * mib), 360);
+        assert_eq!(sheet_side(360, 24, 16_384, 8 * mib), 240);
+        assert_eq!(sheet_side(360, 24, 4_096, 8 * mib), 130);
+        assert_eq!(sheet_side(360, 200, 16_384, 8 * mib), 130);
+        assert_eq!(sheet_side(240, 4, 16_384, 8 * mib), 240);
+    }
+
+    #[test]
+    fn only_the_sticker_services_130_address_is_enlarged() {
+        let still = "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=21979&size=130";
+        let big = "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=21979&size=360";
+        assert_eq!(sized_url(still, 360).as_deref(), Some(big));
+        assert_eq!(
+            sized_url(
+                "https://zalo-api.zadn.vn/api/emoticon/sprite?size=130&eid=21979",
+                240
+            )
+            .as_deref(),
+            Some("https://zalo-api.zadn.vn/api/emoticon/sprite?size=240&eid=21979")
+        );
+        assert_eq!(sized_url(still, 130), None);
+        assert_eq!(sized_url(big, 240), None);
+        for other in [
+            "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1&size=1300",
+            "https://zalo-api.zadn.vn/other?eid=1&size=130",
+            "https://example.com/api/emoticon/sticker/webpc?eid=1&size=130",
+        ] {
+            assert_eq!(sized_url(other, 360), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_still_picture_is_not_taken_for_a_sheet() {
+        assert!(is_strip([2880, 360], 8));
+        assert!(!is_strip([240, 240], 8));
+    }
+
+    #[test]
+    fn the_130_picture_is_asked_for_when_the_larger_one_fails() {
+        use zalor_model::{Account, ClientEvent, UserId};
+        let url = "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1&size=130";
+        let big = "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1&size=360";
+        let ctx = Context::default();
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let fetch = |url: &str| [Command::FetchMedia { url: url.into() }];
+
+        assert!(sheet_texture(&ctx, &state, url, 4, 360).is_none());
+        assert_eq!(media::after_frame(&ctx, &mut state), fetch(big));
+        assert!(sheet_texture(&ctx, &state, url, 4, 360).is_none());
+        assert!(
+            media::after_frame(&ctx, &mut state).is_empty(),
+            "the 130 one is not fetched beside it"
+        );
+
+        state.apply(ClientEvent::MediaFailed {
+            url: big.into(),
+            reason: String::new(),
+        });
+        assert!(sheet_texture(&ctx, &state, url, 4, 360).is_none());
+        assert_eq!(media::after_frame(&ctx, &mut state), fetch(url));
     }
 
     #[test]

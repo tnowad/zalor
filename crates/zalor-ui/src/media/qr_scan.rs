@@ -1,4 +1,4 @@
-//! Reading QR codes from a chat picture or from the screen (`rqrr`, pure Rust). Nothing is
+//! Reading QR codes from a chat picture, from a phone's camera or from the screen (`rqrr`, pure Rust). Nothing is
 //! opened by itself: the dialog shows what each code says, and the user chooses. A `zalo.me`
 //! link opened from it is handled like one clicked in a chat.
 
@@ -6,9 +6,10 @@ use crate::tokens::{pad, space};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
-use egui::{Context, Id, ViewportCommand};
+use egui::{Context, Id, TextureHandle, ViewportCommand};
 use image::GrayImage;
 
+use crate::attach::scan::CameraFeed;
 use crate::components::button::Button;
 use crate::i18n::t;
 use crate::modal;
@@ -109,6 +110,30 @@ pub(crate) fn request_screen(ctx: &Context) {
     ctx.request_repaint();
 }
 
+/// Asks for the camera to be opened and watched for a code.
+pub(crate) fn request_camera(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::NULL.with(BUS).with("camera"), true));
+    ctx.request_repaint();
+}
+
+/// Whether there is a camera to point at a code: a phone's. The PC has no scanner of its own.
+pub(crate) fn has_camera() -> bool {
+    cfg!(not(target_arch = "wasm32"))
+        && crate::platform::get().is_some()
+        && crate::attach::scan::still_camera().is_some()
+}
+
+/// How often a camera picture is searched.
+const EVERY: f64 = 0.15;
+
+struct Live {
+    feed: Box<dyn CameraFeed>,
+    frame: Option<TextureHandle>,
+    torch: bool,
+    /// When a picture was last searched.
+    looked: f64,
+}
+
 /// Whether this build can capture the screen.
 pub(crate) const SCREEN: bool = cfg!(all(
     feature = "screenshot",
@@ -123,11 +148,118 @@ fn openable(code: &str) -> bool {
 pub(crate) struct QrScan {
     capturing: Option<Receiver<ScanResult>>,
     result: Option<ScanResult>,
+    live: Option<Live>,
 }
 
 impl QrScan {
+    /// Releases the camera: the app locked or the account left.
+    pub(crate) fn close_camera(&mut self) {
+        self.live = None;
+    }
+
+    fn open_camera(&mut self) {
+        let Some(camera) = crate::attach::scan::still_camera() else {
+            return;
+        };
+        match camera.open_back() {
+            Ok(feed) => {
+                self.result = None;
+                self.live = Some(Live {
+                    feed,
+                    frame: None,
+                    torch: false,
+                    looked: f64::NEG_INFINITY,
+                });
+            }
+            Err(e) => self.result = Some(ScanResult::Failed(e)),
+        }
+    }
+
+    /// Takes the newest picture and, now and then, reads it. The first code ends the scan.
+    fn watch(&mut self, ctx: &Context) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        match live.feed.frame() {
+            Some(Ok(image)) => {
+                let size = [image.width() as usize, image.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+                live.frame = crate::texture::load(
+                    ctx,
+                    "zalor-qr-camera",
+                    color,
+                    egui::TextureOptions::default(),
+                );
+                let now = ctx.input(|i| i.time);
+                if now - live.looked >= EVERY {
+                    live.looked = now;
+                    let codes = decode(&image.into());
+                    if !codes.is_empty() {
+                        self.live = None;
+                        self.result = Some(ScanResult::Codes(codes));
+                        return;
+                    }
+                }
+            }
+            Some(Err(e)) => {
+                self.live = None;
+                self.result = Some(ScanResult::Failed(e));
+                return;
+            }
+            None => {}
+        }
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
+    fn camera_dialog(&mut self, ctx: &Context) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let room = (ctx.content_rect().height() - 200.0).max(120.0);
+        let ((), closed) = modal::show(ctx, "qr-camera", t("qr.scan"), 420.0, true, |ui| {
+            egui::Frame::new().inner_margin(pad::XL).show(ui, |ui| {
+                match &live.frame {
+                    Some(frame) => {
+                        let size = frame.size_vec2();
+                        let scale = (ui.available_width() / size.x).min(room / size.y);
+                        ui.vertical_centered(|ui| {
+                            ui.add(egui::Image::new((frame.id(), size * scale)));
+                        });
+                    }
+                    None => {
+                        ui.vertical_centered(egui::Ui::spinner);
+                    }
+                }
+                ui.add_space(space::M);
+                crate::components::note::muted(ui, t("qr.aim"));
+                if live.feed.has_torch() {
+                    let label = if live.torch {
+                        t("qr.torch_off")
+                    } else {
+                        t("qr.torch_on")
+                    };
+                    if Button::secondary(label).show(ui).clicked() {
+                        live.torch = !live.torch;
+                        live.feed.set_torch(live.torch);
+                    }
+                }
+            });
+        });
+        if closed {
+            self.live = None;
+        }
+    }
+
     /// Call every frame.
     pub(crate) fn show(&mut self, ctx: &Context) {
+        if ctx
+            .data_mut(|d| d.remove_temp::<bool>(Id::NULL.with(BUS).with("camera")))
+            .is_some()
+        {
+            self.open_camera();
+        }
+        self.watch(ctx);
+        self.camera_dialog(ctx);
         let asked = ctx
             .data_mut(|d| d.remove_temp::<bool>(Id::NULL.with(BUS).with("screen")))
             .is_some();
@@ -266,9 +398,80 @@ mod tests {
 }
 
 #[cfg(test)]
+mod camera_tests {
+    use super::*;
+
+    struct Once(Option<image::RgbaImage>);
+
+    impl CameraFeed for Once {
+        fn frame(&mut self) -> Option<Result<image::RgbaImage, String>> {
+            self.0.take().map(Ok)
+        }
+    }
+
+    #[test]
+    fn a_code_the_camera_sees_is_shown_and_the_camera_closed() {
+        let code = qrcode::QrCode::new("https://zalo.me/x").unwrap();
+        let width = code.width();
+        let colors = code.to_colors();
+        let side = u32::try_from((width + 8) * 6).unwrap();
+        let picture = image::RgbaImage::from_fn(side, side, |x, y| {
+            let cell = |v: u32| (v as usize / 6).checked_sub(4).filter(|c| *c < width);
+            let dark = cell(x)
+                .zip(cell(y))
+                .is_some_and(|(x, y)| colors[y * width + x] == qrcode::Color::Dark);
+            let shade = if dark { 0 } else { 255 };
+            image::Rgba([shade, shade, shade, 255])
+        });
+        let mut scan = QrScan {
+            live: Some(Live {
+                feed: Box::new(Once(Some(picture))),
+                frame: None,
+                torch: false,
+                looked: f64::NEG_INFINITY,
+            }),
+            ..QrScan::default()
+        };
+        let ctx = Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| scan.watch(ui.ctx()));
+        out.textures_delta.clear();
+        assert!(scan.live.is_none());
+        assert_eq!(
+            scan.result,
+            Some(ScanResult::Codes(vec!["https://zalo.me/x".to_owned()]))
+        );
+    }
+}
+
+#[cfg(test)]
 mod screen_tests {
     use super::*;
     use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_camera_dialog_fits() {
+        struct Nothing;
+        impl CameraFeed for Nothing {
+            fn frame(&mut self) -> Option<Result<image::RgbaImage, String>> {
+                None
+            }
+            fn has_torch(&self) -> bool {
+                true
+            }
+        }
+        let mut scan = QrScan {
+            live: Some(Live {
+                feed: Box::new(Nothing),
+                frame: None,
+                torch: false,
+                looked: f64::NEG_INFINITY,
+            }),
+            ..QrScan::default()
+        };
+        fits_a_finger("qr-camera", |ui| {
+            scan.camera_dialog(ui.ctx());
+        });
+    }
 
     #[test]
     fn the_found_codes_fit() {

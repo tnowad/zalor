@@ -3,7 +3,6 @@ package io.github.tnowad.zalor;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -144,8 +143,10 @@ final class ImeView extends View {
         info.initialSelStart = Selection.getSelectionStart(editable);
         info.initialSelEnd = Selection.getSelectionEnd(editable);
         if (!password) {
-            // Pictures from the keyboard (its clipboard and screenshot suggestions).
-            info.contentMimeTypes = new String[] {"image/*"};
+            // Pictures, GIFs and stickers from the keyboard, its clipboard and its screenshot
+            // suggestions. The last is what WhatsApp-style sticker keyboards offer.
+            info.contentMimeTypes = new String[] {
+                    "image/*", "image/gif", "image/png", "image/webp", "image/webp.wasticker"};
         }
         connection = new Connection();
         return connection;
@@ -352,7 +353,7 @@ final class ImeView extends View {
                 }
             }
             // The callback holds `content`: the grant may end when it is collected.
-            files.pasteImage(content.getContentUri(), () -> {
+            files.insert(content.getContentUri(), () -> {
                 if (granted) {
                     content.releasePermission();
                 }
@@ -374,9 +375,8 @@ final class ImeView extends View {
                 if (clip == null || clip.getItemCount() == 0) {
                     return true;
                 }
-                Uri uri = clip.getItemAt(0).getUri();
-                if (uri != null && clip.getDescription().hasMimeType("image/*")) {
-                    files.pasteClipboardImage(uri);
+                // A password field takes text only.
+                if (!password && clip.getItemAt(0).getText() == null && files.paste(clip)) {
                     return true;
                 }
                 CharSequence text = clip.getItemAt(0).getText();

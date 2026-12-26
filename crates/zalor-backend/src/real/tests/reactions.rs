@@ -263,8 +263,8 @@ fn group_pins_load_pin_unpin_and_follow_realtime() {
                 )
             })
     });
-    // Notes are not pinned messages.
-    assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
+    // A pinned note is on the board too.
+    assert_eq!(pinned_ids(&h, &g1()), vec!["48", "topic:0:n1:"]);
     let pin = &h.state.pins(&g1()).unwrap().items()[0];
     assert_eq!(pin.preview, "older pin");
     assert_eq!(pin.sender, UserId::new("u5"));
@@ -282,7 +282,7 @@ fn group_pins_load_pin_unpin_and_follow_realtime() {
     let command = h.state.set_pinned(&g1(), uid, true).unwrap();
     h.send(command);
     h.run_until("pinned", |s, _| s.is_pinned(&g1(), &MsgId::new("70")));
-    assert_eq!(pinned_ids(&h, &g1()), vec!["70", "48"]);
+    assert_eq!(pinned_ids(&h, &g1()), vec!["70", "48", "topic:0:n1:"]);
     let sent = h.requests_to(&url::<PinGroupMessage>(), 1);
     let p = params(&sent[0]);
     assert_eq!(
@@ -422,7 +422,7 @@ fn group_open_fetches_the_pin_board_once() {
                 .iter()
                 .any(|e| matches!(e, ClientEvent::GroupTools(ToolEvent::Loaded { .. })))
     });
-    assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
+    assert_eq!(pinned_ids(&h, &g1()), vec!["48", "topic:0:5:"]);
     let board = h.state.group_tools().board(&g1()).unwrap();
     assert!(
         board.notes.iter().any(|n| n.id == "5" && n.pinned),
@@ -430,6 +430,44 @@ fn group_open_fetches_the_pin_board_once() {
     );
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(h.http.requests_to(&url::<GetGroupPins>()).len(), 1);
+}
+
+/// A pinned poll is listed, and is unpinned as a poll topic.
+#[test]
+fn a_pinned_poll_is_listed_and_unpinned() {
+    let (mut h, _conn) = restored();
+    *h.group_pins.lock().unwrap() = json!({
+        "items": [{"id": "t9", "type": 3, "creatorId": "u5",
+                   "params": "{\"pollId\":42,\"question\":\"Lunch?\"}"}],
+        "boardVersion": 4, "pinLimit": 10
+    });
+    h.send(Command::LoadPins { conv: g1() });
+    h.run_until("the pinned poll", |s, _| {
+        s.pins(&g1()).is_some_and(|b| !b.items().is_empty())
+    });
+    assert_eq!(pinned_ids(&h, &g1()), vec!["topic:3:t9:42"]);
+    h.http
+        .push_ok(&url::<UnpinGroupTopic>(), 200, &encrypted(&json!({})));
+    let msg = MsgId::new("topic:3:t9:42");
+    let command = h.state.set_pinned_id(&g1(), &msg, false).unwrap();
+    h.send(command);
+    h.run_until("unpinned", |s, _| !s.is_pinned(&g1(), &msg));
+    let sent = h.requests_to(&url::<UnpinGroupTopic>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["topic"]["topicId"], "t9");
+    assert_eq!(p["topic"]["topicType"], 3);
+}
+
+/// "Your data is up to date" to a request for version 0 is an empty board, not a failure.
+#[test]
+fn an_up_to_date_board_is_empty() {
+    let (mut h, _conn) = restored();
+    *h.group_pins.lock().unwrap() = json!({"error_code": 265, "error_message": "up to date"});
+    h.send(Command::LoadPins { conv: g1() });
+    h.run_until("the empty board", |s, _| {
+        s.pins(&g1()).is_some_and(zalor_model::PinBoard::is_loaded)
+    });
+    assert!(pinned_ids(&h, &g1()).is_empty());
 }
 
 /// "Pin to top" saves the whole board with that pin first and the others behind it.

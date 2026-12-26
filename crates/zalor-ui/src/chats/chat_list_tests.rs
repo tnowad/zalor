@@ -36,6 +36,7 @@ struct Rig {
     ctx: egui::Context,
     list: ChatList,
     time: f64,
+    size: egui::Vec2,
 }
 
 impl Rig {
@@ -51,6 +52,7 @@ impl Rig {
             ctx,
             list: ChatList::default(),
             time: 0.0,
+            size: vec2(344.0, 700.0),
         };
         // A window in front: what is opened is read.
         rig.model.lock().set_presence(true, true);
@@ -71,7 +73,7 @@ impl Rig {
         self.time += 0.05;
         let input = egui::RawInput {
             events,
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(344.0, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             ..Default::default()
         };
@@ -251,6 +253,62 @@ fn the_label_filter_limits_the_rows() {
             .iter()
             .any(|t| t == "No conversations with this label")
     );
+}
+
+/// The "Labels" menu is as wide as its words, not the window, on a tablet and on a phone.
+#[test]
+fn the_label_filter_menu_is_compact() {
+    for size in [vec2(800.0, 1280.0), vec2(360.0, 800.0)] {
+        let mut rig = Rig::new();
+        rig.size = size;
+        crate::input_mode::set(&rig.ctx, crate::input_mode::InputMode::Touch);
+        rig.ctx.enable_accesskit();
+        load(&rig);
+        with_labels(&rig);
+        rig.frame(vec![]);
+        let (out, _) = rig.frame(vec![]);
+        let title = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Labels" => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .expect("the dropdown");
+        for pressed in [true, false] {
+            rig.frame(vec![
+                egui::Event::PointerMoved(title),
+                egui::Event::PointerButton {
+                    pos: title,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        for _ in 0..3 {
+            rig.frame(vec![]);
+        }
+        let (out, _) = rig.frame(vec![]);
+        let tree = out.platform_output.accesskit_update.expect("a tree");
+        // Every row fills the menu, so any row's width is the menu's.
+        for name in ["Manage labels…", "Công việc"] {
+            let row = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(name) && n.role() == egui::Role::Button)
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{name} in the menu at {size:?}"));
+            let width = row.x1 - row.x0;
+            assert!(
+                (170.0..=300.0).contains(&width),
+                "{name} {width} at {size:?}"
+            );
+            assert!(row.x0 >= 0.0 && row.x1 <= f64::from(size.x), "{row:?}");
+        }
+    }
 }
 
 #[test]

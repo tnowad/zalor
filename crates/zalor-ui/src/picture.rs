@@ -6,6 +6,7 @@
 use std::io::Cursor;
 
 use image::codecs::gif::GifDecoder;
+use image::codecs::webp::WebPDecoder;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, ImageResult, Limits};
 
 /// How large a picture may be before it is not decoded.
@@ -191,6 +192,20 @@ pub fn gif(bytes: &[u8], side: u32) -> Result<GifDecoder<Cursor<&[u8]>>, Error> 
     limits.max_image_width = Some(side);
     limits.max_image_height = Some(side);
     decoder.set_limits(limits)?;
+    Ok(decoder)
+}
+
+/// A decoder of the frames of a received animated WebP with no side over `side`, its canvas
+/// and every frame.
+pub fn webp(bytes: &[u8], side: u32) -> Result<WebPDecoder<Cursor<&[u8]>>, Error> {
+    let bounds = Bounds { side, ..RECEIVED };
+    let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+    let (width, height) = decoder.dimensions();
+    bounds.check(width, height)?;
+    for (width, height) in webp_frames(bytes) {
+        bounds.check(width, height)?;
+    }
+    decoder.set_limits(bounds.limits())?;
     Ok(decoder)
 }
 

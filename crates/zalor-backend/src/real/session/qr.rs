@@ -5,6 +5,7 @@ use crate::real::{
     LoginResult, ParamCodec, Platform, QrEvent, QrLogin, QrOutcome, SignedPlainCodec,
     UnboundedSender, blocking, emit_to, map,
 };
+use zalo_client::Error;
 use zalo_client::login::qr::QrOptions;
 
 pub(in crate::real) fn on_qr_event(event: &QrEvent, events: &EventSink) {
@@ -74,6 +75,11 @@ pub(in crate::real) async fn qr_flow<P: Platform>(
         Ok(QrOutcome::LoggedIn(result)) => result,
         // The flow already reported these through `on_qr_event`.
         Ok(QrOutcome::Expired | QrOutcome::Declined) => return,
+        // The transport's own words name URLs: the log keeps them, the screen does not.
+        Err(e @ Error::Transport(_)) => {
+            log::warn!("QR login: {e}");
+            return fail(zalor_ui::i18n::t("banners.offline").to_owned());
+        }
         Err(e) => return fail(format!("QR login failed: {e}")),
     };
     signed_in(platform, &events, device, *result, &done).await;

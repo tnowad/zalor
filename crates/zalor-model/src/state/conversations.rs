@@ -2,7 +2,8 @@
 
 use super::{HISTORY_PAGE, State};
 use crate::domain::{
-    ChatTab, Conversation, ConversationKind, ListEntry, Message, Preview, SpecialChat, TopMember,
+    ChatTab, Conversation, ConversationKind, ListEntry, Message, Preview, Profile, SpecialChat,
+    TopMember,
 };
 use crate::event::Command;
 use crate::group_create::NewGroup;
@@ -330,7 +331,10 @@ impl State {
             if let Some(existing) = self.conversations.get_mut(&incoming.id) {
                 existing.kind = incoming.kind;
                 existing.name = incoming.name;
-                existing.avatar_url = incoming.avatar_url;
+                // A source that knows no picture does not take away a known one.
+                if incoming.avatar_url.is_some() {
+                    existing.avatar_url = incoming.avatar_url;
+                }
                 existing.pin_ts = incoming.pin_ts;
                 existing.tab = incoming.tab;
                 existing.stranger = incoming.stranger;
@@ -361,9 +365,24 @@ impl State {
         self.resort();
     }
 
-    /// Records the member avatars of groups ([`ClientEvent::GroupTopMembers`]).
+    /// Records the member avatars of groups ([`ClientEvent::GroupTopMembers`]). Their pictures
+    /// are the members' pictures everywhere (message rows included), and a lookup that found
+    /// none keeps the one already known.
     pub(super) fn set_top_members(&mut self, groups: Vec<(ConvId, Vec<TopMember>)>) {
-        for (id, members) in groups {
+        for (id, mut members) in groups {
+            for m in &mut members {
+                if m.avatar_url.is_none() {
+                    m.avatar_url = self.profile(&m.user_id).and_then(|p| p.avatar_url.clone());
+                }
+                if !m.name.is_empty() {
+                    let profile = Profile {
+                        user_id: m.user_id.clone(),
+                        display_name: m.name.clone(),
+                        avatar_url: m.avatar_url.clone(),
+                    };
+                    self.put_profile(profile, false);
+                }
+            }
             if let Some(c) = self.conversations.get_mut(&id)
                 && c.top_members != members
             {
@@ -476,5 +495,21 @@ mod order_tests {
         assert_eq!(order(&s), ["c", "a", "b"]);
         receive(&mut s, id.as_str(), 0);
         assert_eq!(order(&s), ["c", "a", "b", id.as_str()]);
+    }
+
+    /// A later load that knows no picture keeps the one already known.
+    #[test]
+    fn a_load_without_a_picture_keeps_the_known_one() {
+        let mut s = State::new();
+        let kind = ConversationKind::Direct {
+            peer: UserId::new("a"),
+        };
+        let mut c = Conversation::new(ConvId::new("a"), kind, "a");
+        c.avatar_url = Some("https://ava.test/a.jpg".into());
+        s.apply(ClientEvent::ConversationsLoaded(vec![c.clone()]));
+        c.avatar_url = None;
+        s.apply(ClientEvent::ConversationsLoaded(vec![c]));
+        let kept = s.conversation(&ConvId::new("a")).unwrap();
+        assert_eq!(kept.avatar_url.as_deref(), Some("https://ava.test/a.jpg"));
     }
 }

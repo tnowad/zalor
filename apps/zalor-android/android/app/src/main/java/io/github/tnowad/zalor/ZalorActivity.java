@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 
 /**
  * NativeActivity plus the view the soft keyboard types into (ImeView). The ime* methods are
@@ -34,6 +35,10 @@ public class ZalorActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // NativeActivity.onCreate sets the window's soft input mode with no state, replacing the
+        // manifest's, and the focused ImeView then brings the keyboard up at launch.
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         report(getResources().getConfiguration());
         voiceControls = new VoiceControls(this);
         fold.watch(this);

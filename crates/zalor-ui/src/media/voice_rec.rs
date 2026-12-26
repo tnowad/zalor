@@ -64,7 +64,8 @@ pub struct VoiceRecorder {
 /// The text for a microphone failure.
 pub fn error_text(e: &RecordError) -> String {
     match e {
-        RecordError::NoDevice => t("voice_rec.no_mic").to_owned(),
+        // There is no message about silence alone; this one says to check and try again.
+        RecordError::NoDevice | RecordError::Silent => t("voice_rec.no_mic").to_owned(),
         RecordError::Denied(why) => tf("voice_rec.denied", &[("e", why)]),
         RecordError::Device(why) => tf("voice_rec.failed", &[("e", why)]),
         RecordError::TooShort => t("voice_rec.too_short").to_owned(),
@@ -143,7 +144,9 @@ impl VoiceRecorder {
 
     /// Drops the recording and releases the microphone.
     pub fn cancel(&mut self) {
-        self.active = None;
+        if let Some(a) = self.active.take() {
+            a.recorder.capture.log_end("cancelled");
+        }
         self.preview = None;
         self.confirming = false;
     }
@@ -158,7 +161,7 @@ impl VoiceRecorder {
         let Some(conv) = self.active.as_ref().map(|a| a.conv.clone()) else {
             return Outcome::Recording;
         };
-        match self.finish() {
+        match self.finish("kept for preview") {
             Outcome::Send(recorded) => {
                 let player = decode(&recorded.mp3).ok().map(|pcm| {
                     let mut player = Player::new(output);
@@ -184,12 +187,16 @@ impl VoiceRecorder {
         player.expect("a preview").play().expect("the fake plays");
     }
 
-    /// Ends the recording and encodes it.
-    fn finish(&mut self) -> Outcome {
+    /// Ends the recording and encodes it; `how` is logged when that works.
+    fn finish(&mut self, how: &str) -> Outcome {
         let Some(a) = self.active.take() else {
             return Outcome::Recording;
         };
-        match a.recorder.capture.finish() {
+        let done = a.recorder.capture.finish();
+        a.recorder
+            .capture
+            .log_end(if done.is_ok() { how } else { "failed" });
+        match done {
             Ok(r) => Outcome::Send(r),
             Err(e) => Outcome::Dropped(Some(error_text(&e))),
         }
@@ -367,7 +374,7 @@ impl VoiceRecorder {
             return Outcome::Dropped(None);
         }
         if send {
-            return self.finish();
+            return self.finish("sent");
         }
         if stop {
             ui.ctx().request_repaint();
@@ -451,7 +458,7 @@ mod tests {
     fn finishing_encodes_an_mp3() {
         let mut v = VoiceRecorder::default();
         v.start_with(&conv(), recorder(2000));
-        let Outcome::Send(r) = v.finish() else {
+        let Outcome::Send(r) = v.finish("sent") else {
             panic!("not sent");
         };
         assert_eq!(r.duration_ms, 2000);
@@ -464,7 +471,7 @@ mod tests {
         let mut v = VoiceRecorder::default();
         v.start_with(&conv(), recorder(300));
         assert_eq!(
-            v.finish(),
+            v.finish("sent"),
             Outcome::Dropped(Some(t("voice_rec.too_short").to_owned()))
         );
     }

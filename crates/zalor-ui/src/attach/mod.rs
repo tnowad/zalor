@@ -129,6 +129,8 @@ pub struct AttachUi {
     trimmed: crate::platform::SentCopies,
     scanning: Option<(ConvId, scan::ScanDialog)>,
     notice: Option<String>,
+    /// The chat drawn last: its notice goes when another is.
+    shown_for: Option<ConvId>,
     /// Videos being looked into before they are sent.
     #[cfg(not(target_arch = "wasm32"))]
     probing: Vec<videos::Probe>,
@@ -162,6 +164,17 @@ enum How {
     Picked,
     /// The system's file dialog, as files.
     PickedFiles,
+    /// Private copies of what the keyboard or the clipboard put in.
+    Inserted,
+    /// Of those, what goes unchanged, as a file.
+    InsertedFiles,
+}
+
+impl How {
+    /// Whether the files are copies of our own, to be deleted when they are done with.
+    fn private_copies(self) -> bool {
+        !matches!(self, Self::Pasted | Self::Dropped)
+    }
 }
 
 impl Default for AttachUi {
@@ -198,6 +211,7 @@ impl AttachUi {
             trimmed: crate::platform::SentCopies::default(),
             scanning: None,
             notice: None,
+            shown_for: None,
             #[cfg(not(target_arch = "wasm32"))]
             probing: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -235,6 +249,7 @@ impl AttachUi {
             trimmed: crate::platform::SentCopies::default(),
             scanning: None,
             notice: None,
+            shown_for: None,
             #[cfg(not(target_arch = "wasm32"))]
             probing: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -424,6 +439,11 @@ impl AttachUi {
     pub fn show(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
         let ctx = ui.ctx().clone();
         publish_hd(&ctx, self.prefs.hd_photos);
+        publish_capture(&ctx, self.capture.available());
+        // As the composer's notices: another chat does not inherit this one's.
+        if self.shown_for.as_ref() != Some(conv) && self.shown_for.replace(conv.clone()).is_some() {
+            self.notice = None;
+        }
         self.input(&ctx, core, conv);
         self.poll(&ctx, core);
         self.strip(ui, core, conv);
@@ -474,6 +494,9 @@ impl AttachUi {
         if ctx.input(|i| self.paste_keys.pasted(&i.events)) && reaches && copied.is_empty() {
             copied = (self.files_copied)();
         }
+        if in_front {
+            self.take_inserted(core, conv);
+        }
         // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
         let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
         if modal_open {
@@ -498,7 +521,7 @@ impl AttachUi {
                 },
             });
         }
-        if crate::front::window_covered(ctx) {
+        if crate::front::window_covered(ctx) || !self.capture.available() {
         } else if shot {
             let hide = self.prefs.hide_window_on_capture;
             self.start_capture(ctx, conv, hide);
@@ -588,6 +611,21 @@ impl AttachUi {
         }
     }
 
+    /// What the keyboard or the clipboard brought for the chat in view.
+    fn take_inserted(&mut self, core: &ModelCore, conv: &ConvId) {
+        let (files, stale) = crate::platform::take_inserted(time_fmt::now().millis());
+        if !stale.is_empty()
+            && let Some(platform) = crate::platform::get()
+        {
+            platform.discard(&stale);
+        }
+        let (unchanged, pictures): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|f| crate::platform::inserted::goes_as_file(f));
+        self.ask_about(core, conv.clone(), pictures, How::Inserted);
+        self.ask_about(core, conv.clone(), unchanged, How::InsertedFiles);
+    }
+
     /// Nothing chosen in a dialog leaves before Send: it waits behind the question.
     fn ask_about(&mut self, core: &ModelCore, conv: ConvId, files: Vec<PathBuf>, how: How) {
         if files.is_empty() {
@@ -672,6 +710,9 @@ impl AttachUi {
                                 AttachRequest::Screenshot,
                             ),
                         ] {
+                            if r == AttachRequest::Screenshot && !self.capture.available() {
+                                continue;
+                            }
                             if IconButton::new(icon, hint).size(28.0).show(ui).clicked() {
                                 request = Some(r);
                             }
@@ -711,7 +752,7 @@ impl AttachUi {
             .unwrap_or_default();
         let title = match asked.how {
             How::Dropped => t("attach.drop_title"),
-            How::Pasted => t("attach.paste_title"),
+            How::Pasted | How::Inserted | How::InsertedFiles => t("attach.paste_title"),
             How::Picked => t("attach.pick_title"),
             How::PickedFiles => t("writing.files_title"),
         };
@@ -742,10 +783,10 @@ impl AttachUi {
         match choice {
             Some(crate::components::dialog::Choice::Confirm) => {
                 if let Some(asked) = self.asked.take() {
-                    if matches!(asked.how, How::Picked | How::PickedFiles) {
+                    if asked.how.private_copies() {
                         self.sent.add(&asked.conv, &asked.files);
                     }
-                    if asked.how == How::PickedFiles {
+                    if matches!(asked.how, How::PickedFiles | How::InsertedFiles) {
                         self.send_as_files(core, &asked.conv, asked.files);
                     } else {
                         self.send_paths(core, &asked.conv, asked.files);
@@ -755,7 +796,7 @@ impl AttachUi {
             Some(crate::components::dialog::Choice::Cancel) => {
                 // Copies a phone's picker made are thrown away with the answer.
                 if let Some(asked) = self.asked.take()
-                    && matches!(asked.how, How::Picked | How::PickedFiles)
+                    && asked.how.private_copies()
                 {
                     self.sent.add(&asked.conv, &asked.files);
                 }
@@ -1025,6 +1066,19 @@ pub(crate) fn hd_shown(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(hd_id())).unwrap_or(false)
 }
 
+fn capture_id() -> egui::Id {
+    egui::Id::unique("zalor-screen-capture")
+}
+
+fn publish_capture(ctx: &Context, available: bool) {
+    ctx.data_mut(|d| d.insert_temp(capture_id(), available));
+}
+
+/// Whether the screen can be captured, as last published by [`AttachUi::show`].
+pub(crate) fn capture_shown(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(capture_id())).unwrap_or(true)
+}
+
 /// The progress chips of `conv`'s uploads; returns a cancel command when one's × is clicked.
 /// Public so the composer can draw them where it wants.
 pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
@@ -1113,6 +1167,27 @@ mod tests {
     fn capturing(ui: &mut AttachUi) {
         let (_tx, rx) = mpsc::channel();
         ui.shot = (Some(ConvId::new("c")), Shot::Capturing(rx));
+    }
+
+    /// The error under the composer is about the chat it showed in.
+    #[test]
+    fn a_notice_is_gone_in_another_chat() {
+        let mut a = ui();
+        let (model, _commands) = crate::test_support::chats();
+        let ctx = Context::default();
+        let frame = |a: &mut AttachUi, conv: &str| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                a.show(ui, &mut model.lock(), &ConvId::new(conv));
+            });
+            out.textures_delta.clear();
+        };
+        a.say("Screenshot failed: x".into());
+        frame(&mut a, "g:1");
+        frame(&mut a, "g:1");
+        assert!(a.notice.is_some());
+        frame(&mut a, "u:2");
+        assert_eq!(a.notice, None);
+        assert!(!capture_shown(&ctx));
     }
 
     /// A failed (portal cancelled) or empty capture ends in a notice, never in a crop dialog

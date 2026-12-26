@@ -499,7 +499,9 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
 
 pub(crate) fn shortcuts_page(ui: &mut Ui, prefs: &mut AppPrefs, page: &mut SettingsState) {
     page.keys.show(ui, prefs);
-    screenshot_card(ui, prefs, &mut page.shortcut_taken);
+    if crate::qr_scan::SCREEN {
+        screenshot_card(ui, prefs, &mut page.shortcut_taken);
+    }
     card(ui, t("settings.shortcuts"), |ui| {
         shortcut_list(ui);
         note(ui, t("settings.shortcuts_note"));

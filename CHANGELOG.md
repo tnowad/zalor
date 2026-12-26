@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Android
+
+- GIFs and stickers from the keyboard keep moving, and pictures and files can be pasted.
+- Drop onto a chat in the list, drag or share several selected messages, and share a text message.
+- Scan a QR code with the camera (Contacts), add a reminder or a message's time to the calendar,
+  and have a message read aloud.
+- "Send to..." shows small previews of the pictures.
+
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus

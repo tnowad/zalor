@@ -38,6 +38,10 @@
             <action android:name="android.intent.action.DEFINE" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- "Read aloud" on a message (Speaker.java). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
@@ -62,7 +66,7 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="zalor_android" />

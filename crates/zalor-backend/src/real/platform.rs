@@ -68,6 +68,11 @@ pub trait Platform: Send + Sync + 'static {
         super::outbox::Limits::default()
     }
 
+    /// Bytes per upload chunk, when that is not to be asked of the server (tests).
+    fn upload_chunk(&self) -> Option<usize> {
+        None
+    }
+
     /// Knobs for the QR flow on `device`.
     fn qr_options(&self, device: &DeviceId) -> QrOptions {
         QrOptions {

@@ -18,6 +18,11 @@ play their sound through the same output as voice messages.
 - **Voice messages and video messages** play through cpal (AAudio), as before.
 - **Recording** asks for `RECORD_AUDIO` on the first tap of the microphone button. The composer
   says to allow it and record again; once Android stops asking, it says where to turn it on.
+  It captures with `AudioRecord` (`media/mic.rs`: `MIC` source, mono 16-bit, 44.1 kHz), not
+  cpal. cpal's AAudio stream cannot choose the input preset, which is then "voice recognition";
+  a Lenovo TB320FC (Android 15) opened it, failed every read inside its HAL and handed the app
+  silence. A recording of pure silence is refused instead of sent. Each recording logs one line
+  of numbers (`voice recording ...`) when the microphone closes.
 - **Calls** use `CallAudio.java`, not cpal: `MODE_IN_COMMUNICATION`, transient audio focus, the
   `VOICE_COMMUNICATION` capture source and `AcousticEchoCanceler`, 16 kHz mono both ways. The
   software echo canceller of `zalo-call-media` still runs after the platform's.
@@ -27,6 +32,8 @@ play their sound through the same output as voice messages.
   - Hanging up, an error or a panic of the call thread drops the audio guard, which restores the
     mode and focus. If the process dies, Android restores them itself.
   - A refused microphone leaves the call running, listen-only, with a message.
+- **Scanning**: the document scanner and "Scan QR code" use the same camera; the code scan asks
+  for the back one and can switch its light on.
 - **Camera**: `CameraFeed.java` (Camera2, about 640x480), permission on first use, rotated
   upright in Rust, closed while the activity is paused. A tap on your own picture switches front
   and back; Settings > Calls picks which one a call starts with. An upright picture is encoded

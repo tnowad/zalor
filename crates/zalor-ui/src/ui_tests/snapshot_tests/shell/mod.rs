@@ -571,6 +571,7 @@ fn group_history(core: &mut ModelCore) {
             ts: ts(base, -600),
             pinned_at: ts(base, -500),
             pinned_by: None,
+            picture: None,
         }],
     });
 }

@@ -17,7 +17,7 @@ use md5::{Digest, Md5};
 use zalo_client::Transport;
 use zalo_client::api::e2ee::{E2eeKind, EncryptUserIds, id_map};
 use zalo_client::api::upload::{
-    CHUNK_SIZE, CancelToken, Dest, PhotoUrls, UploadData, UploadJob, UploadKind, Uploaded,
+    CancelToken, Dest, PhotoUrls, UploadData, UploadJob, UploadKind, Uploaded,
 };
 use zalo_e2ee::media::{self, MediaKey};
 use zalo_e2ee::outgoing::{
@@ -222,7 +222,7 @@ pub(in crate::real) async fn upload_preview<T: Transport + 'static>(
         // A fresh id: the message's own client id waits for its upload to finish.
         client_id: client_id.saturating_add(1),
         data: data.into(),
-        chunk_size: CHUNK_SIZE,
+        chunk_size: live.chunk_size().await,
     };
     reachable(live, dest)?;
     let uploaded = zalo_client::api::upload::upload(
