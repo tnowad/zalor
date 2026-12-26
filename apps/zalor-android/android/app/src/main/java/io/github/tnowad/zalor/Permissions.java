@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +47,11 @@ final class Permissions {
     private static final List<Ask> QUEUE = new ArrayList<>();
     /** Refused since the app started. */
     private static final Set<String> REFUSED = new HashSet<>();
+
+    /** A refusal whose question the next request does not repeat, and until when. */
+    private static String justRefused;
+    private static long justRefusedUntil;
+    private static final long JUST_REFUSED_MS = 30_000;
 
     /** Why each permission is asked, in the app's language. */
     private static final Map<String, String> REASONS = new HashMap<>();
@@ -88,12 +94,32 @@ final class Permissions {
         }
     }
 
+    /**
+     * The user has just refused {@code permission} to a caller whose next step asks for it
+     * again (the call screen, before the call's audio): that one request gets "no" without a
+     * second question.
+     */
+    static synchronized void refusedJustNow(String permission) {
+        justRefused = permission;
+        justRefusedUntil = SystemClock.elapsedRealtime() + JUST_REFUSED_MS;
+    }
+
+    private static synchronized boolean takeRefusal(String permission) {
+        boolean refused = permission.equals(justRefused)
+                && SystemClock.elapsedRealtime() < justRefusedUntil;
+        if (refused) {
+            justRefused = null;
+        }
+        return refused;
+    }
+
     /** Calls {@code done} on the main thread with whether the permission is now held. */
     static void request(Activity activity, String permission, Consumer<Boolean> done) {
         MAIN.post(() -> {
             boolean held = granted(activity, permission);
             // A closing activity cannot ask.
-            if (held || activity.isFinishing() || activity.isDestroyed()) {
+            if (held || takeRefusal(permission)
+                    || activity.isFinishing() || activity.isDestroyed()) {
                 done.accept(held);
                 return;
             }
