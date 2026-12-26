@@ -127,7 +127,8 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/notify/toaster.rs` | 1 | The gallery's once-a-day note | A fixed sentence, no chat, no picture | Not of an account's content | Ends with the process | - |
 | `apps/zalor/src/tray/linux.rs` | 3 | Tray icon and menu | Unread count | Follows the status | Removed | Same |
 | `apps/zalor/src/tray/xembed.rs` | 1 | The X11 tray icon and its menu | Unread count, unread chats' names (none while locked) | Follows the status | Removed | Same |
-| `apps/zalor/src/notify/dbus.rs` | 4 | Notification clicks, activation tokens, replies and badge | Notifications, badge | `Msg::SignedOut` closes them; badge 0 | Ends with the process | Same |
+| `apps/zalor/src/bar_status.rs` | 1 | The unread status for status bars, on the session bus | Unread count, and chat names while every preview is on | Signed out: count 0, no names | The name is released with the process | The next status replaces it |
+| `apps/zalor/src/notify/dbus.rs` | 6 | Notification clicks, activation tokens, replies, the badge and the watcher that sends it again to a restarted launcher (the sixth is a test's) | Notifications, badge | `Msg::SignedOut` closes them; badge 0 | Ends with the process | Same |
 | `apps/zalor/src/notify/mod.rs` | 1 | The notifier thread | Notifications, sounds | `Msg::SignedOut` clears what waits and closes what shows | Ends with the process | Same |
 | `apps/zalor/src/notify/sound.rs` | 2 | Sounds and ringtone | Sound | Ringing stopped | Ends with the process | - |
 | `apps/zalor/src/update/mod.rs` | 1 | Update checks | Nothing of an account | - | - | - |
@@ -136,6 +137,7 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
+| `apps/zalor-cli/src/bar.rs` | 1 | `zalor bar` for i3blocks: left clicks read from stdin | Asks the app to show or hide its window | Nothing of the account | Ends with the process | - |
 | `apps/zalor-cli/src/export.rs` | 1 | Ctrl+C for an export | Export | Not seen: `zalor export` reads what is there and ends | Partial files removed | - |
 | `apps/zalor-cli/src/login.rs` | 1 | Saves the session | Session | - | - | - |
 | `apps/zalor-cli/src/sync.rs` | 2 | Progress and Ctrl+C of a sync | History | Not seen: `zalor logout` in another terminal does not stop it; the app removes the files again at its next start | Ends with the process | - |
