@@ -42,6 +42,10 @@ struct Phone {
 
 /// What the call shortcuts were last told.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts, not one state"
+)]
 struct Names {
     /// What must hold.
     wanted: Option<Unname>,

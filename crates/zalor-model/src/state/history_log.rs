@@ -106,6 +106,14 @@ pub(super) struct Removals {
 }
 
 impl Removals {
+    /// Another account's ids name other messages: what was removed is forgotten, and copies
+    /// are stale all the same.
+    fn forget(&mut self) {
+        self.list.clear();
+        self.overflow = false;
+        self.mark += 1;
+    }
+
     fn follow(&mut self, op: &HistoryOp) {
         let gone = match op {
             HistoryOp::Recall { conv, msg } | HistoryOp::Delete { conv, msg } => {
@@ -255,6 +263,7 @@ impl State {
     }
 
     pub(super) fn clear_history_log(&mut self) {
+        self.removals.forget();
         self.history_log.ops.clear();
     }
 }
