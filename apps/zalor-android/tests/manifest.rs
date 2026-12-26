@@ -344,22 +344,15 @@ fn a_failed_clean_up_step_does_not_stop_the_others() {
     assert_eq!(apply.matches("HomeSurfaces.cleanUp(").count(), 3);
 }
 
-/// With no activity `HeadlessHost` answers for the chat windows, and the chat heads are attached:
+/// With no activity `HeadlessHost` hands out the `ChatViews`, and the chat heads are attached:
 /// Android may bring a window back by itself, and a message may want a head.
 #[test]
 fn a_headless_start_has_the_chat_windows_and_heads() {
-    let rust = include_str!("../src/chat_windows.rs").replace("\r\n", "\n");
     let host =
         include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HeadlessHost.java");
-    let called: Vec<&str> = rust
-        .split("jni_str!(\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .collect();
-    assert!(!called.is_empty());
-    for name in called {
-        assert!(host.contains(&format!(" {name}(")), "HeadlessHost.{name}");
-    }
+    assert!(host.contains("public ChatViews chatViews()"));
+    let runtime = include_str!("../src/runtime.rs");
+    assert!(runtime.contains("chat_windows::install_without_activity("));
     let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java")
         .replace("\r\n", "\n");
     let body = java
@@ -368,4 +361,38 @@ fn a_headless_start_has_the_chat_windows_and_heads() {
         .map(|(body, _)| body)
         .expect("attachWithoutActivity");
     assert!(body.contains("ChatHeads.attach("));
+}
+
+/// What lives as long as the process keeps no activity, which would stay in memory with it:
+/// `runtime.rs` alone holds the one on screen, and only while it shows.
+#[test]
+fn no_activity_is_kept_for_the_life_of_the_process() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut dirs = vec![src];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).expect("the sources").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).expect("a source file");
+            assert!(
+                !code.contains("new_global_ref(&activity)")
+                    && !code.contains("new_global_ref(activity)"),
+                "{}: keep the application's context, not the activity",
+                path.display()
+            );
+            let holds_app = code.lines().any(|line| {
+                line.trim_start().starts_with("static ") && line.contains("AndroidApp")
+            });
+            assert!(
+                !holds_app || path.ends_with("runtime.rs"),
+                "{}: only runtime.rs keeps the AndroidApp",
+                path.display()
+            );
+        }
+    }
+    let views = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ChatViews.java");
+    assert!(views.contains("super(context.getApplicationContext());"));
 }

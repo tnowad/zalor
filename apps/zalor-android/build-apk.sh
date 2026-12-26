@@ -33,8 +33,9 @@ if [[ ${RELEASE:-} == 1 ]]; then
     export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 fi
 # --platform is minSdk; libc++_shared.so is for OpenH264's C++.
+# The odd expansion of features: macOS's bash 3.2 calls an empty array unbound under set -u.
 cargo ndk "${targets[@]}" --platform 26 --link-libcxx-shared -o "$jni" \
-    build --locked --release -p zalor-android "${features[@]}"
+    build --locked --release -p zalor-android ${features[@]+"${features[@]}"}
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n1)
 code=${VERSION_CODE:-$(($(git -C "$root" log -1 --format=%ct) / 60))}

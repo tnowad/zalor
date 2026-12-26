@@ -1,6 +1,8 @@
 //! Chats in windows of their own on a large screen (`ChatWindowActivity.java`): the main
-//! window's activity says whether the screen is large, and starts them. With no activity yet,
-//! `HeadlessHost` answers what needs no window: Android may bring a chat window back by itself.
+//! window's activity says whether the screen is large, and starts them. What is asked with or
+//! without that window goes to `ChatViews.java`, which holds the application's context only:
+//! `runtime.rs` alone keeps the activity, and only while it shows. A process started without a
+//! window gets its `ChatViews` from `HeadlessHost`: Android may bring a chat window back by itself.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,10 +15,10 @@ use zalor_ui::host::ChatWindows;
 
 use crate::host::Host;
 
-/// The activity, or with none yet the service's `HeadlessHost`.
-type Holder = Arc<(JavaVM, Global<JObject<'static>>)>;
+/// A `ChatViews`.
+type Views = Arc<(JavaVM, Global<JObject<'static>>)>;
 
-static HOLDER: Mutex<Option<Holder>> = Mutex::new(None);
+static VIEWS: Mutex<Option<Views>> = Mutex::new(None);
 
 /// A chat window was opened or restored in this process.
 static OPENED: AtomicBool = AtomicBool::new(false);
@@ -25,52 +27,41 @@ pub(crate) fn opened() -> bool {
     OPENED.load(Ordering::SeqCst)
 }
 
-/// Takes the activity now on screen; call for each one.
-#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+/// Call once a window's activity is attached to the runtime.
 pub(crate) fn install(app: &AndroidApp) {
-    // SAFETY: the VM pointer is the process's Java VM.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let activity = vm.attach_current_thread(|env| {
-        // SAFETY: the activity is a global reference that outlives `android_main`; a `JObject`
-        // does not delete it.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        env.new_global_ref(&activity)
-    });
-    match activity {
-        Ok(activity) => {
-            *HOLDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new((vm, activity)));
-            zalor_ui::host::set_chat_windows(Box::new(Windows));
-        }
-        Err(e) => log::warn!("no chat windows: {e}"),
+    if on_activity(app, keep_views).is_some() {
+        zalor_ui::host::set_chat_windows(Box::new(Windows));
     }
 }
 
-/// For a start with no activity; an activity that has been here stays the one asked.
+/// For a start with no activity: what is asked of the chat views with none.
 pub(crate) fn install_without_activity(host: &Host) {
-    let context = host.with_context(|env, context| env.new_global_ref(context));
-    match context {
-        Ok(context) => {
-            HOLDER
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert_with(|| Arc::new((host.vm(), context)));
-            zalor_ui::host::set_chat_windows(Box::new(Windows));
-        }
-        Err(e) => log::warn!("no chat windows: {e}"),
+    if host.with_context(keep_views).is_err() {
+        log::warn!("no chat windows");
     }
+}
+
+/// Keeps the `ChatViews` of `holder`, the activity or a `HeadlessHost`.
+fn keep_views(env: &mut Env<'_>, holder: &JObject<'_>) -> jni::errors::Result<()> {
+    let views = env
+        .call_method(
+            holder,
+            jni_str!("chatViews"),
+            jni_sig!(() -> io.github.tnowad.zalor.ChatViews),
+            &[],
+        )?
+        .l()?;
+    let views = (env.get_java_vm()?, env.new_global_ref(views)?);
+    *VIEWS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(views));
+    Ok(())
 }
 
 struct Windows;
 
-fn with<T>(call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>) -> Option<T> {
-    // Not held across the call, which goes into the system.
-    let held = HOLDER
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()?;
-    let (vm, holder) = &*held;
+/// Runs `call` on `object`; a Java exception is cleared.
+fn run<T>(vm: &JavaVM, call: impl FnOnce(&mut Env<'_>) -> jni::errors::Result<T>) -> Option<T> {
     vm.attach_current_thread(|env| {
-        let answer = call(env, holder.as_obj());
+        let answer = call(env);
         if answer.is_err() {
             env.exception_clear();
         }
@@ -80,9 +71,44 @@ fn with<T>(call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<
     .ok()
 }
 
+#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+fn on_activity<T>(
+    app: &AndroidApp,
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    // SAFETY: the VM pointer is the process's Java VM.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    run(&vm, |env| {
+        // SAFETY: the activity is a global reference that outlives `android_main`; a `JObject`
+        // does not delete it.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        call(env, &activity)
+    })
+}
+
+/// On the main window's activity, where one shows.
+fn with_shown<T>(
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    on_activity(&crate::runtime::current_app()?, call)
+}
+
+/// On the `ChatViews`, with a main window or none.
+fn with_views<T>(
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    // Not held across the call, which goes into the system.
+    let held = VIEWS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    let (vm, views) = &*held;
+    run(vm, |env| call(env, views.as_obj()))
+}
+
 impl ChatWindows for Windows {
     fn offered(&self) -> bool {
-        with(|env, activity| {
+        with_shown(|env, activity| {
             env.call_method(
                 activity,
                 jni_str!("largeScreen"),
@@ -95,7 +121,7 @@ impl ChatWindows for Windows {
     }
 
     fn open(&self, account: &str, conv: &str) -> bool {
-        let opened = with(|env, activity| {
+        let opened = with_shown(|env, activity| {
             let account = env.new_string(account)?;
             let conv = env.new_string(conv)?;
             env.call_method(
@@ -114,9 +140,9 @@ impl ChatWindows for Windows {
 
 /// Whether any chat has a window now.
 pub(crate) fn any_open() -> bool {
-    with(|env, activity| {
+    with_views(|env, views| {
         env.call_method(
-            activity,
+            views,
             jni_str!("hasChatWindows"),
             jni_sig!(() -> jboolean),
             &[],
@@ -128,9 +154,9 @@ pub(crate) fn any_open() -> bool {
 
 /// Whether a bubble is open or there are chat heads.
 pub(crate) fn other_views() -> bool {
-    with(|env, activity| {
+    with_views(|env, views| {
         env.call_method(
-            activity,
+            views,
             jni_str!("hasOtherChatViews"),
             jni_sig!(() -> jboolean),
             &[],
@@ -143,21 +169,16 @@ pub(crate) fn other_views() -> bool {
 /// Closes every chat window, as the process is about to end: Android would otherwise bring one
 /// back, and the app with it. Safe on any thread.
 pub(crate) fn close_all() {
-    with(|env, activity| {
-        env.call_method(activity, jni_str!("closeChatWindows"), jni_sig!("()V"), &[])?;
+    with_views(|env, views| {
+        env.call_method(views, jni_str!("closeChatWindows"), jni_sig!("()V"), &[])?;
         Ok(())
     });
 }
 
 /// Another account, or none: a window left from before is not followed into it.
 pub(crate) fn account_changed() {
-    with(|env, activity| {
-        env.call_method(
-            activity,
-            jni_str!("forgetChatWindows"),
-            jni_sig!("()V"),
-            &[],
-        )?;
+    with_views(|env, views| {
+        env.call_method(views, jni_str!("forgetChatWindows"), jni_sig!("()V"), &[])?;
         Ok(())
     });
 }
@@ -170,6 +191,18 @@ extern "system" fn Java_io_github_tnowad_zalor_ChatWindowActivity_nativeOpened<'
     _class: JClass<'local>,
 ) {
     OPENED.store(true, Ordering::SeqCst);
+}
+
+/// A bubble closed, or the last chat head went.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_BubbleActivity_nativeViewClosed<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    if let Err(e) = zalo_redact::catching(crate::runtime::view_closed) {
+        log::error!("chat views: {e:?}");
+    }
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

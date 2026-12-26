@@ -403,6 +403,11 @@ destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
 | Signed out while there is no activity | ends |
 | The session is revoked or the connection taken over, with no activity | ends |
 
+Where zalor stayed for something (a call, a chat window, and after one a bubble, a chat head or
+playback) and that ends later, it looks again after 10 seconds and ends only if nothing holds it
+still. A voice message paused with its media controls up counts as playback for 5 minutes. The
+rows above that are the user's own acts are immediate.
+
 In the last case, or with zalor merely out of sight, one notification (`StoppedNotice.java`) says
 that zalor has disconnected: Zalo is open elsewhere, or a new sign-in is needed. It names no
 account or chat, stays after the process ends, and goes when zalor is opened. Nothing reconnects
@@ -472,8 +477,11 @@ follow the model are installed in `runtime.rs` (`install_bridges`), or for `zalo
 Chat views outside the window work without one too. `runtime.rs` hands them the client
 (`host::set_client`) and the stored settings and zoom, `HeadlessStart` reports the font size and
 dark mode, chat heads are attached with the notifications, and `HeadlessHost` answers for chat
-windows Android brought back. A process that started with delivery off stays while a chat window
-is up. The list of hidden chats rules as in the window: nothing is named before it is known.
+windows Android brought back. With delivery on such a process stays; with delivery off it ends
+as a swiped-away app does, once two looks 10 s apart find no chat window or call. The list of
+hidden chats rules as in the window: nothing is named before it is known. A voice message played
+in a bubble, head or chat window has no media controls, with a main window or without: it pauses
+when that view leaves the screen.
 
 To confirm on a phone:
 
