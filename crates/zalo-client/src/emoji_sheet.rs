@@ -298,6 +298,11 @@ impl Cache {
         png.starts_with(b"\x89PNG").then_some(Sheet { index, png })
     }
 
+    /// Forgets the cached sheet, so that the next [`load`] downloads it again.
+    pub fn clear(&self) {
+        let _ = std::fs::remove_file(self.dir.join(INDEX_FILE));
+    }
+
     /// Stores `sheet`, replacing an older one.
     pub fn write(&self, sheet: &Sheet) -> std::io::Result<()> {
         let png_path = self
@@ -321,7 +326,7 @@ impl Cache {
 
 /// The built-in fallback table holds Zalo's own emoticons only (ASCII codes); the web client's
 /// table also has the Unicode emoji.
-fn is_partial(index: &SheetIndex) -> bool {
+pub fn is_partial(index: &SheetIndex) -> bool {
     index.cells.keys().all(|k| k.is_ascii())
 }
 

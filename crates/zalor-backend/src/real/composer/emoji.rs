@@ -1,14 +1,16 @@
 //! Loads Zalo's emoji sheet (docs/re/emoji.md) in the background at startup: from the cache, or
 //! else from the web client's CDN with a cookie-less transport (no session data is sent), then
-//! decodes it and hands it to the model as [`ClientEvent::EmojiSheetLoaded`]. Any failure is only
-//! logged; the UI keeps drawing emoji with its fonts.
+//! hands the model its source ([`ClientEvent::EmojiSheetLoaded`]): the compressed picture, which
+//! each window decodes for its own texture. A failure is logged and tried again later; until
+//! then the UI draws emoji with its fonts.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use zalo_client::CookieJar;
-use zalo_client::emoji_sheet::{self, SHEET_COLUMNS, Sheet, SheetIndex};
-use zalor_model::{ClientEvent, EmojiSheet};
+use zalo_client::emoji_sheet::{self, Cache, Fetch, SHEET_COLUMNS, Sheet, SheetIndex};
+use zalor_model::{ClientEvent, EmojiSheet, EmojiSheetSource};
 use zalor_ui::EventSink;
 
 use super::platform::Platform;
@@ -42,23 +44,47 @@ pub(in crate::real) fn spawn_load<P: Platform>(platform: &P, events: &EventSink)
         }
     };
     let events = events.clone();
-    tokio::spawn(async move {
-        let fallback = builtin_index();
-        let sheet = match emoji_sheet::load_with_fallback(&transport, Some(&cache), Some(&fallback))
-            .await
-        {
-            Ok(sheet) => sheet,
-            Err(e) => {
-                log::info!("Zalo's emoji sheet is not available, emoji use fonts: {e}");
-                return;
+    tokio::spawn(async move { keep_loading(&transport, &cache, &events).await });
+}
+
+/// The waits between attempts: a phone often starts before it has a network.
+const FIRST_RETRY: Duration = Duration::from_secs(30);
+const LAST_RETRY: Duration = Duration::from_mins(30);
+
+/// Loads the sheet and hands it on, trying until the full one is there: after a failure, and
+/// while only the built-in table's few cells are known.
+async fn keep_loading<F: Fetch>(fetch: &F, cache: &Cache, events: &EventSink) {
+    let fallback = builtin_index();
+    let mut wait = FIRST_RETRY;
+    let mut handed_partial = false;
+    loop {
+        match emoji_sheet::load_with_fallback(fetch, Some(cache), Some(&fallback)).await {
+            // A write or a download cut short would fail to decode in every window.
+            Ok(sheet) if !is_whole(&sheet.png) => {
+                cache.clear();
+                log::warn!("the emoji sheet is cut short");
             }
-        };
-        match tokio::task::spawn_blocking(move || decode(&sheet)).await {
-            Ok(Ok(sheet)) => super::emit_to(&events, ClientEvent::EmojiSheetLoaded(sheet)),
-            Ok(Err(e)) => log::warn!("cannot decode the emoji sheet: {e}"),
-            Err(e) => log::warn!("emoji sheet task failed: {e}"),
+            Ok(sheet) => {
+                let partial = emoji_sheet::is_partial(&sheet.index);
+                if !(partial && handed_partial) {
+                    let source = EmojiSheetSource::new(move || decode(&sheet));
+                    super::emit_to(events, ClientEvent::EmojiSheetLoaded(source));
+                }
+                if !partial {
+                    return;
+                }
+                handed_partial = true;
+            }
+            Err(e) => log::info!("Zalo's emoji sheet is not available yet: {e}"),
         }
-    });
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(LAST_RETRY);
+    }
+}
+
+/// Whether the PNG has its last chunk.
+fn is_whole(png: &[u8]) -> bool {
+    png.ends_with(b"IEND\xae\x42\x60\x82")
 }
 
 /// Decodes the PNG into the model's [`EmojiSheet`].
@@ -141,5 +167,96 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    /// A web with a page, a bundle and the sheet, each of which can be missing.
+    #[derive(Default)]
+    struct Web {
+        pages: std::sync::Mutex<HashMap<String, Vec<u8>>>,
+    }
+
+    impl Web {
+        fn serve(&self, url: &str, body: impl Into<Vec<u8>>) {
+            self.pages
+                .lock()
+                .unwrap()
+                .insert(url.to_owned(), body.into());
+        }
+    }
+
+    impl Fetch for Web {
+        async fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+            let pages = self.pages.lock().unwrap();
+            pages.get(url).cloned().ok_or_else(|| "offline".to_owned())
+        }
+    }
+
+    fn png() -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(102, 4, image::Rgba([1, 2, 3, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    fn cache(name: &str) -> (std::path::PathBuf, Cache) {
+        let dir = std::env::temp_dir().join(format!("zalor-emoji-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (dir.clone(), Cache::new(dir))
+    }
+
+    fn handed(events: &std::sync::mpsc::Receiver<ClientEvent>) -> Vec<EmojiSheetSource> {
+        events
+            .try_iter()
+            .filter_map(|e| match e {
+                ClientEvent::EmojiSheetLoaded(source) => Some(source),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sheet_that_could_not_be_had_is_tried_again() {
+        let web = Arc::new(Web::default());
+        let (dir, cache) = cache("retry");
+        let (events, received) = zalor_ui::event_channel();
+        let (fetch, held) = (web.clone(), cache.clone());
+        let task = tokio::spawn(async move { keep_loading(&*fetch, &held, &events).await });
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        assert!(
+            handed(&received).is_empty(),
+            "nothing to give while offline"
+        );
+        // The CDN answers, the web client's page still does not: the built-in cells, once.
+        let url = builtin_index().sheet_url;
+        web.serve(&url, png());
+        tokio::time::sleep(Duration::from_secs(4000)).await;
+        let partial = handed(&received);
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].load().unwrap().width, 102);
+        assert!(!task.is_finished(), "still looking for the full table");
+        task.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sheet_cut_short_is_fetched_again() {
+        let web = Arc::new(Web::default());
+        let (dir, cache) = cache("cut");
+        let url = builtin_index().sheet_url;
+        let whole = png();
+        web.serve(&url, &whole[..whole.len() - 4]);
+        let (events, received) = zalor_ui::event_channel();
+        let (fetch, held) = (web.clone(), cache.clone());
+        let task = tokio::spawn(async move { keep_loading(&*fetch, &held, &events).await });
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert!(handed(&received).is_empty());
+        assert!(cache.read().is_none(), "not left in the cache");
+        web.serve(&url, whole);
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        assert!(handed(&received).first().unwrap().load().is_ok());
+        task.abort();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1,8 +1,8 @@
 //! Emoji drawn from Zalo's sprite sheet, as the official clients draw them (docs/re/emoji.md).
 //!
-//! The client downloads the sheet at runtime and the model hands it over once
-//! ([`zalor_model::State::take_emoji_sheet`]); [`install`] uploads it as one texture. Text is laid
-//! out without knowing whether the sheet is there:
+//! The client downloads the sheet at runtime and the model keeps where it comes from
+//! ([`zalor_model::State::emoji_sheet`]); [`keep`] uploads it as one texture in every context.
+//! Text is laid out without knowing whether the sheet is there:
 //!
 //! - [`append`] puts every emoji cluster of a text in its own sections, drawn transparent: the
 //!   first character at the text size (so the line keeps its room), the rest of a sequence
@@ -26,7 +26,9 @@
 use crate::tokens::radius;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 mod faces;
 mod raster;
@@ -39,7 +41,7 @@ use egui::{
     Align2, Color32, ColorImage, Context, FontId, Id, Painter, Pos2, Rect, Response, Sense,
     TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
-use zalor_model::EmojiSheet;
+use zalor_model::{EmojiSheet, EmojiSheetSource, State};
 
 /// Font size of the hidden tail of an emoji sequence and of emoticon markers.
 pub const TAIL_SIZE: f32 = 1.0;
@@ -88,32 +90,135 @@ fn slot() -> Id {
     Id::unique("zalor-emoji-sheet")
 }
 
-/// Uploads `sheet` and makes it the one [`paint`] uses.
-pub fn install(ctx: &Context, mut sheet: EmojiSheet) {
+/// A sheet ready to upload: the picture, and the cell grid without its pixels.
+struct Prepared {
+    image: ColorImage,
+    grid: EmojiSheet,
+}
+
+/// Converts the pixels for the upload, and lets go of the client's copy.
+fn prepare(mut sheet: EmojiSheet) -> Option<Prepared> {
     let size = [sheet.width as usize, sheet.height as usize];
     if sheet.rgba.len() != size[0] * size[1] * 4 || sheet.cell_px() == 0 {
         log::warn!("ignoring a malformed emoji sheet");
-        return;
+        return None;
     }
     let image = ColorImage::from_rgba_unmultiplied(size, &sheet.rgba);
+    // Never read again (only the cell grid is).
+    sheet.rgba = Arc::from([]);
+    Some(Prepared { image, grid: sheet })
+}
+
+/// Uploads the sheet and makes it the one [`paint`] uses in `ctx`.
+fn upload(ctx: &Context, Prepared { image, grid }: Prepared) -> bool {
     let options = TextureOptions {
         mipmap_mode: Some(egui::TextureFilter::Linear),
         ..TextureOptions::LINEAR
     };
     let Some(texture) = crate::texture::load(ctx, "zalo-emoji-sheet", image, options) else {
-        return;
+        return false;
     };
-    let rows = sheet.height / sheet.cell_px();
-    // The texture owns the pixels now; `rgba` is never read again (only the cell grid is), so
-    // release the ~34 MB CPU copy instead of keeping it alive for the life of the app.
-    sheet.rgba = Arc::from([]);
+    let rows = grid.height / grid.cell_px();
     let installed = Arc::new(Installed {
         texture,
-        sheet,
+        sheet: grid,
         rows,
     });
     ctx.data_mut(|d| d.insert_temp(slot(), installed));
     ctx.request_repaint();
+    true
+}
+
+/// Uploads `sheet` at once.
+#[cfg(test)]
+pub fn install(ctx: &Context, sheet: EmojiSheet) {
+    if let Some(prepared) = prepare(sheet) {
+        upload(ctx, prepared);
+    }
+}
+
+/// How long after a sheet failed to load it is tried again, in seconds.
+const RETRY_AFTER: f64 = 60.0;
+
+/// What a context has done about the client's sheet.
+struct Keeping {
+    source: EmojiSheetSource,
+    step: Step,
+}
+
+enum Step {
+    Loading(Receiver<Option<Prepared>>),
+    /// Not before this time of the context's clock.
+    Failed(f64),
+    Done,
+}
+
+type Kept = Arc<Mutex<Option<Keeping>>>;
+
+/// Gives `ctx` the client's sheet. Call each frame of every surface that draws text: each
+/// context has textures of its own. It loads off the UI thread, once per context.
+pub fn keep(ctx: &Context, state: &State) {
+    let Some(source) = state.emoji_sheet() else {
+        return;
+    };
+    let kept = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Kept>(Id::unique("zalor-emoji-sheet-kept"))
+            .clone()
+    });
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = ctx.input(|i| i.time);
+    if let Some(keeping) = kept.as_mut().filter(|k| k.source == *source) {
+        match &keeping.step {
+            Step::Done => return,
+            Step::Failed(again) if now < *again => return,
+            Step::Failed(_) => {}
+            Step::Loading(loaded) => {
+                let prepared = match loaded.try_recv() {
+                    Err(TryRecvError::Empty) => return,
+                    Ok(prepared) => prepared,
+                    Err(TryRecvError::Disconnected) => None,
+                };
+                keeping.step = if prepared.is_some_and(|p| upload(ctx, p)) {
+                    Step::Done
+                } else {
+                    ctx.request_repaint_after(Duration::from_secs_f64(RETRY_AFTER));
+                    Step::Failed(now + RETRY_AFTER)
+                };
+                return;
+            }
+        }
+    }
+    *kept = Some(Keeping {
+        source: source.clone(),
+        step: Step::Loading(start_loading(ctx, source.clone())),
+    });
+}
+
+/// Loads on a thread of its own, which wakes `ctx` when it is done. A thread that cannot be
+/// started reads as a failed load.
+fn start_loading(ctx: &Context, source: EmojiSheetSource) -> Receiver<Option<Prepared>> {
+    let (done, loaded) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    let load = move || {
+        let prepared = source
+            .load()
+            .map_err(|e| log::warn!("cannot decode the emoji sheet: {e}"))
+            .ok()
+            .and_then(prepare);
+        // Nobody listens once the context has a newer sheet or is gone.
+        let _ = done.send(prepared);
+        ctx.request_repaint();
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = std::thread::Builder::new()
+        .name("zalor-emoji".into())
+        .spawn(load)
+    {
+        log::warn!("cannot load the emoji sheet: {e}");
+    }
+    #[cfg(target_arch = "wasm32")]
+    load();
+    loaded
 }
 
 /// The installed sheet, if any.
