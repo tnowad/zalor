@@ -94,8 +94,9 @@ All in `apps/zalor`, with one hook module in `zalor-ui` (`shell/`: `DesktopHooks
 `ShellRequest`, `ShellStatus`, `MessageNotice`), so the app crate needs no egui.
 
 - Single instance and command line: [launch.md](launch.md).
-- Tray: `ksni` (no GTK) on Linux, `tray-icon` on Windows and macOS. Without a tray host (GNOME
-  without AppIndicator) close-to-tray turns itself off; a host that appears later gets the icon,
+- Tray: `ksni` (no GTK) on Linux, `tray-icon` on Windows and macOS. On an X11 session with no
+  `StatusNotifierItem` host, zalor's own `XEmbed` icon instead ([linux.md](linux.md)). Without
+  either (GNOME without AppIndicator) close-to-tray turns itself off; a host that appears later gets the icon,
   and a window hidden in a tray that goes away is shown again.
 - Notifications and settings: [settings.md](settings.md). Sessions and service managers:
   [linux.md](linux.md).

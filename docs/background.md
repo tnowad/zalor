@@ -126,6 +126,7 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor/src/global_keys/portal.rs` | 1 | Global shortcuts | Requests to the window | Not of an account | - | - |
 | `apps/zalor/src/notify/toaster.rs` | 1 | The gallery's once-a-day note | A fixed sentence, no chat, no picture | Not of an account's content | Ends with the process | - |
 | `apps/zalor/src/tray/linux.rs` | 3 | Tray icon and menu | Unread count | Follows the status | Removed | Same |
+| `apps/zalor/src/tray/xembed.rs` | 1 | The X11 tray icon and its menu | Unread count, unread chats' names (none while locked) | Follows the status | Removed | Same |
 | `apps/zalor/src/notify/dbus.rs` | 4 | Notification clicks, activation tokens, replies and badge | Notifications, badge | `Msg::SignedOut` closes them; badge 0 | Ends with the process | Same |
 | `apps/zalor/src/notify/mod.rs` | 1 | The notifier thread | Notifications, sounds | `Msg::SignedOut` clears what waits and closes what shows | Ends with the process | Same |
 | `apps/zalor/src/notify/sound.rs` | 2 | Sounds and ringtone | Sound | Ringing stopped | Ends with the process | - |

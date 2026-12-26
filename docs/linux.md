@@ -15,6 +15,34 @@ is simply skipped.
 | Log priorities | `JOURNAL_STREAM` matching stderr (`src/startup/logging.rs`) | the plain `env_logger` format |
 | Start at login | a systemd user unit, else the XDG autostart entry (`src/startup/autostart.rs`, [settings.md](settings.md#start-at-login)) | n/a |
 
+## The tray
+
+zalor shows its icon in one of two kinds of tray, never both
+(`apps/zalor/src/tray/linux.rs`):
+
+| Tray | Bars | Used |
+| --- | --- | --- |
+| `StatusNotifierItem` (D-Bus) | KDE, Xfce, Cinnamon, Waybar and most Wayland bars, GNOME with the `AppIndicator` extension | whenever a watcher with a host is on the session bus |
+| `XEmbed` (`_NET_SYSTEM_TRAY`, `src/tray/xembed.rs`) | i3bar, Polybar, stalonetray, trayer and other old X11 trays; `snixembed` is not needed | only in an X11 session (`DISPLAY` set, no `WAYLAND_DISPLAY`) with no such host |
+
+On the `XEmbed` icon, a left click shows or hides the window and a right click opens a menu zalor
+draws itself (Escape, the arrows and Enter work too): show or hide, the unread chats, do not
+disturb, mute all and Quit. The other switches of the `StatusNotifierItem` menu are in Settings.
+There is no tooltip. The menu is set in the bundled Inter, so CJK letters and emoji in a chat's
+name show as boxes.
+
+Either icon counts for close-to-tray and `--minimized`. zalor follows a tray manager or panel that
+restarts, and moves the icon when a `StatusNotifierItem` host appears or leaves. With neither,
+close-to-tray turns itself off and a hidden window is shown again. A tray that comes up only after
+zalor gets the icon then, but a `--minimized` start has shown the window by that time.
+
+To try the `XEmbed` side on a private X server:
+
+```sh
+ZALOR_TEST_X11_DISPLAY=:99 dbus-run-session -- cargo test -p zalor tray::platform -- --ignored \
+    --skip hold_the_icon --test-threads=1
+```
+
 ## Signals
 
 The first `SIGTERM`, `SIGINT` or `SIGHUP` takes the same path as Quit in the tray: the window

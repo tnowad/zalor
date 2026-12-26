@@ -6,6 +6,10 @@ Trong **Cài đặt** > **Cài đặt chung**: **Đóng cửa sổ xuống khay 
 đóng cửa sổ, **Khởi động thu nhỏ xuống khay hệ thống** để zalor mở ngầm. Biểu tượng ở khay, Dock
 trên máy Mac và tiêu đề cửa sổ hiện số tin chưa đọc.
 
+Trên Linux, biểu tượng cũng hiện được trong khay kiểu cũ của i3bar và Polybar trên X11, không cần
+chương trình phụ. Bấm vào để hiện hoặc ẩn zalor; bấm chuột phải để xem tin chưa đọc, chế độ không
+làm phiền và Thoát.
+
 ## Âm thanh và phím tắt
 
 - **Cài đặt** > **Thông báo** > **Âm thanh**: mỗi loại thông báo một âm riêng.
