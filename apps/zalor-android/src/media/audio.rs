@@ -8,6 +8,7 @@ use jni::EnvUnowned;
 use jni::objects::{JClass, JShortArray, JString};
 use zalo_call_media::{FRAME_SAMPLES, PcmQueue};
 use zalor_backend::platform_media::ErrorSink;
+use zalor_ui::AudioRoute;
 
 use super::bridge;
 
@@ -78,6 +79,29 @@ pub(super) fn speaker_on() -> bool {
 pub(super) fn set_speaker(on: bool) {
     if let Err(e) = bridge::call_set("setSpeaker", on) {
         log::error!("cannot switch the loudspeaker: {e}");
+    }
+}
+
+/// `MediaBridge.audioRoutes`, unpacked (CallRoute.pack).
+pub(super) fn routes() -> (Option<AudioRoute>, Vec<AudioRoute>) {
+    let packed = bridge::call_int("audioRoutes").unwrap_or(0);
+    let current = usize::try_from((packed >> 8) - 1)
+        .ok()
+        .and_then(|i| AudioRoute::ALL.get(i).copied());
+    let all = AudioRoute::ALL
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| packed & (1 << i) != 0)
+        .map(|(_, route)| route)
+        .collect();
+    (current, all)
+}
+
+pub(super) fn pick_route(route: AudioRoute) {
+    let number = AudioRoute::ALL.iter().position(|r| *r == route);
+    let number = i32::try_from(number.unwrap_or(0)).unwrap_or(0);
+    if let Err(e) = bridge::call_with_int("pickAudioRoute", number) {
+        log::error!("cannot switch the call's sound: {e}");
     }
 }
 

@@ -131,6 +131,19 @@ pub(super) fn call_set(method: &str, value: bool) -> Result<(), String> {
     })
 }
 
+/// Calls a method that takes an `int` and returns nothing.
+pub(super) fn call_with_int(method: &str, value: i32) -> Result<(), String> {
+    with(|env, bridge| {
+        env.call_method(
+            bridge,
+            JNIString::new(method),
+            jni_sig!((jint) -> void),
+            &[JValue::Int(value)],
+        )?
+        .v()
+    })
+}
+
 /// Calls a method that takes nothing and returns a `boolean`.
 pub(super) fn call_bool(method: &str) -> Result<bool, String> {
     with(|env, bridge| {
