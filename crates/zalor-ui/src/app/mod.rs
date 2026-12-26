@@ -97,6 +97,8 @@ zalo_redact::redacted_debug!(
 /// Behind the lock nothing plays, and no chat video keeps a decoder.
 #[cfg(not(target_arch = "wasm32"))]
 fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
+    // Nor do files picked in a chat head and not sent wait out the lock.
+    crate::attach::drop_parked();
     crate::video_viewer::pause();
     let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
     core.dispatch_all(commands);

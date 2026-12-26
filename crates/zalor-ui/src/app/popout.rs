@@ -333,6 +333,26 @@ impl UiApp {
         &self.app_prefs
     }
 
+    /// The surface may no longer show its chat: what was picked for it is dropped.
+    pub(crate) fn surface_refuse_picks(&mut self) {
+        self.attach.refuse_picks();
+    }
+
+    /// The surface is closing. With `keep`, what was picked waits for the chat's next view.
+    pub(crate) fn surface_leave(&mut self, keep: bool) {
+        if keep {
+            self.attach.park_picks();
+        } else {
+            self.attach.refuse_picks();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.file_jobs.unfinished() {
+            crate::platform::deliver(crate::platform::Incoming::Notice(
+                crate::platform::Notice::NotDone,
+            ));
+        }
+    }
+
     /// One frame of `conv` on a surface. The caller has checked that it may be shown.
     pub(crate) fn surface_draw(
         &mut self,
@@ -354,6 +374,7 @@ impl UiApp {
         self.push_chat_prefs(&ctx);
         let commands = core.state_mut().load_apart(conv);
         core.dispatch_all(commands);
+        surface_notices(ui, core);
         self.popout_body(ui, core, conv);
         self.report_composer(core, by, conv);
         let before = core.state().active().cloned();
@@ -507,3 +528,32 @@ impl UiApp {
 #[cfg(test)]
 #[path = "popout_tests.rs"]
 mod tests;
+/// What the main window's banners would say of files saved, attached or refused: a surface has
+/// no banners, and the user is looking at it.
+fn surface_notices(ui: &mut Ui, core: &mut ModelCore) {
+    let state = core.state();
+    let info = state.info().map(crate::system_line::message);
+    let error = state.last_error().map(crate::system_line::message);
+    if info.is_none() && error.is_none() {
+        return;
+    }
+    let mut dismiss = [false; 2];
+    egui::Panel::top("zalor-surface-notices").show(ui, |ui| {
+        for (text, dismiss) in [info, error].into_iter().zip(&mut dismiss) {
+            let Some(text) = text else { continue };
+            ui.horizontal(|ui| {
+                let button = crate::components::button::Button::secondary(crate::i18n::t(
+                    "common.dismiss",
+                ));
+                *dismiss = button.show(ui).clicked();
+                ui.add(egui::Label::new(text).wrap());
+            });
+        }
+    });
+    if dismiss[0] {
+        core.state_mut().dismiss_info();
+    }
+    if dismiss[1] {
+        core.state_mut().dismiss_error();
+    }
+}

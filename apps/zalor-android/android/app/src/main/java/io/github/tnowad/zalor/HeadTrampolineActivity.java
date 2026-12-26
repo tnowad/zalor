@@ -60,6 +60,7 @@ public final class HeadTrampolineActivity extends Activity {
                             | Intent.FLAG_ACTIVITY_NO_ANIMATION));
         } catch (RuntimeException e) {
             WAITING.remove(what);
+            FileActions.couldNotStart();
             Log.w(TAG, "cannot leave the panel: " + e.getClass().getSimpleName());
         }
     }

@@ -417,6 +417,18 @@ impl Platform for Android {
         text
     }
 
+    fn hide_overlays(&self, on: bool) {
+        self.with_files(|env, files| {
+            env.call_method(
+                files,
+                jni_str!("hideOverlays"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(on)],
+            )?;
+            Ok(())
+        });
+    }
+
     fn discard(&self, files: &[PathBuf]) {
         for file in files {
             self.with_path(jni_str!("discard"), file);
@@ -574,6 +586,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeNotice<'local>(
         1 => Notice::SaveFailed,
         2 => Notice::Refused,
         4 => Notice::TooLarge,
+        5 => Notice::NotAttached,
         _ => Notice::NoApp,
     }));
 }

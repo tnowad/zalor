@@ -128,6 +128,8 @@ pub trait Platform: Send + Sync {
     fn forget_handed_out(&self) {}
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
+    /// Keeps other apps' windows off zalor's while a question must be read as it is drawn.
+    fn hide_overlays(&self, _on: bool) {}
 }
 
 static PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();
@@ -168,6 +170,10 @@ pub enum Notice {
     NoApp,
     /// The files shared or picked are too large together.
     TooLarge,
+    /// Picked files were dropped: their chat closed, locked or was left before they were sent.
+    NotAttached,
+    /// A save, open or share was dropped because its chat view closed first.
+    NotDone,
 }
 
 impl Notice {
@@ -179,6 +185,8 @@ impl Notice {
             Self::Refused => "platform.refused",
             Self::NoApp => "platform.no_app",
             Self::TooLarge => "platform.too_large",
+            Self::NotAttached => "platform.not_attached",
+            Self::NotDone => "platform.not_done",
         })
     }
 }

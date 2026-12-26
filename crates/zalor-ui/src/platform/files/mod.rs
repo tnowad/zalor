@@ -142,6 +142,17 @@ impl FileJobs {
         self.pending.clear();
     }
 
+    /// Whether a save, open or share is still waiting for its file.
+    pub(crate) fn unfinished(&self) -> bool {
+        !self.dialogs.is_empty()
+            || self.pending.iter().any(|p| {
+                matches!(
+                    p.job,
+                    Job::SaveAs(_) | Job::Export(_) | Job::Share | Job::OpenWith
+                )
+            })
+    }
+
     /// "Save to Downloads": the download itself, or on a phone (where the app's downloads are
     /// private) a copy in the phone's Downloads folder.
     pub(crate) fn download_to_folder(
@@ -222,10 +233,14 @@ impl FileJobs {
     /// Runs every frame: answers from save dialogs, and jobs whose download finished.
     pub fn poll(&mut self, ctx: &Context, state: &mut State) -> Vec<Command> {
         let mut commands = Vec::new();
-        if self.platform.is_some()
-            && let Some(notice) = crate::platform::take_notices().pop()
-        {
-            state.set_info(notice.text().to_owned());
+        if self.platform.is_some() {
+            let notices = crate::platform::take_notices();
+            if !notices.is_empty() {
+                ctx.request_repaint();
+            }
+            for notice in notices {
+                tell(state, notice.text());
+            }
         }
         let mut answered = Vec::new();
         for (i, (_, _, rx)) in self.dialogs.iter().enumerate() {
@@ -258,14 +273,14 @@ impl FileJobs {
                         conv: conv.clone(),
                         image,
                     })),
-                    Err(e) => state.set_info(tf("files.err", &[("e", &e.to_string())])),
+                    Err(e) => tell(state, &tf("files.err", &[("e", &e.to_string())])),
                 }
                 continue;
             }
             match run(ctx, self.platform.as_deref(), &p, &path) {
-                Ok(Some(info)) => state.set_info(info),
+                Ok(Some(info)) => tell(state, &info),
                 Ok(None) => {}
-                Err(e) => state.set_info(tf("files.err", &[("e", e.as_str())])),
+                Err(e) => tell(state, &tf("files.err", &[("e", e.as_str())])),
             }
         }
         if !waiting.is_empty() {
@@ -274,6 +289,21 @@ impl FileJobs {
         self.pending = waiting;
         commands
     }
+}
+
+/// How many results the banner holds at once.
+const TOLD: usize = 4;
+
+/// Adds `text` to the info banner: one result does not hide another.
+fn tell(state: &mut State, text: &str) {
+    let mut lines: Vec<&str> = state.info().map_or_else(Vec::new, |i| i.lines().collect());
+    if lines.contains(&text) {
+        return;
+    }
+    lines.push(text);
+    let from = lines.len().saturating_sub(TOLD);
+    let all = lines[from..].join("\n");
+    state.set_info(all);
 }
 
 fn edit_request_id() -> egui::Id {
@@ -437,6 +467,15 @@ fn spawn_save(_name: &str) -> Receiver<SaveAnswer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_result_does_not_hide_another() {
+        let mut state = State::default();
+        for text in ["a", "b", "a", "c", "d", "e"] {
+            tell(&mut state, text);
+        }
+        assert_eq!(state.info(), Some("b\nc\nd\ne"));
+    }
     use zalor_model::{Account, ClientEvent, UserId};
 
     fn signed_in() -> State {

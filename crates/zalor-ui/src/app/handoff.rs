@@ -49,6 +49,15 @@ pub(crate) fn call_question(ctx: &egui::Context, name: &str, video: bool) -> Opt
         .0
 }
 
+fn guard_question(on: bool) {
+    static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if GUARDED.swap(on, std::sync::atomic::Ordering::Relaxed) != on
+        && let Some(platform) = crate::platform::get()
+    {
+        platform.hide_overlays(on);
+    }
+}
+
 impl UiApp {
     /// The main window, signed in and unlocked: does what a surface asked for.
     pub(super) fn run_handoff(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -117,6 +126,9 @@ impl UiApp {
     }
 
     fn ask_call(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        // The activity is a native one, so it cannot refuse covered touches itself: other apps'
+        // windows are kept off it while the question is up (Android 12 and later).
+        guard_question(self.asking_call.is_some());
         let Some((conv, video)) = self.asking_call.clone() else {
             return;
         };

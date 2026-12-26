@@ -67,6 +67,7 @@ public final class FileActions {
     private static final int NOTICE_REFUSED = 2;
     private static final int NOTICE_NO_APP = 3;
     private static final int NOTICE_TOO_LARGE = 4;
+    private static final int NOTICE_NOT_ATTACHED = 5;
 
     private static final int MAX_FILES = 50;
     private static final long MAX_FILE_BYTES = 1024L * 1024 * 1024;
@@ -132,6 +133,18 @@ public final class FileActions {
                 delete(new File(shared(), "in"));
                 expireOut();
             }
+        }
+    }
+
+    /** What a chat head asked for could not be started. */
+    static void couldNotStart() {
+        nativeNotice(NOTICE_NO_APP);
+    }
+
+    /** Called from the Rust thread. Before Android 12 there is no such call. */
+    public void hideOverlays(boolean on) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            activity.runOnUiThread(() -> activity.getWindow().setHideOverlayWindows(on));
         }
     }
 
@@ -208,6 +221,9 @@ public final class FileActions {
                 if (!nativePicked(request, paths)) {
                     for (String path : paths) {
                         discard(path);
+                    }
+                    if (paths.length > 0) {
+                        nativeNotice(NOTICE_NOT_ATTACHED);
                     }
                 }
             });

@@ -118,6 +118,9 @@ public final class HeadFiles {
 
     public void speak(String text) {}
 
+    /** The question this guards is only drawn in the main window. */
+    public void hideOverlays(boolean on) {}
+
     public int textActions() {
         return 0;
     }

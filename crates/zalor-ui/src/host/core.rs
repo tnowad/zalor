@@ -240,6 +240,10 @@ impl SurfaceCore {
                 if why != Blocked::AccountGone {
                     self.app.surface_rest(&mut core, self.id, &self.conv);
                 }
+                if why.closes() || matches!(why, Blocked::LockSet | Blocked::RestoredLock) {
+                    self.app.surface_refuse_picks();
+                    crate::attach::drop_parked();
+                }
                 core.forget_surface(self.id);
                 self.top = None;
                 drop(core);
@@ -354,6 +358,8 @@ impl Drop for SurfaceCore {
             core.dispatch(command);
         }
         core.forget_surface(self.id);
+        let keep = self.gate(core.state()).is_ok();
+        self.app.surface_leave(keep);
         let now = core.state().account().map(|a| a.user_id.as_str());
         if now == self.account.as_deref() {
             self.app.surface_rest(&mut core, self.id, &self.conv);
