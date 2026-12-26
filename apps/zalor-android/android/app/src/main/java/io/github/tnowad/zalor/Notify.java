@@ -72,6 +72,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private Activity activity;
     private boolean resumed;
     private boolean serviceWanted;
+    /** Started with no activity, and Rust has not yet asked for the service itself. */
+    private boolean held;
     private boolean serviceRunning;
     private boolean serviceForeground;
     private boolean permissionWanted;
@@ -106,9 +108,27 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         home = new HomeSurfaces(this, this.context);
     }
 
-    /** Null in a process the activity never started: the native library is not loaded then. */
+    /** Null in a process where neither the activity nor {@link HeadlessStart} attached it. */
     static synchronized Notify get() {
         return instance;
+    }
+
+    /**
+     * For a start by {@link HeadlessStart}, before the Rust side. The service that asks is in
+     * the foreground, and stays until Rust has said once that it is wanted: until the account is
+     * back, it would say it is not.
+     */
+    static synchronized void attachWithoutActivity(Context context) {
+        if (instance != null) {
+            return;
+        }
+        instance = new Notify(context);
+        instance.serviceWanted = true;
+        instance.held = true;
+        instance.calls.attach();
+        instance.home.attach();
+        nativeAttach(instance);
+        instance.watchSystem();
     }
 
     static synchronized void attach(Activity activity, boolean freshStart) {
@@ -457,6 +477,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     public synchronized void service(boolean wanted) {
+        if (wanted) {
+            held = false;
+        } else if (held) {
+            return;
+        }
         serviceWanted = wanted;
         syncService();
     }
