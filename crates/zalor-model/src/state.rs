@@ -324,8 +324,8 @@ pub struct State {
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
     unread_marks: HashMap<ConvId, msg_actions::UnreadMark>,
-    /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
-    emoji_sheet: Option<crate::emoji::EmojiSheet>,
+    /// Where Zalo's emoji sheet comes from, once the client has it.
+    emoji_sheet: Option<crate::emoji::EmojiSheetSource>,
     presence: Presence,
     /// Mentions, hidden chats, labels and the in-flight list actions ([`crate::list_actions`]).
     list: crate::list_actions::ListMeta,
@@ -565,9 +565,9 @@ impl State {
         })
     }
 
-    /// Takes the emoji sheet the client delivered, once (the UI keeps it as a texture).
-    pub fn take_emoji_sheet(&mut self) -> Option<crate::emoji::EmojiSheet> {
-        self.emoji_sheet.take()
+    /// Zalo's emoji sheet, for every window to load ([`crate::emoji::EmojiSheetSource`]).
+    pub fn emoji_sheet(&self) -> Option<&crate::emoji::EmojiSheetSource> {
+        self.emoji_sheet.as_ref()
     }
 
     /// Starts (or restarts, after expiry) QR login.

@@ -86,7 +86,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/files/media.rs` | 3 | Picture cache reads and writes | Shared picture cache | `Fence::write` | Aborted | Shared cache, removed at sign-out |
 | `crates/zalor-backend/src/real/files/mod.rs` | 5 | File save and open | User's folder, `media/<uid>/` | `Fence::write`, tracked and fenced | Partial files swept at start | Per sign-in |
 | `crates/zalor-backend/src/real/files/tasks.rs` | 2 | The registry of cancellable downloads | - | `fenced` | Aborted | - |
-| `crates/zalor-backend/src/real/composer/emoji.rs` | 2 | Emoji sheet, public | Shared cache, event | Not of an account | Runtime ends | Not of an account |
+| `crates/zalor-backend/src/real/composer/emoji.rs` | 1 | Emoji sheet, public; tried again with backoff until the full one is there | Shared cache, event | Not of an account | Runtime ends | Not of an account |
 | `crates/zalor-backend/src/real/todo/mod.rs` | 6 | To-do board and setting | `todo/`, session, events | `Fence::write`; session not saved after `zalor logout` | Runtime ends | Per sign-in |
 | `crates/zalor-backend/src/real/stores/draft_store.rs` | 1 | Draft file writes | `drafts/` | Writer closed and waited for | Last write may be lost | Per uid |
 | `crates/zalor-backend/src/real/stores/versions_live.rs` | 2 | List versions writes | `settings-cache/` | Writer closed and waited for | Last write may be lost | Per uid |
@@ -187,6 +187,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/media/voice.rs` | 1 | Voice recorder | Recording in memory | `drop_recording` | Lost | Same |
 | `crates/zalor-ui/src/platform/android_a11y.rs` | 3 | TalkBack and mouse input from Android | Input to the window; reads only what is drawn | Follows the views | Ends with the process | Same |
 | `crates/zalor-ui/src/platform/android_window.rs` | 8 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
+| `crates/zalor-ui/src/stickers/emoji_art/mod.rs` | 1 | Decodes the emoji sheet for one context | A texture in that context | Not of an account | Ends with the process | Not of an account |
 | `crates/zalor-ui/src/stickers/maker/mod.rs` | 1 | Reads a picture for a new sticker | Memory | Dialog dropped: the picture is lost | - | Same |
 | `crates/zalor-ui/src/platform/desktop_mode.rs` | 1 | The system's keyboard shortcut helper asks for the list of keys | Action names and keys | Not of an account | - | - |
 | `crates/zalor-ui/src/platform/android_phone.rs` | 1 | The native method for the contact picker | A contact picked on the phone, to the composer of the chat it was picked for | A pick for another account is dropped | Ends with the process | Same |
