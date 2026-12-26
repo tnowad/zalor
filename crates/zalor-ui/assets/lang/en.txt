@@ -3977,3 +3977,14 @@ when.tomorrow_morning = Tomorrow morning
 when.next_monday = Next Monday
 when.understood = = {when}
 when.bad = Not understood. Try "tomorrow 9am" or "25/12 14:30".
+
+# Android: the phone's contacts and file picker.
+phone.add_contact = Add to phone contacts
+phone.pin_call = Add call shortcut to home screen
+phone.from_contacts = From phone contacts
+phone.call_title = Call?
+phone.call_body = Start a voice call with {name}?
+phone.call_confirm = Call
+phone.documents = Show downloads in the file picker
+phone.documents_hint = Other apps can then pick files you downloaded in zalor, sorted by date. Hidden chats and chats that block sharing are left out.
+phone.documents_passcode = Not available while zalor has a passcode.
