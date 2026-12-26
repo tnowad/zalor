@@ -19,14 +19,19 @@ public final class CallService extends Service {
             Services.giveUp(this, CallNotify.ID_CALL_SERVICE);
             return START_NOT_STICKY;
         }
-        Notification notification = new Notification.Builder(this, Notify.CHANNEL_SERVICE)
-                .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("zalor")
-                .setContentText(notify.calls.inCallText)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .setOngoing(true)
-                .setContentIntent(notify.openIntent(null))
-                .build();
+        // The system takes the call style only from a service in the foreground; a phone that
+        // refuses it gets the plain notification.
+        if (!foreground(notify.calls.serviceNotification(true))
+                && !foreground(notify.calls.serviceNotification(false))) {
+            // The app left the foreground, or the permission was taken back, in the meantime.
+            Services.giveUp(this, CallNotify.ID_CALL_SERVICE);
+            return START_NOT_STICKY;
+        }
+        notify.calls.callServiceStarted();
+        return START_NOT_STICKY;
+    }
+
+    private boolean foreground(Notification notification) {
         try {
             if (Build.VERSION.SDK_INT >= 30) {
                 startForeground(CallNotify.ID_CALL_SERVICE, notification,
@@ -34,13 +39,10 @@ public final class CallService extends Service {
             } else {
                 startForeground(CallNotify.ID_CALL_SERVICE, notification);
             }
+            return true;
         } catch (RuntimeException e) {
-            // The app left the foreground, or the permission was taken back, in the meantime.
-            Services.giveUp(this, CallNotify.ID_CALL_SERVICE);
-            return START_NOT_STICKY;
+            return false;
         }
-        notify.calls.callServiceStarted();
-        return START_NOT_STICKY;
     }
 
     @Override

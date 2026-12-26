@@ -74,7 +74,7 @@ fn in_hand() -> Option<Offered> {
 
 pub(crate) fn install() {
     media_hub::hub().set_listener(move || {
-        // Calls have their own controls (CallService, CallPip); videos pause with the window.
+        // Calls have their own controls (CallService, Pip); videos pause with the window.
         let now = media_hub::hub()
             .now()
             .filter(|n| n.kind == MediaKind::Voice);

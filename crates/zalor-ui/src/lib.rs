@@ -68,6 +68,7 @@ pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
 pub use settings::desktop_prefs;
 pub use settings::screenshot_keys;
+pub use shell::call_surface;
 pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
@@ -165,7 +166,10 @@ pub use app_prefs::{
     AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
 };
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
-pub use calls::{CallControls, Capture, call_controls, set_call_controls, set_picture_in_picture};
+pub use calls::{
+    CallControls, Capture, FullScreenCalls, call_controls, set_call_controls,
+    set_full_screen_calls, set_picture_in_picture,
+};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

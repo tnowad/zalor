@@ -424,8 +424,8 @@ for each process.
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
 chats, app lock). A change of default network or leaving Doze asks the connection to reconnect
-(`Command::NetworkChanged`). Incoming calls can be accepted or declined from the notification;
-a running call has its own foreground service (`android-media.md`).
+(`Command::NetworkChanged`). Incoming calls ring with a notification and a call screen over the lock screen;
+a running call has its own foreground service (`android-media.md`, "The call surfaces").
 
 To confirm on a device: delivery over hours with the screen off (Doze can delay it, and some
 vendors kill foreground services anyway), battery use in the background (including that the

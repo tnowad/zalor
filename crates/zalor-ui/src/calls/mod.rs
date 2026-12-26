@@ -52,6 +52,27 @@ pub(crate) fn picture_in_picture() -> bool {
     PICTURE_IN_PICTURE.load(Ordering::Relaxed)
 }
 
+/// A phone's permission to show an incoming call over the whole screen, which the user can take
+/// back (Android 14 and later).
+#[derive(Clone, Copy, Debug)]
+pub struct FullScreenCalls {
+    pub allowed: fn() -> bool,
+    /// The system's page where it is given.
+    pub open_settings: fn(),
+}
+
+static FULL_SCREEN: OnceLock<FullScreenCalls> = OnceLock::new();
+
+/// Installs the permission's state; later calls are ignored.
+pub fn set_full_screen_calls(calls: FullScreenCalls) {
+    let _ = FULL_SCREEN.set(calls);
+}
+
+/// The installed permission, `None` where there is none.
+pub(crate) fn full_screen_calls() -> Option<&'static FullScreenCalls> {
+    FULL_SCREEN.get()
+}
+
 static CONTROLS: OnceLock<CallControls> = OnceLock::new();
 
 /// Installs the controls; later calls are ignored.

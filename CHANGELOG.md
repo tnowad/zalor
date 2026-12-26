@@ -95,6 +95,12 @@
   notification has "Disconnect", which stops it until zalor is opened again.
 - A running call goes on when Android destroys zalor's window; its camera is shut until zalor
   is open again.
+- Incoming calls take the screen, also over the lock screen, with Answer, Decline, Message and,
+  for video, answering without the camera. Answering needs no unlock and shows no chats.
+- A running call has a notification with a timer, mute, loudspeaker and hang up.
+- A missed call offers "Call back" and "Message".
+- Picture in picture opens by itself on leaving a call, and not at all while the app is locked
+  or for a hidden chat.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor and on the lock screen, under media controls

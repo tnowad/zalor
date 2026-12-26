@@ -102,6 +102,7 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            ("activity", ".IncomingCallActivity", false),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatsWidget", false),
