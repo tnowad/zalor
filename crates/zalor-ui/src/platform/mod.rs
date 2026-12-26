@@ -15,6 +15,10 @@ pub(crate) mod android;
 #[cfg(target_os = "android")]
 pub(crate) mod android_a11y;
 #[cfg(target_os = "android")]
+mod android_bridges;
+#[cfg(target_os = "android")]
+pub use android_bridges::install_process_bridges;
+#[cfg(target_os = "android")]
 pub(crate) mod android_ime;
 #[cfg(target_os = "android")]
 pub(crate) mod android_window;

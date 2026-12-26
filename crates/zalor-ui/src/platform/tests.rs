@@ -281,3 +281,14 @@ fn native_methods_do_not_use_the_logging_policies_of_the_jni_crate() {
     }
     assert!(found.is_empty(), "{found:?}");
 }
+
+/// A bridge installed with the window is missing from a process the Android service started.
+#[test]
+fn no_bridge_is_installed_with_the_window() {
+    // platform/android.rs is the activity's window: `launch_android` and what it draws.
+    let window = include_str!("android.rs");
+    assert!(
+        !window.contains("::install("),
+        "install process-wide bridges in android_bridges::install_process_bridges"
+    );
+}
