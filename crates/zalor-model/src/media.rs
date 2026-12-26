@@ -7,6 +7,7 @@ pub(crate) mod file_types;
 pub mod gif;
 pub mod hub;
 pub mod my_stickers;
+pub mod reaction_burst;
 pub mod retention;
 pub mod sticker;
 pub mod transfer;

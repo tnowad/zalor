@@ -77,6 +77,7 @@ fn plain_notice(conv: ConvId, text: String, at: Timestamp) -> MessageNotice {
         // Asked for by the user: a muted chat's reaches them too.
         kind: NoticeKind::Snooze,
         private: false,
+        picture: None,
     }
 }
 

@@ -62,6 +62,7 @@ use egui::Sense;
 use egui::Stroke;
 use egui::Ui;
 use egui::Vec2;
+use egui::emath::TSTransform;
 use egui::vec2;
 use zalor_model::ConvId;
 use zalor_model::DeliveryStatus;
@@ -398,6 +399,7 @@ pub(super) fn paint_row(
     }
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
+    crate::reaction_burst::note_row(ui, group.iter().map(|m| m.uid), bubble, react_rect(bubble));
     if msg_select::multi_active(ui.ctx()) {
         // Selection mode: the whole row toggles; no hover buttons or menu.
         msg_select::row_overlay(ui, m.uid, rect, bubble);
@@ -524,6 +526,37 @@ pub(super) fn retry_target(ui: &Ui, m: &Message, rect: Rect) -> Option<LogAction
     retry.clicked().then_some(LogAction::Retry(local_id))
 }
 
+/// The reaction chip under `bubble`; whether it was clicked.
+fn paint_reactions(ui: &Ui, state: &State, m: &Message, spec: RowSpec, bubble: Rect) -> bool {
+    let right = if spec.touch {
+        react_target(ui.ctx(), bubble, true).min.x - 2.0
+    } else {
+        react_rect(bubble).min.x - 4.0
+    };
+    let start = ui.ctx().graphics_mut(|g| g.entry(ui.layer_id()).next_idx());
+    let chip = reactions::paint_chip(
+        ui,
+        state,
+        ui.scope_id().with(("reactions", m.uid)),
+        &m.reactions,
+        right,
+        bubble.max.y,
+        CHIP_HEIGHT,
+    );
+    let scale = crate::reaction_burst::chip_scale(ui.ctx(), m.uid);
+    if (scale - 1.0).abs() > f32::EPSILON {
+        // About its right end, towards the react button.
+        let pivot = Pos2::new(right, bubble.max.y).to_vec2();
+        let about = TSTransform::new(pivot * (1.0 - scale), scale);
+        ui.ctx().graphics_mut(|g| {
+            let list = g.entry(ui.layer_id());
+            let end = list.next_idx();
+            list.transform_range(start, end, about);
+        });
+    }
+    chip.is_some_and(|chip| chip.clicked())
+}
+
 /// Under the bubble: the reaction chip left of the react button's place on the bottom edge, the
 /// send time row of media, and the delivery-status pill.
 pub(super) fn paint_below(
@@ -537,22 +570,7 @@ pub(super) fn paint_below(
     let p = theme::palette(ui);
     let painter = ui.painter();
     let mut actions = Vec::new();
-    if layout.reactions.is_some()
-        && let Some(chip) = reactions::paint_chip(
-            ui,
-            state,
-            ui.scope_id().with(("reactions", m.uid)),
-            &m.reactions,
-            if spec.touch {
-                react_target(ui.ctx(), bubble, true).min.x - 2.0
-            } else {
-                react_rect(bubble).min.x - 4.0
-            },
-            bubble.max.y,
-            CHIP_HEIGHT,
-        )
-        && chip.clicked()
-    {
+    if layout.reactions.is_some() && paint_reactions(ui, state, m, spec, bubble) {
         actions.push(LogAction::ShowReactions(m.uid));
     }
     let media_meta = layout.meta.as_ref().filter(|_| !layout.framed);

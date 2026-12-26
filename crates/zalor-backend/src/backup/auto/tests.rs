@@ -15,6 +15,7 @@ struct TestHost {
     fs: FsHost,
     metered: AtomicBool,
     failures: AtomicUsize,
+    worked: Mutex<Vec<Option<Work>>>,
     corrupt: AtomicBool,
     secrets: MemorySecrets,
     /// The system has no secret store.
@@ -76,6 +77,9 @@ impl Host for Arc<TestHost> {
     }
     fn failed(&self) {
         self.failures.fetch_add(1, Ordering::SeqCst);
+    }
+    fn working(&self, work: Option<Work>) {
+        self.worked.lock().unwrap().push(work);
     }
 }
 
@@ -275,6 +279,9 @@ fn backups_are_checked_pruned_tested_and_sealed() {
     assert_eq!(rig.run(wrong), Outcome::WrongPassphrase);
     let right = || Password("correct horse".into());
     assert_eq!(rig.run(Request::Test(right())), Outcome::Tested);
+    // A test is not announced; what writes or brings back chats is, from start to end.
+    let told = std::mem::take(&mut *rig.host.worked.lock().unwrap());
+    assert!(told.ends_with(&[None]) && !told.contains(&Some(Work::Restore)));
     let drafts = rig.root.join("data/drafts/42.json");
     fs::write(&drafts, b"newer").unwrap();
     assert_eq!(
@@ -286,6 +293,10 @@ fn backups_are_checked_pruned_tested_and_sealed() {
     assert_eq!(
         rig.restored.lock().unwrap()["u:1"].text.text,
         "my draft".to_owned()
+    );
+    assert_eq!(
+        *rig.host.worked.lock().unwrap(),
+        [Some(Work::Restore), None]
     );
     // The passphrase is not kept.
     let kept = fs::read_to_string(rig.root.join("data/auto-backup/42.json")).unwrap();

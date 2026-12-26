@@ -3,12 +3,13 @@ package io.github.tnowad.zalor;
 import android.app.Notification;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 
 /**
  * Keeps the microphone and camera of a running call while the app is in the background. It does
- * no work: the audio and the connection are the Rust side's. {@link Notify} starts and stops it.
+ * no work: the audio and the connection are the Rust side's. {@link CallNotify} starts and stops it.
  */
 public final class CallService extends Service {
     @Override
@@ -16,38 +17,51 @@ public final class CallService extends Service {
         Notify notify = Notify.get();
         if (notify == null) {
             // A new process: the activity that held the connection is gone.
-            Services.giveUp(this, Notify.ID_CALL_SERVICE);
+            Services.giveUp(this, CallNotify.ID_CALL_SERVICE);
             return START_NOT_STICKY;
         }
-        Notification notification = new Notification.Builder(this, Notify.CHANNEL_SERVICE)
-                .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("zalor")
-                .setContentText(notify.inCallText)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .setOngoing(true)
-                .setContentIntent(notify.openIntent(null))
-                .build();
+        // The system takes the call style only from a service in the foreground; a phone that
+        // refuses it gets the plain notification.
+        int types = CallNotify.callServiceTypes(this);
+        boolean started = foreground(notify, types);
+        // From the background a call the system knows may be refused the microphone and camera
+        // types: it keeps the phone call type, and gets the others when a screen shows.
+        if (!started && Build.VERSION.SDK_INT >= 29 && CallTelecom.routing()) {
+            types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
+            started = foreground(notify, types);
+        }
+        if (!started) {
+            // The app left the foreground, or the permission was taken back, in the meantime.
+            Services.giveUp(this, CallNotify.ID_CALL_SERVICE);
+            return START_NOT_STICKY;
+        }
+        notify.calls.callServiceStarted(types);
+        return START_NOT_STICKY;
+    }
+
+    private boolean foreground(Notify notify, int types) {
+        return foreground(notify.calls.serviceNotification(true), types)
+                || foreground(notify.calls.serviceNotification(false), types);
+    }
+
+    private boolean foreground(Notification notification, int types) {
         try {
             if (Build.VERSION.SDK_INT >= 30) {
-                startForeground(Notify.ID_CALL_SERVICE, notification,
-                        Notify.callServiceTypes(this));
+                startForeground(CallNotify.ID_CALL_SERVICE, notification, types);
             } else {
-                startForeground(Notify.ID_CALL_SERVICE, notification);
+                startForeground(CallNotify.ID_CALL_SERVICE, notification);
             }
+            return true;
         } catch (RuntimeException e) {
-            // The app left the foreground, or the permission was taken back, in the meantime.
-            Services.giveUp(this, Notify.ID_CALL_SERVICE);
-            return START_NOT_STICKY;
+            return false;
         }
-        notify.callServiceStarted();
-        return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
         Notify notify = Notify.get();
         if (notify != null) {
-            notify.callServiceStopped();
+            notify.calls.callServiceStopped();
         }
         super.onDestroy();
     }

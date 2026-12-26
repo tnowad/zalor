@@ -515,15 +515,20 @@ impl<P: Platform> Runner<P> {
     /// channel closes in [`Self::end_session`].
     pub(in crate::real) fn start_calls(&mut self, live: &Arc<Live<P::Transport>>) {
         let (tx, rx) = mpsc::unbounded_channel();
+        let audio = call::CpalIo;
+        // The scripted client must not depend on the sound devices of the machine it is tested
+        // on: with `call-audio` and none there, every call is refused.
+        #[cfg(test)]
+        let audio = crate::real::tests::TestAudio::instead_of(audio);
         let driver = call::CallDriver::new(
             live.imei.clone(),
             live.events.clone(),
             |id| map::conv_id(ThreadKind::User, id),
-            call::CpalIo,
+            audio,
         )
         .with_video(self.video.clone(), crate::video::SystemCamera);
         let signals = Arc::new(call::LiveSignals { live: live.clone() });
-        tokio::spawn(driver.run(signals, rx));
+        self.call_task = Some(tokio::spawn(driver.run(signals, rx)));
         let _ = live.call_task.set(tx.downgrade());
         self.calls = Some(tx);
     }

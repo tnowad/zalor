@@ -1,8 +1,11 @@
 //! `zalor icons extract <Zalo install>`: copies the icons of the user's own Zalo PC into zalor's
-//! data directory, for the app to draw ([`zalor_model::zalo_icons`]).
+//! data directory, for the app to draw ([`zalor_model::zalo_icons`]), and the timing of its
+//! reaction burst.
 //!
 //! The install is untrusted data: nothing in it is run, sizes are capped and every offset of the
 //! binary font is bounds-checked.
+
+mod burst;
 
 pub use crate::cli::IconsCmd;
 use std::collections::HashMap;
@@ -14,6 +17,8 @@ use zalor_model::zalo_icons as set;
 
 /// Largest file read from the install.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
+/// The main bundle, which holds the burst, is larger (23 MB in 26.x).
+const MAX_BUNDLE: u64 = 64 * 1024 * 1024;
 
 pub fn run(cmd: &IconsCmd) -> anyhow::Result<()> {
     let IconsCmd::Extract(args) = cmd;
@@ -30,6 +35,9 @@ pub fn run(cmd: &IconsCmd) -> anyhow::Result<()> {
         set::FILE_ICONS.len(),
         out.display()
     );
+    if report.burst {
+        println!("and Zalo's reaction burst");
+    }
     if !report.missing.is_empty() {
         println!(
             "not in this version (zalor's own are used): {}",
@@ -42,6 +50,7 @@ pub fn run(cmd: &IconsCmd) -> anyhow::Result<()> {
 struct Report {
     glyphs: usize,
     files: usize,
+    burst: bool,
     missing: Vec<String>,
 }
 
@@ -89,9 +98,23 @@ fn extract(source: &Path, out: &Path) -> anyhow::Result<Report> {
         files.push(serde_json::json!({ "kind": kind, "zalo": stem }));
     }
     write(&out.join(set::FONT), &font)?;
+    let burst = match find_hashed(&dist, "compact-app-pc", "js")? {
+        Some(path) => {
+            burst::from_bundle(&String::from_utf8_lossy(&read_at_most(&path, MAX_BUNDLE)?))
+        }
+        None => None,
+    };
+    if let Some(art) = &burst {
+        write(&out.join(set::BURST), &serde_json::to_vec(art)?)?;
+    } else {
+        // One of an earlier version would outlive the rest of the set.
+        let _ = std::fs::remove_file(out.join(set::BURST));
+        missing.push("reaction burst".to_owned());
+    }
     let report = Report {
         glyphs: map.len(),
         files: files.len(),
+        burst: burst.is_some(),
         missing,
     };
     let manifest = serde_json::json!({
@@ -144,10 +167,14 @@ fn find_hashed(dir: &Path, stem: &str, ext: &str) -> anyhow::Result<Option<PathB
 }
 
 fn read(path: &Path) -> anyhow::Result<Vec<u8>> {
+    read_at_most(path, MAX_FILE)
+}
+
+fn read_at_most(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
     let len = std::fs::metadata(path)
         .with_context(|| format!("reading {}", path.display()))?
         .len();
-    if len > MAX_FILE {
+    if len > max {
         bail!("{} is too large", path.display());
     }
     std::fs::read(path).with_context(|| format!("reading {}", path.display()))

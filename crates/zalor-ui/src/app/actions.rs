@@ -759,6 +759,9 @@ impl UiApp {
     /// Whether a shortcut pressed now acts: behind a dialog or a viewer only those that leave
     /// the chat alone do, and the palette's own key, which closes it.
     pub(super) fn shortcut_is_ours(&self, ctx: &egui::Context, action: Action) -> bool {
+        if !crate::shortcuts::offered(action, cfg!(target_os = "android")) {
+            return false;
+        }
         !crate::front::window_covered(ctx)
             || matches!(
                 action,

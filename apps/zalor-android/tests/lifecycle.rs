@@ -1,0 +1,168 @@
+//! The rules for how long the process lives, run on the build machine.
+
+#[path = "../src/lifecycle.rs"]
+mod lifecycle;
+
+use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, stopped};
+
+const ON: Held = Held {
+    signed_in: true,
+    delivery: true,
+    in_call: false,
+    revoked: false,
+};
+const DELIVERY_OFF: Held = Held {
+    delivery: false,
+    ..ON
+};
+const SIGNED_OUT: Held = Held {
+    signed_in: false,
+    ..ON
+};
+
+fn closing(how: Closed, held: Held) -> Next {
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    life.closed(window, how, held)
+}
+
+#[test]
+fn a_swipe_away_keeps_the_connection_while_delivery_is_on() {
+    assert_eq!(closing(Closed::Finished, ON), Next::KeepRunning);
+    assert_eq!(closing(Closed::Finished, DELIVERY_OFF), Next::EndProcess);
+    assert_eq!(closing(Closed::Finished, SIGNED_OUT), Next::EndProcess);
+}
+
+#[test]
+fn a_call_is_not_cut_by_a_swipe() {
+    let call = Held {
+        in_call: true,
+        ..DELIVERY_OFF
+    };
+    assert_eq!(closing(Closed::Finished, call), Next::KeepRunning);
+}
+
+#[test]
+fn an_activity_android_will_remake_keeps_everything() {
+    for held in [ON, DELIVERY_OFF, SIGNED_OUT] {
+        assert_eq!(closing(Closed::Destroyed, held), Next::KeepRunning);
+    }
+}
+
+#[test]
+fn quitting_ends_the_process() {
+    assert_eq!(closing(Closed::Quit, ON), Next::EndProcess);
+}
+
+#[test]
+fn an_older_window_closing_late_changes_nothing() {
+    let mut life = Lifecycle::new();
+    let old = life.attach();
+    let new = life.attach();
+    assert!(!life.is_newest(old));
+    for how in [Closed::Finished, Closed::Quit] {
+        assert_eq!(life.closed(old, how, SIGNED_OUT), Next::KeepRunning);
+    }
+    // The new one is still counted as open.
+    assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+    assert_eq!(life.closed(new, Closed::Quit, ON), Next::EndProcess);
+}
+
+#[test]
+fn signing_out_with_no_window_ends_the_process_once() {
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    assert_eq!(
+        life.closed(window, Closed::Destroyed, ON),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed(ON), Next::KeepRunning);
+    assert_eq!(life.changed(SIGNED_OUT), Next::EndProcess);
+    assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+}
+
+#[test]
+fn signing_out_with_a_window_open_keeps_it() {
+    let mut life = Lifecycle::new();
+    life.attach();
+    assert_eq!(life.changed(ON), Next::KeepRunning);
+    assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+}
+
+#[test]
+fn a_revoked_session_ends_everything_once_there_is_no_window() {
+    let revoked = Held {
+        revoked: true,
+        in_call: true,
+        ..ON
+    };
+    for how in [Closed::Destroyed, Closed::Finished] {
+        assert_eq!(closing(how, revoked), Next::EndProcess);
+    }
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    // With the window open the user is asked there.
+    assert_eq!(life.changed(revoked), Next::KeepRunning);
+    life.attach();
+    assert_eq!(
+        life.closed(window, Closed::Destroyed, revoked),
+        Next::KeepRunning
+    );
+}
+
+#[test]
+fn a_session_revoked_with_no_window_ends_the_process_once() {
+    let revoked = Held {
+        revoked: true,
+        ..ON
+    };
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    life.closed(window, Closed::Destroyed, ON);
+    assert_eq!(life.changed(revoked), Next::EndProcess);
+    assert_eq!(life.changed(revoked), Next::KeepRunning);
+}
+
+#[test]
+fn the_user_is_told_why_messages_stopped_unless_they_signed_out() {
+    assert_eq!(stopped(true, false, None), None);
+    assert_eq!(stopped(true, false, Some(true)), Some(Stopped::TakenOver));
+    assert_eq!(stopped(true, false, Some(false)), Some(Stopped::Lost));
+    assert_eq!(stopped(true, true, None), Some(Stopped::Expired));
+    assert_eq!(stopped(false, false, None), None);
+    assert_eq!(stopped(false, true, Some(true)), None);
+}
+
+#[test]
+fn a_swiped_away_app_that_stayed_for_a_call_ends_with_it() {
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    let call = Held {
+        in_call: true,
+        ..DELIVERY_OFF
+    };
+    assert_eq!(
+        life.closed(window, Closed::Finished, call),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed(call), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+}
+
+#[test]
+fn opening_again_forgets_the_swipe() {
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    life.closed(window, Closed::Finished, ON);
+    let window = life.attach();
+    life.closed(window, Closed::Destroyed, DELIVERY_OFF);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::KeepRunning);
+}
+
+#[test]
+fn after_disconnect_whatever_closes_ends_the_process() {
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    life.disconnect();
+    assert_eq!(life.closed(window, Closed::Destroyed, ON), Next::EndProcess);
+}

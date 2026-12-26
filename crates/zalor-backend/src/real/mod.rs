@@ -48,6 +48,8 @@ mod files;
 mod groups;
 mod live;
 mod map;
+/// What [`zalor_model::State::terminated`] says after another session took the connection.
+pub use map::TAKEN_OVER;
 mod outbox;
 pub(crate) use outbox::taking_back;
 mod phrases;
@@ -341,6 +343,8 @@ struct Runner<P: Platform> {
     temp_key: Option<String>,
     /// The signed-in account's call task ([`call::CallDriver`]).
     calls: Option<UnboundedSender<call::CallInput>>,
+    /// That task, waited for on the way out so that a hang-up leaves.
+    call_task: Option<tokio::task::JoinHandle<()>>,
     /// Where the pictures of video calls go.
     video: zalor_model::VideoFeed,
 }

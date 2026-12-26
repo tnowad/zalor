@@ -108,6 +108,40 @@ two fingers.
 | 49 | Unfold the phone with zalor open | The chat list and the conversation side by side. If the screen has a vertical hinge or fold that the phone reports, they meet at it. |
 | 50 | Fold it again; turn it; use split screen | Back to one pane where narrow; no crash. |
 
+## Desktop windows, mouse, keyboard, stylus
+
+| # | Do | Expect |
+|---|---|---|
+| D1 | Split screen with another app; drag the divider through its positions | One or two panes by width, nothing cut off, the draft stays, no restart. |
+| D2 | Desktop mode or a freeform window: open zalor, resize it from large to smallest | Opens about 960 x 720; stops at a phone's size; the caption buttons cover nothing and stay readable in light and dark. |
+| D3 | With a mouse, point at a link, the message box, the edge between list and chat | Hand, text bar, resize arrows. |
+| D4 | Right-click a message and a chat; wheel and two-finger scroll; Ctrl+wheel | The menus open; scrolling follows; the app zooms. |
+| D5 | With a hardware keyboard press Meta+/ | The system lists zalor's shortcuts by group, with no "new window" or screenshot entry. |
+| D6 | Ctrl+K, Ctrl+Tab, Ctrl+/, Enter and Shift+Enter in the message box | Palette, next chat, the list, send, new line. |
+| D7 | Stylus, no mouse attached: tap, drag a list, hover over a link, tap a message with the barrel button held, rest the palm while tapping | As a finger; the hover effect shows; the message's menu opens; the palm clicks nothing. |
+| D7b | Android 14+, Gboard: tap the message box, then write on it with the stylus; do the same in a password field | The handwriting turns into text in the box; a tap still places the cursor; nothing in the password field. |
+| D8 | Move the window to an external screen and back | Text and controls keep a readable size. |
+| D9 | On a foldable, hold it half open with the fold across during a video call | Pictures above the fold, buttons below; flat again, the usual layout. |
+
+## Notifications, calls, running on, home screen (not tried on a phone)
+
+Nobody has tried any of these on a phone yet.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Lock the phone, have someone message you; unlock-protected phone, Android 12 or later, press a button on it | The notification is listed on the lock screen; the button asks to unlock. |
+| N2 | Use Reply, Mark as read, Like (one-to-one) and Mute 1 hour (group) | Each does what it says. |
+| N3 | Get a photo while zalor is in the background; repeat with a disappearing photo, a hidden chat and an app lock | The words come first, the small picture follows without a second sound; none in the other three. |
+| N4 | Hide a chat that has a message and a missed call notification; set a passcode with some showing | Both of that chat's go; with the passcode all chat ones go. |
+| N5 | Send a large file, leave zalor; let an automatic backup run in the background | One progress notification; Cancel only for files. |
+| N6 | Swipe zalor away from recents, have someone message and call you; then press "Disconnect" | Both arrive; after "Disconnect" nothing does until zalor is opened. |
+| N7 | With "Don't keep activities" on, leave zalor during a voice message and during a call | Both go on, with their buttons. |
+| N8 | Get a call with the phone locked; answer; a video call too | The call screen shows over the lock; sound works; the camera only once zalor is open. |
+| N9 | Turn on "Use system call handling" (off by default), answer with a headset button, get a phone call meanwhile | The button answers; the Zalo call is held. |
+| N10 | Have a message read aloud during a voice message, then during a call | The voice message pauses and goes on; nothing is read during a call. |
+| N11 | Add both widgets and both Quick Settings tiles; mute with the tile and have someone message you | No message text in widgets unless switched on; no notification while muted, also with zalor closed. |
+| N12 | Long press the zalor icon, "Scan QR" | The camera opens to scan; with an app lock, only after unlocking. |
+
 ## Sending back a report
 
 1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one

@@ -24,6 +24,7 @@ import android.widget.Toast;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * The audio of one call: communication mode, audio focus, routing, the platform's echo canceller,
@@ -43,7 +44,9 @@ final class CallAudio {
     private static native void nativeError(long session, String message);
 
     final long session;
-    private final Activity activity;
+    private final Context context;
+    /** The activity that shows, or none: the call goes on without. */
+    private final Supplier<Activity> shown;
     private final AudioManager audio;
     private final PowerManager.WakeLock proximity;
     private volatile boolean running;
@@ -51,6 +54,16 @@ final class CallAudio {
     private Boolean speakerChoice;
     private boolean video;
     private boolean speaker;
+    /** The private output picked in the route menu ({@link CallRoute}); none: the usual one. */
+    private int picked = CallRoute.NONE;
+    /** Whether the system's call handling moves the sound (CallTelecom). */
+    private boolean telecom;
+    /** The route last asked of it, so that what the user picks on a car or watch stays. */
+    private int asked = CallRoute.NONE;
+    /** Whether {@link #picked} came from the menu and has not been asked for. */
+    private boolean choosing;
+    /** Whether a headset just left. */
+    private boolean unplugged;
     /** Whether a headset was there when the call was last routed. */
     private boolean hadHeadset;
     /** Silence until then, while the app is told that the headset went. */
@@ -74,12 +87,13 @@ final class CallAudio {
     /** Whether the user may be asked for the microphone. */
     private final boolean ask;
 
-    CallAudio(Activity activity, long session, boolean ask) {
+    CallAudio(Context context, Supplier<Activity> shown, long session, boolean ask) {
         this.ask = ask;
-        this.activity = activity;
+        this.context = context;
+        this.shown = shown;
         this.session = session;
-        audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
-        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         proximity = power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
                 ? power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "zalor:call")
                 : null;
@@ -93,9 +107,9 @@ final class CallAudio {
         audio.requestAudioFocus(focus);
         audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
         audio.registerAudioDeviceCallback(devices, new Handler(Looper.getMainLooper()));
+        CallTelecom.watch(this::route);
         route();
-        activity.runOnUiThread(
-                () -> activity.setVolumeControlStream(AudioManager.STREAM_VOICE_CALL));
+        volumeKeys(AudioManager.STREAM_VOICE_CALL);
         playback = new Thread(this::play, "zalor-call-playback");
         capture = new Thread(this::record, "zalor-call-capture");
         playback.start();
@@ -109,6 +123,7 @@ final class CallAudio {
             }
             running = false;
         }
+        CallTelecom.watch(null);
         join(capture);
         join(playback);
         synchronized (this) {
@@ -123,8 +138,21 @@ final class CallAudio {
             audio.setMode(AudioManager.MODE_NORMAL);
             audio.abandonAudioFocusRequest(focus);
         }
-        activity.runOnUiThread(() ->
-                activity.setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE));
+        volumeKeys(AudioManager.USE_DEFAULT_STREAM_TYPE);
+    }
+
+    /** A new activity shows while the call runs. */
+    synchronized void shown() {
+        if (running) {
+            volumeKeys(AudioManager.STREAM_VOICE_CALL);
+        }
+    }
+
+    private void volumeKeys(int stream) {
+        Activity activity = shown.get();
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.setVolumeControlStream(stream));
+        }
     }
 
     private static void join(Thread thread) {
@@ -144,7 +172,52 @@ final class CallAudio {
 
     synchronized void setSpeaker(boolean on) {
         speakerChoice = on;
+        choosing = true;
         route();
+    }
+
+    /** The route in use and those there are, packed ({@link CallRoute#pack}). */
+    synchronized int routes() {
+        if (!running) {
+            return 0;
+        }
+        if (CallTelecom.routing()) {
+            return CallRoute.pack(CallTelecom.route(), CallTelecom.routes());
+        }
+        int mask = available();
+        return CallRoute.pack(
+                speaker ? CallRoute.SPEAKER : CallRoute.privateRoute(mask, picked), mask);
+    }
+
+    /** The route menu's choice. */
+    synchronized void pick(int route) {
+        if (route != CallRoute.SPEAKER) {
+            picked = route;
+        }
+        setSpeaker(route == CallRoute.SPEAKER);
+    }
+
+    private int available() {
+        int mask = CallRoute.bit(CallRoute.SPEAKER);
+        for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            mask |= CallRoute.bit(kind(d.getType()));
+        }
+        return mask;
+    }
+
+    private static int kind(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:
+                return CallRoute.EARPIECE;
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+                return CallRoute.SPEAKER;
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_HEARING_AID:
+                return CallRoute.BLUETOOTH;
+            default:
+                return headset(type) ? CallRoute.WIRED : CallRoute.NONE;
+        }
     }
 
     /** A video call is held in front of the face: the loudspeaker unless a headset is there. */
@@ -189,16 +262,36 @@ final class CallAudio {
             int words = earpiece && !Boolean.TRUE.equals(speakerChoice)
                     ? R.string.call_headset_gone_earpiece
                     : R.string.call_headset_gone_speaker;
-            activity.runOnUiThread(
-                    () -> Toast.makeText(activity, words, Toast.LENGTH_LONG).show());
+            new Handler(Looper.getMainLooper()).post(
+                    () -> Toast.makeText(context, words, Toast.LENGTH_LONG).show());
         }
+        unplugged |= hadHeadset && !external;
         hadHeadset = external;
         // A tablet has no earpiece.
         speaker = speakerChoice != null ? speakerChoice : !external && (video || !earpiece);
+        if (CallTelecom.routing()) {
+            routeByTelecom(external);
+            return;
+        }
+        if (telecom) {
+            telecom = false;
+            asked = CallRoute.NONE;
+        }
+        // What the menu picked, while it is there.
+        int chosen = CallRoute.has(available(), picked) ? picked : CallRoute.NONE;
+        choosing = false;
+        unplugged = false;
         if (Build.VERSION.SDK_INT >= 31) {
             AudioDeviceInfo pick = null;
             for (AudioDeviceInfo d : audio.getAvailableCommunicationDevices()) {
                 int type = d.getType();
+                if (!speaker && chosen != CallRoute.NONE) {
+                    if (kind(type) == chosen) {
+                        pick = d;
+                        break;
+                    }
+                    continue;
+                }
                 if (speaker ? type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : headset(type)) {
                     pick = d;
                     break;
@@ -217,10 +310,41 @@ final class CallAudio {
                 }
             }
         } else {
-            bluetooth(!speaker && bluetooth);
+            bluetooth(!speaker && bluetooth
+                    && (chosen == CallRoute.NONE || chosen == CallRoute.BLUETOOTH));
             audio.setSpeakerphoneOn(speaker);
         }
-        atEar(!speaker && !external);
+        atEar(!speaker && (chosen == CallRoute.NONE ? !external
+                : chosen == CallRoute.EARPIECE));
+    }
+
+    /**
+     * With system call handling the route is Telecom's: it is asked only for what zalor itself
+     * decides (the switch, the menu, a video call, a headset that left).
+     */
+    private void routeByTelecom(boolean external) {
+        if (!telecom) {
+            telecom = true;
+            if (Build.VERSION.SDK_INT >= 31) {
+                audio.clearCommunicationDevice();
+            } else {
+                bluetooth(false);
+                audio.setSpeakerphoneOn(false);
+            }
+        }
+        int mask = CallTelecom.routes();
+        int now = CallTelecom.route();
+        if (choosing || unplugged || video && !external && speakerChoice == null) {
+            int wanted = speaker ? CallRoute.SPEAKER : CallRoute.privateRoute(mask, picked);
+            if (choosing || wanted != asked) {
+                asked = wanted;
+                CallTelecom.requestRoute(wanted);
+            }
+            choosing = false;
+            unplugged = false;
+        }
+        speaker = now == CallRoute.SPEAKER;
+        atEar(now == CallRoute.EARPIECE);
     }
 
     private void bluetooth(boolean on) {
@@ -293,11 +417,12 @@ final class CallAudio {
 
     /** Waits for the user when the microphone is not yet allowed. */
     private boolean microphoneAllowed() {
-        if (Permissions.granted(activity, Manifest.permission.RECORD_AUDIO)) {
+        if (Permissions.granted(context, Manifest.permission.RECORD_AUDIO)) {
             return true;
         }
-        if (!ask) {
-            return false; // refused earlier in this call
+        Activity activity = shown.get();
+        if (!ask || activity == null) {
+            return false; // refused earlier in this call, or nobody to ask
         }
         CountDownLatch answered = new CountDownLatch(1);
         Permissions.request(
@@ -309,14 +434,14 @@ final class CallAudio {
         } catch (InterruptedException e) {
             return false;
         }
-        return Permissions.granted(activity, Manifest.permission.RECORD_AUDIO);
+        return Permissions.granted(context, Manifest.permission.RECORD_AUDIO);
     }
 
     /** Waits for the microphone to be allowed in the system's settings; false: the call ended. */
     private boolean allowedLater() {
         try {
             while (running
-                    && !Permissions.granted(activity, Manifest.permission.RECORD_AUDIO)) {
+                    && !Permissions.granted(context, Manifest.permission.RECORD_AUDIO)) {
                 Thread.sleep(500);
             }
         } catch (InterruptedException e) {

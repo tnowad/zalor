@@ -6,6 +6,8 @@ use reactions::*;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
+use zalo_call_media::PcmQueue;
 
 use serde_json::{Value, json};
 use zalo_client::api::pins::{
@@ -36,9 +38,31 @@ use zalor_model::{
 };
 use zalor_ui::CommandSink as _;
 
+use super::call::{AudioGuard, AudioIo, CpalIo};
 use super::map::{GROUP_HISTORY_HIDDEN, ONE_TO_ONE_HISTORY, TAKEN_OVER};
 use super::{Platform, RealBackend};
 use crate::backend::{ClientThread, TokioCommandSink};
+
+/// The scripted client's sound device: a microphone and a speaker that carry silence.
+pub(super) struct TestAudio;
+
+impl TestAudio {
+    pub(super) fn instead_of(_system: CpalIo) -> Self {
+        Self
+    }
+}
+
+impl AudioIo for TestAudio {
+    fn start(
+        &mut self,
+        _mic: PcmQueue,
+        _speaker: PcmQueue,
+        _errors: UnboundedSender<String>,
+        _ask: bool,
+    ) -> Box<dyn AudioGuard> {
+        Box::new(())
+    }
+}
 
 const ENK: &str = "AAECAwQFBgcICQoLDA0ODw==";
 const UID: &str = "100";
@@ -820,6 +844,7 @@ mod outbox;
 mod outbox_forced;
 mod password_login;
 mod profile_social;
+mod quit_call;
 mod reactions;
 mod relink;
 mod row_sync;

@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +48,11 @@ final class Permissions {
     /** Refused since the app started. */
     private static final Set<String> REFUSED = new HashSet<>();
 
+    /** A refusal whose question the next request does not repeat, and until when. */
+    private static String justRefused;
+    private static long justRefusedUntil;
+    private static final long JUST_REFUSED_MS = 30_000;
+
     /** Why each permission is asked, in the app's language. */
     private static final Map<String, String> REASONS = new HashMap<>();
     private static String proceed;
@@ -60,8 +66,8 @@ final class Permissions {
         REASONS.put(android.Manifest.permission.CAMERA, camera);
     }
 
-    static boolean granted(Activity activity, String permission) {
-        return activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    static boolean granted(Context context, String permission) {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     /**
@@ -88,12 +94,32 @@ final class Permissions {
         }
     }
 
+    /**
+     * The user has just refused {@code permission} to a caller whose next step asks for it
+     * again (the call screen, before the call's audio): that one request gets "no" without a
+     * second question.
+     */
+    static synchronized void refusedJustNow(String permission) {
+        justRefused = permission;
+        justRefusedUntil = SystemClock.elapsedRealtime() + JUST_REFUSED_MS;
+    }
+
+    private static synchronized boolean takeRefusal(String permission) {
+        boolean refused = permission.equals(justRefused)
+                && SystemClock.elapsedRealtime() < justRefusedUntil;
+        if (refused) {
+            justRefused = null;
+        }
+        return refused;
+    }
+
     /** Calls {@code done} on the main thread with whether the permission is now held. */
     static void request(Activity activity, String permission, Consumer<Boolean> done) {
         MAIN.post(() -> {
             boolean held = granted(activity, permission);
             // A closing activity cannot ask.
-            if (held || activity.isFinishing() || activity.isDestroyed()) {
+            if (held || takeRefusal(permission)
+                    || activity.isFinishing() || activity.isDestroyed()) {
                 done.accept(held);
                 return;
             }
@@ -108,6 +134,22 @@ final class Permissions {
                 show();
             }
         });
+    }
+
+    /** Answers what waits on a destroyed activity with what is allowed now. Main thread only. */
+    static void detach(Activity gone) {
+        List<Ask> dropped = new ArrayList<>();
+        for (int i = QUEUE.size() - 1; i >= 0; i--) {
+            if (QUEUE.get(i).activity == gone) {
+                dropped.add(QUEUE.remove(i));
+            }
+        }
+        for (Ask ask : dropped) {
+            ask.done.accept(granted(gone, ask.permission));
+        }
+        if (!dropped.isEmpty() && !QUEUE.isEmpty()) {
+            show();
+        }
     }
 
     /** A question is on screen or waiting. Main thread only. */

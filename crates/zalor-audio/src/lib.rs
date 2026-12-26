@@ -26,6 +26,7 @@ mod player;
 mod record;
 mod remote;
 mod stream;
+mod stretch;
 
 #[cfg(feature = "cpal")]
 mod cpal_in;
@@ -38,7 +39,7 @@ pub use format::{Format, detect};
 pub use mic_access::{MicAccess, MicGate, set_mic_gate};
 pub use mp4_guard::{MAX_SAMPLES, check_mp4};
 pub use player::{FakeOutput, Feed, Output, OutputError, Player};
-pub use remote::Remote;
+pub use remote::{Remote, Tap};
 
 pub use record::{
     Capture, MAX_DURATION_MS, METER_BARS, MIN_DURATION_MS, Meter, MicOpener, RecordError, Recorded,

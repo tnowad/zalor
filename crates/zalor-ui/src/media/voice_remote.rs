@@ -3,14 +3,19 @@
 //! The player lives in the frames of the UI. What it plays is offered here after each of them,
 //! and the media notification works on the [`Remote`] until the frames are back.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use zalor_audio::Remote;
-use zalor_model::{ConvId, MessageBody, MsgId, State, UserId};
+use zalor_audio::{Pcm, Remote};
+use zalor_model::{AttachmentKind, ConvId, MessageBody, MsgId, State, UserId};
 
 /// The voice message the player held at the last frame.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four separate things about the message"
+)]
 pub struct Offered {
     pub audio: Remote,
     /// Its number on the media hub.
@@ -24,6 +29,10 @@ pub struct Offered {
     pub conv: ConvId,
     pub message: Option<MsgId>,
     pub url: String,
+    /// The chat has a voice message after this one.
+    pub has_next: bool,
+    /// The setting to play voice messages in turn.
+    pub in_sequence: bool,
 }
 
 impl Offered {
@@ -44,6 +53,88 @@ impl Offered {
                         })
                     })))
     }
+
+    /// The voice message after this one in its chat, for while no frame is drawn. With
+    /// `unheard`, the first one that was not played since the start. One kept on another site
+    /// waits for a press on its card, and is passed over.
+    pub fn next(
+        &self,
+        state: &State,
+        now_ms: i64,
+        unheard: bool,
+    ) -> Option<(Option<MsgId>, String)> {
+        if self.check || state.is_hidden(&self.conv) {
+            return None;
+        }
+        let heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut voices = state
+            .messages(&self.conv)?
+            .iter()
+            .filter_map(|m| match &m.body {
+                MessageBody::Attachment(a) if a.kind == AttachmentKind::Voice => {
+                    a.url.as_ref().map(|url| (m, url))
+                }
+                _ => None,
+            });
+        voices.find(|(_, url)| **url == self.url)?;
+        voices
+            .find(|(m, url)| {
+                zalor_model::links::is_zalo_media(url)
+                    && !(state.moved().contains_key(url.as_str())
+                        || zalor_model::vanish::expired(state.message_ttl(m), m.ts, now_ms)
+                        || (unheard && heard.contains(url.as_str())))
+            })
+            .map(|(m, url)| (m.server_id.clone(), url.clone()))
+    }
+}
+
+/// A voice message that was started while no frame was drawn, for the player to take up.
+#[derive(Debug)]
+pub struct HandBack {
+    pub account: UserId,
+    pub conv: ConvId,
+    pub url: String,
+    pub pcm: Arc<Pcm>,
+    pub audio: Remote,
+}
+
+static HANDED: Mutex<Option<HandBack>> = Mutex::new(None);
+/// The voice messages played since the start.
+static HEARD: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+/// The system's "next" was pressed while frames are drawn.
+static NEXT: AtomicBool = AtomicBool::new(false);
+
+pub fn hand_back(voice: HandBack) {
+    mark_heard(&voice.url);
+    *HANDED.lock().unwrap_or_else(PoisonError::into_inner) = Some(voice);
+}
+
+pub(crate) fn take_hand_back() -> Option<HandBack> {
+    HANDED.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+pub(crate) fn mark_heard(url: &str) {
+    let mut heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+    if !heard.contains(url) {
+        heard.insert(url.to_owned());
+    }
+}
+
+/// Asks the player for the next voice message at its next frame.
+pub fn ask_next() {
+    NEXT.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn take_next() -> bool {
+    NEXT.swap(false, Ordering::SeqCst)
+}
+
+/// Signing out: nothing of the account that leaves stays.
+pub(crate) fn forget() {
+    offer(None);
+    HANDED.lock().unwrap_or_else(PoisonError::into_inner).take();
+    HEARD.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    take_next();
 }
 
 static OFFERED: Mutex<Option<Offered>> = Mutex::new(None);
@@ -126,8 +217,51 @@ mod tests {
             conv,
             message: Some(MsgId::new("7")),
             url: "v".into(),
+            has_next: false,
+            in_sequence: false,
         };
         (state, offered)
+    }
+
+    #[test]
+    fn what_comes_next_is_the_voice_after_it_that_was_not_played() {
+        let (mut state, mut offered) = with_a_voice();
+        let voice = |id: u32, url: &str| IncomingMessage {
+            server_id: MsgId::new(id.to_string()),
+            local_id: None,
+            sender: UserId::new("2"),
+            ts: Timestamp(i64::from(id) * 1000),
+            body: MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Voice,
+                url: Some(url.into()),
+                ..Attachment::default()
+            }),
+            reactions: Reactions::default(),
+        };
+        let first = "https://voice.zdn.vn/a";
+        let (second, third) = ("https://voice.zdn.vn/b", "https://voice.zdn.vn/c");
+        state.apply(ClientEvent::HistoryLoaded {
+            conv: offered.conv.clone(),
+            messages: vec![
+                voice(10, first),
+                voice(11, "https://elsewhere.test/x"),
+                voice(12, second),
+                voice(13, third),
+            ],
+            has_older: false,
+        });
+        offered.url = first.into();
+        let next = |o: &Offered, unheard| o.next(&state, 20_000, unheard).map(|n| n.1);
+        assert_eq!(
+            next(&offered, true).as_deref(),
+            Some(second),
+            "not elsewhere"
+        );
+        mark_heard(second);
+        assert_eq!(next(&offered, true).as_deref(), Some(third));
+        assert_eq!(next(&offered, false).as_deref(), Some(second));
+        offered.url = third.into();
+        assert_eq!(next(&offered, false), None);
     }
 
     #[test]

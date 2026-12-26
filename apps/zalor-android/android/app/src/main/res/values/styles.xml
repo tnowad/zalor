@@ -3,4 +3,6 @@
     <style name="Theme.Zalor" parent="@android:style/Theme.DeviceDefault.NoActionBar" />
     <!-- BubbleActivity: bubbles are Android 11, which has the day/night parent (values-v29). -->
     <style name="Theme.Bubble" parent="@android:style/Theme.DeviceDefault" />
+    <!-- ChatWidgetConfigure: day and night from Android 10 (values-v29). -->
+    <style name="Theme.Pick" parent="@android:style/Theme.DeviceDefault.NoActionBar" />
 </resources>

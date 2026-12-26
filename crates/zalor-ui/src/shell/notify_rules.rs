@@ -95,6 +95,10 @@ impl<'a> Rules<'a> {
     /// groups), unless that is switched off. A conversation with its own choice
     /// ([`crate::MuteExceptions`]) follows that instead, reminders included.
     pub fn notice_allowed(&self, notice: &MessageNotice, now_ms: i64, minute_of_day: u16) -> bool {
+        // A phone's Quick Settings tile mutes everything for a while.
+        if crate::home_view::snoozed(notice, now_ms) {
+            return false;
+        }
         let muted = self.mutes.is_muted(notice.conv.as_str(), now_ms);
         let through = exceptions_of(self.exceptions, notice.conv.as_str(), self.muted_mentions);
         let breaks_mute = (notice.mention

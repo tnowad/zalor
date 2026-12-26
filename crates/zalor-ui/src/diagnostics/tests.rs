@@ -172,7 +172,7 @@ fn the_report_holds_no_secret() {
 /// after them would be shown as a reason.
 #[test]
 fn the_permission_reasons_are_the_last_labels() {
-    let rust = include_str!("../../../../apps/zalor-android/src/notify.rs");
+    let rust = include_str!("../../../../apps/zalor-android/src/notify/mod.rs");
     let list = rust.split("fn publish_labels()").nth(1).expect("the list");
     let list = list.split("];").next().unwrap_or_default();
     let keys: Vec<&str> = list

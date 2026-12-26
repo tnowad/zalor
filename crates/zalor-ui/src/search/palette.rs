@@ -171,7 +171,8 @@ fn rows(state: &State, raw: &str, recent: &[Pick], ctx: &Context) -> Vec<Item> {
             Pick::Section(section),
         );
     }
-    for &action in ACTIONS {
+    let android = cfg!(target_os = "android");
+    for &action in ACTIONS.iter().filter(|a| shortcuts::offered(**a, android)) {
         add(
             shortcuts::label(action),
             &|| shortcuts::keys_text(ctx, action),

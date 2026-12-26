@@ -82,7 +82,7 @@ pub trait Toaster: Send + 'static {
 
 /// Messages to the notifier thread.
 enum Msg {
-    Notice(MessageNotice, ShellStatus),
+    Notice(Box<MessageNotice>, ShellStatus),
     Call(CallNotice),
     Tone(Option<CallTone>),
     /// The window is attended; drop pending notifications.
@@ -123,7 +123,7 @@ impl Notifier {
     }
 
     pub fn notice(&self, notice: MessageNotice, status: &ShellStatus) {
-        let _ = self.tx.send(Msg::Notice(notice, status.clone()));
+        let _ = self.tx.send(Msg::Notice(Box::new(notice), status.clone()));
     }
 
     pub fn attended(&self) {
@@ -208,7 +208,7 @@ fn run(
                     && notice_allowed(&settings, &notice, Clock::now())
                     && !silenced_by_system(&settings) =>
             {
-                coalescer.push(notice, now)
+                coalescer.push(*notice, now)
             }
             Some(Msg::Attended) => {
                 coalescer.clear();
@@ -390,6 +390,7 @@ mod testing {
             avatar_url: None,
             kind: NoticeKind::Message,
             private: false,
+            picture: None,
         }
     }
 
@@ -422,6 +423,7 @@ mod tests {
         let toast = Toast::Conversation {
             latest: MessageNotice {
                 private: true,
+                picture: None,
                 ..notice("d1", "mật khẩu là 1234")
             },
             count: 2,

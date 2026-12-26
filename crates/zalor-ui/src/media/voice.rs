@@ -237,6 +237,24 @@ impl Deck {
                 .insert(url.to_owned(), Entry::Failed(e.to_string()));
             self.active = None;
         }
+        #[cfg(any(target_os = "android", test))]
+        crate::voice_remote::mark_heard(url);
+    }
+
+    /// Takes up the voice message that was started while no frame was drawn.
+    #[cfg(any(target_os = "android", test))]
+    fn take_up(&mut self, voice: crate::voice_remote::HandBack) {
+        self.entries.insert(
+            voice.url.clone(),
+            Entry::Ready {
+                peaks: peaks(&voice.pcm, BARS),
+                pcm: voice.pcm,
+            },
+        );
+        self.player.adopt(&voice.audio);
+        self.active = Some(voice.url);
+        self.origin = Some(voice.conv);
+        self.autoplay.clear();
     }
 
     /// A click on the waveform: starts `url` (or moves within it) at `fraction`.
@@ -250,6 +268,8 @@ impl Deck {
             self.active = Some(url.to_owned());
         }
         self.player.seek(fraction);
+        #[cfg(any(target_os = "android", test))]
+        crate::voice_remote::mark_heard(url);
         if let Err(e) = self.player.play() {
             log::warn!("cannot play the voice message: {e}");
             self.entries
@@ -402,6 +422,8 @@ thread_local! {
 /// Stops playback and drops what the deck holds of the account that is leaving.
 pub(crate) fn forget() {
     DECK.with(|cell| cell.borrow_mut().take());
+    #[cfg(any(target_os = "android", test))]
+    crate::voice_remote::forget();
 }
 
 /// Runs `f` on the UI thread's deck, made on first use.
@@ -490,6 +512,21 @@ pub fn after_frame(
         }
         for url in taken {
             state.take_media(&url);
+        }
+        #[cfg(any(target_os = "android", test))]
+        if let Some(voice) = crate::voice_remote::take_hand_back()
+            && state.account().is_some_and(|a| a.user_id == voice.account)
+        {
+            deck.take_up(voice);
+        }
+        #[cfg(any(target_os = "android", test))]
+        if crate::voice_remote::take_next()
+            && let Some(current) = deck.active.clone()
+            && let Some(next) = next_voice(state, deck.origin.as_ref(), &current)
+            && !crate::media::held(ctx, &next)
+        {
+            deck.click(&next);
+            ctx.request_repaint();
         }
         // What ended while nobody drew does not lead on to the next now.
         #[cfg(any(target_os = "android", test))]

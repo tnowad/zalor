@@ -19,17 +19,24 @@ pub(crate) mod android_ime;
 #[cfg(target_os = "android")]
 pub(crate) mod android_window;
 pub mod desktop_facts;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod desktop_mode;
 pub mod device;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod drop_target;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod ime_bridge;
+pub(crate) mod inserted;
 pub(crate) mod keyboard;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod pointer;
 pub(crate) mod private_file;
 pub mod stored;
+pub mod system;
 pub mod system_config;
 pub(crate) mod typing;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -41,14 +48,17 @@ pub(crate) mod web_back;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub mod web_bridge;
 
+pub use system::CalendarEvent;
+
 pub mod budget;
 pub mod outward;
 #[cfg(any(target_os = "android", test))]
 pub mod resume;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use egui::Context;
 use zalor_model::{ConvId, State};
@@ -94,6 +104,16 @@ pub trait Platform: Send + Sync {
     }
     /// Starts dragging `what` to another app, while the mouse button is still down.
     fn drag_out(&self, _what: outward::Dragged) {}
+    /// Offers `text` and `files` to other apps in one go.
+    fn share(&self, _text: Option<&str>, _files: &[PathBuf]) {}
+    /// Opens the calendar app with `event` filled in.
+    fn add_to_calendar(&self, _event: &CalendarEvent) {}
+    /// Reads `text` aloud with the system voice; `None` stops it.
+    fn speak(&self, _text: Option<&str>) {}
+    /// Whether there is a system voice, and whether it is speaking.
+    fn speech(&self) -> crate::Speech {
+        crate::Speech::Unavailable
+    }
     /// Whether [`Platform::drag_out`] does anything.
     fn drags_out(&self) -> bool {
         false
@@ -168,6 +188,8 @@ pub enum Incoming {
     Share(Share),
     /// An encoded picture the keyboard inserted.
     PastedImage(Vec<u8>),
+    /// Private copies of what the keyboard or the clipboard put in, for the chat in view.
+    Inserted(Vec<PathBuf>),
     Notice(Notice),
 }
 
@@ -250,12 +272,15 @@ impl Shares {
 struct Inbox {
     shares: Shares,
     images: Vec<Arc<egui::ColorImage>>,
+    /// What [`Incoming::Inserted`] brought, with when it did.
+    inserted: Vec<(Vec<PathBuf>, i64)>,
     notices: Vec<Notice>,
 }
 
 static INBOX: Mutex<Inbox> = Mutex::new(Inbox {
     shares: Shares(Vec::new()),
     images: Vec::new(),
+    inserted: Vec::new(),
     notices: Vec::new(),
 });
 
@@ -289,18 +314,36 @@ impl SentCopies {
     }
 }
 
-static WAKER: OnceLock<Context> = OnceLock::new();
+static WAKER: RwLock<Option<Context>> = RwLock::new(None);
+
+fn waker() -> Option<Context> {
+    WAKER.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Set while Android destroys the activity of a process that goes on: the window closes, the
+/// client behind it stays.
+static DETACHING: AtomicBool = AtomicBool::new(false);
+
+/// The UI's exit that follows is only the window's.
+pub fn set_detaching(on: bool) {
+    DETACHING.store(on, Ordering::SeqCst);
+}
+
+/// Whether the window is closing under a process that goes on.
+pub fn detaching() -> bool {
+    DETACHING.load(Ordering::SeqCst)
+}
 
 /// Call once, so that what arrives from other threads is drawn without waiting for input.
 #[cfg(target_os = "android")]
 pub(crate) fn set_waker(ctx: Context) {
-    let _ = WAKER.set(ctx);
+    *WAKER.write().unwrap_or_else(PoisonError::into_inner) = Some(ctx);
 }
 
 /// Asks for a frame: something arrived. Callable from any thread.
 pub fn wake() {
     crate::diagnostics::vitals::woken();
-    if let Some(ctx) = WAKER.get() {
+    if let Some(ctx) = waker() {
         ctx.request_repaint();
     }
 }
@@ -308,8 +351,8 @@ pub fn wake() {
 /// Gives back the pictures not on screen.
 #[cfg(target_os = "android")]
 pub(crate) fn trim_memory() {
-    if let Some(ctx) = WAKER.get() {
-        crate::media::trim(ctx);
+    if let Some(ctx) = waker() {
+        crate::media::trim(&ctx);
     }
 }
 
@@ -331,9 +374,41 @@ pub fn deliver(incoming: Incoming) {
             Some(image) => inbox().images.push(Arc::new(image)),
             None => inbox().notices.push(Notice::Refused),
         },
+        Incoming::Inserted(files) => deliver_inserted(files),
         Incoming::Notice(notice) => inbox().notices.push(notice),
     }
     wake();
+}
+
+/// One still picture becomes a paste; the rest waits for the chat in view.
+fn deliver_inserted(files: Vec<PathBuf>) {
+    if let [file] = files.as_slice()
+        && inserted::kind(file) == inserted::Kind::Still
+        && let Some(image) = std::fs::read(file).ok().and_then(|b| decode_pasted(&b))
+    {
+        inbox().images.push(Arc::new(image));
+        if let Some(platform) = get() {
+            platform.discard(&files);
+        }
+        return;
+    }
+    let files = inserted::prepare(files);
+    let now = crate::time_fmt::now().millis();
+    inbox().inserted.push((files, now));
+}
+
+/// What was inserted and not yet taken: first what is still wanted, then what waited too long.
+pub(crate) fn take_inserted(now: i64) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let all = std::mem::take(&mut inbox().inserted);
+    split_fresh(all, now)
+}
+
+fn split_fresh(all: Vec<(Vec<PathBuf>, i64)>, now: i64) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (fresh, stale): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|(_, at)| (0..inserted::INSERTED_WAIT_MS).contains(&(now - at)));
+    let files = |of: Vec<(Vec<PathBuf>, i64)>| of.into_iter().flat_map(|(f, _)| f).collect();
+    (files(fresh), files(stale))
 }
 
 /// The shares not looked at yet (they wait here until an account is signed in), and the files of
@@ -349,7 +424,13 @@ pub(crate) fn shares_wait_signed_out(now: i64) -> (Vec<PathBuf>, Option<i64>) {
 
 /// The account left: forgets what was shared to it and returns the files.
 pub(crate) fn drop_shares() -> Vec<PathBuf> {
-    inbox().shares.clear()
+    let mut files = inbox().shares.clear();
+    files.extend(
+        std::mem::take(&mut inbox().inserted)
+            .into_iter()
+            .flat_map(|(f, _)| f),
+    );
+    files
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -490,6 +571,24 @@ pub fn safe_file_name(display: &str, extension: &str) -> String {
 pub fn shared_text(text: &str) -> Option<String> {
     let text: String = text.trim().chars().take(MAX_SHARED_TEXT).collect();
     (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod inserted_wait_tests {
+    use super::*;
+
+    #[test]
+    fn what_was_inserted_waits_a_moment_for_its_chat_only() {
+        let all = vec![
+            (vec![PathBuf::from("old")], 1_000),
+            (vec![PathBuf::from("new")], 20_000),
+            // The clock was set back.
+            (vec![PathBuf::from("ahead")], 90_000),
+        ];
+        let (fresh, stale) = split_fresh(all, 21_000);
+        assert_eq!(fresh, [PathBuf::from("new")]);
+        assert_eq!(stale, [PathBuf::from("old"), PathBuf::from("ahead")]);
+    }
 }
 
 #[cfg(test)]

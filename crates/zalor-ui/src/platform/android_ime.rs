@@ -181,6 +181,13 @@ pub(crate) fn send(app: &AndroidApp, command: &ToJava) {
 }
 
 /// Brings back a keyboard the user has dismissed.
+pub(crate) fn handwrite(app: &AndroidApp) {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, jni_str!("imeHandwrite"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
 pub(crate) fn show(app: &AndroidApp) {
     with_activity(app, |env, activity| {
         env.call_method(activity, jni_str!("imeShow"), jni_sig!("()V"), &[])?;

@@ -288,10 +288,29 @@ done by `FileActions.java`). No storage permission is used.
   signing out drops it.
 - Settings, Data & storage, runs the desktop's jobs (`zalor-backend`, `storage.rs`): usage,
   clearing the cache and downloads, and removing other accounts' data.
-- Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
-  composer; a picture zalor itself copied is read from its own file, until the app's process
-  ends). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
-- A message's menu and the picture viewer say "Share" where the desktop says "Show in folder".
+- Copy goes to the system clipboard, marked sensitive. Paste (the keyboard's button or a hardware
+  Ctrl+V) takes text, and pictures and files: one still picture becomes a chip in the composer,
+  anything else is asked about before it is sent. A picture zalor itself copied is read from its
+  own file, until the app's process ends.
+- Pictures, GIFs and stickers from the keyboard go the same way (`platform/inserted.rs`). A GIF
+  up to 3 MB goes as a GIF, an animated WebP is made into one (up to 640 px and 150 frames), and
+  other moving or oversized pictures go unchanged as files. What waits longer than ten seconds for
+  its chat is dropped.
+- Something dragged over a row of the chat list lights it up, and dropping there ticks that chat
+  in the "Send to..." dialog; elsewhere it is the chat in view. The user still presses Send.
+  Selected messages can be dragged out or shared together (only attachments already downloaded).
+  Nothing is offered where sharing is blocked.
+- A message's menu and the picture viewer say "Share" where the desktop says "Show in folder", and
+  a text message's menu has "Share" too.
+- "Add to calendar", on a reminder and on a message that names a time to come, opens the calendar
+  app's new event filled in (`ACTION_INSERT`, no permission).
+- "Read aloud" uses the phone's text-to-speech (`Speaker.java`), only when asked. It stops at the
+  app lock, when zalor leaves the screen, when a hidden chat it reads from is left and at a change
+  of account.
+- Contacts, the find page: "Scan QR code" reads a code with the back camera (permission at first
+  use, a light button where there is one). Nothing is opened by itself.
+- `OnReceiveContent` (API 31) is not registered: the keyboard, the clipboard and drops have one
+  path of our own, and `ImeView` is not an editor the system inserts into otherwise.
 
 What the app does for the phone:
 
@@ -352,7 +371,7 @@ own websocket. `DeliveryService` is a foreground service that does nothing but k
 there, with a low-importance ongoing notification. It runs while signed in and can be turned off
 (Settings, Notifications, "Keep receiving messages in the background").
 
-Service type, at target SDK 35:
+Service type, at target SDK 36:
 
 - `dataSync` is limited to 6 hours in 24 in the background, then `onTimeout`
   ([timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)).
@@ -363,21 +382,78 @@ Service type, at target SDK 35:
   ([types](https://developer.android.com/develop/background-work/services/fgs/service-types)).
 
 zalor uses `specialUse`. The service is started only from the foreground (Android 12 refuses
-background starts), takes no wake lock and is not restarted after a reboot. It cannot outlive
-the activity, which owns the connection: swiping zalor away from recents ends delivery. Back on
-the chat list therefore moves the app to the background instead of quitting.
+background starts), takes no wake lock and is not restarted after a reboot. Back on the chat list
+moves the app to the background instead of quitting.
 
-The process ends with the activity, however that is destroyed: `ZalorActivity.onDestroy` stops
-the client, writes the chat cache and exits (`ending.rs`), and the next start is a fresh
-process. It cannot stay: winit ignores the destroy, and the glue's `onDestroy` would block the
-main thread until `android_main` returns. That also ends a running call, and delivery when the
-system destroys the activity on its own.
+#### The process and the activity
 
-`Notify.java` posts what `apps/zalor-android/src/notify.rs` decides. The rules are
+The client, the model, the model thread and the notifier are made once in a process and belong to
+no activity (`apps/zalor-android/src/runtime.rs`, so there is one realtime connection).
+`android_main` runs once for each activity: it attaches a window, and returns when the activity is
+destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
+
+| The activity goes because | The process |
+|---|---|
+| Android destroys it to make another later (memory, "Don't keep activities") | goes on |
+| It is swiped away, signed in, with background delivery on (the default) | goes on |
+| It is swiped away during a call | goes on until the call ends, if it would not otherwise |
+| It is swiped away, signed out or with delivery off | ends |
+| zalor quits | ends |
+| "Disconnect" on the ongoing notification | ends; nothing connects again until zalor is opened |
+| Signed out while there is no activity | ends |
+| The session is revoked or the connection taken over, with no activity | ends |
+
+In the last case, or with zalor merely out of sight, one notification (`StoppedNotice.java`) says
+that zalor has disconnected: Zalo is open elsewhere, or a new sign-in is needed. It names no
+account or chat, stays after the process ends, and goes when zalor is opened. Nothing reconnects
+by itself after a takeover.
+
+Quitting, "Disconnect" included, hangs up a running call first and waits, for a bounded time, for
+the signal to leave. The delivery service is asked for as soon as the last run's account is known,
+so that an early swipe finds it.
+
+A new activity finds the model as it is. A passcode locks again. A running call's audio goes on;
+its camera is shut until there is an activity. A voice message that played without an activity
+goes on until another one is started. Swiping zalor away ends a playing voice message.
+
+It is not yet started without an activity: after a reboot, or after the system ends the process,
+nothing connects until zalor is opened. winit needs a patch for all this ("egui and winit" in
+[architecture.md](architecture.md)).
+
+To confirm on a phone (none of this has run on one). `adb shell pidof io.github.tnowad.zalor`
+tells whether the process is there, and `adb logcat -s zalor` says "zalor Android starting" once
+for each process.
+
+1. Signed in, swipe zalor away: the ongoing notification stays and a new message notifies; opening
+   again shows the chat list at once, in the same process.
+2. "Don't keep activities" on: leave and return 20 times; then swipe away and reopen quickly 20
+   times. No crash, no "not responding", no black window, one process.
+3. With a passcode, swipe away: a new message's notification has no words; opening asks for it.
+4. "Disconnect", once swiped away and once with zalor in front: the window and notification go,
+   there is no process, no message notifies for some minutes; opening connects again.
+5. Delivery off, swipe away: no process.
+6. A video call, "Don't keep activities" on, Home and back: sound goes on both ways throughout,
+   the picture returns. Then swipe away during a call: it goes on, and hanging up works.
+7. A playing voice message, "Don't keep activities" on, Home: it goes on and its buttons work.
+   Back in zalor, another voice message stops the first. Swiping away stops it.
+8. After a swipe, tap a message's notification, and a zalo.me link: each opens in zalor.
+9. After reopening: attach a file, share one into zalor, save the QR code, lock-screen setting.
+10. Swipe away, then sign this device out from another one: the notification and process go.
+11. After ten swipes and reopens, `adb shell dumpsys meminfo io.github.tnowad.zalor` lists one
+    activity.
+12. A scheduled backup runs while zalor is swiped away.
+13. "Disconnect" during a call: the other side sees the call end at once.
+14. Open and swipe away within a second or two, signed in: the notification is there and stays.
+15. Swipe away, then open Zalo Web with the same account: one "zalor has disconnected"
+    notification, which stays; nothing reconnects until it is tapped. The same with zalor only in
+    the background. Sign this device out instead: it asks to sign in again. Signing out in zalor
+    and "Disconnect" post nothing.
+
+`Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
 chats, app lock). A change of default network or leaving Doze asks the connection to reconnect
-(`Command::NetworkChanged`). Incoming calls can be accepted or declined from the notification;
-a running call has its own foreground service (`android-media.md`).
+(`Command::NetworkChanged`). Incoming calls ring with a notification and a call screen over the lock screen;
+a running call has its own foreground service (`android-media.md`, "The call surfaces").
 
 To confirm on a device: delivery over hours with the screen off (Doze can delay it, and some
 vendors kill foreground services anyway), battery use in the background (including that the
@@ -403,8 +479,14 @@ screen, the permission prompt, and Back leaving the app running.
   link or a notification, and the process with it. So there is no predictive preview.
 - **Also**: per-app language (`res/xml/locales.xml`), a themed icon, "Send with zalor" for text
   selected elsewhere, message text up to Android's 200 % font size (the rest of the UI zooms as
-  far as the window has room, at most 130 %), a media session for a playing voice message while
-  zalor is visible, and pictures given back on `onTrimMemory`.
+  far as the window has room, at most 130 %), and pictures given back on `onTrimMemory`.
+
+- **Voice messages in the background** (`VoiceControls.java`, `PlaybackService.java`,
+  `voice_controls.rs`): a `mediaPlayback` service of its own, started with the message while the
+  app is in front, with a media session that names no chat. Audio focus pauses rather than
+  ducks, and it goes on after a passing loss. Next and speed (1x, 1.5x, 2x, same pitch) are in
+  the controls; in turn follows the setting. `Earpiece.java` plays it in the earpiece when held
+  to the ear with the app open.
 
 `apps/zalor-android/jvm-tests/run.sh` tests the Java that needs no Android (a JDK is enough).
 The first run on a phone: [android/device-checks.md](android/device-checks.md).
@@ -421,22 +503,55 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   `VISIBILITY_SECRET`. A hidden chat is never in the widget or the shortcuts, and hiding one takes
   away its notification, bubble and shortcuts; a pinned shortcut, which an app cannot remove,
   loses the name and picture. Signing out or switching accounts does the same for every chat.
-- **Notifications** (`Notify.java`). Channels: messages, groups, mentions, other, silent, calls,
-  background, backup. A message that is recalled, deleted or disappears leaves the notification,
+- **Notifications** (`Notify.java`, `CallNotify.java`). Channels: messages, groups, mentions,
+  other, reactions, reminders, silent, calls, background, backup, file transfers, and one for a
+  conversation once "Sound and priority" (chat info) was opened for it. Those carry the chat's
+  name, so they are deleted when the chat is hidden, at sign-out, on a change of account and with
+  an app lock. Buttons: Reply, "Mark as read", and "Like" (one-to-one) or "Mute 1 hour" (groups);
+  a watch gets all four. They ask for the unlock from Android 12. Android Auto is offered reply and "mark as read" unless "Show messages in the car"
+  is off or the account has a passcode (a sideloaded app also needs Auto's "Unknown sources"; no
+  reply without unlocking). Files on the way while zalor is in the background show one progress
+  notification with Cancel, naming no file or chat; a backup or restore shows there too, without a
+  size or Cancel. A photo's notification shows as words at
+  once and takes its thumbnail when it has arrived (the fetch and the hosts of the screens, four
+  at a time, without a second sound), through a copy under `cache/shared/out/notify` that goes
+  with the notification and at sign-out. No picture for a photo that disappears, a chat with
+  sharing blocked, a hidden chat, without message previews or with an app lock. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history
   (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
   native view: the app's screens draw into one window only).
-- **Home screen** (`Shortcuts.java`, `ChatsWidget.java`, `zalor_ui::home_view`): four recent
-  chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app
-  last wrote, so they can lag while the app is not running.
+- **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
+  (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
+  `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,
+  pinned chat shortcuts (`Shortcuts.java`), and two Quick Settings tiles (`MuteTile.java`,
+  `StatusTile.java`). All draw what the app last wrote, so they work without the process and can
+  lag; a widget says when it was written and, after half an hour, that it is old. Message text in
+  widgets is opt-in, and never of a chat whose messages disappear. The mute tile holds message notifications, not calls or reminders,
+  and works without the process. Nothing here starts zalor without its screen.
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
   if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
   asks before it sends it to Zalo, as on the desktop.
 - **Hardware keyboard and drag and drop.** winit reports no modifiers on Android, so
   `ImeView.onKeyPreIme` does. Files or text dropped from another app open the send picker with the
-  chat in view chosen.
-- **Not possible with this winit:** it drops mouse hover, wheel and the secondary button
-  (`MotionAction` other than touch), so a mouse clicks and drags like a finger and a long press
-  opens menus.
+  chat whose row they were dropped on chosen, or else the chat in view.
+- **Mouse, trackpad and stylus** (`InputLayer.java`). winit drops mouse hover, the wheel and
+  the other buttons, so while a mouse or trackpad (or a screen reader) is there they arrive at
+  the layer window instead. It also shapes the pointer (hand over a link, bar over text, arrows
+  at the column's edge). Through the layer a stylus hovers, its barrel button right-clicks and a
+  palm Android cancelled clicks nothing. Without the layer the same comes through winit (patch
+  Z2, `desktop_mode::Pen`): hover, a right click with the barrel button, a cancelled palm. A plain
+  tip and the eraser act as a finger (zalor erases nothing).
+- **Handwriting** (Android 14 and later). A stylus moved over the field being typed in starts the
+  system's handwriting (`ImeView.handwrite`), where the keyboard in use has it (Gboard does).
+  Focus the field first; not in password fields, and not while the input layer is there.
+- **Desktop windows and multi-window.** The activity resizes freely down to 320 x 360 dp and a
+  desktop window opens at 960 x 720 dp. It is not recreated for it (`configChanges`), and the
+  layout follows the window's width. The caption bar is inside the system bar insets, its
+  buttons follow the app's light or dark. The system's shortcut helper (Meta+/) lists the same
+  keys as Ctrl+/ (`KeyboardHelp.java`, `desktop_mode.rs`). Enter sends from a hardware keyboard
+  unless that setting is off.
+- **Foldables** (`Fold.java`). A fold from top to bottom is where the two panes meet. Held half
+  open with the fold across, or with a hinge there, a call keeps its pictures above the fold and
+  its buttons below.
 

@@ -9,12 +9,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
+use zalor_ui::Speech;
 use zalor_ui::outward::{Dragged, TextAction};
+use zalor_ui::platform::drop_target;
 use zalor_ui::platform::system_config::{self, SystemConfig};
 use zalor_ui::platform::{
-    ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri, deliver,
-    safe_file_name, set_platform, shared_text, wake,
+    CalendarEvent, ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri,
+    deliver, safe_file_name, set_platform, shared_text, wake,
 };
 
 /// The pickers still open, by request number.
@@ -27,8 +28,8 @@ fn picks() -> std::sync::MutexGuard<'static, Option<HashMap<i32, Sender<Vec<Path
 }
 
 /// Makes the app's file, share, link and clipboard actions go to Android.
-pub(crate) fn install(app: &AndroidApp) {
-    let platform = PLATFORM.get_or_init(|| Arc::new(Android(app.clone())));
+pub(crate) fn install() {
+    let platform = PLATFORM.get_or_init(|| Arc::new(Android));
     set_platform(platform.clone());
     // The backend opens downloaded files itself.
     zalor_backend::real::set_file_opener(|path| {
@@ -92,22 +93,54 @@ pub(crate) fn watch_power() {
     });
 }
 
-struct Android(AndroidApp);
+/// How long the voice's state is believed.
+const SPEECH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+static SPEECH: Mutex<Option<(std::time::Instant, Speech)>> = Mutex::new(None);
+
+fn speech_read() -> std::sync::MutexGuard<'static, Option<(std::time::Instant, Speech)>> {
+    SPEECH.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Holds no activity: each call goes to the one that shows, or nowhere.
+struct Android;
+
+impl Android {
+    fn drag_files(&self, paths: &[PathBuf]) {
+        self.with_files(|env, files| {
+            let paths = strings(env, paths)?;
+            env.call_method(
+                files,
+                jni_str!("dragFiles"),
+                jni_sig!((java.lang.String[]) -> void),
+                &[JValue::Object(&paths)],
+            )?;
+            Ok(())
+        });
+    }
+}
 
 impl Android {
     /// Runs `call` with the activity's `FileActions`. A failure is logged without its details,
     /// which may quote a path or a link.
     #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+    #[expect(
+        clippy::unused_self,
+        reason = "the handle holds no activity of its own"
+    )]
     fn with_files(
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<(), jni::errors::Error>,
     ) {
+        let Some(app) = crate::runtime::current_app() else {
+            return;
+        };
         // SAFETY: the VM pointer is the process's Java VM.
-        let vm = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
             // SAFETY: the activity is a global reference that outlives `android_main`; a
             // `JObject` does not delete it.
-            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
             let done = env
                 .call_method(
                     &activity,
@@ -146,6 +179,31 @@ impl Android {
             self.with_string(method, path);
         }
     }
+}
+
+/// A Java `String[]` of `paths`; a path that is not text is left out.
+fn strings<'local>(
+    env: &mut Env<'local>,
+    paths: &[PathBuf],
+) -> Result<JObjectArray<'local, JString<'local>>, jni::errors::Error> {
+    let paths: Vec<&str> = paths.iter().filter_map(|p| p.to_str()).collect();
+    let array = JObjectArray::<JString>::new(env, paths.len(), JString::null())?;
+    for (i, path) in paths.iter().enumerate() {
+        let path = env.new_string(path)?;
+        array.set_element(env, i, &path)?;
+    }
+    Ok(array)
+}
+
+/// A Java `String`, or null.
+fn optional<'local>(
+    env: &mut Env<'local>,
+    text: Option<&str>,
+) -> Result<JObject<'local>, jni::errors::Error> {
+    Ok(match text {
+        Some(text) => env.new_string(text)?.into(),
+        None => JObject::null(),
+    })
 }
 
 impl Platform for Android {
@@ -212,7 +270,8 @@ impl Platform for Android {
 
     fn drag_out(&self, what: Dragged) {
         match what {
-            Dragged::File(path) => self.with_path(jni_str!("dragFile"), &path),
+            Dragged::File(path) => self.drag_files(std::slice::from_ref(&path)),
+            Dragged::Files(paths) => self.drag_files(&paths),
             Dragged::Text(text) => self.with_string(jni_str!("dragText"), &text),
         }
     }
@@ -292,6 +351,76 @@ impl Platform for Android {
         for file in files {
             self.with_path(jni_str!("discard"), file);
         }
+    }
+
+    fn share(&self, text: Option<&str>, files: &[PathBuf]) {
+        self.with_files(|env, object| {
+            let text = optional(env, text)?;
+            let files = strings(env, files)?;
+            env.call_method(
+                object,
+                jni_str!("share"),
+                jni_sig!((java.lang.String, java.lang.String[]) -> void),
+                &[JValue::Object(&text), JValue::Object(&files)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn add_to_calendar(&self, event: &CalendarEvent) {
+        self.with_files(|env, files| {
+            let title = env.new_string(&event.title)?;
+            let repeat = optional(env, event.repeat.as_deref())?;
+            env.call_method(
+                files,
+                jni_str!("calendar"),
+                jni_sig!((java.lang.String, jlong, java.lang.String) -> void),
+                &[
+                    JValue::Object(&title),
+                    JValue::Long(event.begin_ms),
+                    JValue::Object(&repeat),
+                ],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn speak(&self, text: Option<&str>) {
+        *speech_read() = None;
+        self.with_files(|env, files| {
+            let text = optional(env, text)?;
+            env.call_method(
+                files,
+                jni_str!("speak"),
+                jni_sig!((java.lang.String) -> void),
+                &[JValue::Object(&text)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn speech(&self) -> Speech {
+        // Asked every frame: the answer crosses into Java now and then only.
+        let mut last = speech_read();
+        if let Some((at, state)) = *last
+            && at.elapsed() < SPEECH_EVERY
+        {
+            return state;
+        }
+        let mut state = Speech::Unavailable;
+        self.with_files(|env, files| {
+            state = match env
+                .call_method(files, jni_str!("speechState"), jni_sig!(() -> jint), &[])?
+                .i()?
+            {
+                1 => Speech::Idle,
+                2 => Speech::Speaking,
+                _ => Speech::Unavailable,
+            };
+            Ok(())
+        });
+        *last = Some((std::time::Instant::now(), state));
+        state
     }
 }
 
@@ -425,7 +554,48 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeAllowUri<'local
     .resolve::<zalor_ui::jni_policy::Quiet>()
 }
 
-/// What was dropped on the window from another app: offered to the chat in view.
+/// What the keyboard or the clipboard put in (copies of our own).
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeInserted<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files: JObjectArray<'local, JString<'local>>,
+) {
+    env.with_env(|env| {
+        deliver(Incoming::Inserted(paths(env, &files)?));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
+}
+
+/// Where a drag from another app is, so that the chat row under it can light up.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDragAt<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    x: f32,
+    y: f32,
+) {
+    drop_target::moved((x >= 0.0 && y >= 0.0).then_some((x, y)));
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropTarget<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> JString<'local> {
+    env.with_env(|env| match drop_target::over() {
+        Some(conv) => env.new_string(conv.as_str()),
+        None => Ok(JString::null()),
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>()
+}
+
+/// What was dropped on the window from another app: offered to the chat whose row it was
+/// dropped on, or else the chat in view.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>(
@@ -433,8 +603,14 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>
     _class: JClass<'local>,
     files: JObjectArray<'local, JString<'local>>,
     text: JString<'local>,
+    target: JString<'local>,
 ) {
     env.with_env(|env| {
+        let target = if target.is_null() {
+            crate::notify::active_chat()
+        } else {
+            Some(zalor_model::ConvId::new(target.try_to_string(env)?))
+        };
         let files = paths(env, &files)?;
         let text = if text.is_null() {
             None
@@ -444,7 +620,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>
         deliver(Incoming::Share(Share {
             files,
             text,
-            target: crate::notify::active_chat(),
+            target,
             from: None,
         }));
         Ok::<_, jni::errors::Error>(())

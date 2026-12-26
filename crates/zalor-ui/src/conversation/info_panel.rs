@@ -225,6 +225,20 @@ impl InfoPanel {
             if row(ui, icons::IMAGE, t("look.background_chat")) {
                 crate::backdrop_ui::request(ui.ctx(), Some(conv.clone()));
             }
+            // Android's own settings of this chat's notifications.
+            if crate::mobile_notify::has_conversation_settings()
+                && !state.is_hidden(conv)
+                && row(ui, icons::BELL, t("info.sound_priority"))
+            {
+                crate::mobile_notify::open_conversation_settings(
+                    &crate::mobile_notify::ConversationSettings {
+                        conv,
+                        name: &c.name,
+                        avatar_url: c.avatar_url.as_deref(),
+                        group,
+                    },
+                );
+            }
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {
@@ -305,6 +319,11 @@ impl InfoPanel {
             if group {
                 self.section(ui, t("info.privacy"), |ui| {
                     crate::group_admin::rows(ui, state, conv);
+                });
+            }
+            if crate::home_view::options().is_some() {
+                self.section(ui, t("home.section"), |ui| {
+                    crate::home_view::pin_rows(ui, state, conv);
                 });
             }
             #[cfg(not(target_arch = "wasm32"))]

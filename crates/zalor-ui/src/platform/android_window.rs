@@ -23,6 +23,28 @@ pub(crate) fn take_back() -> bool {
     BACK.swap(false, Ordering::Relaxed)
 }
 
+/// The pointer a mouse shows over what it is on (`desktop_mode::pointer_icon`).
+#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+pub(crate) fn tell_pointer(app: &AndroidApp, icon: i32) {
+    // Safety: as in `tell`.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let done = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let raw: jni::sys::jobject = app.activity_as_ptr().cast();
+        // Safety: as above.
+        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+        env.call_method(
+            activity.as_ref(),
+            jni_str!("pointerIcon"),
+            jni_sig!("(I)V"),
+            &[JValue::Int(icon)],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = done {
+        log::warn!("the pointer is not shaped: {e}");
+    }
+}
+
 /// Tells the activity whether the app is dark (the bars' icons go over it).
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
 pub(crate) fn tell(app: &AndroidApp, dark: bool) {
@@ -108,14 +130,29 @@ pub(crate) fn fold_px() -> Option<i32> {
     Some(FOLD.load(Ordering::Relaxed)).filter(|at| *at > 0)
 }
 
+/// Where a fold across the window starts and ends, in pixels from its top; -1 with none.
+static TABLE_TOP: AtomicI32 = AtomicI32::new(-1);
+static TABLE_BOTTOM: AtomicI32 = AtomicI32::new(-1);
+
+/// The fold of a phone held half open on a table, or a hinge across the window (Fold.java).
+pub(crate) fn table_px() -> Option<(i32, i32)> {
+    let top = TABLE_TOP.load(Ordering::Relaxed);
+    let bottom = TABLE_BOTTOM.load(Ordering::Relaxed);
+    (top > 0 && bottom >= top).then_some((top, bottom))
+}
+
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_Fold_nativeFold<'local>(
     _env: EnvUnowned<'local>,
     _class: JClass<'local>,
     left: i32,
+    top: i32,
+    bottom: i32,
 ) {
-    if FOLD.swap(left, Ordering::Relaxed) != left {
+    let moved = [(&FOLD, left), (&TABLE_TOP, top), (&TABLE_BOTTOM, bottom)]
+        .map(|(at, new)| at.swap(new, Ordering::Relaxed) != new);
+    if moved.contains(&true) {
         crate::platform::wake();
     }
 }

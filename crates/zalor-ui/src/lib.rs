@@ -68,6 +68,7 @@ pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
 pub use settings::desktop_prefs;
 pub use settings::screenshot_keys;
+pub use shell::call_surface;
 pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
@@ -104,7 +105,7 @@ use media::video_viewer;
 #[cfg(any(target_os = "android", test))]
 use media::voice_remote;
 #[cfg(target_os = "android")]
-pub use media::voice_remote::{Offered, left_alone, offered};
+pub use media::voice_remote::{HandBack, Offered, ask_next, hand_back, left_alone, offered};
 use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
 /// What a voice message is called outside the app: never whose it is.
 #[cfg(any(target_os = "android", test))]
@@ -113,8 +114,9 @@ pub fn voice_title() -> String {
 }
 use messages::{
     card_actions, describe, forward_dialog, log_extras, log_geometry, message_log, message_parts,
-    msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
-    send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
+    msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reaction_burst, reactions,
+    seen_dialog, send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui,
+    widget_card,
 };
 #[cfg(any(target_os = "android", test))]
 use platform::a11y_bridge;
@@ -164,7 +166,11 @@ pub use app_prefs::{
     AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
 };
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
-pub use calls::{CallControls, Capture, call_controls, set_call_controls, set_picture_in_picture};
+pub use calls::{
+    AudioRoute, AudioRoutes, CallControls, Capture, FullScreenCalls, SystemCallHandling,
+    call_controls, set_audio_routes, set_call_controls, set_full_screen_calls,
+    set_picture_in_picture, set_system_call_handling,
+};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

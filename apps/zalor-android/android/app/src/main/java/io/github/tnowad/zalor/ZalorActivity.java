@@ -5,8 +5,11 @@ import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.KeyboardShortcutGroup;
+import android.view.Menu;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import java.util.List;
 
 /**
  * NativeActivity plus the view the soft keyboard types into (ImeView). The ime* methods are
@@ -69,7 +72,13 @@ public class ZalorActivity extends NativeActivity {
         layer.start();
         systemUi = new SystemUi(this);
         systemUi.attach();
+        MediaBridge.attach(this);
+        Pip.attach(this);
         Notify.attach(this, savedInstanceState == null);
+        // After attach: "Call back" of a missed call started the app.
+        if (savedInstanceState == null) {
+            CallNotify.opened(getIntent());
+        }
     }
 
     @Override
@@ -89,28 +98,33 @@ public class ZalorActivity extends NativeActivity {
         super.onStart();
         layer.show();
         voiceControls.visible(true);
+        StoppedNotice.shown(this, true);
     }
 
     @Override
     protected void onStop() {
         layer.hide();
         voiceControls.visible(false);
+        StoppedNotice.shown(this, false);
         super.onStop();
     }
 
-    /**
-     * The process ends here (apps/zalor-android/src/ending.rs): super.onDestroy() would block
-     * this thread until the Rust thread's event loop returns, which it never does.
-     */
     @Override
     protected void onDestroy() {
         layer.stop();
         fold.stop();
-        nativeDestroyed();
+        // What outlives this activity lets go of it.
+        backups.detach();
+        Permissions.detach(this);
+        MediaBridge.detach(this);
+        // Before super: it waits there for the Rust side to close the window, which has to
+        // know by then that only the window goes.
+        nativeDestroying(isFinishing());
         super.onDestroy();
     }
 
-    private static native void nativeDestroyed();
+    /** apps/zalor-android/src/runtime.rs. */
+    private static native void nativeDestroying(boolean finishing);
 
     /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
     public void windowState(boolean dark) {
@@ -181,6 +195,23 @@ public class ZalorActivity extends NativeActivity {
     private static native void nativeConfiguration(
             float fontScale, boolean dark, String languages, int widthDp, int heightDp);
 
+    /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
+    public void pointerIcon(int icon) {
+        runOnUiThread(() -> {
+            if (layer != null) {
+                layer.pointerIcon(icon);
+            }
+        });
+    }
+
+    /** Meta+/ with a hardware keyboard. */
+    @Override
+    public void onProvideKeyboardShortcuts(
+            List<KeyboardShortcutGroup> groups, Menu menu, int deviceId) {
+        super.onProvideKeyboardShortcuts(groups, menu, deviceId);
+        KeyboardHelp.add(groups);
+    }
+
     /** The view a mouse's events arrive at, which a drag has to start from (Outward.java). */
     View dragSource() {
         View mouse = layer.view();
@@ -201,6 +232,11 @@ public class ZalorActivity extends NativeActivity {
     }
 
     private DeviceCheck deviceCheck;
+
+    /** Called from the Rust thread (apps/zalor-android/src/stopped.rs). */
+    public StoppedNotice stoppedNotice() {
+        return new StoppedNotice(this);
+    }
 
     /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
     public Vault vault() {
@@ -228,7 +264,7 @@ public class ZalorActivity extends NativeActivity {
         super.onUserLeaveHint();
         // A permission question is no leaving; the pickers say so themselves (FileActions).
         if (!Permissions.asking()) {
-            CallPip.enter(this);
+            Pip.leaving(this);
         }
     }
 
@@ -236,13 +272,13 @@ public class ZalorActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        CallPip.nativePictureInPicture(isInPictureInPictureMode());
+        Pip.nativePictureInPicture(isInPictureInPictureMode());
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean on, Configuration configuration) {
         super.onPictureInPictureModeChanged(on, configuration);
-        CallPip.nativePictureInPicture(on);
+        Pip.nativePictureInPicture(on);
         report(configuration);
     }
 
@@ -250,6 +286,7 @@ public class ZalorActivity extends NativeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         Notify.open(intent);
+        CallNotify.opened(intent);
         files.receive(intent);
         link(intent);
     }
@@ -269,6 +306,10 @@ public class ZalorActivity extends NativeActivity {
 
     public void imeSelect(int epoch, int start, int end) {
         runOnUiThread(() -> ime.select(epoch, start, end));
+    }
+
+    public void imeHandwrite() {
+        runOnUiThread(() -> ime.handwrite());
     }
 
     public void imeShow() {
