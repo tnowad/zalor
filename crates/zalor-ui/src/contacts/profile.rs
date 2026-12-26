@@ -411,6 +411,14 @@ impl ProfileDialog {
                         });
                     }
                 });
+                #[cfg(any(target_os = "android", test))]
+                crate::shell::phone::screens::profile_buttons(
+                    ui,
+                    state,
+                    &user,
+                    &name,
+                    card.and_then(|c| c.phone.as_deref()),
+                );
                 if let Some(conv) = state.direct_conversation(&user)
                     && Button::text(t("row.report")).show(ui).clicked()
                 {

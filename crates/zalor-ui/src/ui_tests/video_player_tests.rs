@@ -452,3 +452,191 @@ fn a_video_that_arrives_during_a_call_does_not_start_playing() {
     });
     assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
 }
+
+/// Plays the clip in the main window and returns the file it plays from.
+fn playing_clip(bench: &mut Bench) -> TempClip {
+    open_by_click(bench);
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    apply(
+        bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    until(bench, "the first picture", first_picture);
+    clip
+}
+
+#[test]
+fn a_video_stops_when_its_message_is_recalled_or_deleted() {
+    let gone: [fn() -> ClientEvent; 2] = [
+        || ClientEvent::MessageRecalled {
+            conv: ConvId::new("u:lan"),
+            msg: MsgId::new("v1"),
+        },
+        || ClientEvent::MessageDeleted {
+            conv: ConvId::new("u:lan"),
+            msg: MsgId::new("v1"),
+        },
+    ];
+    for event in gone {
+        let (mut bench, _commands, _out) = setup();
+        let _clip = playing_clip(&mut bench);
+        apply(&bench, event());
+        frames(&mut bench, 2);
+        assert!(!video_viewer::of(&ConvId::new("u:lan")));
+        assert!(!video_viewer::is_open());
+    }
+}
+
+#[test]
+fn a_video_whose_player_was_given_up_goes_on_from_its_place() {
+    let (mut bench, _commands, _out) = setup();
+    let clip = playing_clip(&mut bench);
+    video_viewer::with_player(|p| {
+        p.pause();
+        p.seek_ms(250);
+    });
+    frames(&mut bench, 2);
+    video_viewer::release_from(&ConvId::new("u:lan"));
+    assert!(
+        video_viewer::with_player(|_| ()).is_none(),
+        "the player stayed"
+    );
+    assert!(clip.path().exists(), "the file went");
+    until(&mut bench, "the picture again", first_picture);
+    let (at, playing) =
+        video_viewer::with_player(|p| (p.position_ms(), p.is_playing())).expect("a player");
+    assert!(!playing, "it started to sound by itself");
+    assert!((200..=300).contains(&at), "at {at}");
+}
+
+mod floating {
+    use std::rc::Rc;
+    use std::sync::Mutex;
+
+    use zalor_model::{ListEvent, VanishEvent};
+
+    use super::*;
+    use crate::video_viewer::float::{VideoButton, VideoHost, VideoShown, test_host};
+
+    #[derive(Default)]
+    struct Phone(Mutex<Vec<VideoShown>>);
+
+    struct Told(std::sync::Arc<Phone>);
+
+    impl VideoHost for Told {
+        fn show(&self, video: &VideoShown) {
+            self.0.0.lock().unwrap().push(*video);
+        }
+        fn enter(&self) {}
+        fn keeps(&self) -> bool {
+            true
+        }
+        fn set_keeps(&self, _on: bool) {}
+    }
+
+    impl Phone {
+        fn now(&self) -> VideoShown {
+            self.0.lock().unwrap().last().copied().unwrap_or_default()
+        }
+    }
+
+    /// The buttons' queue and the sound to stop are the process's: one of these at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        ONE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A playing video, with the phone listening.
+    fn playing() -> (Bench, std::sync::Arc<Phone>, FakeOutput, TempClip) {
+        let (mut bench, _commands, out) = setup();
+        let phone = std::sync::Arc::new(Phone::default());
+        test_host::use_host(Rc::new(Told(phone.clone())));
+        apply(&bench, ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        open_by_click(&mut bench);
+        let clip = TempClip::new(&sample_clip(600, 20, 20, true));
+        apply(
+            &bench,
+            ClientEvent::VideoReady {
+                url: URL.into(),
+                path: clip.path().display().to_string(),
+            },
+        );
+        until(&mut bench, "the first picture", first_picture);
+        frames(&mut bench, 2);
+        (bench, phone, out, clip)
+    }
+
+    #[test]
+    fn a_hidden_recalled_or_disappearing_video_does_not_float() {
+        let _alone = alone();
+        let conv = ConvId::new("u:lan");
+        let msg = MsgId::new("v1");
+        let events = [
+            ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])),
+            ClientEvent::MessageRecalled {
+                conv: conv.clone(),
+                msg: msg.clone(),
+            },
+            ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(msg, 60_000_000_000)])),
+        ];
+        for event in events {
+            let (mut bench, phone, _out, _clip) = playing();
+            let told = phone.now();
+            let float = told.float.expect("it may float");
+            assert!(float.playing && told.sounding);
+            assert!(float.width > 0 && float.height > 0);
+            assert!(float.source[2] > float.source[0] && float.source[3] > float.source[1]);
+            apply(&bench, event);
+            frames(&mut bench, 2);
+            assert_eq!(phone.now().float, None);
+            // The player is the thread's: it is closed before the next one is opened.
+            key(&mut bench, Key::Escape);
+        }
+    }
+
+    #[test]
+    fn a_call_keeps_the_small_window() {
+        let _alone = alone();
+        let (mut bench, phone, _out, _clip) = playing();
+        apply(
+            &bench,
+            ClientEvent::CallIncoming {
+                call_id: 9,
+                conv: ConvId::new("u:lan"),
+                peer: UserId::new("lan"),
+                peer_name: "Lan".into(),
+                video: false,
+            },
+        );
+        frames(&mut bench, 2);
+        let told = phone.now();
+        assert_eq!(told.float, None, "a video never floats beside a call");
+        assert!(!told.sounding);
+    }
+
+    #[test]
+    fn the_small_windows_buttons_and_leaving_work_the_player() {
+        let _alone = alone();
+        let (mut bench, phone, out, _clip) = playing();
+        crate::video_viewer::float::video_button(VideoButton::PlayPause);
+        frames(&mut bench, 2);
+        assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
+        let told = phone.now();
+        assert!(!told.sounding && !told.float.expect("still there").playing);
+        crate::video_viewer::float::video_button(VideoButton::PlayPause);
+        frames(&mut bench, 2);
+        assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(true));
+        // Out of sight: the sound stops before any frame.
+        let sound = video_viewer::with_player(|p| p.sound()).flatten().unwrap();
+        crate::video_viewer::float::video_hidden();
+        assert!(!sound.is_playing());
+        frames(&mut bench, 2);
+        assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
+        drop(out);
+    }
+}

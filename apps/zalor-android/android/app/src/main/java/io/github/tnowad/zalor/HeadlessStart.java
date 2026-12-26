@@ -148,8 +148,14 @@ final class HeadlessStart {
             refused();
             return false;
         }
+        boolean running = nativeRunning();
+        if (!running) {
+            // The font size, dark mode and language, which the chat views follow: no activity
+            // is there to say them.
+            ZalorActivity.report(app.getResources().getConfiguration());
+        }
         // Before the Rust side starts, which calls into it.
-        Notify.attachWithoutActivity(app, nativeRunning());
+        Notify.attachWithoutActivity(app, running);
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             boolean started = nativeStart(new HeadlessHost(app), cause);

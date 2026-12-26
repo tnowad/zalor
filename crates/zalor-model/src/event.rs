@@ -11,7 +11,7 @@ use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus, TopMember,
 };
-use crate::emoji::EmojiSheet;
+use crate::emoji::EmojiSheetSource;
 use crate::group_admin::AdminEvent;
 use crate::group_tools::ToolEvent;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
@@ -604,7 +604,7 @@ pub enum ClientEvent {
     Password(crate::password_login::PasswordEvent),
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
     /// until then, or if it never comes, emoji are drawn with fonts.
-    EmojiSheetLoaded(EmojiSheet),
+    EmojiSheetLoaded(EmojiSheetSource),
     /// A group was created from this client ([`Command::CreateGroup`]), or the account was
     /// added to a new group: it joins the chat list. `open` opens it (own creations).
     GroupCreated {

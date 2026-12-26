@@ -118,6 +118,7 @@ public final class DeliveryService extends Service {
         HeadlessStart.nativeDisconnected(getFilesDir().getAbsolutePath());
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+        ChatHeads.removeAll();
         if (notify == null) {
             return; // a new process: nothing is connected
         }

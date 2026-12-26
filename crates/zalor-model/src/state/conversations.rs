@@ -199,7 +199,7 @@ impl State {
         let unread_now = c.unread;
         let had_unread = unread_now > 0;
         // Behind the lock or in a window nobody looks at, being open is not being read.
-        let reading = !self.away || self.watched.as_ref() == Some(conv);
+        let reading = !self.away || self.surfaces.watches(conv);
         self.opened_unseen = (!reading).then(|| conv.clone());
         let mut read = reading && self.list.mentions.remove(conv);
         if reading && c.has_unread() {
@@ -245,6 +245,28 @@ impl State {
         commands
     }
 
+    /// What a surface beside the main window needs of `conv`: its history, without opening it
+    /// there, so that nothing counts as read and the main window stays as it is. Nothing for a
+    /// hidden chat.
+    pub fn load_apart(&mut self, conv: &ConvId) -> Vec<Command> {
+        if self.is_hidden(conv) || !self.conversations.contains_key(conv) {
+            return Vec::new();
+        }
+        let mut commands: Vec<Command> = self.read_back_trimmed(conv).into_iter().collect();
+        let window = self.windows.entry(conv.clone()).or_default();
+        if !window.requested {
+            window.requested = true;
+            window.loading_older = true;
+            commands.push(Command::LoadHistory {
+                conv: conv.clone(),
+                before: None,
+                limit: HISTORY_PAGE,
+            });
+        }
+        commands.extend(self.request_pins(conv));
+        commands
+    }
+
     pub fn close_conversation(&mut self) {
         self.active = None;
         self.unread_marks.clear();
@@ -255,14 +277,6 @@ impl State {
     /// asks what is open.
     pub fn swap_active(&mut self, conv: Option<ConvId>) -> Option<ConvId> {
         std::mem::replace(&mut self.active, conv)
-    }
-
-    /// The user looks at `conv` in a window beside the main one (`None`: at no such window).
-    /// What arrives there counts as read, as in the open conversation of the main window.
-    pub fn set_watched(&mut self, conv: Option<ConvId>) -> Vec<Command> {
-        self.watched.clone_from(&conv);
-        self.opened_lately.extend(conv.clone());
-        conv.map_or_else(Vec::new, |conv| self.mark_conversation_read(&conv))
     }
 
     /// The window became attended (shown and focused) or stopped being so. Coming back clears the

@@ -106,7 +106,7 @@ pub(crate) fn locked(watch: &Shared) -> MutexGuard<'_, Watch> {
 }
 
 /// Whether the person did this: not what the system sends by itself.
-fn by_a_person(event: &Event) -> bool {
+pub(crate) fn by_a_person(event: &Event) -> bool {
     matches!(
         event,
         Event::Copy

@@ -151,7 +151,26 @@ mod native {
 
     pub(crate) struct Probe {
         conv: ConvId,
+        /// What is being looked into.
+        files: Vec<PathBuf>,
         rx: Receiver<Found>,
+    }
+
+    impl Probe {
+        /// Its view closed: it is not finished.
+        pub(crate) fn lost(self) -> crate::attach::parked::Held {
+            crate::attach::parked::Held::Lost(self.conv, self.files)
+        }
+    }
+
+    impl Asking {
+        pub(crate) fn conv(&self) -> &ConvId {
+            &self.conv
+        }
+
+        pub(crate) fn paths(&self) -> &[PathBuf] {
+            &self.files
+        }
     }
 
     /// The most entries of a folder looked at: more than the client zips.
@@ -251,6 +270,7 @@ mod native {
                 return;
             }
             let (tx, rx) = mpsc::channel();
+            let files = paths.clone();
             let spawned = std::thread::Builder::new()
                 .name("zalor-video-probe".into())
                 .spawn(move || {
@@ -259,6 +279,7 @@ mod native {
             match spawned {
                 Ok(_) => self.probing.push(Probe {
                     conv: conv.clone(),
+                    files,
                     rx,
                 }),
                 Err(e) => self.notice = Some(tf("video_edit.failed", &[("e", &e.to_string())])),

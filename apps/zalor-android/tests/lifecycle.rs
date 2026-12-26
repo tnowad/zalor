@@ -3,13 +3,15 @@
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
 
-use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, stopped};
+use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, chat_windows, stopped};
 
 const ON: Held = Held {
     signed_in: true,
     delivery: true,
     in_call: false,
     revoked: false,
+    windows: false,
+    views: false,
 };
 const DELIVERY_OFF: Held = Held {
     delivery: false,
@@ -199,4 +201,95 @@ fn after_disconnect_whatever_closes_ends_the_process() {
     let window = life.attach();
     life.disconnect();
     assert_eq!(life.closed(window, Closed::Destroyed, ON), Next::EndProcess);
+}
+
+#[test]
+fn chat_windows_keep_the_process_until_the_last_one_closes() {
+    let open = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    assert_eq!(
+        life.closed(window, Closed::Finished, open),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed(open), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+}
+
+#[test]
+fn the_last_chat_window_closing_cuts_off_no_bubble_or_head() {
+    let window = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    let views = Held {
+        views: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = Lifecycle::new();
+    let main = life.attach();
+    assert_eq!(
+        life.closed(main, Closed::Finished, window),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed(views), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+    // With no window there to begin with, a swipe stays for neither.
+    let mut life = Lifecycle::new();
+    let main = life.attach();
+    assert_eq!(life.closed(main, Closed::Finished, views), Next::EndProcess);
+}
+
+#[test]
+fn android_is_asked_about_chat_windows_only_when_it_can_matter() {
+    // (main window attached, a window opened here): asked in one case of the four.
+    for (attached, opened, asks) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        for kept in [false, true] {
+            let mut asked = false;
+            let answer = chat_windows(attached, opened, kept, || {
+                asked = true;
+                !kept
+            });
+            assert_eq!(asked, asks, "{attached} {opened}");
+            assert_eq!(answer, if asks { !kept } else { kept });
+        }
+    }
+}
+
+#[test]
+fn a_main_window_is_attached_until_the_newest_closes() {
+    let mut life = Lifecycle::new();
+    assert!(!life.attached());
+    let old = life.attach();
+    let new = life.attach();
+    life.closed(old, Closed::Destroyed, ON);
+    assert!(life.attached());
+    life.closed(new, Closed::Destroyed, ON);
+    assert!(!life.attached());
+}
+
+#[test]
+fn a_headless_process_is_not_ended_under_a_chat_window_the_system_brought_back() {
+    let window = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    let views = Held {
+        views: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = Lifecycle::new();
+    life.headless();
+    assert_eq!(life.changed(window), Next::KeepRunning);
+    // The last window closed with a bubble or a head still there.
+    assert_eq!(life.changed(views), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
 }

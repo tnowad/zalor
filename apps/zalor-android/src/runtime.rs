@@ -17,7 +17,7 @@ use jni::sys::jboolean;
 use zalor_backend::backend::ClientThread;
 use zalor_backend::cache;
 use zalor_backend::real::{Platform as _, SystemPlatform, TAKEN_OVER};
-use zalor_model::{Command, ConnectionState, ConvId, MsgId, Session, VideoFeed};
+use zalor_model::{Command, ConnectionState, ConvId, MsgId, Session, VideoFeed, media_hub};
 use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
     AndroidApp, CallNotice, CallTone, Desktop, EventSink, MessageNotice, ModelOptions, ModelThread,
@@ -29,7 +29,7 @@ use crate::host::Host;
 use crate::lifecycle::{self, Closed, Held, Lifecycle, Next, Stopped};
 use crate::{
     alarms, backups, check, diagnostics, gallery, guard, headless, live, media, notify, platform,
-    stopped, vault, voice_controls,
+    stopped, vault, video_float, voice_controls,
 };
 
 struct Runtime {
@@ -93,12 +93,31 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// "Disconnect" was pressed: the user knows that messages stop.
 static DISCONNECTED: AtomicBool = AtomicBool::new(false);
 
-fn held() -> Held {
+/// What Android last said of the chat windows ([`lifecycle::chat_windows`]).
+static HAS_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+/// `attached`: a main window is open. Not to be called with [`LIFE`] locked.
+fn held(attached: bool) -> Held {
+    let windows = lifecycle::chat_windows(
+        attached,
+        crate::chat_windows::opened(),
+        HAS_WINDOWS.load(Ordering::SeqCst),
+        crate::chat_windows::any_open,
+    );
+    HAS_WINDOWS.store(windows, Ordering::SeqCst);
+    // Asked only where it can change anything, as above: a call into the system too.
+    let views = !attached
+        && !windows
+        && crate::chat_windows::opened()
+        && (crate::chat_windows::other_views()
+            || media_hub::hub().now().is_some_and(|now| now.playing));
     Held {
         revoked: why_stopped().is_some(),
         signed_in: *lock(&SIGNED_IN),
         delivery: mobile_notify::background_delivery(),
         in_call: notify::in_call(),
+        windows,
+        views,
     }
 }
 
@@ -167,6 +186,7 @@ pub(crate) fn start_headless(host: &Host) -> Result<bool, Box<dyn std::error::Er
         return Ok(true);
     }
     live::use_private_dirs(host)?;
+    crate::chat_windows::install_without_activity(host);
     if !live::DEMO {
         vault::install(host)?;
         // Without a session the client would start a QR login that nobody sees.
@@ -225,7 +245,9 @@ pub(crate) fn closed(window: u64) -> (Next, Closed) {
     {
         headless::update(&dir, |gate| gate.disconnected = true);
     }
-    let held = held();
+    // An older window closing leaves the newest one attached.
+    let attached = !lock(&LIFE).is_newest(window);
+    let held = held(attached);
     let (next, newest) = {
         let mut life = lock(&LIFE);
         let next = life.closed(window, how, held);
@@ -275,6 +297,7 @@ pub(crate) fn end(status: i32) -> ! {
     {
         stopped::say(Some(why), true);
     }
+    crate::chat_windows::close_all();
     if let Some(runtime) = slot.take() {
         notify::stop();
         notify::on_pause(None);
@@ -300,6 +323,15 @@ fn exit_now(status: i32) -> ! {
     _exit(status)
 }
 
+/// The last chat window closed: with no main window either, there may be nothing to stay for.
+pub(crate) fn windows_closed() {
+    let attached = lock(&LIFE).attached();
+    let held = held(attached);
+    if lock(&LIFE).changed(held) == Next::EndProcess {
+        end_soon();
+    }
+}
+
 /// Ends the process from a thread of its own: the caller is one that [`end`] waits for.
 fn end_soon() {
     let spawned = std::thread::Builder::new()
@@ -320,7 +352,8 @@ impl Watched {
         remember();
         // Also with the activity still there but out of sight, where nothing else says it.
         stopped::say(why_stopped(), false);
-        let held = held();
+        let attached = lock(&LIFE).attached();
+        let held = held(attached);
         let next = lock(&LIFE).changed(held);
         if next == Next::EndProcess {
             end_soon();
@@ -403,6 +436,7 @@ fn start(host: &Host) -> Result<(Runtime, Desktop), Box<dyn std::error::Error>> 
 
     platform::install();
     voice_controls::install();
+    video_float::install();
     check::install();
     guard::install();
     if !live::DEMO {
@@ -414,6 +448,7 @@ fn start(host: &Host) -> Result<(Runtime, Desktop), Box<dyn std::error::Error>> 
     platform::watch_power();
     zalor_ui::export_ui::set_local_data(zalor_backend::real::local_data());
     notify::install_call_hook();
+    notify::install_chat_heads();
     if !live::DEMO {
         // Before anything reads a secret. Without it the files stay plain in the app's own
         // directory, and sealed ones ask for a new sign-in.
@@ -458,6 +493,9 @@ fn start(host: &Host) -> Result<(Runtime, Desktop), Box<dyn std::error::Error>> 
     });
     vitals::mark("chat list from cache");
     let (desktop, notices) = install_bridges(host, &model, &waker, cache_saver.as_ref())?;
+    // Bubbles, chat heads and chat windows draw from these, also in a process with no window.
+    zalor_ui::host::set_client(model.clone(), &waker);
+    notify::publish_for_surfaces(host);
     let model_thread = ModelThread::spawn(
         model.clone(),
         events_rx,

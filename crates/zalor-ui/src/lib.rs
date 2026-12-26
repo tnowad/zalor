@@ -22,6 +22,7 @@ pub mod diagnostics;
 pub mod export_ui;
 mod gallery;
 mod groups;
+pub mod host;
 pub mod i18n;
 mod leaving;
 mod locale_fmt;
@@ -69,6 +70,7 @@ pub use settings::app_prefs;
 pub use settings::desktop_prefs;
 pub use settings::screenshot_keys;
 pub use shell::call_surface;
+pub use shell::chat_heads;
 pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
@@ -102,6 +104,10 @@ pub use diagnostics::device_check::{Answers, DeviceProbe, Part, set_device_probe
 use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
 #[cfg(not(target_arch = "wasm32"))]
 use media::video_viewer;
+#[cfg(not(target_arch = "wasm32"))]
+pub use media::video_viewer::float::{
+    Float, VideoButton, VideoHost, VideoShown, install_video_host, video_button, video_hidden,
+};
 #[cfg(any(target_os = "android", test))]
 use media::voice_remote;
 #[cfg(target_os = "android")]

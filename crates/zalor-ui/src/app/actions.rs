@@ -164,7 +164,10 @@ impl UiApp {
             ui.ctx().request_repaint_of(ViewportId::ROOT);
         }
         self.prefs.zoom = layout::user_zoom(ui.ctx());
+        // The chat views drawn apart from this window are zoomed the same.
+        crate::host::HostPrefs::shared().publish_zoom(self.prefs.zoom);
         self.prefs.info_open = self.info_open;
+        self.overlays.frame_end();
         self.after_recording_bar(ui.ctx());
         crate::modal::restore_focus(ui.ctx());
         let time = ui.input(|i| i.time);
@@ -537,10 +540,10 @@ impl UiApp {
         // The small window shows the pictures: they are decoded, whatever came before.
         core.video().set_unseen(false);
         let Some(call) = core.state().call().cloned() else {
-            // The call ended and the window is about to go: chats never float over other apps.
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
-                .show(ui, |_| {});
+            // A floating video, or a call that ended and whose window is about to go: chats
+            // never float over other apps.
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::video_viewer::float::draw_floating(ui, core.state());
             return;
         };
         self.video.sync(ui.ctx(), Some(&call), core.video());

@@ -27,6 +27,7 @@ import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.SparseArray;
@@ -67,6 +68,7 @@ public final class FileActions {
     private static final int NOTICE_REFUSED = 2;
     private static final int NOTICE_NO_APP = 3;
     private static final int NOTICE_TOO_LARGE = 4;
+    private static final int NOTICE_NOT_ATTACHED = 5;
 
     private static final int MAX_FILES = 50;
     private static final long MAX_FILE_BYTES = 1024L * 1024 * 1024;
@@ -98,7 +100,7 @@ public final class FileActions {
     /** Private copies of what the keyboard or the clipboard put in. */
     private static native void nativeInserted(String[] paths);
 
-    private static native void nativeNotice(int notice);
+    private static native void nativeNotice(String from, int notice);
 
     static native void nativePastedImage(byte[] image);
 
@@ -122,7 +124,13 @@ public final class FileActions {
     private int nextSave = SAVE_BASE;
     private int nextCopy;
 
+    /** The chat whose own window this is (a bubble or a head); null: the main window. */
+    String from;
+
     FileActions(Activity activity) {
+        if (activity instanceof BubbleActivity) {
+            from = activity.getIntent().getStringExtra(Notify.EXTRA_CONV);
+        }
         this.activity = activity;
         speaker = new Speaker(activity);
         synchronized (FileActions.class) {
@@ -133,6 +141,41 @@ public final class FileActions {
                 expireOut();
             }
         }
+    }
+
+    /** What a chat head asked for could not be started. */
+    /** A result, for the window of the chat that asked (or, without one, the main window). */
+    private void tell(int notice) {
+        nativeNotice(from, notice);
+    }
+
+    static void couldNotStart(String from) {
+        nativeNotice(from, NOTICE_NO_APP);
+    }
+
+    /** Called from the Rust thread. Before Android 12 there is no such call. */
+    public boolean hideOverlays(boolean on) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return false;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                activity.getWindow().setHideOverlayWindows(on);
+            } catch (RuntimeException e) {
+                Log.w("zalor", "other windows stay: " + e.getClass().getSimpleName());
+            }
+        });
+        return true;
+    }
+
+    /** Runs {@code done} on the UI thread once the work asked for so far has started. */
+    void whenIdle(Runnable done) {
+        worker.execute(() -> activity.runOnUiThread(done));
+    }
+
+    /** For an owner that ends before the process: a bubble. */
+    void release() {
+        worker.shutdown();
     }
 
     // ---- Picking ----
@@ -165,7 +208,7 @@ public final class FileActions {
             try {
                 activity.startActivityForResult(intent, PICK_BASE + request % (SAVE_BASE - PICK_BASE));
             } catch (ActivityNotFoundException e) {
-                nativeNotice(NOTICE_NO_APP);
+                tell(NOTICE_NO_APP);
                 nativePicked(request, new String[0]);
             }
         });
@@ -182,10 +225,10 @@ public final class FileActions {
             }
             if (source == null) {
                 // The process ended while the dialog was open.
-                nativeNotice(NOTICE_SAVE_FAILED);
+                tell(NOTICE_SAVE_FAILED);
                 return;
             }
-            worker.execute(() -> nativeNotice(
+            worker.execute(() -> tell(
                     foreign(target) && write(source, target) ? NOTICE_SAVED : NOTICE_SAVE_FAILED));
         } else if (requestCode >= PICK_BASE) {
             int request = requestCode - PICK_BASE;
@@ -198,6 +241,9 @@ public final class FileActions {
                 if (!nativePicked(request, paths)) {
                     for (String path : paths) {
                         discard(path);
+                    }
+                    if (paths.length > 0) {
+                        tell(NOTICE_NOT_ATTACHED);
                     }
                 }
             });
@@ -256,7 +302,7 @@ public final class FileActions {
                 }
             }
         } catch (RuntimeException e) {
-            nativeNotice(NOTICE_REFUSED);
+            tell(NOTICE_REFUSED);
             return;
         }
         String shared = text;
@@ -445,7 +491,7 @@ public final class FileActions {
                 for (String path : paths) {
                     discard(path);
                 }
-                nativeNotice(NOTICE_TOO_LARGE);
+                tell(NOTICE_TOO_LARGE);
                 return null;
             }
             if (copy == null) {
@@ -456,7 +502,7 @@ public final class FileActions {
             }
         }
         if (refused) {
-            nativeNotice(NOTICE_REFUSED);
+            tell(NOTICE_REFUSED);
         }
         return paths.toArray(new String[0]);
     }
@@ -584,9 +630,9 @@ public final class FileActions {
         }
     }
 
-    private static void deliver(byte[] image) {
+    private void deliver(byte[] image) {
         if (image == null) {
-            nativeNotice(NOTICE_REFUSED);
+            tell(NOTICE_REFUSED);
         } else {
             nativePastedImage(image);
         }
@@ -600,7 +646,7 @@ public final class FileActions {
             // Before Android 10 the gallery and Downloads need the storage permission.
             activity.runOnUiThread(() -> choose(source));
         } else {
-            worker.execute(() -> nativeNotice(
+            worker.execute(() -> tell(
                     insert(source, to == EXPORT_GALLERY) ? NOTICE_SAVED : NOTICE_SAVE_FAILED));
         }
     }
@@ -617,7 +663,7 @@ public final class FileActions {
             activity.startActivityForResult(intent, code);
         } catch (ActivityNotFoundException e) {
             saving.remove(code);
-            nativeNotice(NOTICE_NO_APP);
+            tell(NOTICE_NO_APP);
         }
     }
 
@@ -688,7 +734,7 @@ public final class FileActions {
         worker.execute(() -> {
             Uri uri = expose(new File(path));
             if (uri == null) {
-                nativeNotice(NOTICE_NO_APP);
+                tell(NOTICE_NO_APP);
                 return;
             }
             Intent intent = new Intent(Intent.ACTION_VIEW);
@@ -710,7 +756,7 @@ public final class FileActions {
             for (String path : paths) {
                 Uri uri = expose(new File(path));
                 if (uri == null) {
-                    nativeNotice(NOTICE_NO_APP);
+                    tell(NOTICE_NO_APP);
                     return;
                 }
                 uris.add(uri);
@@ -815,7 +861,7 @@ public final class FileActions {
             try {
                 activity.startActivity(intent);
             } catch (ActivityNotFoundException | SecurityException e) {
-                nativeNotice(NOTICE_NO_APP);
+                tell(NOTICE_NO_APP);
             }
         });
     }
@@ -895,7 +941,7 @@ public final class FileActions {
                 activity.runOnUiThread(() -> setClip(
                         ClipData.newUri(activity.getContentResolver(), "zalor", uri)));
             } catch (IOException | RuntimeException e) {
-                nativeNotice(NOTICE_SAVE_FAILED);
+                tell(NOTICE_SAVE_FAILED);
             }
         });
     }
@@ -914,7 +960,7 @@ public final class FileActions {
         try {
             activity.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
         } catch (RuntimeException e) {
-            nativeNotice(NOTICE_SAVE_FAILED);
+            tell(NOTICE_SAVE_FAILED);
         }
     }
 
@@ -922,9 +968,13 @@ public final class FileActions {
 
     /** Deletes a copy made from another app's content; other paths are left alone. */
     public void discard(String path) {
+        discard(activity, path);
+    }
+
+    static void discard(Context context, String path) {
         try {
             File directory = new File(path).getCanonicalFile().getParentFile();
-            if (directory != null && new File(shared(), "in").getCanonicalFile()
+            if (directory != null && new File(shared(context), "in").getCanonicalFile()
                     .equals(directory.getParentFile())) {
                 delete(directory);
             }
@@ -934,7 +984,11 @@ public final class FileActions {
     }
 
     private File shared() {
-        return new File(activity.getCacheDir(), "shared");
+        return shared(activity);
+    }
+
+    private static File shared(Context context) {
+        return new File(context.getCacheDir(), "shared");
     }
 
     private synchronized File fresh(String side) throws IOException {
@@ -951,7 +1005,11 @@ public final class FileActions {
 
     /** Called from the Rust thread, at sign-out. */
     public void forgetOut() {
-        worker.execute(() -> delete(new File(shared(), "out")));
+        worker.execute(() -> forgetOut(activity));
+    }
+
+    static void forgetOut(Context context) {
+        delete(new File(shared(context), "out"));
     }
 
     private void expireOut() {

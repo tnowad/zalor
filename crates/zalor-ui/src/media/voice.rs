@@ -426,6 +426,82 @@ pub(crate) fn forget() {
     crate::voice_remote::forget();
 }
 
+/// Whether this thread's deck is playing a message of `conv`.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn sounds(conv: &zalor_model::ConvId) -> bool {
+    DECK.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|d| d.origin.as_ref() == Some(conv) && d.player.is_playing())
+    })
+}
+
+/// For a surface of `conv` that may no longer be heard: pauses what this thread's deck plays of
+/// it. The deck of the window is on another thread and is not touched.
+pub(crate) fn pause_from(conv: &zalor_model::ConvId) {
+    DECK.with(|cell| {
+        if let Some(deck) = cell.borrow_mut().as_mut()
+            && deck.origin.as_ref().is_none_or(|origin| origin == conv)
+        {
+            deck.pause();
+        }
+    });
+}
+
+/// Stops the message of `conv` this thread's deck plays once the chat no longer has it
+/// (recalled, deleted).
+pub(crate) fn stop_if_gone(state: &zalor_model::State, conv: &zalor_model::ConvId) {
+    DECK.with(|cell| {
+        if let Some(deck) = cell.borrow_mut().as_mut()
+            && deck.origin.as_ref() == Some(conv)
+            && let Some(url) = deck.active.as_deref()
+            && state.messages(conv).is_some_and(|window| {
+                !window.iter().any(|m| {
+                    matches!(&m.body, zalor_model::MessageBody::Attachment(a)
+                        if a.url.as_deref() == Some(url))
+                })
+            })
+        {
+            deck.control(MediaControl::Stop);
+        }
+    });
+}
+
+/// Puts a deck on this thread that plays a long silence at `url`, as started from `conv`.
+#[cfg(test)]
+pub(crate) fn play_silence(ctx: &egui::Context, conv: &zalor_model::ConvId, url: &str) {
+    DECK.with(|cell| cell.borrow_mut().take());
+    DECK.with(|cell| {
+        let mut deck = Deck::new(
+            Box::new(zalor_audio::FakeOutput::default()),
+            Box::new(|| {}),
+        );
+        let pcm = Arc::new(Pcm {
+            rate: 1000,
+            channels: 1,
+            samples: vec![0.0; 600_000],
+        });
+        deck.entries.insert(
+            url.to_owned(),
+            Entry::Ready {
+                peaks: Vec::new(),
+                pcm: pcm.clone(),
+            },
+        );
+        set_drawing(ctx, conv);
+        deck.origin = Some(conv.clone());
+        deck.play_or_pause(url, &pcm);
+        assert!(deck.is_playing(url), "the fake output does not play");
+        *cell.borrow_mut() = Some(deck);
+    });
+}
+
+/// Whether this thread's deck is playing `url`.
+#[cfg(test)]
+pub(crate) fn plays(url: &str) -> bool {
+    DECK.with(|cell| cell.borrow().as_ref().is_some_and(|d| d.is_playing(url)))
+}
+
 /// Runs `f` on the UI thread's deck, made on first use.
 pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
     DECK.with(|cell| {
@@ -513,14 +589,20 @@ pub fn after_frame(
         for url in taken {
             state.take_media(&url);
         }
+        // What happened to the sound while the window drew nothing is the window's to take up,
+        // not a bubble's.
         #[cfg(any(target_os = "android", test))]
-        if let Some(voice) = crate::voice_remote::take_hand_back()
+        let window = !crate::host::on_surface(ctx);
+        #[cfg(any(target_os = "android", test))]
+        if window
+            && let Some(voice) = crate::voice_remote::take_hand_back()
             && state.account().is_some_and(|a| a.user_id == voice.account)
         {
             deck.take_up(voice);
         }
         #[cfg(any(target_os = "android", test))]
-        if crate::voice_remote::take_next()
+        if window
+            && crate::voice_remote::take_next()
             && let Some(current) = deck.active.clone()
             && let Some(next) = next_voice(state, deck.origin.as_ref(), &current)
             && !crate::media::held(ctx, &next)
@@ -530,7 +612,7 @@ pub fn after_frame(
         }
         // What ended while nobody drew does not lead on to the next now.
         #[cfg(any(target_os = "android", test))]
-        if crate::voice_remote::take_left() {
+        if window && crate::voice_remote::take_left() {
             deck.was_playing = None;
         }
         if let Some(ended) = deck.take_ended()

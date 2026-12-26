@@ -117,6 +117,7 @@ pub use message::template;
 pub use message::translate;
 pub use message::urgency;
 pub use state::GALLERY_MAX_ACT;
+pub use state::SurfaceId;
 pub use state::limit_held_media;
 pub use state::{AccountsCommand, Leaving, RememberedAccount};
 
@@ -155,7 +156,7 @@ pub use domain::{
 };
 pub use drafts::{DraftImage, StoredDraft};
 pub use e2ee::E2eeStatus;
-pub use emoji::EmojiSheet;
+pub use emoji::{EmojiSheet, EmojiSheetSource};
 pub use event::{AfterSave, AtRest, ClientEvent, Command, SaveMark};
 pub use gif::{GifCommand, GifEvent, GifItem, Gifs};
 pub use group_admin::{AdminCommand, AdminEvent};

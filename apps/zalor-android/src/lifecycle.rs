@@ -15,13 +15,27 @@ pub struct Held {
     /// The server ended the session, or the connection was taken over: the account is still
     /// shown, but nothing more arrives until the user acts in the window.
     pub revoked: bool,
+    /// Chats have windows of their own on screen or in recents.
+    pub windows: bool,
+    /// A bubble is open, there are chat heads, or a message or video is playing. A swipe does
+    /// not stay for these; a process that stayed for a chat window does not end under them
+    /// when the window closes.
+    pub views: bool,
 }
 
 impl Held {
     /// Whether the user swiping zalor away leaves it running.
     fn outlives_a_swipe(self) -> bool {
-        !self.revoked && (self.in_call || (self.delivery && self.signed_in))
+        !self.revoked && (self.windows || self.in_call || (self.delivery && self.signed_in))
     }
+}
+
+/// Whether chats have windows. Android is asked, by `ask`, only where the answer counts and can
+/// be yes: with no main window attached, and after a window was `opened` (or restored) in this
+/// process. The answer `kept` from before stands otherwise: asking is a call into the system,
+/// and this is looked at after every batch of the model's.
+pub fn chat_windows(attached: bool, opened: bool, kept: bool, ask: impl FnOnce() -> bool) -> bool {
+    if attached || !opened { kept } else { ask() }
 }
 
 /// Why messages stopped arriving while the account is still there.
@@ -76,6 +90,8 @@ pub struct Lifecycle {
     attached: bool,
     /// The last window was finished, not only destroyed.
     finished: bool,
+    /// A chat window has kept the process since then.
+    windowed: bool,
     signed_in: bool,
     /// Started with no window, and none opened yet.
     headless: bool,
@@ -88,6 +104,7 @@ impl Lifecycle {
             newest: 0,
             attached: false,
             finished: false,
+            windowed: false,
             signed_in: false,
             headless: false,
             ending: false,
@@ -106,7 +123,13 @@ impl Lifecycle {
         self.newest += 1;
         self.attached = true;
         self.finished = false;
+        self.windowed = false;
         self.newest
+    }
+
+    /// Whether a main window is open.
+    pub fn attached(&self) -> bool {
+        self.attached
     }
 
     pub fn is_newest(&self, window: u64) -> bool {
@@ -129,6 +152,7 @@ impl Lifecycle {
             Closed::Destroyed => Next::KeepRunning,
             Closed::Finished => {
                 self.finished = true;
+                self.windowed = held.windows;
                 if held.outlives_a_swipe() {
                     Next::KeepRunning
                 } else {
@@ -148,8 +172,12 @@ impl Lifecycle {
         if self.attached || self.ending {
             return Next::KeepRunning;
         }
-        let unwanted = self.headless && !held.delivery;
-        if signed_out || unwanted || held.revoked || (self.finished && !held.outlives_a_swipe()) {
+        self.windowed |= held.windows;
+        let views = self.windowed && held.views;
+        let stays = held.outlives_a_swipe() || views;
+        // A service that started with delivery off is wanted only for what is on screen.
+        let unwanted = self.headless && !held.delivery && !held.in_call && !held.windows && !views;
+        if signed_out || unwanted || held.revoked || (self.finished && !stays) {
             self.ending = true;
             return Next::EndProcess;
         }

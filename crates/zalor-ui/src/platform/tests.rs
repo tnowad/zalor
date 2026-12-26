@@ -40,6 +40,10 @@ impl Platform for Recorder {
     fn discard(&self, files: &[PathBuf]) {
         self.add(format!("discard {}", files.len()));
     }
+    fn hide_overlays(&self, on: bool) -> bool {
+        self.add(format!("overlays hidden {on}"));
+        true
+    }
 }
 
 const OWN: &str = "io.github.tnowad.zalor";
@@ -291,4 +295,36 @@ fn no_bridge_is_installed_with_the_window() {
         !window.contains("::install("),
         "install process-wide bridges in android_bridges::install_process_bridges"
     );
+    // The same for the model the bubbles, heads and chat windows draw.
+    assert!(!window.contains("set_client("));
+}
+
+#[test]
+fn a_notice_shows_in_the_chat_that_caused_it_and_once_in_the_main_window() {
+    let (a, b) = (ConvId::new("a"), ConvId::new("b"));
+    let mut notices = Notices::default();
+    notices.push(None, Notice::Saved);
+    notices.push(Some(a.clone()), Notice::SaveFailed);
+    notices.push(Some(a.clone()), Notice::SaveFailed);
+    notices.push(Some(a.clone()), Notice::NoApp);
+    // Another chat's window has none of it.
+    assert!(notices.of(&b).is_empty());
+    assert_eq!(notices.of(&a), [Notice::SaveFailed, Notice::NoApp]);
+    // The main window shows each once, and takes nothing from the chat's window.
+    assert_eq!(
+        notices.take_for_main(),
+        [Notice::Saved, Notice::SaveFailed, Notice::NoApp]
+    );
+    assert!(notices.take_for_main().is_empty());
+    assert_eq!(notices.of(&a), [Notice::SaveFailed, Notice::NoApp]);
+    notices.dismiss(&b);
+    assert_eq!(notices.of(&a).len(), 2);
+    notices.dismiss(&a);
+    assert!(notices.of(&a).is_empty());
+    assert!(notices.take_for_main().is_empty());
+    // Dismissed before the main window drew: it still shows it there.
+    notices.push(Some(a.clone()), Notice::NoApp);
+    notices.dismiss(&a);
+    assert!(notices.of(&a).is_empty());
+    assert_eq!(notices.take_for_main(), [Notice::NoApp]);
 }

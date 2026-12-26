@@ -11,6 +11,8 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("add account", "zalor-add-account"),
     ("remove account", "zalor-remove-account"),
     ("call sound and notes", "zalor-call-tools"),
+    ("call question", "zalor-call-ask"),
+    ("call shortcut", "zalor-call-shortcut"),
     ("card-action", "card-action"),
     ("catalogs", "catalogs"),
     ("chat-delete", "chat-delete"),

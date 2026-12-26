@@ -32,4 +32,30 @@ public final class HeadlessHost extends ContextWrapper {
     public BackupFolder backups() {
         return new BackupFolder(this);
     }
+
+    /** With no window there is none to open a chat window from (chat_windows.rs). */
+    public boolean largeScreen() {
+        return false;
+    }
+
+    public boolean openChatWindow(String account, String conv) {
+        return false;
+    }
+
+    /** Android may have brought one back by itself, with no main window. */
+    public boolean hasChatWindows() {
+        return ChatWindowActivity.any(this);
+    }
+
+    public boolean hasOtherChatViews() {
+        return BubbleActivity.anyOpen() || ChatHeads.any();
+    }
+
+    public void closeChatWindows() {
+        ChatWindowActivity.closeAll(this);
+    }
+
+    public void forgetChatWindows() {
+        ChatWindowActivity.forget(this);
+    }
 }

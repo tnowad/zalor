@@ -82,18 +82,109 @@ pub(crate) fn scale_for(font_scale: f32, width_dp: f32, height_dp: f32, zoom: f3
     scale.min((short.min(long) / zoom).max(1.0))
 }
 
+/// Only the font size, as a view with no activity of its own hears of it.
+pub fn report_font_scale(font_scale: f32) {
+    let changed = CURRENT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+        .is_some_and(|c| {
+            std::mem::replace(&mut c.font_scale, font_scale).to_bits() != font_scale.to_bits()
+        });
+    if changed {
+        crate::host::poke();
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+/// The zoom of a chat view `width_dp` wide: the user's zoom, the system's scale on top of it,
+/// and what message text is enlarged by beyond both. As in the app, except that a view narrower
+/// than the screen keeps at least as many points across as the app has, or [`SMALLEST`]'s.
+/// `display` is the size of the view's screen in dp, (0, 0) where not known; the report's size
+/// is that of the main window, which may be a narrow one beside this view.
+pub(crate) fn surface_scale(
+    config: Option<SystemConfig>,
+    user_zoom: f32,
+    width_dp: f32,
+    display: (f32, f32),
+) -> (f32, f32, f32) {
+    let Some(config) = config else {
+        return (user_zoom, 1.0, 1.0);
+    };
+    let (screen_width, screen_height) = screen_of(Some(config), display);
+    let screen = screen_width.min(screen_height);
+    let floor = SMALLEST.0.min(screen / user_zoom);
+    let zoom = if floor > 0.0 {
+        user_zoom.min((width_dp / floor).max(1.0))
+    } else {
+        user_zoom
+    };
+    // The screen's height, which the keyboard does not move.
+    let wide = if screen_width > 0.0 {
+        width_dp.min(screen_width)
+    } else {
+        width_dp
+    };
+    let scale = scale_for(config.font_scale, wide, screen_height, zoom);
+    let rest = text_rest(config.font_scale, scale);
+    (zoom, scale, rest)
+}
+
+#[cfg(any(target_os = "android", test))]
+/// Puts [`surface_scale`] on a chat view's context, at once: its next pass is laid out so.
+pub(crate) fn zoom_surface(
+    ctx: &Context,
+    config: Option<SystemConfig>,
+    user_zoom: f32,
+    width_dp: f32,
+    display: (f32, f32),
+) {
+    let (screen_width, screen_height) = screen_of(config, display);
+    // Of this thread, which draws this view.
+    layout::set_large_screen(large(screen_width, screen_height));
+    let (zoom, scale, rest) = surface_scale(config, user_zoom, width_dp, display);
+    if (rest - layout::system_text_rest(ctx)).abs() > 0.001 {
+        layout::set_system_text_rest(ctx, rest);
+    }
+    layout::set_system_scale(ctx, scale);
+    // Not `set_zoom_factor`, which lays the next pass out in the last one's rectangle: the
+    // view's rectangle is its own, and known here.
+    ctx.options_mut(|o| o.zoom_factor = zoom * scale);
+}
+
+#[cfg(any(target_os = "android", test))]
+/// The view's screen: `display`, or where that is not known the main window.
+fn screen_of(config: Option<SystemConfig>, display: (f32, f32)) -> (f32, f32) {
+    if display.0 > 0.0 && display.1 > 0.0 {
+        display
+    } else {
+        config.map_or((0.0, 0.0), |c| (c.width_dp, c.height_dp))
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+/// Android's large screen: 600 dp each way.
+fn large(width_dp: f32, height_dp: f32) -> bool {
+    width_dp.min(height_dp) >= 600.0
+}
+
+#[cfg(any(target_os = "android", test))]
+fn text_rest(font_scale: f32, scale: f32) -> f32 {
+    if font_scale.is_finite() {
+        (font_scale.min(TEXT_MAX) / scale).max(1.0)
+    } else {
+        1.0
+    }
+}
+
 #[cfg(any(target_os = "android", test))]
 /// Zooms `ctx` for the system's font size; the user's zoom stays as it is. Takes effect with
 /// the next pass.
 pub(crate) fn follow_font_scale(ctx: &Context, config: SystemConfig) {
-    layout::set_large_screen(config.width_dp.min(config.height_dp) >= 600.0);
+    layout::set_large_screen(large(config.width_dp, config.height_dp));
     let zoom = layout::user_zoom(ctx);
     let scale = scale_for(config.font_scale, config.width_dp, config.height_dp, zoom);
-    let rest = if config.font_scale.is_finite() {
-        (config.font_scale.min(TEXT_MAX) / scale).max(1.0)
-    } else {
-        1.0
-    };
+    let rest = text_rest(config.font_scale, scale);
     if (rest - layout::system_text_rest(ctx)).abs() > 0.001 {
         layout::set_system_text_rest(ctx, rest);
         ctx.request_repaint();
@@ -194,6 +285,52 @@ mod tests {
         close(zoom * rest, 2.0);
         close(message, rest);
         close(frame(1.0).1, 1.0);
+    }
+
+    #[test]
+    fn a_chat_view_is_zoomed_as_the_app_is_and_keeps_room_when_narrow() {
+        let of =
+            |font, user, width| surface_scale(Some(config(font, false)), user, width, (0.0, 0.0));
+        // As wide as the screen: what the app does.
+        for (font, user) in [(1.0, 1.0), (1.3, 1.2), (2.0, 2.0), (0.85, 0.8)] {
+            let (zoom, scale, _) = of(font, user, 411.0);
+            close(zoom, user);
+            close(scale, scale_for(font, 411.0, 843.0, user));
+        }
+        // Narrower: the zoom gives way before the chat has fewer points than the app.
+        close(of(1.0, 2.0, 360.0).0, 360.0 / 205.5);
+        close(of(1.0, 1.5, 300.0).0, 300.0 / 274.0);
+        close(of(1.0, 2.0, 180.0).0, 1.0);
+        close(of(1.0, 0.8, 180.0).0, 0.8);
+        // The system's font size still reaches the messages.
+        let (zoom, scale, rest) = of(2.0, 1.0, 320.0);
+        close(zoom * scale, 1.0);
+        close(rest, 2.0);
+        close(surface_scale(None, 1.5, 100.0, (0.0, 0.0)).0, 1.5);
+        // A tablet, its app window a narrow one beside the chat: the tablet's size counts.
+        let narrow = SystemConfig {
+            width_dp: 220.0,
+            height_dp: 752.0,
+            ..config(1.3, false)
+        };
+        let (zoom, scale, _) = surface_scale(Some(narrow), 1.0, 700.0, (1280.0, 800.0));
+        close(zoom, 1.0);
+        close(scale, 1.3);
+    }
+
+    #[test]
+    fn a_window_on_a_large_screen_splits_sooner_whatever_the_app_window_is() {
+        use crate::layout::LayoutMode;
+        let ctx = Context::default();
+        let narrow = SystemConfig {
+            width_dp: 220.0,
+            ..config(1.0, false)
+        };
+        zoom_surface(&ctx, Some(narrow), 1.0, 673.0, (1280.0, 800.0));
+        assert_eq!(LayoutMode::for_width(673.0), LayoutMode::Medium);
+        // A phone's, also with a report of none.
+        zoom_surface(&ctx, None, 1.0, 411.0, (411.0, 890.0));
+        assert_eq!(LayoutMode::for_width(673.0), LayoutMode::Narrow);
     }
 
     #[test]

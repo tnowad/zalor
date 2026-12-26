@@ -4,6 +4,7 @@
 //! `messages`, calls (`CallNotify`) in `calls`, the widget and the shortcuts (`HomeSurfaces`) and links in `home`.
 
 mod calls;
+mod heads;
 mod home;
 mod messages;
 
@@ -32,6 +33,7 @@ use zalor_ui::{
 use crate::host::Host;
 
 pub(crate) use calls::{in_call, install_call_hook};
+pub(crate) use heads::install as install_chat_heads;
 
 pub(crate) const FILE_NAME: &str = "notify.json";
 
@@ -60,6 +62,8 @@ struct Hub {
     /// What the file holds.
     stored: StoredPrefs,
     board: Board,
+    /// Whose messages the board holds: a bubble is opened for this account only.
+    account: Option<String>,
     network: NetworkGate,
     /// Signed in and locked, as last reported.
     watch: Watch,
@@ -122,6 +126,14 @@ pub(crate) fn apply_file_prefs(host: &Host) {
     }
 }
 
+/// Gives the chat views outside the window the settings and the zoom, which they draw nothing
+/// without. A window publishes its own from then on. Call after [`start`].
+pub(crate) fn publish_for_surfaces(host: &Host) {
+    let shared = zalor_ui::host::HostPrefs::shared();
+    shared.publish_zoom(layout_prefs(host).zoom);
+    shared.publish(&hub(|h| h.prefs.clone()));
+}
+
 /// Loads the stored settings and wires the model. Call before the model thread starts.
 pub(crate) fn start(
     host: &Host,
@@ -160,6 +172,14 @@ pub(crate) fn start(
         .account()
         .map(|a| a.user_id.as_str().to_owned());
     prefs.switch_account(cached.as_deref());
+    // What is picked in a bubble is saved here too, with a window or with none.
+    zalor_ui::host::HostPrefs::shared().on_change(|change| {
+        if let Some(files) = change.files() {
+            zalor_backend::real::file_prefs::set(files);
+        }
+        hub(|h| change.apply(&mut h.prefs));
+        save_if_changed();
+    });
     zalor_ui::app_lock_ui::keep_tries_in(dir);
     zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
@@ -199,7 +219,7 @@ pub(crate) fn start(
         // Quitting would also end a call.
         let stay = hub(|h| {
             (mobile_notify::background_delivery() && h.watch.signed_in) || h.calls.in_call()
-        });
+        }) || (crate::chat_windows::opened() && crate::chat_windows::any_open());
         if stay {
             call_java("background", |env, object| {
                 env.call_method(object, jni_str!("background"), jni_sig!("()V"), &[])?;
@@ -244,6 +264,7 @@ impl DesktopHooks for Hooks {
             // At once: a restart or a boot may come before the next event does.
             crate::runtime::settings_changed(delivery, at_boot);
         }
+        heads::sync(false);
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         calls::answer_if_ready();
         calls::sync();
@@ -270,6 +291,7 @@ impl DesktopHooks for Hooks {
         // A passcode set just now takes the names off the home screen. Not here: the caller
         // may hold the model's lock. The next `app_prefs` does it.
         hub(|h| h.home.stale());
+        heads::stale();
     }
 
     fn prefs_changed(&mut self, prefs: &UiPrefs) {
@@ -339,6 +361,8 @@ impl NoticeSink for Sink {
         apply_status(status);
         calls::sync();
         home::sync(false);
+        // At once: with the app away nothing else comes back to a batch that was skipped.
+        heads::sync(true);
         messages::pictures_arrived();
         messages::sync_transfers();
     }
@@ -346,11 +370,14 @@ impl NoticeSink for Sink {
     fn account_changed(&mut self) {
         hub(|h| {
             h.board = Board::default();
+            h.account = None;
             h.open = None;
             h.transfers = None;
             h.pictures = Pictures::default();
         });
         messages::cancel_all();
+        heads::reset();
+        crate::chat_windows::account_changed();
     }
 }
 
@@ -644,6 +671,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         zalor_audio::release_microphones();
         // What the home screen shows is seen next.
         home::sync(true);
+        heads::sync(true);
         messages::sync_transfers();
         // The camera check of Settings > Calls, for the same reason.
         if let Some((model, ..)) = model() {

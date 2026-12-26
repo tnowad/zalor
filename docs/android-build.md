@@ -469,6 +469,12 @@ a day. Bridges that
 follow the model are installed in `runtime.rs` (`install_bridges`), or for `zalor-ui`'s own in
 `platform/android_bridges.rs`; never from `launch_android`.
 
+Chat views outside the window work without one too. `runtime.rs` hands them the client
+(`host::set_client`) and the stored settings and zoom, `HeadlessStart` reports the font size and
+dark mode, chat heads are attached with the notifications, and `HeadlessHost` answers for chat
+windows Android brought back. A process that started with delivery off stays while a chat window
+is up. The list of hidden chats rules as in the window: nothing is named before it is known.
+
 To confirm on a phone:
 
 1. Signed in, swiped away: `adb shell am kill io.github.tnowad.zalor`. The notification returns
@@ -492,6 +498,16 @@ To confirm on a phone:
 13. After a headless start, open zalor: reading a chat clears its notification, a new message of
     the open chat does not notify, and the permission questions still come. Signed out with
     "Start after restart" on, reboot and open zalor: no ongoing notification on the sign-in page.
+14. Chat heads on, after `am kill` and the notification back: a new one-to-one message (with
+    "heads for direct messages" on) shows a head with the right name; a tap opens the chat over
+    the other app, in dark mode if the phone is, and a reply arrives once. No "Zalo is open
+    elsewhere".
+15. With a bubble open, then with a chat window open (large screen), `am kill`, then tap it:
+    that chat opens, in the view or in zalor, once, and one connection.
+16. After a headless start, a hidden chat: no head, bubble, window title or notification names
+    it. With an app lock: no head, and a chat window only asks for the app.
+17. Setting "Start after restart" off, after `am kill` open a chat window from recents: it opens
+    its chat or zalor, and closing it ends nothing that should stay.
 
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
@@ -563,8 +579,34 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   sharing blocked, a hidden chat, without message previews or with an app lock. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history
-  (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
-  native view: the app's screens draw into one window only).
+  (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles.
+- **Bubbles** (`BubbleActivity`, `ZalorSurfaceView`, `zalor_ui::host`): the chat itself, drawn by
+  the app's screens on a surface of its own, of the account the notification was for; not with an
+  app lock set, nor for a hidden chat. Messages, stickers, pictures, voice messages (playing and
+  recording), videos, files, polls and the rest of the composer work in it; picks made there are
+  saved. What only the main window draws (calls, a new group, reporting or deleting a chat,
+  another chat) opens the app there; a call asks first. A collapsed bubble holds no video player and no
+  emoji sheet: a video goes on from its place, paused, and the sheet is loaded again. A bubble's
+  video does not go into picture-in-picture, and "Send contact" there offers Zalo friends only.
+  A known gap: a bubble takes no pictures or
+  files from the keyboard, the clipboard or a drag. The keyboard is not offered picture input,
+  nothing accepts a drag, and pasting a picture says to do it in the app. Where the chat cannot be drawn, or with "simple bubbles"
+  chosen, a small native view shows the newest lines.
+- **Chat windows** (`ChatWindowActivity`, `chat_windows.rs`), on screens 600 dp wide at the
+  smallest: "Open in new window" in a chat's menu, or Ctrl+Shift+O, opens the chat beside the app
+  in a window that can be resized; several chats can be side by side. A chat with a window has its
+  message box there only: opening it in the app brings the window forward. A window is given the account
+  and chat ids only. Up to four
+  chats have windows at once. Closing the app's own window leaves them, and the process, until the
+  last one closes (a passcode locks them then, as with no window at all), and also while a bubble
+  is open, there are chat heads or something plays. A chat handed to the app,
+  for a call or a sync, stays in it until it is left there. It works with an app lock set and closes when the app locks, on sign-out, an
+  account switch or when its chat is hidden; screen protection is the app's, and with a passcode
+  set the window is not named in recent apps. Hidden chats are not offered.
+  A window that cannot draw its chat starts the app on it, unless a passcode is set or the chat
+  is hidden or another account's. The windows are counted from their tasks; one Android keeps
+  without an activity is looked for every 15 seconds, so that swiping it away lets zalor end.
+  A window that does not appear within 5 seconds gives its place back.
 - **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
   (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
   `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,
@@ -573,6 +615,22 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   lag; a widget says when it was written and, after half an hour, that it is old. Message text in
   widgets is opt-in, and never of a chat whose messages disappear. The mute tile holds message notifications, not calls or reminders,
   and works without the process. Nothing here starts zalor without its screen.
+- **Contacts** (`PhoneContacts.java`, `zalor_ui::shell::phone`): no permission, and nothing is
+  written to or read from the phone's contacts except on the system's own screens. A profile has
+  "Add to phone contacts" (the system's editor, filled in) and, for a person's chat without a
+  passcode, a pinned "call" shortcut (`zalor://call/<chat>`), which asks before it rings. The
+  shortcut loses the name under a passcode, for a hidden chat, on sign-out and when another
+  account takes over; Android may refuse that from the background, so it is asked again until
+  done. "Send
+  contact" can take one contact from the system's picker and type it into the message box.
+- **File picker** (`ZalorDocuments.java`, `shell/phone/documents.rs`). Off until turned on in
+  Settings > Privacy. Downloaded files by date, read only, behind `MANAGE_DOCUMENTS`. Nothing is
+  listed under a passcode or signed out; files of hidden chats, chats that block sharing and
+  disappearing messages are left out. Turning it off, setting a passcode or signing out revokes
+  what was granted. An ended session or a takeover unlists it until signed in again. The list is
+  written while the app is drawn (every minute, and on leaving it), and also without a window
+  after a recall, a deletion or a cleared chat. It is offered for 24 hours after it was last
+  written or, while connected, confirmed: a process that died learns of no removal.
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
   if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
   asks before it sends it to Zalo, as on the desktop.

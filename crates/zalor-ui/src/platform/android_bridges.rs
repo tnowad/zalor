@@ -14,6 +14,5 @@ use jni::objects::JObject;
 /// starts. `context` is any `Context` of the app: a bridge keeps only its application context,
 /// and takes the VM from `env`. `files` is `Context.getFilesDir()`.
 pub fn install_process_bridges(env: &mut Env<'_>, context: &JObject<'_>, files: &Path) {
-    // None yet. The file picker and call shortcuts (`android_phone`) go here.
-    let _ = (env, context, files);
+    crate::platform::android_phone::install(env, context, files);
 }

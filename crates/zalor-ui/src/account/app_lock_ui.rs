@@ -76,6 +76,61 @@ fn publish_idle_due(at: i64) {
 #[cfg(test)]
 thread_local! {
     static TEST_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_KNOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether anything has said yet if the app is locked: until then [`is_locked`] answers for
+/// nobody, and nothing of an account may be drawn on its word.
+static KNOWN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_known() -> bool {
+    #[cfg(test)]
+    return TEST_KNOWN.get();
+    #[cfg(not(test))]
+    KNOWN.load(Ordering::Relaxed)
+}
+
+// The idle-lock timer of the window that guards the app, for use seen elsewhere ([`used`]).
+#[cfg(not(test))]
+static WATCH: Mutex<Option<idle_lock::Shared>> = Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    static WATCH: std::cell::RefCell<Option<idle_lock::Shared>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn keep_watch(watch: &idle_lock::Shared) {
+    #[cfg(not(test))]
+    {
+        *WATCH.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(watch));
+    }
+    #[cfg(test)]
+    WATCH.set(Some(Arc::clone(watch)));
+}
+
+fn kept_watch() -> Option<idle_lock::Shared> {
+    #[cfg(not(test))]
+    return WATCH.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    #[cfg(test)]
+    WATCH.with_borrow(Clone::clone)
+}
+
+/// A surface beside the main window was used: the time without use starts again. Too late if it
+/// had run out, which then counts as locked ([`is_locked`]).
+pub(crate) fn used() {
+    let Some(watch) = kept_watch() else {
+        return;
+    };
+    let mut watch = idle_lock::locked(&watch);
+    watch.used(idle_lock::now_ms());
+    publish_idle_due(watch.hide_from().unwrap_or(0));
+}
+
+/// How long until the idle lock is due, for what has to cover itself then.
+pub(crate) fn idle_wait() -> Option<Duration> {
+    let at = idle_lock::locked(&kept_watch()?).hide_from()?;
+    let wait = at.saturating_sub(idle_lock::now_ms()).max(0);
+    Some(Duration::from_millis(u64::try_from(wait).unwrap_or(0)))
 }
 
 /// Where the apps said to keep the wrong tries; every window of the process shares it.
@@ -115,9 +170,17 @@ pub fn cover_from_start(store: &LockStore) {
 /// one process and the flag is global.
 fn publish(locked: bool) {
     #[cfg(not(test))]
-    LOCKED.store(locked, Ordering::Relaxed);
+    let changed = LOCKED.swap(locked, Ordering::Relaxed) != locked;
+    #[cfg(test)]
+    let changed = TEST_LOCKED.get() != locked;
     #[cfg(test)]
     TEST_LOCKED.set(locked);
+    KNOWN.store(true, Ordering::Relaxed);
+    #[cfg(test)]
+    TEST_KNOWN.set(true);
+    if changed {
+        crate::host::poke();
+    }
 }
 
 /// What the lock screen asks the app for.
@@ -239,6 +302,9 @@ enum Alert {
 #[expect(clippy::struct_excessive_bools, reason = "independent screen flags")]
 pub struct AppLock {
     locked: bool,
+    /// The lock of a surface beside the main window: it reads the app's lock and changes
+    /// nothing ([`AppLock::follower`]).
+    follower: bool,
     /// A passcode was stored when the app started and the account is not known yet.
     awaiting: bool,
     started: Option<f64>,
@@ -309,9 +375,24 @@ impl AppLock {
     /// At start a stored passcode locks the window (`_initAppLock(!0, 0)`) as soon as the account
     /// it belongs to is known; until then the window is covered.
     pub fn new(store: &LockStore) -> Self {
-        let awaiting = !store.is_empty();
-        let lock = Self {
+        let lock = Self::unpublished(!store.is_empty());
+        publish(lock.locked);
+        lock
+    }
+
+    /// For a second [`crate::UiApp`] in the process: it follows the lock of the one that has
+    /// the lock screen, and can neither lock nor unlock.
+    pub(crate) fn follower() -> Self {
+        Self {
+            follower: true,
+            ..Self::unpublished(false)
+        }
+    }
+
+    fn unpublished(awaiting: bool) -> Self {
+        Self {
             locked: awaiting,
+            follower: false,
             awaiting,
             started: None,
             tries: kept_tries(),
@@ -332,12 +413,13 @@ impl AppLock {
             told_passcode: None,
             idle: idle_lock::Shared::default(),
             idle_listening: false,
-        };
-        publish(lock.locked);
-        lock
+        }
     }
 
     pub fn is_locked(&self) -> bool {
+        if self.follower {
+            return is_locked();
+        }
         self.locked
     }
 
@@ -348,6 +430,9 @@ impl AppLock {
     }
 
     fn set_locked(&mut self, locked: bool) {
+        if self.follower {
+            return;
+        }
         self.locked = locked;
         publish(locked);
         self.input.clear();
@@ -382,6 +467,10 @@ impl AppLock {
         minutes: u16,
         busy: bool,
     ) {
+        if self.follower {
+            return;
+        }
+        keep_watch(&self.idle);
         if !self.idle_listening {
             self.idle_listening = true;
             idle_lock::listen(ctx, Arc::clone(&self.idle));
@@ -427,6 +516,9 @@ impl AppLock {
     /// Follows the session: ends the start-up cover once the account is known, and unlocks when
     /// the passcode is gone or the account signed out.
     pub fn sync(&mut self, who: Who<'_>, store: &LockStore, time: f64) {
+        if self.follower {
+            return;
+        }
         let started = *self.started.get_or_insert(time);
         self.tell_device(who, store);
         match who {

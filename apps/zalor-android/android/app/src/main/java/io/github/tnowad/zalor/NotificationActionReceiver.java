@@ -19,6 +19,9 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             without(context, intent);
             return;
         }
+        if (Pip.videoButton(intent)) {
+            return;
+        }
         if (CallNotify.received(notify, intent)) {
             return;
         }

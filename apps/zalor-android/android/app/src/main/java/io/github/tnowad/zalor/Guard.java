@@ -112,18 +112,22 @@ public final class Guard {
     }
 
     private void applyScreen() {
-        boolean hide = preferences().getBoolean("secure", true)
-                && preferences().getBoolean("passcode", false);
-        activity.runOnUiThread(() -> {
-            if (hide) {
-                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            } else {
-                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            }
-            if (Build.VERSION.SDK_INT >= 33) {
-                activity.setRecentsScreenshotEnabled(!hide);
-            }
-        });
+        activity.runOnUiThread(() -> protect(activity));
+        ChatWindowActivity.protectAll();
+    }
+
+    /** Keeps a window out of screenshots and recents, as the settings and passcode say. */
+    static void protect(Activity activity) {
+        boolean hide = preferences(activity).getBoolean("secure", true)
+                && preferences(activity).getBoolean("passcode", false);
+        if (hide) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            activity.setRecentsScreenshotEnabled(!hide);
+        }
     }
 
     // ---- Biometrics ----

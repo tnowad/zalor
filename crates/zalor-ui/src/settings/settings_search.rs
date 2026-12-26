@@ -26,6 +26,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.zoom", Page::General),
     ("settings.calls_media", Page::General),
     ("settings.pause_media_calls", Page::General),
+    ("settings.keep_video_playing", Page::General),
     ("settings.stickers", Page::General),
     ("look.title", Page::General),
     ("look.accent", Page::General),
@@ -83,10 +84,14 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.notify_preview_groups", Page::Notifications),
     ("settings.notify_reactions", Page::Notifications),
     ("settings.notify_birthdays", Page::Notifications),
+    ("settings.notify_simple_bubble", Page::Notifications),
     ("settings.notify_muted_mentions", Page::Notifications),
     ("settings.notify_calls", Page::Notifications),
     ("settings.notify_lock_screen", Page::Notifications),
     ("settings.system_calls", Page::Notifications),
+    ("settings.chat_heads", Page::Notifications),
+    ("settings.chat_heads_direct", Page::Notifications),
+    ("settings.chat_heads_collapse", Page::Notifications),
     ("settings.dnd", Page::Notifications),
     ("settings.follow_system_dnd", Page::Notifications),
     ("settings.background_delivery", Page::Notifications),
@@ -99,6 +104,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("autoreply.manage", Page::Notifications),
     ("settings.page_privacy", Page::Privacy),
     ("privacy.personal", Page::Privacy),
+    ("phone.documents", Page::Privacy),
     ("privacy.show_birthday", Page::Privacy),
     ("privacy.msg_call_title", Page::Privacy),
     ("privacy.show_seen", Page::Privacy),
@@ -222,12 +228,18 @@ fn drawn_on(key: &str, os: &str) -> bool {
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
         | "settings.start_at_boot"
+        | "settings.keep_video_playing"
         | "settings.notify_car"
         | "home.section"
         | "home.message_text"
         | "settings.notify_lock_screen"
         | "applock.biometric"
-        | "applock.hide_screen" => os == "android",
+        | "applock.hide_screen"
+        | "phone.documents"
+        | "settings.notify_simple_bubble"
+        | "settings.chat_heads"
+        | "settings.chat_heads_direct"
+        | "settings.chat_heads_collapse" => os == "android",
         "settings.detect_qr" | "export.title" => !os.is_empty(),
         _ if key.starts_with("autobackup.") => !os.is_empty(),
         _ => true,

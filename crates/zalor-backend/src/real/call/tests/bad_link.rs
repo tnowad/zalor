@@ -98,7 +98,7 @@ impl BadLink {
             let (mut a, mut b) = (vec![0u8; 2048], vec![0u8; 2048]);
             loop {
                 tokio::select! {
-                    Ok((n, from)) = front.recv_from(&mut a) => {
+                    Some((n, from)) = next_datagram(&front, &mut a) => {
                         client = Some(from);
                         let at = up.carry(&shared.lock().unwrap_or_else(PoisonError::into_inner), n);
                         if let Some(at) = at {
@@ -109,7 +109,7 @@ impl BadLink {
                             });
                         }
                     }
-                    Ok(n) = back.recv(&mut b) => {
+                    Some((n, _)) = next_datagram(&back, &mut b) => {
                         let at = down.carry(&shared.lock().unwrap_or_else(PoisonError::into_inner), n);
                         if let (Some(at), Some(client)) = (at, client) {
                             let (to, data) = (front.clone(), b[..n].to_vec());
@@ -176,6 +176,27 @@ fn links(rig: &Rig) -> Vec<CallLink> {
             _ => None,
         })
         .collect()
+}
+
+/// What `change_address` can do to the fake relay: a reply to a socket that has just closed.
+/// Only Windows tells an unconnected socket of it, so elsewhere this passes either way.
+#[tokio::test]
+async fn the_fake_relay_outlives_a_reply_to_a_closed_socket() {
+    let relay = fake_relay().await;
+    let init = ControlHeader::new(command::INIT_CALL_CALLER).build();
+    let gone = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    gone.send_to(&init, relay).await.unwrap();
+    // Closed before the relay, on this same thread, has read a thing.
+    drop(gone);
+    let here = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    // Time for the report to arrive between the two packets.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    here.send_to(&init, relay).await.unwrap();
+    let mut buf = [0u8; 2048];
+    tokio::time::timeout(Duration::from_secs(10), here.recv_from(&mut buf))
+        .await
+        .expect("the relay answers no more")
+        .unwrap();
 }
 
 #[tokio::test]
