@@ -74,6 +74,22 @@ fn floated_chats_have_heads_and_the_oldest_of_four_goes() {
 }
 
 #[test]
+fn the_opened_chat_is_never_the_one_pushed_out() {
+    let state = state();
+    let mut heads = Heads::default();
+    for id in ["a", "b", "c"] {
+        heads.float(&state, &conv(id), ON);
+    }
+    heads.set_opened(Some(conv("a")));
+    heads.float(&state, &conv("d"), ON);
+    assert_eq!(ids(&mut heads, &state, ON), ["a", "c", "d"]);
+    // Closed again, it is the oldest like any other.
+    heads.set_opened(None);
+    heads.float(&state, &conv("b"), ON);
+    assert_eq!(ids(&mut heads, &state, ON), ["c", "d", "b"]);
+}
+
+#[test]
 fn a_new_message_adds_a_head_only_where_asked() {
     let state = state();
     let mut heads = Heads::default();

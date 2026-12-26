@@ -17,7 +17,7 @@ pub(crate) use ui::{float_row, settings_rows};
 #[cfg(test)]
 mod tests;
 
-/// More than this and the oldest goes.
+/// More than this and the oldest goes, but never the opened one.
 pub const MAX_HEADS: usize = 3;
 
 /// One head.
@@ -57,9 +57,16 @@ impl Gate {
 pub struct Heads {
     account: Option<String>,
     chats: Vec<ConvId>,
+    /// The chat of the opened head, which a new one never pushes out.
+    opened: Option<ConvId>,
 }
 
 impl Heads {
+    /// The head of `conv` is open, or with `None` none is.
+    pub fn set_opened(&mut self, conv: Option<ConvId>) {
+        self.opened = conv;
+    }
+
     pub fn clear(&mut self) {
         self.chats.clear();
     }
@@ -136,7 +143,10 @@ impl Heads {
         self.dismiss(conv);
         self.chats.push(conv.clone());
         if self.chats.len() > MAX_HEADS {
-            self.chats.remove(0);
+            let opened = self.opened.as_ref();
+            if let Some(oldest) = self.chats.iter().position(|c| Some(c) != opened) {
+                self.chats.remove(oldest);
+            }
         }
     }
 }

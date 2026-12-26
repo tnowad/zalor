@@ -77,6 +77,8 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
 
     private static native void nativeAttach(ChatHeads heads);
     private static native void nativeDismissed(String conv);
+    /** The chat of the opened head, or empty: a new head never pushes it out. */
+    private static native void nativeOpened(String conv);
     private static native void nativeFront(HeadFiles files, boolean front);
 
     static final class Head {
@@ -453,6 +455,7 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
             return;
         }
         opened = window;
+        nativeOpened(conv);
         sync();
     }
 
@@ -471,6 +474,7 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
             opened = null;
             window.release();
             HeadTrampolineActivity.abandon();
+            nativeOpened("");
         }
     }
 

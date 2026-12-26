@@ -331,3 +331,18 @@ extern "system" fn Java_io_github_tnowad_zalor_ChatHeads_nativeDismissed<'local>
         });
     });
 }
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ChatHeads_nativeOpened<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+) {
+    with_string(env, &conv, |conv| {
+        state(|s| {
+            s.heads
+                .set_opened((!conv.is_empty()).then(|| ConvId::new(conv)));
+        });
+    });
+}
