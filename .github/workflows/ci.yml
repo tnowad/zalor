@@ -203,13 +203,15 @@ jobs:
       - run: cargo test --no-fail-fast --workspace --all-targets --locked perf_ -- --ignored
       # The D-Bus tests of apps/zalor are #[ignore]d: they need a session bus of their own, with
       # its socket under /tmp/dbus- (dbus-run-session's default), or they refuse to run. One
-      # thread, because they take well-known names on it. live_ tests need a desktop.
+      # thread, because they take well-known names on it. live_ tests need a desktop. The tray tests
+      # also need an X server of their own with an empty tray (docs/linux.md): xvfb-run's.
+      # hold_the_icon_for_a_real_tray is driven by hand and waits for its menu's Quit.
       # The test programs built above are run as they are: `cargo test -p zalor` would select
       # other features and build much of it a second time.
       - name: D-Bus tests
         if: runner.os == 'Linux'
         run: |
-          .github/scripts/apt-install.sh dbus
+          .github/scripts/apt-install.sh dbus xvfb xauth
           cargo test --workspace --all-targets --locked --no-run --message-format=json |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null
               and (.manifest_path | endswith("/apps/zalor/Cargo.toml"))) | .executable' > dbus-tests.txt
@@ -221,7 +223,8 @@ jobs:
           cd apps/zalor
           failed=0
           while read -r test_program; do
-            dbus-run-session -- "$test_program" --ignored --test-threads=1 --skip live_ < /dev/null || failed=1
+            xvfb-run --auto-servernum sh -c 'ZALOR_TEST_X11_DISPLAY=$DISPLAY exec dbus-run-session -- "$@"' sh \
+              "$test_program" --ignored --test-threads=1 --skip live_ --skip hold_the_icon < /dev/null || failed=1
           done < "$GITHUB_WORKSPACE/dbus-tests.txt"
           exit "$failed"
 
