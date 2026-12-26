@@ -35,6 +35,15 @@ pub trait Host: Send + Sync {
     }
     /// A backup made by itself failed: tell the user.
     fn failed(&self) {}
+    /// A backup or a restore began (`Some`) or ended (`None`). Called on the job's thread.
+    fn working(&self, _work: Option<Work>) {}
+}
+
+/// A job that can take a while, as [`Host::working`] is told of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Backup,
+    Restore,
 }
 
 /// The folder as a directory: the desktop.

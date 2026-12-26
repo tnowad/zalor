@@ -39,7 +39,7 @@ mod key;
 mod look;
 mod parts;
 
-pub use host::{FsHost, Host};
+pub use host::{FsHost, Host, Work};
 pub use key::forget as forget_key;
 
 /// The folder of the setups in the data directory.
@@ -567,6 +567,14 @@ impl AutoBackup {
     fn run(&self, uid: &str, session: u64, setup: &Setup, job: Job) {
         let now = chrono::Utc::now();
         let at = now.timestamp_millis();
+        let work = match job {
+            Job::Backup { .. } => Some(Work::Backup),
+            Job::Restore(_) | Job::RestoreChats(_) => Some(Work::Restore),
+            Job::Test(_) | Job::Thin | Job::Passphrase(_) => None,
+        };
+        if work.is_some() {
+            self.0.host.working(work);
+        }
         match job {
             Job::Passphrase(password) => self.set_passphrase(uid, session, &password),
             Job::Backup { by_itself } => {
@@ -638,6 +646,9 @@ impl AutoBackup {
             }
         }
         self.shared().busy = false;
+        if work.is_some() {
+            self.0.host.working(None);
+        }
         (self.0.app.wake)();
     }
 
