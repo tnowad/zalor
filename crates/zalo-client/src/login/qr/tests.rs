@@ -493,7 +493,7 @@ fn pin_limits_read_the_settings_and_default_to_five() {
 fn a_huge_qr_timeout_is_clamped() {
     let data = json!({"chk_wait_scan": "a", "chk_wait_cfirm": "b", "qr_timeout": u64::MAX});
     let ticket = parse_ticket(&data, false).unwrap();
-    assert!(ticket.code.expires_in <= Duration::from_secs(3600));
+    assert!(ticket.code.expires_in <= Duration::from_hours(1));
 }
 
 fn lost() -> TransportError {

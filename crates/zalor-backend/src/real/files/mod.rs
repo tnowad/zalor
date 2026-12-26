@@ -141,6 +141,15 @@ async fn fetch_plain<T: Transport + 'static>(
     }
 }
 
+/// What is at `url`: of a voice message not uploaded, the queue's copy of the recording.
+async fn contents<T: Transport + 'static>(live: &Live<T>, url: &str) -> Result<Vec<u8>, String> {
+    let Some(local_id) = zalor_model::local_voice_id(url) else {
+        return fetch(live, url).await;
+    };
+    let audio = live.outbox.recording(local_id).await;
+    Ok(audio.ok_or("the recording is not on this device")?.to_vec())
+}
+
 /// Downloads `url` and saves it as `name` in the downloads folder (`open` false), or into the
 /// open folder and hands it to the system's app (`open` true). A URL downloaded before, whose
 /// file is still there ([`download_index`]), is not downloaded again. One being downloaded ahead
@@ -200,14 +209,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                 Some(read.map_err(|e| format!("cannot read the downloaded file: {e}"))?)
             }
             (None, None) if decrypted.is_some() => None,
-            (None, None) => Some(match zalor_model::local_voice_id(&url) {
-                // A voice message not uploaded: the queue's copy of the recording.
-                Some(local_id) => {
-                    let audio = live.outbox.recording(local_id).await;
-                    audio.ok_or("the recording is not on this device")?.to_vec()
-                }
-                None => fetch(&live, &url).await?,
-            }),
+            (None, None) => Some(contents(&live, &url).await?),
         };
         // A copy of a decrypted file is as private as the download of one.
         if staging.is_some()
