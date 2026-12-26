@@ -367,3 +367,67 @@ fn signing_out_closes_every_surface_and_is_cleaned_up_once() {
     }
     assert!(Blocked::AccountGone.closes());
 }
+
+impl Surface {
+    fn types(&mut self, text: &str) {
+        self.settled();
+        // The box is the focused one of a chat just shown.
+        self.ctx
+            .memory_mut(|m| m.request_focus(crate::composer::input_id()));
+        self.frame(Vec::new(), true);
+        self.frame(vec![Event::Text(text.into())], true);
+    }
+
+    fn typed(&mut self) -> String {
+        let conv = self.core.conv().clone();
+        self.core.app().composer().typed(&conv).to_owned()
+    }
+}
+
+fn saved(model: &SharedModel) -> String {
+    let core = model.lock();
+    let draft = core.state().draft(&big_conv());
+    draft.map(|d| d.text.text.clone()).unwrap_or_default()
+}
+
+#[test]
+fn a_draft_follows_the_surface_in_front_and_is_never_doubled() {
+    says_unlocked();
+    let (model, _commands) = model();
+    model.lock().apply(ClientEvent::DraftsLoaded(Vec::new()));
+    let host = published(&AppPrefs::default());
+    let mut first = surface(&model, &host);
+    let mut second = surface(&model, &host);
+    first.types("mot");
+    assert_eq!(first.typed(), "mot");
+    // Taken over before any pause in the typing, and with no further frame of the first.
+    second.settled();
+    second.frame(Vec::new(), true);
+    second.frame(Vec::new(), true);
+    assert_eq!(second.typed(), "mot");
+    second.types(" hai");
+    let both = second.typed();
+    assert!(both.contains("mot") && both.contains("hai"), "{both}");
+    // The one behind writes nothing over it.
+    // It shows what was last saved.
+    first.frame(Vec::new(), false);
+    assert_eq!(first.typed(), "mot");
+    drop(second);
+    assert_eq!(saved(&model), both);
+    first.frame(Vec::new(), true);
+    first.frame(Vec::new(), true);
+    assert_eq!(first.typed(), both);
+    drop(first);
+    assert_eq!(saved(&model), both);
+}
+
+#[test]
+fn going_out_of_sight_saves_the_draft() {
+    says_unlocked();
+    let (model, _commands) = model();
+    model.lock().apply(ClientEvent::DraftsLoaded(Vec::new()));
+    let mut shown = surface(&model, &published(&AppPrefs::default()));
+    shown.types("chua gui");
+    shown.core.out_of_sight();
+    assert_eq!(saved(&model), "chua gui");
+}

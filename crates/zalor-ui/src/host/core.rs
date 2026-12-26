@@ -29,6 +29,8 @@ pub enum Blocked {
     RestoredLock,
     /// The chat is not in the list (yet).
     NoChat,
+    /// The main window is recording a voice message for this chat.
+    Recording,
 }
 
 impl Blocked {
@@ -135,7 +137,12 @@ impl SurfaceCore {
         let mut core = model.lock();
         // With no main window drawing, nobody else would.
         UiApp::clean_up_departed(&mut core);
-        match self.gate(core.state()) {
+        let gated = self.gate(core.state()).and_then(|shown| {
+            // A voice message being recorded elsewhere would be joined by a second box.
+            let recorded = core.recording_elsewhere(&self.conv, self.id);
+            (!recorded).then_some(shown).ok_or(Blocked::Recording)
+        });
+        match gated {
             Ok((user, revision, prefs)) => {
                 let now = (revision, user);
                 if self.applied.as_ref() != Some(&now) {
@@ -148,7 +155,8 @@ impl SurfaceCore {
                 core.state_mut()
                     .set_shown_apart(self.id, vec![self.conv.clone()]);
                 core.set_watched_by(self.id, in_front.then(|| self.conv.clone()));
-                self.app.surface_draw(ui, &mut core, &self.conv);
+                self.app
+                    .surface_draw(ui, &mut core, self.id, &self.conv, in_front);
                 // The lock can fall due with nothing else to draw: look again then.
                 if let Some(wait) = app_lock_ui::idle_wait() {
                     ctx.request_repaint_after(wait);
@@ -161,6 +169,9 @@ impl SurfaceCore {
                     crate::voice::forget();
                     crate::msg_select::forget(&ctx);
                 }
+                if why != Blocked::AccountGone {
+                    self.app.surface_rest(&mut core, self.id, &self.conv);
+                }
                 core.forget_surface(self.id);
                 drop(core);
                 egui::CentralPanel::default().show(ui, |_| {});
@@ -169,9 +180,17 @@ impl SurfaceCore {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn app(&mut self) -> &mut UiApp {
+        &mut self.app
+    }
+
     /// The surface left the screen: nothing on it is being read.
     pub fn out_of_sight(&mut self) {
-        self.model.lock().set_watched_by(self.id, None);
+        let model = self.model.clone();
+        let mut core = model.lock();
+        core.set_watched_by(self.id, None);
+        self.app.surface_rest(&mut core, self.id, &self.conv);
     }
 
     fn gate(&self, state: &State) -> Result<(String, u64, std::sync::Arc<AppPrefs>), Blocked> {
@@ -197,6 +216,12 @@ impl SurfaceCore {
 
 impl Drop for SurfaceCore {
     fn drop(&mut self) {
-        self.model.lock().forget_surface(self.id);
+        let model = self.model.clone();
+        let mut core = model.lock();
+        core.forget_surface(self.id);
+        let now = core.state().account().map(|a| a.user_id.as_str());
+        if now == self.account.as_deref() {
+            self.app.surface_rest(&mut core, self.id, &self.conv);
+        }
     }
 }

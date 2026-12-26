@@ -18,6 +18,7 @@ pub(crate) mod account_watch;
 mod accounts;
 mod actions;
 mod announce;
+pub(crate) mod composers;
 pub(crate) mod frame_stats;
 pub mod keymap;
 pub(crate) mod lifecycle;
@@ -32,7 +33,7 @@ use crate::time_fmt::Instant;
 use std::sync::Arc;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
-use zalor_model::{Command, ConvId, MsgId, Session, State, Timestamp};
+use zalor_model::{Command, ConvId, MsgId, Session, State, SurfaceId, Timestamp};
 
 use crate::app_prefs::{AppPrefs, ThemeChoice};
 use crate::attach::AttachUi;
@@ -971,7 +972,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.open_held(&mut core);
             self.keep_popouts_apart(&mut core);
-            self.main_screen(ui, &mut core);
+            self.main_screen_with_box(ui, &mut core);
             let now = time_fmt::now().millis();
             let on_screen = self.chat_on_screen(ui.ctx(), &core);
             self.announcer.scrolled_up = on_screen
@@ -1023,6 +1024,17 @@ impl UiApp {
         self.popouts.show_main_for_dialogs(ui.ctx());
         drop(core);
         self.end_frame(ui, started, lock_wait);
+    }
+
+    /// The window's screens, its message box among the ones that may write in the chat shown.
+    fn main_screen_with_box(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let shown = core.state().active().cloned();
+        let in_front = ui.input(|i| i.viewport().focused != Some(false));
+        self.hold_composer(core, SurfaceId::POPOUTS, shown.as_ref(), in_front);
+        self.main_screen(ui, core);
+        if let Some(conv) = core.state().active().cloned() {
+            self.report_composer(core, SurfaceId::POPOUTS, &conv);
+        }
     }
 
     /// Whether something else than the window's screens is up, past the app lock.

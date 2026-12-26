@@ -125,6 +125,8 @@ pub struct ModelCore {
     /// up after yet ([`Self::take_departed`]).
     signed_in_as: Option<zalor_model::UserId>,
     departed: bool,
+    /// Who writes in which chat's message box ([`crate::app::composers`]).
+    pub(super) composers: super::composers::Composers,
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
     /// Tells the reminder thread when to look next; `None` where there is none.
@@ -358,8 +360,11 @@ impl ModelCore {
             _ => None,
         };
         if self.signed_in_as.as_ref() != now {
-            self.departed |= self.signed_in_as.is_some();
-            self.signed_in_as = now.cloned();
+            let now = now.cloned();
+            if std::mem::replace(&mut self.signed_in_as, now).is_some() {
+                self.departed = true;
+                self.forget_composers();
+            }
         }
     }
 
@@ -940,6 +945,7 @@ impl SharedModel {
             accounts: crate::app::account_watch::AccountWatch::default(),
             signed_in_as: None,
             departed: false,
+            composers: super::composers::Composers::default(),
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             mutes: crate::mute::MuteList::default(),

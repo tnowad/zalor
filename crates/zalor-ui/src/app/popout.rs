@@ -269,6 +269,48 @@ impl UiApp {
         core.state_mut().set_shown_apart(SurfaceId::POPOUTS, apart);
     }
 
+    /// Takes `conv`'s message box for `by` if it may, and lets go of the copies of boxes that
+    /// others write in now, before anything of them is saved. `in_front`: the user is at it.
+    pub(crate) fn hold_composer(
+        &mut self,
+        core: &mut ModelCore,
+        by: SurfaceId,
+        conv: Option<&ConvId>,
+        in_front: bool,
+    ) {
+        if let Some(conv) = conv
+            && core.claim_composer(conv, by, in_front)
+        {
+            self.conversation.composer_mut().release(conv);
+        }
+        let composer = self.conversation.composer_mut();
+        for held in composer.held() {
+            if core.composer_elsewhere(&held, by) {
+                composer.release(&held);
+            }
+        }
+    }
+
+    /// Tells the others what `by`'s box for `conv` holds that is not saved yet.
+    pub(crate) fn report_composer(&mut self, core: &mut ModelCore, by: SurfaceId, conv: &ConvId) {
+        let composer = self.conversation.composer_mut();
+        let recording = composer.has_recording();
+        let unsaved = composer.unsaved(conv);
+        core.report_composer(conv, by, unsaved, recording);
+    }
+
+    /// A surface's box goes out of sight or away: its draft is saved, a recording is not kept
+    /// running where nobody sees it.
+    pub(crate) fn surface_rest(&mut self, core: &mut ModelCore, by: SurfaceId, conv: &ConvId) {
+        if !core.composer_elsewhere(conv, by) {
+            let composer = self.conversation.composer_mut();
+            composer.drop_recording();
+            let save = composer.save_now(conv, core.state_mut());
+            core.dispatch_all(save);
+            core.rest_composer(conv, by);
+        }
+    }
+
     /// Readies this follower ([`UiApp::follower`]) to draw `account`'s chat on a surface with
     /// these settings, before anything of it is drawn.
     pub(crate) fn surface_prefs(&mut self, ctx: &Context, account: &str, prefs: AppPrefs) {
@@ -280,8 +322,16 @@ impl UiApp {
     }
 
     /// One frame of `conv` on a surface. The caller has checked that it may be shown.
-    pub(crate) fn surface_draw(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+    pub(crate) fn surface_draw(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        by: SurfaceId,
+        conv: &ConvId,
+        in_front: bool,
+    ) {
         let ctx = ui.ctx().clone();
+        self.hold_composer(core, by, Some(conv), in_front);
         crate::mute::publish(&ctx, &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             &ctx,
@@ -293,12 +343,18 @@ impl UiApp {
         let commands = core.state_mut().load_apart(conv);
         core.dispatch_all(commands);
         self.popout_body(ui, core, conv);
+        self.report_composer(core, by, conv);
         let fetches = crate::media::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn composer(&self) -> &Composer {
+        self.conversation.composer()
     }
 
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
