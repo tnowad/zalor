@@ -170,12 +170,17 @@ pub fn cover_from_start(store: &LockStore) {
 /// one process and the flag is global.
 fn publish(locked: bool) {
     #[cfg(not(test))]
-    LOCKED.store(locked, Ordering::Relaxed);
+    let changed = LOCKED.swap(locked, Ordering::Relaxed) != locked;
+    #[cfg(test)]
+    let changed = TEST_LOCKED.get() != locked;
     #[cfg(test)]
     TEST_LOCKED.set(locked);
     KNOWN.store(true, Ordering::Relaxed);
     #[cfg(test)]
     TEST_KNOWN.set(true);
+    if changed {
+        crate::host::poke();
+    }
 }
 
 /// What the lock screen asks the app for.

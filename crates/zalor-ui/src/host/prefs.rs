@@ -33,6 +33,8 @@ impl HostPrefs {
             revision,
             prefs: Arc::new(prefs.clone()),
         });
+        drop(slot);
+        super::poke();
     }
 
     /// The settings and a number that moves when they change; nothing before the first.

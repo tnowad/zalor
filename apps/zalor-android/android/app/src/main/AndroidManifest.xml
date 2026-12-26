@@ -190,11 +190,13 @@
         <activity
             android:name=".BubbleActivity"
             android:allowEmbedded="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:documentLaunchMode="always"
             android:excludeFromRecents="true"
             android:exported="false"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.Bubble" />
+            android:theme="@style/Theme.Bubble"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- The call screen over the lock screen (CallNotify.java). Its own task, so that it
              brings no chat window along. -->

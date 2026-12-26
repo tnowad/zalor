@@ -22,6 +22,8 @@ pub enum Blocked {
     AccountGone,
     /// The app is locked.
     Locked,
+    /// An app lock is set: a chat beside the window that asks for it is not offered at all.
+    LockSet,
     /// Which chats are hidden is not known yet.
     Withheld,
     Hidden,
@@ -36,7 +38,10 @@ pub enum Blocked {
 impl Blocked {
     /// Whether the surface should go away, rather than wait for this to pass.
     pub fn closes(self) -> bool {
-        matches!(self, Self::Locked | Self::Hidden | Self::AccountGone)
+        matches!(
+            self,
+            Self::Locked | Self::LockSet | Self::Hidden | Self::AccountGone
+        )
     }
 }
 
@@ -49,7 +54,7 @@ pub enum Shown {
 }
 
 /// The account whose chat may be drawn now.
-fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result<String, Blocked> {
+pub(super) fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result<String, Blocked> {
     if !app_lock_ui::is_known() {
         return Err(Blocked::NotReady);
     }
@@ -70,7 +75,10 @@ fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result<String, Bl
     if state.is_hidden(conv) {
         return Err(Blocked::Hidden);
     }
-    if prefs.app_lock.get(user).is_none() && crate::restored_lock::pending(user) {
+    if !prefs.app_lock.is_empty() {
+        return Err(Blocked::LockSet);
+    }
+    if crate::restored_lock::pending(user) {
         return Err(Blocked::RestoredLock);
     }
     if state.conversation(conv).is_none() {
@@ -100,14 +108,20 @@ pub struct SurfaceCore {
 }
 
 impl SurfaceCore {
-    pub fn new(model: SharedModel, conv: ConvId, prefs: HostPrefs) -> Self {
-        // Its chat is this account's, though nothing has been drawn yet: conversation ids
-        // repeat across accounts.
-        let account = model
-            .lock()
-            .state()
-            .account()
-            .map(|a| a.user_id.as_str().to_owned());
+    /// `account`: whose chat this is, as whoever asked for the surface knew it; else the one
+    /// signed in now. Conversation ids repeat across accounts.
+    pub fn new(
+        model: SharedModel,
+        conv: ConvId,
+        account: Option<String>,
+        prefs: HostPrefs,
+    ) -> Self {
+        let account = account.or_else(|| {
+            let core = model.lock();
+            core.state()
+                .account()
+                .map(|a| a.user_id.as_str().to_owned())
+        });
         Self {
             id: next_id(),
             app: UiApp::follower(model.clone()),
@@ -122,6 +136,13 @@ impl SurfaceCore {
 
     pub fn conv(&self) -> &ConvId {
         &self.conv
+    }
+
+    /// Why nothing of the chat may be drawn now, without drawing.
+    pub fn blocked(&self) -> Option<Blocked> {
+        let model = self.model.clone();
+        let core = model.lock();
+        self.gate(core.state()).err()
     }
 
     /// Draws one frame. `in_front`: the surface is on the screen and has the user's attention,
@@ -151,6 +172,10 @@ impl SurfaceCore {
                     self.app.surface_prefs(&ctx, &now.1, own);
                     self.account = Some(now.1.clone());
                     self.applied = Some(now);
+                    // This pass's `Ui` still has the style of before the settings, and new
+                    // fonts hold from the next pass: draw the frame again.
+                    ui.reset_style();
+                    ctx.request_discard("surface settings");
                 }
                 core.state_mut()
                     .set_shown_apart(self.id, vec![self.conv.clone()]);
@@ -208,6 +233,7 @@ impl SurfaceCore {
     /// The fonts and the theme's colours, before the first pass.
     fn prepare(&mut self, ctx: &Context) {
         if !std::mem::replace(&mut self.prepared, true) {
+            super::mark_surface(ctx);
             crate::fonts::install(ctx);
             crate::theme::apply(ctx);
         }

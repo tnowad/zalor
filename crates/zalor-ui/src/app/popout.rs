@@ -344,12 +344,32 @@ impl UiApp {
         core.dispatch_all(commands);
         self.popout_body(ui, core, conv);
         self.report_composer(core, by, conv);
+        self.surface_dialogs(&ctx, core);
         let fetches = crate::media::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
+    }
+
+    /// What the chat opens over itself and the main window's screens would draw: on a surface
+    /// there are none, so it is drawn here.
+    fn surface_dialogs(&mut self, ctx: &Context, core: &mut ModelCore) {
+        self.tools.show(ctx, core);
+        self.todo.dialogs(ctx, core);
+        self.translate_ui.show(ctx, core, &mut self.app_prefs);
+        crate::snooze::show(ctx, core);
+        // Where it goes is a chat of the main window's.
+        self.collections.show(ctx, core);
+        if let Some(command) = crate::e2ee_setup_ui::dialog(ctx, core.state()) {
+            let command = core.state_mut().start_e2ee_setup(command);
+            core.dispatch_all(command);
+        }
+        if let Some(action) = image_viewer::show(ctx, core.state()) {
+            self.viewer_action(action, core);
+        }
+        self.tidy_sent(ctx, core);
     }
 
     #[cfg(test)]

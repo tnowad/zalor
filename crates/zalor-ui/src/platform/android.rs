@@ -52,6 +52,7 @@ pub fn launch_android(
         ..Default::default()
     };
     let waker = waker.clone();
+    crate::host::set_client(model.clone(), &waker);
     let safe_mode = options.safe_mode;
     eframe::run_native(
         &options.title,

@@ -21,6 +21,7 @@ mod notify;
 mod platform;
 mod runtime;
 mod stopped;
+mod surface;
 mod vault;
 mod voice_controls;
 

@@ -11,7 +11,7 @@ use crate::app_lock_ui::{self, AppLock};
 use crate::app_prefs::{AppPrefs, ThemeChoice};
 use crate::idle_lock::MADE_UP_NOW;
 use crate::model::SharedModel;
-use crate::ui_tests::perf_tests::{big_conv, model_with};
+use crate::ui_tests::perf_tests::{Bench, big_conv, model_with};
 use crate::ui_tests::support::texts;
 
 const SECRET: &str = "dong tin rieng tu";
@@ -19,6 +19,8 @@ const MIN: i64 = 60_000;
 
 struct Surface {
     ctx: egui::Context,
+    /// Whether the `Ui` of the last pass drawn was dark.
+    dark_frame: bool,
     core: SurfaceCore,
     prefs: HostPrefs,
     time: f64,
@@ -63,7 +65,8 @@ fn unread(model: &SharedModel) -> u32 {
 fn surface(model: &SharedModel, prefs: &HostPrefs) -> Surface {
     Surface {
         ctx: egui::Context::default(),
-        core: SurfaceCore::new(model.clone(), big_conv(), prefs.clone()),
+        dark_frame: false,
+        core: SurfaceCore::new(model.clone(), big_conv(), None, prefs.clone()),
         prefs: prefs.clone(),
         time: 0.0,
     }
@@ -79,10 +82,11 @@ impl Surface {
             ..Default::default()
         };
         let mut shown = None;
-        let core = &mut self.core;
-        let mut output = self
-            .ctx
-            .run_ui(input, |ui| shown = Some(core.frame(ui, in_front)));
+        let (core, dark) = (&mut self.core, &mut self.dark_frame);
+        let mut output = self.ctx.run_ui(input, |ui| {
+            shown = Some(core.frame(ui, in_front));
+            *dark = ui.visuals().dark_mode;
+        });
         output.textures_delta.clear();
         (shown.expect("drawn"), texts(&output))
     }
@@ -259,6 +263,10 @@ fn the_first_frame_has_the_stored_theme_and_mutes_and_follows_changes() {
     let mut surface = surface(&model, &published(&prefs));
     assert_eq!(surface.frame(Vec::new(), false).0, Shown::Chat);
     assert_eq!(surface.ctx.theme(), Theme::Dark);
+    assert!(
+        surface.dark_frame,
+        "the first frame was drawn in another style"
+    );
     assert!(crate::mute::is_muted(&surface.ctx, conv.as_str(), 0));
     prefs.theme = ThemeChoice::Light;
     std::sync::Arc::make_mut(&mut prefs.mutes).unmute(conv.as_str());
@@ -317,7 +325,7 @@ fn every_surface_and_a_popout_keep_their_own_chat_watched() {
     let host = published(&AppPrefs::default());
     let mut first = surface(&model, &host);
     let mut second = surface(&model, &host);
-    second.core = SurfaceCore::new(model.clone(), other.clone(), host.clone());
+    second.core = SurfaceCore::new(model.clone(), other.clone(), None, host.clone());
     let unread_of = |conv: &ConvId| model.lock().state().conversation(conv).unwrap().unread;
     let mut n = 10;
     let mut arrive_in = |conv: &ConvId| {
@@ -430,4 +438,59 @@ fn going_out_of_sight_saves_the_draft() {
     shown.types("chua gui");
     shown.core.out_of_sight();
     assert_eq!(saved(&model), "chua gui");
+}
+
+#[test]
+fn with_an_app_lock_set_no_surface_is_offered() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    assert_eq!(surface.core.blocked(), None);
+    // Set now, in the window: the app stays unlocked.
+    surface.prefs.publish(&AppPrefs {
+        app_lock: std::sync::Arc::new(passcode()),
+        ..AppPrefs::default()
+    });
+    assert_eq!(surface.core.blocked(), Some(Blocked::LockSet));
+    assert_nothing(&surface.frame(Vec::new(), true), Blocked::LockSet);
+    assert!(Blocked::LockSet.closes());
+}
+
+#[test]
+fn a_surface_asked_for_one_account_does_not_show_another_s_chat() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.core = SurfaceCore::new(
+        model.clone(),
+        big_conv(),
+        Some("someone-before".to_owned()),
+        surface.prefs.clone(),
+    );
+    assert_nothing(&surface.frame(Vec::new(), true), Blocked::AccountGone);
+    assert_eq!(unread(&model), 1);
+}
+
+#[test]
+fn a_window_left_behind_a_surface_does_not_save_its_older_draft() {
+    says_unlocked();
+    let (model, _commands) = model();
+    model.lock().apply(ClientEvent::DraftsLoaded(Vec::new()));
+    let commands = model.lock().state_mut().open_conversation(&big_conv());
+    model.lock().dispatch_all(commands);
+    let mut window = Bench::new(model.clone(), vec2(1280.0, 800.0));
+    window.settle(5);
+    window
+        .ctx
+        .memory_mut(|m| m.request_focus(crate::composer::input_id()));
+    window.frame(Vec::new());
+    window.frame(vec![Event::Text("cu".into())]);
+    let mut bubble = surface(&model, &published(&AppPrefs::default()));
+    bubble.types(" moi");
+    drop(bubble);
+    let newest = saved(&model);
+    assert!(newest.contains("moi"), "{newest}");
+    window.frame(vec![Event::WindowFocused(false)]);
+    assert_eq!(saved(&model), newest);
 }
