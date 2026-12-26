@@ -17,6 +17,7 @@
 //! in-app backup ([`backup`]) are described in docs/settings.md.
 
 mod backup;
+mod bar_status;
 mod desktop;
 mod diagnostics;
 mod fake;
@@ -197,6 +198,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     logging::init();
+    // Started by the autostart entry that goes with the user unit, in a session where the unit
+    // starts zalor: nothing to do.
+    if std::env::args().any(|a| a == autostart::AUTOSTART_FLAG) && autostart::left_to_unit() {
+        log::info!("started at login by the systemd user unit; leaving it to that");
+        return ExitCode::SUCCESS;
+    }
     // What the desktop does for the length of a call (awake, other players paused).
     zalor_backend::call_media::set_hook(|pause_others| {
         Box::new(media::CallMedia::start(pause_others))
@@ -449,11 +456,16 @@ fn main() -> ExitCode {
             notifier.update_available(version);
         }
     });
+    // Waybar, Polybar and i3blocks read the unread count from the session bus (`zalor bar`).
+    let bar = bar_status::BarStatus::spawn(shell.clone());
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());
     if !fake {
         integration = integration.with_launcher_badge();
+    }
+    if let Some(bar) = bar {
+        integration = integration.with_bar_status(bar);
     }
     if let Some(keys) = global_keys {
         integration = integration.with_global_keys(keys);

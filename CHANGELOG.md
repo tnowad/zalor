@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Linux tray on old X11 bars (not tried in i3bar or Polybar)
+
+- On an X11 session with no `StatusNotifierItem` host, zalor shows an `XEmbed` tray icon with the
+  unread count and a menu of its own, so close-to-tray and `--minimized` work there too
+  ([docs/linux.md](docs/linux.md#the-tray)).
+
+### Linux taskbar and start at login
+
+- A notified message marks the window as wanting attention, unless it has the focus.
+- The unread badge on the launcher icon is sent again when a dock appears or restarts.
+- "Start zalor when I log in" keeps an XDG autostart entry beside the systemd user unit, for
+  sessions that never start the unit ([docs/settings.md](docs/settings.md#start-at-login)).
+
+### Linux status bars (Polybar, i3blocks and i3status not tried)
+
+- `zalor bar` shows the running app's unread count in Waybar, Polybar, i3blocks and other
+  status bars, follows it live and shows or hides the window on a click ([docs/bars.md](docs/bars.md)).
+
 ### Zalo's emoji in every window
 
 - Zalo's emoji no longer turn into zalor's stand-in pictures in a window opened after the first

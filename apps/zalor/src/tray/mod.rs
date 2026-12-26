@@ -4,7 +4,9 @@
 //!   bars and GNOME with the `AppIndicator` extension show it. Without a `StatusNotifierWatcher` (plain
 //!   GNOME, or a panel that is not up yet) the app runs without an icon until one appears;
 //!   close-to-tray is off meanwhile, so the window cannot be lost. A watcher with no host counts
-//!   as none, and a window already hidden is shown again when the last one goes.
+//!   as none, and a window already hidden is shown again when the last one goes. On an X11 session
+//!   with no such host, the icon goes into the `XEmbed` system tray instead (i3bar, Polybar,
+//!   stalonetray), with a menu zalor draws itself; never both.
 //! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
 //!   requires that), with menu events forwarded from its global handler.
 //!
@@ -290,6 +292,12 @@ fn count_pixel(unread: u32, x: f64, y: f64) -> bool {
 /// plain dot there). It can also carry the online (green) or busy (red) dot in the bottom right
 /// corner.
 pub fn icon_rgba_status(size: u32, unread: u32, busy_dot: Option<bool>) -> Vec<u8> {
+    icon_with_count_from(24, size, unread, busy_dot)
+}
+
+/// [`icon_rgba_status`] with the number from `smallest` pixels on. The old X11 trays draw the
+/// icon at its real size, mostly below 24 pixels, so they ask for a smaller one.
+fn icon_with_count_from(smallest: u32, size: u32, unread: u32, busy_dot: Option<bool>) -> Vec<u8> {
     let s = f64::from(size);
     let radius = s * 0.22;
     let stroke = (s * 0.12).max(1.0);
@@ -298,7 +306,7 @@ pub fn icon_rgba_status(size: u32, unread: u32, busy_dot: Option<bool>) -> Vec<u
     let dot_r = s * 0.20;
     // The count needs a larger badge and whole pixels per glyph pixel.
     let cell = (size / 16).max(1);
-    let numbered = unread > 0 && size >= 24;
+    let numbered = unread > 0 && size >= smallest;
     let badge_r = if numbered { s * 0.32 } else { dot_r };
     let badge_c = if numbered {
         (s - badge_r, badge_r)
@@ -630,7 +638,9 @@ mod tests {
             settings: SharedSettings::new(crate::settings::Settings::default(), None),
         };
         let presence = TrayPresence::default();
-        let mut tray = start(actions, &presence).expect("the icon waits for a host");
+        // No X display: the SNI side alone, and nothing goes into the user's own X tray.
+        let mut tray =
+            platform::start_with(actions, &presence, None).expect("the icon waits for a host");
         assert!(!presence.get(), "nothing shows it yet");
 
         let has_host = Arc::new(AtomicBool::new(false));
@@ -702,5 +712,10 @@ mod tests {
         assert!(white_in_badge(1) > 0 && white_in_badge(8) > white_in_badge(1));
         // Too small for digits: a dot.
         assert_eq!(icon_rgba(16, 3), icon_rgba(16, 40));
+        // Unless asked for, as the X11 tray does.
+        assert_ne!(
+            icon_with_count_from(14, 19, 3, None),
+            icon_with_count_from(14, 19, 8, None)
+        );
     }
 }

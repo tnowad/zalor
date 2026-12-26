@@ -37,6 +37,18 @@ pub enum Effect {
     Exit,
 }
 
+/// What the window system says about the root window since it was last hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mapping {
+    /// No way to ask: a focus report is taken at its word.
+    Unknown,
+    /// Still mapped: the hide has not taken effect yet.
+    Hiding,
+    Unmapped,
+    /// Mapped again by something else.
+    Restored,
+}
+
 /// Whether the app is on its way out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -55,6 +67,7 @@ pub struct Lifecycle {
     /// The focus the window system last reported, to treat only a change to focused as a
     /// restore: right after hiding, a stale `focused: true` may still arrive.
     observed_focus: Option<bool>,
+    mapping: Mapping,
     /// The activation token that came with the request being handled, for `show` to use.
     token: Option<String>,
 }
@@ -71,6 +84,7 @@ impl Lifecycle {
             focused: false,
             minimized: false,
             observed_focus: None,
+            mapping: Mapping::Unknown,
             token: None,
         }
     }
@@ -106,13 +120,32 @@ impl Lifecycle {
         }
     }
 
+    /// Whether the root window is really mapped, asked while it is hidden. `None`: no way to
+    /// know.
+    pub fn set_mapped(&mut self, mapped: Option<bool>) {
+        self.mapping = match (mapped, self.mapping) {
+            (None, _) => Mapping::Unknown,
+            (Some(false), _) => Mapping::Unmapped,
+            (Some(true), Mapping::Unmapped | Mapping::Restored) => Mapping::Restored,
+            (Some(true), _) => Mapping::Hiding,
+        };
+    }
+
     /// Updates what the window system reports. `None` means unknown (for example `minimized` on
     /// Wayland) and keeps the previous value.
-    pub fn observe(&mut self, focused: Option<bool>, minimized: Option<bool>) {
+    ///
+    /// When the window gains the focus, returns the effect that withdraws a request for
+    /// attention: not every X11 window manager clears the urgency hint itself. A hidden window
+    /// found restored is shown instead: winit unmaps one it still holds to be hidden.
+    pub fn observe(&mut self, focused: Option<bool>, minimized: Option<bool>) -> Option<Effect> {
         if let Some(minimized) = minimized {
             self.minimized = minimized;
         }
         if let Some(focused) = focused {
+            // Focus reported for a hidden window that has not been mapped again is a late event,
+            // not a restore. It also must not stop a later, real one from counting as a change.
+            let restored = matches!(self.mapping, Mapping::Unknown | Mapping::Restored);
+            let focused = focused && (self.open || restored);
             if focused
                 && self.observed_focus == Some(false)
                 && !self.open
@@ -122,10 +155,32 @@ impl Lifecycle {
                 // no window to restore.)
                 self.open = true;
                 self.minimized = false;
+                self.observed_focus = Some(true);
+                self.focused = true;
+                return Some(Effect::Window(ViewportCommand::Visible(true)));
             }
+            let gained = focused && self.open && self.observed_focus != Some(true);
             self.observed_focus = Some(focused);
             self.focused = focused && self.open;
+            if gained {
+                return Some(Effect::Window(ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Reset,
+                )));
+            }
         }
+        None
+    }
+
+    /// Something was just notified. A window that is there without the focus (another one has
+    /// it, another workspace, minimized) asks for attention; with none (closed to the tray)
+    /// there is nothing to mark.
+    fn attention(&self) -> Vec<Effect> {
+        if !self.open || self.focused() {
+            return Vec::new();
+        }
+        vec![Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ))]
     }
 
     fn show(&mut self) -> Vec<Effect> {
@@ -182,6 +237,7 @@ impl Lifecycle {
         }
         self.open = false;
         self.focused = false;
+        self.mapping = Mapping::Unknown;
         match self.surface {
             // Not declaring the document any more destroys its window.
             Surface::Document => Vec::new(),
@@ -203,6 +259,10 @@ impl Lifecycle {
         if let ShellRequest::ActivationToken(token) = request {
             self.token = Some(token);
             return (Vec::new(), None);
+        }
+        // Not the user's doing: a token waiting for its request stays.
+        if request == ShellRequest::Attention {
+            return (self.attention(), None);
         }
         let outcome = self.handle(request);
         // A token belongs to the request right after it; one that was not used is stale.
@@ -228,6 +288,7 @@ impl Lifecycle {
             ShellRequest::OpenConversation(conv) => (self.show(), Some(conv)),
             ShellRequest::Quit => (self.quit(), None),
             ShellRequest::ActivationToken(_)
+            | ShellRequest::Attention
             | ShellRequest::DeclineCall { .. }
             | ShellRequest::MarkRead(_)
             | ShellRequest::Reply { .. }
@@ -406,6 +467,38 @@ mod tests {
     }
 
     #[test]
+    fn late_focus_events_on_a_hidden_root_window_do_not_reopen_it() {
+        let mut l = Lifecycle::new(X11);
+        l.observe(Some(true), Some(false));
+        l.request(ShellRequest::Hide);
+        // The hide has not reached the window system yet.
+        l.set_mapped(Some(true));
+        l.observe(Some(false), None);
+        assert_eq!(l.observe(Some(true), None), None);
+        assert!(!l.is_open());
+        // Focus out, then in again, while the window stays unmapped.
+        l.set_mapped(Some(false));
+        l.observe(Some(false), None);
+        assert_eq!(l.observe(Some(true), None), None);
+        assert!(!l.is_open() && !l.focused());
+        assert_eq!(l.request(ShellRequest::Attention), (vec![], None));
+        // So the first toggle shows it.
+        let (effects, _) = l.request(ShellRequest::ToggleVisible);
+        assert_eq!(effects[0], Effect::Window(ViewportCommand::Visible(true)));
+
+        // Something else maps the window: a restore, though winit kept reporting focus.
+        l.request(ShellRequest::Hide);
+        l.set_mapped(Some(false));
+        l.observe(Some(true), None);
+        l.set_mapped(Some(true));
+        assert_eq!(
+            l.observe(Some(true), None),
+            Some(Effect::Window(ViewportCommand::Visible(true)))
+        );
+        assert!(l.visible() && l.focused());
+    }
+
+    #[test]
     fn root_window_that_cannot_hide_quits_on_close() {
         let mut l = Lifecycle::new(Surface::Root { can_hide: false });
         let mut asked = false;
@@ -476,6 +569,46 @@ mod tests {
 
     fn l_show_effects() -> Vec<Effect> {
         Lifecycle::new(X11).show()
+    }
+
+    #[test]
+    fn a_notice_marks_only_an_open_window_without_the_focus_until_it_gets_it() {
+        let ask = Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
+        let clear = Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Reset,
+        ));
+        for surface in [Surface::Document, X11] {
+            let mut l = Lifecycle::new(surface);
+            assert_eq!(l.observe(Some(true), Some(false)), Some(clear.clone()));
+            // Looked at: nothing to ask for, and nothing new to clear.
+            assert_eq!(l.request(ShellRequest::Attention), (vec![], None));
+            assert_eq!(l.observe(Some(true), None), None);
+            assert_eq!(l.observe(Some(false), None), None);
+            assert_eq!(
+                l.request(ShellRequest::Attention),
+                (vec![ask.clone()], None)
+            );
+            assert_eq!(l.observe(Some(true), None), Some(clear.clone()));
+            // Minimized: the task bar lights up, and the window stays where it is.
+            l.observe(Some(false), Some(true));
+            assert_eq!(
+                l.request(ShellRequest::Attention),
+                (vec![ask.clone()], None)
+            );
+            assert!(!l.visible());
+            // Closed to the tray: not opened again.
+            l.request(ShellRequest::Hide);
+            assert_eq!(l.request(ShellRequest::Attention), (vec![], None));
+            assert!(!l.is_open());
+        }
+        // A notice between a click's token and its request does not lose the token.
+        let mut l = Lifecycle::new(X11);
+        l.request(ShellRequest::ActivationToken("tok".into()));
+        l.request(ShellRequest::Attention);
+        let (effects, _) = l.request(ShellRequest::Show);
+        assert!(effects.contains(&Effect::Activate("tok".into())));
     }
 
     #[test]

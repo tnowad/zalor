@@ -173,6 +173,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Every message preview switch is on: chat names may leave the app for status bars.
+    pub fn shows_all_previews(&self) -> bool {
+        self.show_preview && self.preview_direct && self.preview_groups
+    }
+
     /// The window's layout preferences.
     pub fn ui_prefs(&self) -> zalor_ui::UiPrefs {
         zalor_ui::UiPrefs {

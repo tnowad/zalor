@@ -8112,13 +8112,16 @@ dependencies = [
  "pollster",
  "rand_core 0.6.4",
  "reqwest",
+ "rustix 1.1.6",
  "semver",
  "serde",
  "serde_json",
+ "skrifa",
  "thiserror 2.0.21",
  "tokio",
  "tray-icon",
  "winresource",
+ "x11rb",
  "zalo-backup",
  "zalo-call-media",
  "zalo-client",
@@ -8239,6 +8242,7 @@ dependencies = [
  "zalor-export",
  "zalor-model",
  "zalor-ui",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -8330,6 +8334,7 @@ dependencies = [
  "wayland-protocols",
  "web-time",
  "winit",
+ "x11rb",
  "xcap",
  "zalo-redact",
  "zalor-audio",

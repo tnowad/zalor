@@ -6,12 +6,16 @@
 //!   `systemctl --user enable`. It is `Type=notify`, restarts zalor if it crashes or hangs (the
 //!   watchdog, [`crate::service`]), stops it with the graphical session and keeps its log under
 //!   `journalctl --user -u zalor`. Only a unit zalor wrote ([`UNIT_MARKER`]) is ever changed or
-//!   removed; one the user wrote is left alone.
+//!   removed; one the user wrote is left alone. An XDG entry goes with it ([`fallback_entry`]),
+//!   for the next login into a session that never starts the target: it hides from systemd's
+//!   own autostart generator, and where something else runs it while the unit starts too,
+//!   the zalor it started exits at once ([`left_to_unit`]).
 //! - Linux otherwise (`OpenRC`, runit, s6, dinit, a window manager session that never starts
 //!   `graphical-session.target`, or `systemctl` failing): an XDG autostart entry,
 //!   `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop` (freedesktop.org Desktop
 //!   Application Autostart Specification), which every desktop and most session starters read.
-//!   Only one of the two exists at a time, so zalor starts once.
+//!   A bare window manager reads it only if its configuration runs a starter such as `dex`
+//!   (docs/linux.md).
 //! - Flatpak: the same directory is private to the sandbox and never read by the host, so the
 //!   freedesktop `org.freedesktop.portal.Background` interface is used instead ([`set_flatpak`]).
 //! - Snap: start at login is not supported; the Snap confinement has no equivalent portal and the
@@ -35,6 +39,9 @@ use crate::settings::SharedSettings;
 pub const APP_ID: &str = "io.github.tnowad.Zalor";
 /// Command-line flag: start with the window closed to the tray.
 pub const MINIMIZED_FLAG: &str = "--minimized";
+/// Command-line flag of the XDG entry that goes with the user unit: exit if the unit starts
+/// zalor in this session ([`left_to_unit`]).
+pub const AUTOSTART_FLAG: &str = "--autostart";
 /// The binary the Flatpak background portal launches (the portal adds `flatpak run` itself).
 #[cfg(target_os = "linux")]
 const FLATPAK_BINARY: &str = "zalor-desktop";
@@ -202,6 +209,38 @@ pub fn desktop_entry(exe: &Path, minimized: bool) -> String {
          StartupNotify=false\n\
          X-GNOME-Autostart-enabled=true\n"
     )
+}
+
+/// The XDG autostart file beside the user unit: [`desktop_entry`] with [`AUTOSTART_FLAG`], and
+/// `X-systemd-skip` so that `systemd-xdg-autostart-generator` makes no second service of it.
+pub fn fallback_entry(exe: &Path, minimized: bool) -> String {
+    let entry = desktop_entry(exe, minimized);
+    let mut out = String::new();
+    for line in entry.lines() {
+        out.push_str(line);
+        if line.starts_with("Exec=") {
+            out.push(' ');
+            out.push_str(AUTOSTART_FLAG);
+        }
+        out.push('\n');
+    }
+    out.push_str("X-systemd-skip=true\n");
+    out
+}
+
+/// Whether the zalor the fallback entry started should leave this login to the user unit.
+pub fn left_to_unit() -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return sandbox().is_none() && platform::unit_will_start();
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    false
+}
+
+/// `target` is what `systemctl is-active` says of `graphical-session.target`. A desktop may
+/// run its autostart entries while the target is still on its way up.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+fn unit_starts(ours: bool, enabled: bool, target: &str) -> bool {
+    ours && enabled && matches!(target.trim(), "active" | "activating" | "reloading")
 }
 
 /// `<config home>/autostart/io.github.tnowad.Zalor.desktop`.
@@ -397,15 +436,37 @@ mod platform {
     use std::process::{Command, Stdio};
 
     use super::{
-        UNIT_MARKER, UNIT_NAME, desktop_entry, desktop_entry_path, service_unit, service_unit_path,
+        UNIT_MARKER, UNIT_NAME, desktop_entry, desktop_entry_path, fallback_entry, service_unit,
+        service_unit_path, unit_starts,
     };
 
-    pub(super) fn set(exe: &Path, enabled: bool, minimized: bool) -> io::Result<()> {
-        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+    fn config_home() -> Option<std::path::PathBuf> {
+        std::env::var_os("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))
-            .ok_or_else(|| io::Error::other("no home directory"))?;
+    }
+
+    pub(super) fn unit_will_start() -> bool {
+        let Some(unit) = config_home().map(|c| service_unit_path(&c)) else {
+            return false;
+        };
+        let target = Command::new("systemctl")
+            .args(["--user", "is-active", "graphical-session.target"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        unit_starts(
+            unit_is_ours(&unit) == Some(true),
+            systemctl(&["is-enabled", "--quiet", UNIT_NAME]),
+            &target,
+        )
+    }
+
+    pub(super) fn set(exe: &Path, enabled: bool, minimized: bool) -> io::Result<()> {
+        let config_home = config_home().ok_or_else(|| io::Error::other("no home directory"))?;
         let entry = desktop_entry_path(&config_home);
         let unit = service_unit_path(&config_home);
         let ours = unit_is_ours(&unit);
@@ -413,8 +474,8 @@ mod platform {
             match enable_unit(&unit, exe, minimized) {
                 Ok(()) => {
                     log::debug!("start at login: systemd user unit {}", unit.display());
-                    // One way to start is enough.
-                    return write_entry(&entry, exe, false, minimized);
+                    // For a later login where the target never starts.
+                    return write_entry(&entry, Some(&fallback_entry(exe, minimized)));
                 }
                 Err(e) => log::warn!(
                     "cannot use a systemd user unit to start at login ({e}); using the XDG \
@@ -425,7 +486,10 @@ mod platform {
         if ours == Some(true) {
             remove_unit(&unit);
         }
-        write_entry(&entry, exe, enabled, minimized)
+        write_entry(
+            &entry,
+            enabled.then(|| desktop_entry(exe, minimized)).as_deref(),
+        )
     }
 
     /// `Some(true)`: a unit zalor wrote; `Some(false)`: the user's own; `None`: no unit.
@@ -484,17 +548,13 @@ mod platform {
         }
     }
 
-    pub(super) fn write_entry(
-        path: &Path,
-        exe: &Path,
-        enabled: bool,
-        minimized: bool,
-    ) -> io::Result<()> {
-        if enabled {
+    /// Writes the entry `text`, or removes the entry with `None`.
+    pub(super) fn write_entry(path: &Path, text: Option<&str>) -> io::Result<()> {
+        if let Some(text) = text {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            super::write_atomically(path, &desktop_entry(exe, minimized))
+            super::write_atomically(path, text)
         } else {
             match std::fs::remove_file(path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -589,6 +649,29 @@ mod tests {
     fn minimised_start_adds_the_flag() {
         let text = desktop_entry(Path::new("/usr/bin/zalor-desktop"), true);
         assert!(text.contains("\nExec=/usr/bin/zalor-desktop --minimized\n"));
+    }
+
+    #[test]
+    fn the_entry_beside_the_unit_is_flagged_and_skipped_by_systemd() {
+        let text = fallback_entry(Path::new("/usr/bin/zalor-desktop"), true);
+        assert!(text.contains("\nExec=/usr/bin/zalor-desktop --minimized --autostart\n"));
+        assert!(text.ends_with("\nX-systemd-skip=true\n"));
+        assert!(text.contains("\nTryExec=/usr/bin/zalor-desktop\n"));
+        let plain = desktop_entry(Path::new("/usr/bin/zalor-desktop"), true);
+        assert!(!plain.contains("--autostart") && !plain.contains("X-systemd-skip"));
+    }
+
+    #[test]
+    fn the_fallback_stands_aside_only_when_the_unit_starts() {
+        for state in ["active\n", "activating\n", "reloading\n"] {
+            assert!(unit_starts(true, true, state), "{state}");
+        }
+        // Bare sway or i3, or no systemd at all.
+        for state in ["inactive\n", "failed\n", ""] {
+            assert!(!unit_starts(true, true, state), "{state}");
+        }
+        assert!(!unit_starts(false, true, "active"), "no unit of ours");
+        assert!(!unit_starts(true, false, "active"), "disabled by hand");
     }
 
     #[test]
@@ -710,22 +793,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = desktop_entry_path(&dir);
         let exe = Path::new("/opt/zalor-desktop");
-        platform::write_entry(&path, exe, true, true).unwrap();
+        platform::write_entry(&path, Some(&desktop_entry(exe, true))).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             desktop_entry(exe, true)
         );
         // Changing the flag rewrites it.
-        platform::write_entry(&path, exe, true, false).unwrap();
+        platform::write_entry(&path, Some(&desktop_entry(exe, false))).unwrap();
         assert!(
             !std::fs::read_to_string(&path)
                 .unwrap()
                 .contains("--minimized")
         );
-        platform::write_entry(&path, exe, false, false).unwrap();
+        platform::write_entry(&path, None).unwrap();
         assert!(!path.exists());
         // Turning off when it is not there is fine.
-        platform::write_entry(&path, exe, false, false).unwrap();
+        platform::write_entry(&path, None).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

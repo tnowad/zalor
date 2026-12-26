@@ -6,6 +6,9 @@ In **Settings** > **General**: **Close to the tray** keeps zalor running when yo
 window, and **Start minimised to the tray** starts it out of the way. The tray icon, the Dock on a
 Mac and the window title show the unread count.
 
+On Linux the icon also works in the older trays of i3bar and Polybar on X11, with no extra
+program. Click it to show or hide zalor; right-click it for unread chats, do not disturb and Quit.
+
 ## Sounds and shortcuts
 
 - **Settings** > **Notifications** > **Sounds**: a different sound for each kind of notification.

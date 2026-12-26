@@ -145,7 +145,7 @@ use settings::{
     e2ee_setup_ui, maintenance_ui, move_ui, muted_callers_ui, privacy_hub, privacy_ui,
     settings_search, settings_ui, storage_job, storage_ui,
 };
-use shell::{activation, catch_up_notice, extra_notices, media_session};
+use shell::{activation, catch_up_notice, extra_notices, media_session, x11_map};
 #[cfg(not(target_arch = "wasm32"))]
 use stickers::maker as sticker_maker;
 use stickers::{

@@ -20,6 +20,7 @@ pub mod mute;
 pub mod notify_rules;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod phone;
+pub(crate) mod x11_map;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -92,6 +93,9 @@ pub enum ShellRequest {
     /// Bring the window forward for a second launch (and, where the compositor will not move
     /// focus, ask for the user's attention). Same as `Show` otherwise.
     Raise,
+    /// A message was just notified: mark the window as wanting attention (the X11 urgency hint,
+    /// xdg-activation on Wayland) unless it has the focus. Never opens or raises it.
+    Attention,
     /// Open the window and carry out a launch intent (queued until signed in).
     Launch(LaunchIntent),
     /// Open (or raise and focus) the window (tray "Show", a second launch).
@@ -126,6 +130,7 @@ zalo_redact::redacted_debug!(
     enum ShellRequest {
         ActivationToken,
         Raise,
+        Attention,
         Show,
         Hide,
         ToggleVisible,
