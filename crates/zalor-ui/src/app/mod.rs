@@ -1111,9 +1111,7 @@ impl UiApp {
             ctx.request_repaint();
         }
         core.dispatch_all(fetches);
-        if let Some(sheet) = core.state_mut().take_emoji_sheet() {
-            crate::emoji_art::install(ctx, sheet);
-        }
+        crate::emoji_art::keep(ctx, core.state());
     }
 
     /// What waits for an owner; `history` is whether imported messages do.

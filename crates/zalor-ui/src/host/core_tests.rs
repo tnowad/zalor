@@ -771,3 +771,30 @@ fn a_video_of_a_surface_goes_when_the_surface_may_not_show_its_chat() {
     surface.frame(Vec::new(), true);
     assert!(!video_viewer::of(&big_conv()));
 }
+
+#[test]
+fn a_surface_loads_the_emoji_sheet_as_the_window_does() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let cells = std::collections::HashMap::from([(":d".to_owned(), (0, 0))]);
+    let sheet = zalor_model::EmojiSheet {
+        width: 2,
+        height: 2,
+        rgba: vec![200; 16].into(),
+        columns: 1,
+        cells: std::sync::Arc::new(cells),
+    };
+    model.lock().apply(ClientEvent::EmojiSheetLoaded(
+        zalor_model::EmojiSheetSource::new(move || Ok(sheet.clone())),
+    ));
+    // Another context has it already, as the main window does.
+    let window = egui::Context::default();
+    crate::emoji_art::keep(&window, model.lock().state());
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while crate::emoji_art::installed(&surface.ctx).is_none() {
+        assert!(std::time::Instant::now() < end, "no sheet on the surface");
+        surface.frame(Vec::new(), true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

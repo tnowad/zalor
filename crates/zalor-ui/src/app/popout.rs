@@ -374,6 +374,8 @@ impl UiApp {
             ctx.request_repaint();
         }
         core.dispatch_all(fetches);
+        // Each context has textures of its own.
+        crate::emoji_art::keep(&ctx, core.state());
         // Videos do not play by themselves here: what the log noted is let go.
         crate::media::autoplay::discard_wanted();
     }
