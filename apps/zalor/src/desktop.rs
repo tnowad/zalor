@@ -10,6 +10,7 @@ use zalor_ui::{
 };
 
 use crate::backup::BackupRunner;
+use crate::bar_status::BarStatus;
 use crate::global_keys::GlobalKeys;
 use crate::notify::Notifier;
 use crate::settings::SharedSettings;
@@ -53,6 +54,8 @@ pub struct DesktopIntegration {
     system: Option<crate::system::SystemWatch>,
     global_keys: Option<Box<dyn GlobalKeys>>,
     updates: Option<Updates>,
+    /// The unread status for status bars, if served.
+    bar: Option<BarStatus>,
     /// The app lock was on at the last status.
     locked: bool,
     signed_in: bool,
@@ -82,6 +85,7 @@ impl DesktopIntegration {
             system: None,
             global_keys: None,
             updates: None,
+            bar: None,
             locked: false,
             signed_in: false,
         }
@@ -98,6 +102,13 @@ impl DesktopIntegration {
     #[must_use]
     pub fn with_launcher_badge(mut self) -> Self {
         self.badge = crate::notify::dbus::Badge::spawn(crate::notify::DESKTOP_ENTRY);
+        self
+    }
+
+    /// Publishes the unread status for status bars ([`crate::bar_status`]).
+    #[must_use]
+    pub fn with_bar_status(mut self, bar: BarStatus) -> Self {
+        self.bar = Some(bar);
         self
     }
 
@@ -191,6 +202,9 @@ impl DesktopHooks for DesktopIntegration {
         if let Some(tray) = &mut self.tray {
             tray.update(&self.last_model);
         }
+        if let Some(bar) = &mut self.bar {
+            bar.update(status, self.settings.get().shows_all_previews());
+        }
         if status.locked
             && !self.locked
             && let Some(notifier) = &self.notifier
@@ -273,6 +287,9 @@ impl DesktopHooks for DesktopIntegration {
             });
         }
         crate::real::file_prefs::set(&now.files);
+        if let Some(bar) = &mut self.bar {
+            bar.set_names(now.shows_all_previews());
+        }
         if before.desktop != now.desktop {
             self.apply_desktop_prefs();
         }
