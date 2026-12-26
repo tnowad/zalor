@@ -878,6 +878,8 @@ impl ModelCore {
         }
         pump.more_pending = !drained;
         self.look_at_account();
+        #[cfg(any(target_os = "android", test))]
+        crate::shell::phone::model_changed(&self.state);
         arrived.extend(self.planned_notices(crate::time_fmt::now()));
         if !arrived.is_empty() {
             let status = self.status();

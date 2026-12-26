@@ -133,6 +133,8 @@ impl WindowSpec {
 mod back;
 mod leave;
 mod link_ask;
+#[cfg(any(target_os = "android", test))]
+pub(crate) use link_ask::may_call;
 mod popout;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
@@ -309,6 +311,8 @@ pub struct UiApp {
     launches: Vec<LaunchIntent>,
     /// Lookups that links asked for and the user has not yet allowed.
     link_ask: link_ask::LinkAsk,
+    /// A call that a phone's shortcut asked for.
+    call_ask: link_ask::CallAsk,
     /// The signed-in account of the last frame: what was shared to it does not outlive it.
     account: Option<String>,
     /// The latest account to be signed in, kept while nobody is: another one gets none of what
@@ -445,6 +449,7 @@ impl UiApp {
             dialog: None,
             launches: Vec::new(),
             link_ask: link_ask::LinkAsk::default(),
+            call_ask: link_ask::CallAsk::default(),
             account: None,
             last_account: None,
             ownerless_later: false,
@@ -861,6 +866,17 @@ impl UiApp {
                 deck.control(zalor_model::media_hub::MediaControl::Stop);
             });
             self.stop_reading(ctx);
+        }
+        // What the phone's other apps may have of zalor, the lock screen's frames included.
+        #[cfg(any(target_os = "android", test))]
+        {
+            let lock = &self.app_prefs.app_lock;
+            let passcode = core
+                .state()
+                .account()
+                .is_some_and(|a| lock.get(a.user_id.as_str()).is_some());
+            let ask = crate::shell::phone::frame(ctx, core.state_mut(), passcode);
+            core.dispatch_all(ask);
         }
         // The sign-in screens and the lock have it too, not only what comes after them.
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
@@ -1317,6 +1333,7 @@ impl UiApp {
         self.noti_open = false;
         self.dialog = None;
         self.link_ask = link_ask::LinkAsk::default();
+        self.call_ask = link_ask::CallAsk::default();
         self.call_history.close();
         self.call_tools.close();
         self.hidden_gate = crate::hidden_chats::PinGate::default();

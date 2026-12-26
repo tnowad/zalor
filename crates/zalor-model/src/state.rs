@@ -259,6 +259,8 @@ pub struct State {
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
+    /// See [`State::removals_mark`].
+    removals: history_log::Removals,
     gallery: crate::gallery::Gallery,
     history_queries: history_query::HistoryQueries,
     photo_texts: photo_text::PhotoTexts,
@@ -477,6 +479,12 @@ impl State {
     /// has to log in again ([`Self::log_in_again`]).
     pub fn session_expired(&self) -> bool {
         self.session_expired
+    }
+
+    /// Whether the QR login showing is that of an expired session: the account was not signed
+    /// out, and what it had turned on still stands.
+    pub fn signing_in_again(&self) -> bool {
+        self.kept_account.is_some()
     }
 
     /// The "Log in" button of the expired-session prompt: starts a QR login. The account's chats

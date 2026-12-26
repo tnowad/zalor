@@ -186,6 +186,26 @@
             </intent-filter>
         </service>
 
+        <!-- zalor in the system's file picker: the downloads, read only. Exported for the picker,
+             which alone holds MANAGE_DOCUMENTS, and disabled until the setting turns it on. -->
+        <provider
+            android:name=".ZalorDocuments"
+            android:authorities="${applicationId}.documents"
+            android:enabled="false"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <!-- Waits for the phone's contact picker (PhoneContacts.java). -->
+        <activity
+            android:name=".PhoneContacts"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- A chat's bubble (Android 11): only our notifications open it. -->
         <activity
             android:name=".BubbleActivity"

@@ -547,8 +547,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** Every conversation's: sign-out, another account, the app lock. */
     void forgetConversations() {
-        forgetConversation(null);
-        forgetPictures(null);
+        HomeSurfaces.cleanUp(() -> forgetConversation(null), () -> forgetPictures(null));
     }
 
     /**
@@ -665,21 +664,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** A chat that was hidden: nothing of it stays with the system. */
     public void gone(String conv) {
-        emptied(conv);
-        forgetConversation(conv);
-        // A missed call and whatever else names it.
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            if (ChatTags.about(shown.getTag(), conv)) {
-                manager.cancel(shown.getTag(), shown.getId());
+        HomeSurfaces.cleanUp(() -> emptied(conv), () -> forgetConversation(conv), () -> {
+            // A missed call and whatever else names it.
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                if (ChatTags.about(shown.getTag(), conv)) {
+                    manager.cancel(shown.getTag(), shown.getId());
+                }
             }
-        }
+        });
     }
 
     public void cancelAll() {
         lines.clear();
-        BubbleActivity.closeAll();
-        StoppedNotice.cancelOthers(manager);
-        forgetConversations();
+        HomeSurfaces.cleanUp(BubbleActivity::closeAll,
+                () -> StoppedNotice.cancelOthers(manager), this::forgetConversations);
     }
 
     /**
@@ -688,12 +686,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
      */
     void forgetChats() {
         lines.clear();
-        forgetConversations();
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            if (shown.getTag() != null) {
-                manager.cancel(shown.getTag(), shown.getId());
+        HomeSurfaces.cleanUp(this::forgetConversations, () -> {
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                if (shown.getTag() != null) {
+                    manager.cancel(shown.getTag(), shown.getId());
+                }
             }
-        }
+        });
     }
 
     /** The reply or "mark as read" did not reach the model: say so where the user typed it. */

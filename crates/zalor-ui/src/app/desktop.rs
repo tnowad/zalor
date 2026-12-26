@@ -433,6 +433,7 @@ impl UiApp {
                     self.focus_search();
                 }
                 LaunchIntent::FindPhone(who) => self.link_ask.push(who),
+                LaunchIntent::CallChat(conv) => self.call_ask.ask(conv),
                 LaunchIntent::JoinGroup(link) => {
                     crate::group_admin::request(
                         ctx,
@@ -474,6 +475,15 @@ impl UiApp {
         {
             self.section = Section::Contacts;
             self.contacts.find_phone(core, &who);
+        }
+        if let Some(conv) = self.call_ask.show(ctx, core.state()) {
+            self.section = Section::Messages;
+            self.leave(
+                core,
+                Leave::chat(conv.clone(), None, Some(Section::Messages)),
+            );
+            let call = core.state_mut().start_call(&conv);
+            core.dispatch_all(call);
         }
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);

@@ -529,6 +529,22 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   lag; a widget says when it was written and, after half an hour, that it is old. Message text in
   widgets is opt-in, and never of a chat whose messages disappear. The mute tile holds message notifications, not calls or reminders,
   and works without the process. Nothing here starts zalor without its screen.
+- **Contacts** (`PhoneContacts.java`, `zalor_ui::shell::phone`): no permission, and nothing is
+  written to or read from the phone's contacts except on the system's own screens. A profile has
+  "Add to phone contacts" (the system's editor, filled in) and, for a person's chat without a
+  passcode, a pinned "call" shortcut (`zalor://call/<chat>`), which asks before it rings. The
+  shortcut loses the name under a passcode, for a hidden chat, on sign-out and when another
+  account takes over; Android may refuse that from the background, so it is asked again until
+  done. "Send
+  contact" can take one contact from the system's picker and type it into the message box.
+- **File picker** (`ZalorDocuments.java`, `shell/phone/documents.rs`). Off until turned on in
+  Settings > Privacy. Downloaded files by date, read only, behind `MANAGE_DOCUMENTS`. Nothing is
+  listed under a passcode or signed out; files of hidden chats, chats that block sharing and
+  disappearing messages are left out. Turning it off, setting a passcode or signing out revokes
+  what was granted. An ended session or a takeover unlists it until signed in again. The list is
+  written while the app is drawn (every minute, and on leaving it), and also without a window
+  after a recall, a deletion or a cleared chat. It is offered for 24 hours after it was last
+  written or, while connected, confirmed: a process that died learns of no removal.
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
   if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
   asks before it sends it to Zalo, as on the desktop.

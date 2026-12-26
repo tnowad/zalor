@@ -4046,3 +4046,14 @@ when.tomorrow_morning = Sáng mai
 when.next_monday = Thứ Hai tới
 when.understood = = {when}
 when.bad = Chưa hiểu. Thử "mai 9h" hoặc "25/12 14:30".
+
+# Android: the phone's contacts and file picker.
+phone.add_contact = Thêm vào danh bạ điện thoại
+phone.pin_call = Thêm lối tắt gọi ra màn hình chính
+phone.from_contacts = Từ danh bạ điện thoại
+phone.call_title = Gọi?
+phone.call_body = Gọi thoại cho {name}?
+phone.call_confirm = Gọi
+phone.documents = Hiện file đã tải trong trình chọn file
+phone.documents_hint = Ứng dụng khác có thể chọn file bạn đã tải trong zalor, sắp theo ngày. Không gồm trò chuyện ẩn và trò chuyện chặn chia sẻ.
+phone.documents_passcode = Không dùng được khi zalor đang đặt mã khóa.

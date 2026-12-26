@@ -112,6 +112,10 @@
   photo's small picture in its notification (none for a disappearing photo, a hidden chat or
   with an app lock). A backup or restore that runs while zalor is in the background shows in the
   same progress notification.
+- A person can be added to the phone's contacts, a phone contact can be put into a message, and
+  a call shortcut can be pinned to the home screen. No contacts permission.
+- Downloaded files can be offered to the system's file picker (Settings > Privacy, off by
+  default).
 - zalor stays connected after it is swiped away, while background delivery is on. The ongoing
   notification has "Disconnect", which stops it until zalor is opened again.
 - A running call goes on when Android destroys zalor's window; its camera is shut until zalor

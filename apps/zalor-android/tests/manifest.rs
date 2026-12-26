@@ -62,6 +62,27 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
+/// The one other exported component is a way into the app's files: only the system's picker may
+/// call it, and it is off until the user turns it on.
+#[test]
+fn the_document_provider_is_off_and_the_systems_alone() {
+    let tag = MANIFEST
+        .split_once("android:name=\".ZalorDocuments\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .expect("the provider")
+        .0;
+    for needed in [
+        r#"android:enabled="false""#,
+        r#"android:exported="true""#,
+        r#"android:grantUriPermissions="true""#,
+        r#"android:permission="android.permission.MANAGE_DOCUMENTS""#,
+    ] {
+        assert!(tag.contains(needed), "{needed}");
+    }
+    // Contacts are reached through the system's screens, which need no permission.
+    assert!(!MANIFEST.contains("_CONTACTS\""));
+}
+
 /// From target 36 a screen of 600 dp and up ignores these: the app may not rely on one.
 #[test]
 fn no_screen_is_locked_to_a_shape() {
@@ -95,8 +116,8 @@ fn the_keyboard_stays_down_at_launch() {
 
 /// Every component the manifest declares, with whether other apps can reach it: the launcher
 /// activity, which also takes shares and Zalo links; the widget's chat picker, which the
-/// launcher starts; the two tiles, which only the system can bind; and the service Telecom
-/// binds, which only the system may.
+/// launcher starts; the two tiles, which only the system can bind; the service Telecom binds,
+/// which only the system may; and the document provider, for the system's file picker.
 #[test]
 fn only_these_components_are_exported() {
     // A checkout on Windows ends the lines with CR LF.
@@ -120,7 +141,10 @@ fn only_these_components_are_exported() {
             ("activity", ".BubbleActivity", false),
             ("activity", ".ChatWidgetConfigure", true),
             ("activity", ".IncomingCallActivity", false),
+            ("activity", ".PhoneContacts", false),
             ("activity", ".ZalorActivity", true),
+            // For the system's file picker alone (MANAGE_DOCUMENTS, checked below).
+            ("provider", ".ZalorDocuments", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatWidget", false),
             ("receiver", ".ChatsWidget", false),
@@ -244,4 +268,25 @@ fn a_refused_shortcut_change_is_not_taken_for_done() {
     let home =
         include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
     assert!(home.contains("if (done && !account.equals(before))"));
+}
+
+/// Chats are taken off by several clean-ups; one that fails never keeps the others from running.
+#[test]
+fn a_failed_clean_up_step_does_not_stop_the_others() {
+    let notify = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java");
+    for method in [
+        "public void gone(String conv) {",
+        "public void cancelAll() {",
+        "void forgetChats() {",
+        "void forgetConversations() {",
+    ] {
+        let (_, rest) = notify.split_once(method).expect(method);
+        let body = rest.split_once("\n    }\n").expect("the end").0;
+        assert!(body.contains("HomeSurfaces.cleanUp("), "{method}");
+    }
+    let documents =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorDocuments.java");
+    let (_, apply) = documents.split_once("void apply(").expect("apply");
+    let apply = apply.split_once("\n    }\n").expect("the end").0;
+    assert_eq!(apply.matches("HomeSurfaces.cleanUp(").count(), 3);
 }
