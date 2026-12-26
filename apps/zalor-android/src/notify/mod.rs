@@ -473,7 +473,9 @@ pub(crate) fn system_language_changed() {
     }
 }
 
-/// The channel names and button labels, in the app's language.
+/// The channel names and button labels, in the app's language. With the account already known
+/// from the last run, also asks for the delivery service at once: a swipe away before the first
+/// batch of events would otherwise find the process without it.
 fn publish_labels() {
     let labels = [
         t("notify.channel_messages"),
@@ -509,6 +511,13 @@ fn publish_labels() {
         )?;
         Ok(())
     });
+    let signed_in = model().is_some_and(|(model, ..)| {
+        let core = model.lock();
+        core.state().account().is_some() && !core.state().session_expired()
+    });
+    if signed_in && mobile_notify::background_delivery() {
+        set_service(true);
+    }
 }
 
 fn set_service(wanted: bool) {
