@@ -292,7 +292,8 @@ public final class CallNotify implements CallTelecom.Calls {
         call.speaker = speaker;
         call.video = video;
         call.held = held;
-        CallTelecom.running(context, this, name, video, connectedAt > 0, held);
+        CallTelecom.running(context, this, named(false) ? name : "Zalo", video,
+                connectedAt > 0, held);
         boolean placed;
         synchronized (notify) {
             placed = ongoing == null && outgoing;

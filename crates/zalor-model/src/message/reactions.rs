@@ -253,7 +253,7 @@ impl State {
         self.reaction_bursts.total
     }
 
-    /// The bursts after the first `seen`, oldest first (the newest [`MAX_BURSTS`] of them).
+    /// The bursts after the first `seen`, oldest first (the newest `MAX_BURSTS` of them).
     pub fn reaction_bursts_since(&self, seen: u64) -> impl Iterator<Item = &ReactionBurst> {
         let bursts = &self.reaction_bursts;
         let new = usize::try_from(bursts.total.saturating_sub(seen)).unwrap_or(usize::MAX);

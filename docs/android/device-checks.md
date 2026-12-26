@@ -123,6 +123,25 @@ two fingers.
 | D8 | Move the window to an external screen and back | Text and controls keep a readable size. |
 | D9 | On a foldable, hold it half open with the fold across during a video call | Pictures above the fold, buttons below; flat again, the usual layout. |
 
+## Notifications, calls, running on, home screen (not tried on a phone)
+
+Nobody has tried any of these on a phone yet.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Lock the phone, have someone message you; unlock-protected phone, Android 12 or later, press a button on it | The notification is listed on the lock screen; the button asks to unlock. |
+| N2 | Use Reply, Mark as read, Like (one-to-one) and Mute 1 hour (group) | Each does what it says. |
+| N3 | Get a photo while zalor is in the background; repeat with a disappearing photo, a hidden chat and an app lock | The words come first, the small picture follows without a second sound; none in the other three. |
+| N4 | Hide a chat that has a message and a missed call notification; set a passcode with some showing | Both of that chat's go; with the passcode all chat ones go. |
+| N5 | Send a large file, leave zalor; let an automatic backup run in the background | One progress notification; Cancel only for files. |
+| N6 | Swipe zalor away from recents, have someone message and call you; then press "Disconnect" | Both arrive; after "Disconnect" nothing does until zalor is opened. |
+| N7 | With "Don't keep activities" on, leave zalor during a voice message and during a call | Both go on, with their buttons. |
+| N8 | Get a call with the phone locked; answer; a video call too | The call screen shows over the lock; sound works; the camera only once zalor is open. |
+| N9 | Turn on "Use system call handling" (off by default), answer with a headset button, get a phone call meanwhile | The button answers; the Zalo call is held. |
+| N10 | Have a message read aloud during a voice message, then during a call | The voice message pauses and goes on; nothing is read during a call. |
+| N11 | Add both widgets and both Quick Settings tiles; mute with the tile and have someone message you | No message text in widgets unless switched on; no notification while muted, also with zalor closed. |
+| N12 | Long press the zalor icon, "Scan QR" | The camera opens to scan; with an app lock, only after unlocking. |
+
 ## Sending back a report
 
 1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one
