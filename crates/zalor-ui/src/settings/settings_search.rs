@@ -91,6 +91,8 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.follow_system_dnd", Page::Notifications),
     ("settings.background_delivery", Page::Notifications),
     ("settings.notify_car", Page::Notifications),
+    ("home.section", Page::Notifications),
+    ("home.message_text", Page::Notifications),
     ("settings.muted", Page::Notifications),
     ("callmute.title", Page::Notifications),
     ("autoreply.manage", Page::Notifications),
@@ -219,6 +221,8 @@ fn drawn_on(key: &str, os: &str) -> bool {
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
         | "settings.notify_car"
+        | "home.section"
+        | "home.message_text"
         | "settings.notify_lock_screen"
         | "applock.biometric"
         | "applock.hide_screen" => os == "android",

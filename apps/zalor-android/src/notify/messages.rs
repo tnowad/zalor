@@ -109,6 +109,10 @@ pub(super) fn pictures_arrived() {
                 .map(|post| (post, silent))
                 .collect::<Vec<_>>()
         });
+        // Muted since the words were shown: leave that notification as it is.
+        if zalor_ui::home_view::muted(notify_rules::local_now().0) {
+            continue;
+        }
         let Some(bytes) = bytes.filter(|b| b.len() <= MAX_PICTURE_BYTES) else {
             continue;
         };

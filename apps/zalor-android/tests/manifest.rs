@@ -94,10 +94,11 @@ fn the_keyboard_stays_down_at_launch() {
 }
 
 /// Every component the manifest declares, with whether other apps can reach it: the launcher
-/// activity, which also takes shares and Zalo links, and the service Telecom binds, which only
-/// the system may (its permission is the system's alone).
+/// activity, which also takes shares and Zalo links; the widget's chat picker, which the
+/// launcher starts; the two tiles, which only the system can bind; and the service Telecom
+/// binds, which only the system may.
 #[test]
-fn only_the_activity_is_exported() {
+fn only_these_components_are_exported() {
     // A checkout on Windows ends the lines with CR LF.
     let manifest = MANIFEST.replace("\r\n", "\n");
     let mut components = Vec::new();
@@ -117,16 +118,21 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            ("activity", ".ChatWidgetConfigure", true),
             ("activity", ".IncomingCallActivity", false),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
+            ("receiver", ".ChatWidget", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
             ("receiver", ".NotificationActionReceiver", false),
             ("receiver", ".ReminderAlarms", false),
             ("service", ".CallService", false),
+            ("service", ".ChatsWidgetService", false),
             ("service", ".DeliveryService", false),
+            ("service", ".MuteTile", true),
             ("service", ".PlaybackService", false),
+            ("service", ".StatusTile", true),
             ("service", ".ZalorConnectionService", true),
         ]
     );
@@ -151,4 +157,42 @@ fn the_rust_side_hears_of_the_destroy_before_the_glue_runs() {
         .expect("onDestroy");
     let ours = body.find("nativeDestroying(").expect("nativeDestroying()");
     assert!(ours < body.find("super.onDestroy();").expect("super"));
+}
+
+#[test]
+fn what_the_system_binds_is_guarded_by_its_permission() {
+    let manifest = MANIFEST.replace("\r\n", "\n");
+    for (name, permission) in [
+        (".MuteTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".StatusTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".ChatsWidgetService", "BIND_REMOTEVIEWS"),
+    ] {
+        let element = manifest
+            .split("<service\n")
+            .find(|e| e.contains(&format!("android:name=\"{name}\"")))
+            .expect(name);
+        let tag = element.split_once('>').expect("an element").0;
+        let guarded = format!("android:permission=\"android.permission.{permission}\"");
+        assert!(tag.contains(&guarded), "{name}");
+    }
+}
+
+/// The process may exit as soon as a sign-out is handled: what takes names off the home screen
+/// is on disk before that, and whose they were is noted only once they are gone.
+#[test]
+fn what_clears_the_home_screen_is_written_at_once() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let home = java
+        .split_once("public synchronized void home(String json)")
+        .and_then(|(_, rest)| rest.split_once("private void recent("))
+        .map(|(inside, _)| inside)
+        .expect("HomeSurfaces.home");
+    assert!(!home.contains(".apply()"));
+    let data = home.find("editor.commit()").expect("the data");
+    let owner = home
+        .find(r#"putString("home_account""#)
+        .expect("the account");
+    assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
+    assert!(home.find("placed(data)").expect("placed") < owner);
 }

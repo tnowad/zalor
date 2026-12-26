@@ -21,6 +21,15 @@
   keyboard shortcuts, a stylus hovers and right-clicks beside a mouse, and a foldable half open
   keeps a call's picture above the fold. Now targets Android 16.
 
+### Android home screen and Quick Settings (not tried on a device)
+
+- A scrollable chat-list widget and a single-chat widget, which say how old they are. Message
+  text in widgets is off until switched on in Settings, Notifications, Home screen.
+- A chat's info page can add its widget and its shortcut. New app shortcuts: Search, My Documents,
+  Scan QR (opens the scanner).
+- Quick Settings tiles: mute message notifications for an hour or until 8:00, and zalor's state.
+- With an app passcode, or for a hidden chat, none of these names anything.
+
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus

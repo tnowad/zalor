@@ -521,9 +521,14 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   disappears also carries that time as its system timeout. Android's own notification history
   (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
   native view: the app's screens draw into one window only).
-- **Home screen** (`Shortcuts.java`, `ChatsWidget.java`, `zalor_ui::home_view`): four recent
-  chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app
-  last wrote, so they can lag while the app is not running.
+- **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
+  (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
+  `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,
+  pinned chat shortcuts (`Shortcuts.java`), and two Quick Settings tiles (`MuteTile.java`,
+  `StatusTile.java`). All draw what the app last wrote, so they work without the process and can
+  lag; a widget says when it was written and, after half an hour, that it is old. Message text in
+  widgets is opt-in, and never of a chat whose messages disappear. The mute tile holds message notifications, not calls or reminders,
+  and works without the process. Nothing here starts zalor without its screen.
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
   if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
   asks before it sends it to Zalo, as on the desktop.

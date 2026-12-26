@@ -3,4 +3,7 @@
     <color name="widget_background">#FFFFFF</color>
     <color name="widget_text">#1A1A1A</color>
     <color name="widget_text_secondary">#5F6368</color>
+    <color name="widget_accent">#0068FF</color>
+    <color name="widget_badge">#E5484D</color>
+    <color name="widget_badge_text">#FFFFFF</color>
 </resources>

@@ -384,6 +384,9 @@ pub(crate) fn notifications(
     card(ui, t("settings.notifications"), |ui| {
         notification_switches(ui, prefs, state, page);
     });
+    if crate::home_view::options().is_some() {
+        card(ui, t("home.section"), crate::home_view::settings_rows);
+    }
     card(ui, t("settings.muted"), |ui| {
         let now = crate::time_fmt::now().millis();
         let muted: Vec<(String, i64)> = prefs
