@@ -105,6 +105,29 @@ mod call_tests {
     use super::*;
 
     #[test]
+    fn the_call_question_fits() {
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let kind = ConversationKind::Direct {
+            peer: UserId::new("2"),
+        };
+        let name = "A person with a rather long name indeed".to_owned();
+        let chat = Conversation::new(ConvId::new("u:2"), kind, name);
+        state.apply(ClientEvent::ConversationsDiscovered(vec![chat]));
+        state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let mut ask = CallAsk::default();
+        ask.ask(ConvId::new("u:2"));
+        crate::responsive_tests::fits_a_finger("call shortcut", |ui| {
+            ask.show(ui.ctx(), &state);
+        });
+    }
+
+    #[test]
     fn a_second_call_link_does_not_change_who_is_asked_about() {
         let mut ask = CallAsk::default();
         ask.ask(ConvId::new("u:2"));

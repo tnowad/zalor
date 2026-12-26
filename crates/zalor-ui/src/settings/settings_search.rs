@@ -94,6 +94,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("autoreply.manage", Page::Notifications),
     ("settings.page_privacy", Page::Privacy),
     ("privacy.personal", Page::Privacy),
+    ("phone.documents", Page::Privacy),
     ("privacy.show_birthday", Page::Privacy),
     ("privacy.msg_call_title", Page::Privacy),
     ("privacy.show_seen", Page::Privacy),
@@ -218,7 +219,8 @@ fn drawn_on(key: &str, os: &str) -> bool {
         "settings.background_delivery"
         | "settings.notify_lock_screen"
         | "applock.biometric"
-        | "applock.hide_screen" => os == "android",
+        | "applock.hide_screen"
+        | "phone.documents" => os == "android",
         "settings.detect_qr" | "export.title" => !os.is_empty(),
         _ if key.starts_with("autobackup.") => !os.is_empty(),
         _ => true,
