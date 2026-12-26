@@ -100,8 +100,9 @@ the session does one of the following. zalor does not edit a window manager's co
 - Or have the session start `graphical-session.target` (for example with uwsm, or sway-systemd),
   then switch the setting off and on so the unit is written.
 
-A tray icon needs a bar with a StatusNotifierItem tray; `--minimized` leaves the window open
-without one.
+A tray icon needs a bar with a tray: StatusNotifierItem (swaybar, Waybar), or on X11 also
+`XEmbed` (i3bar, Polybar), see [the tray](#the-tray). `--minimized` leaves the window open
+without one. A bar can also show the unread count as text ([bars.md](bars.md)).
 
 ## Without systemd
 
