@@ -96,14 +96,14 @@ public final class A11yTreeTest {
 
     private static void theSystemIsToldOfJumpsOnly() {
         MediaClock clock = new MediaClock();
-        check(clock.news(1, 9000, 0, true, 100));
-        check(!clock.news(1, 9000, 2000, true, 2100));
-        check(clock.news(1, 9000, 6000, true, 2200));
-        check(clock.news(1, 9000, 6000, false, 2300));
-        check(!clock.news(1, 9000, 6000, false, 90000));
-        check(clock.news(2, 9000, 6000, false, 90000));
+        check(clock.news(1, 9000, 0, true, 1, 100));
+        check(!clock.news(1, 9000, 2000, true, 1, 2100));
+        check(clock.news(1, 9000, 6000, true, 1, 2200));
+        check(clock.news(1, 9000, 6000, false, 1, 2300));
+        check(!clock.news(1, 9000, 6000, false, 1, 90000));
+        check(clock.news(2, 9000, 6000, false, 1, 90000));
         clock.forget();
-        check(clock.news(2, 9000, 6000, false, 90000));
+        check(clock.news(2, 9000, 6000, false, 1, 90000));
     }
 
     private static void piece(String expected, String text, int cursor, int by, boolean forward) {
