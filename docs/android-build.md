@@ -378,6 +378,11 @@ destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
 | zalor quits | ends |
 | "Disconnect" on the ongoing notification | ends; nothing connects again until zalor is opened |
 | Signed out while there is no activity | ends |
+| The session is revoked or the connection taken over, with no activity | ends |
+
+Quitting, "Disconnect" included, hangs up a running call first and waits, for a bounded time, for
+the signal to leave. The delivery service is asked for as soon as the last run's account is known,
+so that an early swipe finds it.
 
 A new activity finds the model as it is. A passcode locks again. A running call's audio goes on;
 its camera is shut until there is an activity. A voice message that played without an activity
@@ -409,6 +414,8 @@ for each process.
 11. After ten swipes and reopens, `adb shell dumpsys meminfo io.github.tnowad.zalor` lists one
     activity.
 12. A scheduled backup runs while zalor is swiped away.
+13. "Disconnect" during a call: the other side sees the call end at once.
+14. Open and swipe away within a second or two, signed in: the notification is there and stays.
 
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
