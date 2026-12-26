@@ -37,6 +37,18 @@ pub enum Effect {
     Exit,
 }
 
+/// What the window system says about the root window since it was last hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mapping {
+    /// No way to ask: a focus report is taken at its word.
+    Unknown,
+    /// Still mapped: the hide has not taken effect yet.
+    Hiding,
+    Unmapped,
+    /// Mapped again by something else.
+    Restored,
+}
+
 /// Whether the app is on its way out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -55,6 +67,7 @@ pub struct Lifecycle {
     /// The focus the window system last reported, to treat only a change to focused as a
     /// restore: right after hiding, a stale `focused: true` may still arrive.
     observed_focus: Option<bool>,
+    mapping: Mapping,
     /// The activation token that came with the request being handled, for `show` to use.
     token: Option<String>,
 }
@@ -71,6 +84,7 @@ impl Lifecycle {
             focused: false,
             minimized: false,
             observed_focus: None,
+            mapping: Mapping::Unknown,
             token: None,
         }
     }
@@ -106,16 +120,32 @@ impl Lifecycle {
         }
     }
 
+    /// Whether the root window is really mapped, asked while it is hidden. `None`: no way to
+    /// know.
+    pub fn set_mapped(&mut self, mapped: Option<bool>) {
+        self.mapping = match (mapped, self.mapping) {
+            (None, _) => Mapping::Unknown,
+            (Some(false), _) => Mapping::Unmapped,
+            (Some(true), Mapping::Unmapped | Mapping::Restored) => Mapping::Restored,
+            (Some(true), _) => Mapping::Hiding,
+        };
+    }
+
     /// Updates what the window system reports. `None` means unknown (for example `minimized` on
     /// Wayland) and keeps the previous value.
     ///
     /// When the window gains the focus, returns the effect that withdraws a request for
-    /// attention: not every X11 window manager clears the urgency hint itself.
+    /// attention: not every X11 window manager clears the urgency hint itself. A hidden window
+    /// found restored is shown instead: winit unmaps one it still holds to be hidden.
     pub fn observe(&mut self, focused: Option<bool>, minimized: Option<bool>) -> Option<Effect> {
         if let Some(minimized) = minimized {
             self.minimized = minimized;
         }
         if let Some(focused) = focused {
+            // Focus reported for a hidden window that has not been mapped again is a late event,
+            // not a restore. It also must not stop a later, real one from counting as a change.
+            let restored = matches!(self.mapping, Mapping::Unknown | Mapping::Restored);
+            let focused = focused && (self.open || restored);
             if focused
                 && self.observed_focus == Some(false)
                 && !self.open
@@ -125,6 +155,9 @@ impl Lifecycle {
                 // no window to restore.)
                 self.open = true;
                 self.minimized = false;
+                self.observed_focus = Some(true);
+                self.focused = true;
+                return Some(Effect::Window(ViewportCommand::Visible(true)));
             }
             let gained = focused && self.open && self.observed_focus != Some(true);
             self.observed_focus = Some(focused);
@@ -204,6 +237,7 @@ impl Lifecycle {
         }
         self.open = false;
         self.focused = false;
+        self.mapping = Mapping::Unknown;
         match self.surface {
             // Not declaring the document any more destroys its window.
             Surface::Document => Vec::new(),
@@ -430,6 +464,38 @@ mod tests {
         // Quit from the tray closes the root, and that close is not intercepted.
         assert_eq!(l.request(ShellRequest::Quit), (vec![Effect::Exit], None));
         assert_eq!(l.close_requested(|| true), []);
+    }
+
+    #[test]
+    fn late_focus_events_on_a_hidden_root_window_do_not_reopen_it() {
+        let mut l = Lifecycle::new(X11);
+        l.observe(Some(true), Some(false));
+        l.request(ShellRequest::Hide);
+        // The hide has not reached the window system yet.
+        l.set_mapped(Some(true));
+        l.observe(Some(false), None);
+        assert_eq!(l.observe(Some(true), None), None);
+        assert!(!l.is_open());
+        // Focus out, then in again, while the window stays unmapped.
+        l.set_mapped(Some(false));
+        l.observe(Some(false), None);
+        assert_eq!(l.observe(Some(true), None), None);
+        assert!(!l.is_open() && !l.focused());
+        assert_eq!(l.request(ShellRequest::Attention), (vec![], None));
+        // So the first toggle shows it.
+        let (effects, _) = l.request(ShellRequest::ToggleVisible);
+        assert_eq!(effects[0], Effect::Window(ViewportCommand::Visible(true)));
+
+        // Something else maps the window: a restore, though winit kept reporting focus.
+        l.request(ShellRequest::Hide);
+        l.set_mapped(Some(false));
+        l.observe(Some(true), None);
+        l.set_mapped(Some(true));
+        assert_eq!(
+            l.observe(Some(true), None),
+            Some(Effect::Window(ViewportCommand::Visible(true)))
+        );
+        assert!(l.visible() && l.focused());
     }
 
     #[test]

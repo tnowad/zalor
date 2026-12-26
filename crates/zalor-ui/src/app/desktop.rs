@@ -165,6 +165,13 @@ impl UiApp {
         core.dispatch_all(pushes);
     }
 
+    /// Only a hidden window needs it, to tell a restore from a late focus report.
+    fn ask_whether_mapped(&mut self, open: bool) {
+        if !open {
+            self.lifecycle.set_mapped(crate::x11_map::root_mapped());
+        }
+    }
+
     /// Runs the desktop side on every root pass: requests from the tray, notifications and other
     /// instances, the root window's close, and the status report.
     pub(super) fn shell_logic(&mut self, ctx: &egui::Context) {
@@ -201,6 +208,7 @@ impl UiApp {
                     viewport.close_requested(),
                 )
             });
+            self.ask_whether_mapped(was_open);
             effects.extend(self.lifecycle.observe(focused, minimized));
             if close_requested {
                 let desktop = &mut self.desktop;

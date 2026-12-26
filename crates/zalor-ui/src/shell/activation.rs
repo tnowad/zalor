@@ -67,6 +67,13 @@ mod native {
             else {
                 return;
             };
+            if viewport == ViewportId::ROOT {
+                match handle.as_raw() {
+                    RawWindowHandle::Xlib(x) => crate::x11_map::set_root(x.window as u32),
+                    RawWindowHandle::Xcb(x) => crate::x11_map::set_root(x.window.get()),
+                    _ => {}
+                }
+            }
             if let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(surface)) =
                 (display.as_raw(), handle.as_raw())
             {

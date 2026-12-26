@@ -17,6 +17,7 @@ pub(crate) mod media_session;
 pub mod mobile_notify;
 pub mod mute;
 pub mod notify_rules;
+pub(crate) mod x11_map;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};

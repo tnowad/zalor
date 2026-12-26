@@ -84,6 +84,8 @@ wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 raw-window-handle = "0.6"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+# Whether the X server has the root window mapped (src/shell/x11_map.rs); the version winit builds.
+x11rb = "0.13"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # WebGL2 via glow; the fork's default features pull in native-only accesskit/clipboard/wayland/

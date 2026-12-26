@@ -8334,6 +8334,7 @@ dependencies = [
  "wayland-protocols",
  "web-time",
  "winit",
+ "x11rb",
  "xcap",
  "zalo-redact",
  "zalor-audio",
