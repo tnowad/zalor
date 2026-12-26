@@ -70,6 +70,8 @@ public final class HomeSurfaces {
 
     /** Gives Rust the object it calls. */
     void attach() {
+        // The first widget kept chat names here; nothing reads them now.
+        context.deleteSharedPreferences("widget");
         nativeAttach(this);
         attached = true;
         nativeSnooze(snoozeUntil(context));

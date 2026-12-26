@@ -209,3 +209,16 @@ fn a_sign_out_removes_no_manifest_shortcut() {
     let skip = kept.find("!shortcut.isDeclaredInManifest()").expect("skip");
     assert!(skip < kept.find("removeLongLivedShortcuts(ids)").expect("remove"));
 }
+
+/// The first widget kept chat names in preferences nothing reads any more: an upgrade drops them.
+#[test]
+fn the_first_widgets_names_are_deleted() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let attach = java
+        .split_once("void attach() {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(body, _)| body)
+        .expect("HomeSurfaces.attach");
+    assert!(attach.contains(r#"deleteSharedPreferences("widget")"#));
+}
