@@ -52,6 +52,94 @@ pub(crate) fn picture_in_picture() -> bool {
     PICTURE_IN_PICTURE.load(Ordering::Relaxed)
 }
 
+/// A phone's permission to show an incoming call over the whole screen, which the user can take
+/// back (Android 14 and later).
+#[derive(Clone, Copy, Debug)]
+pub struct FullScreenCalls {
+    pub allowed: fn() -> bool,
+    /// The system's page where it is given.
+    pub open_settings: fn(),
+}
+
+static FULL_SCREEN: OnceLock<FullScreenCalls> = OnceLock::new();
+
+/// Installs the permission's state; later calls are ignored.
+pub fn set_full_screen_calls(calls: FullScreenCalls) {
+    let _ = FULL_SCREEN.set(calls);
+}
+
+/// The installed permission, `None` where there is none.
+pub(crate) fn full_screen_calls() -> Option<&'static FullScreenCalls> {
+    FULL_SCREEN.get()
+}
+
+/// A phone's own call handling (Android's Telecom), which the user can turn on.
+#[derive(Clone, Copy, Debug)]
+pub struct SystemCallHandling {
+    /// Whether it is on; `None` where the phone has none.
+    pub enabled: fn() -> Option<bool>,
+    pub set: fn(bool),
+}
+
+static SYSTEM_CALLS: OnceLock<SystemCallHandling> = OnceLock::new();
+
+/// Installs the switch; later calls are ignored.
+pub fn set_system_call_handling(handling: SystemCallHandling) {
+    let _ = SYSTEM_CALLS.set(handling);
+}
+
+pub(crate) fn system_call_handling() -> Option<&'static SystemCallHandling> {
+    SYSTEM_CALLS.get()
+}
+
+/// Where a call's sound can go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioRoute {
+    Earpiece,
+    Speaker,
+    Headset,
+    Bluetooth,
+}
+
+impl AudioRoute {
+    /// In the order of the platform's numbers.
+    pub const ALL: [Self; 4] = [
+        Self::Earpiece,
+        Self::Speaker,
+        Self::Headset,
+        Self::Bluetooth,
+    ];
+
+    pub(crate) fn label_key(self) -> &'static str {
+        match self {
+            Self::Earpiece => "call.route_earpiece",
+            Self::Speaker => "call.route_speaker",
+            Self::Headset => "call.route_headset",
+            Self::Bluetooth => "call.route_bluetooth",
+        }
+    }
+}
+
+/// The outputs of the running call, for a menu where there are more than the loudspeaker switch
+/// covers.
+#[derive(Clone, Copy, Debug)]
+pub struct AudioRoutes {
+    /// The one in use and those there are.
+    pub list: fn() -> (Option<AudioRoute>, Vec<AudioRoute>),
+    pub pick: fn(AudioRoute),
+}
+
+static ROUTES: OnceLock<AudioRoutes> = OnceLock::new();
+
+/// Installs the routes; later calls are ignored.
+pub fn set_audio_routes(routes: AudioRoutes) {
+    let _ = ROUTES.set(routes);
+}
+
+pub(crate) fn audio_routes() -> Option<&'static AudioRoutes> {
+    ROUTES.get()
+}
+
 static CONTROLS: OnceLock<CallControls> = OnceLock::new();
 
 /// Installs the controls; later calls are ignored.

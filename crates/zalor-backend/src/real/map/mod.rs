@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zalor_ui::i18n::{t as translate, tf};
 
 use base64::Engine as _;
+use zalo_client::api::group_tools::{TOPIC_LINK, TOPIC_POLL, TOPIC_TEXT};
 use zalo_client::api::pins::{Topic, TopicParams};
 use zalo_client::api::reaction_icons;
 use zalo_client::api::unverified::Reaction;
@@ -21,8 +22,9 @@ use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, Live, LocalId, Location,
-    MessageBody, MsgId, PREVIEW_CHARS, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions,
-    ReplyQuote, RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
+    MessageBody, MsgId, PREVIEW_CHARS, PinPicture, PinnedMessage, Poll, Preview, Profile, QrImage,
+    Reactions, ReplyQuote, RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
+    topic_pin_id,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -317,10 +319,70 @@ fn pin_preview(p: &TopicParams) -> String {
     }
 }
 
-/// A board topic as a pinned message; `None` for notes, polls and reminders.
+/// The picture a pin's `params` name. PC writes a photo's `thumb` alone (its thumbnail, else a
+/// larger URL), so a larger one is used only when the pin happens to carry it.
+fn pin_picture(p: &TopicParams) -> Option<PinPicture> {
+    use zalo_client::api::pins::cli_msg_type as t;
+    let kind = p.msg_type.as_i64()?;
+    if !matches!(kind, t::PHOTO | t::DOODLE | t::GIF | t::VIDEO) {
+        return None;
+    }
+    let web = |url: &str| {
+        (url.starts_with("https://") || url.starts_with("http://"))
+            .then(|| content::displayable_url(url))
+    };
+    let thumb = web(&p.thumb);
+    let full = (kind != t::VIDEO)
+        .then(|| {
+            ["hd", "hdUrl", "oriUrl", "normalUrl"]
+                .iter()
+                .filter_map(|k| p.other.get(*k)?.as_str())
+                .chain([p.href.as_str()])
+                .find_map(web)
+        })
+        .flatten();
+    let thumb = thumb.or_else(|| full.clone())?;
+    let full = (kind != t::VIDEO).then(|| full.unwrap_or_else(|| thumb.clone()));
+    Some(PinPicture { thumb, full })
+}
+
+/// A pinned poll or note (PC's pin board shows them beside the messages): its question or
+/// text as the preview (empty when the params name none), its creator as the sender.
+fn pinned_topic(topic: &Topic, self_uid: &str) -> Option<PinnedMessage> {
+    let p = topic.params.as_ref();
+    let poll = match topic.kind {
+        TOPIC_POLL => {
+            let id = p?.other.get("pollId")?;
+            let id: i64 = id.as_i64().or_else(|| id.as_str()?.parse().ok())?;
+            Some(id)
+        }
+        TOPIC_TEXT | TOPIC_LINK => None,
+        _ => return None,
+    };
+    let title = p.map_or("", |p| {
+        p.other
+            .get("question")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&p.title)
+    });
+    let creator = topic.creator_id.as_str();
+    let creator = (!creator.is_empty() && creator != "0").then(|| sender(creator, self_uid));
+    Some(PinnedMessage {
+        msg: topic_pin_id(topic.kind, topic.id.as_str(), poll),
+        sender: creator.clone().unwrap_or_else(|| UserId::new("")),
+        sender_name: String::new(),
+        preview: title.lines().next().unwrap_or_default().trim().to_owned(),
+        ts: Timestamp(0),
+        pinned_at: Timestamp(topic.create_time.as_i64().unwrap_or(0)),
+        pinned_by: creator,
+        picture: None,
+    })
+}
+
+/// A board topic as a pin; `None` for reminders and for a message without an id.
 pub fn pinned(topic: &Topic, self_uid: &str) -> Option<PinnedMessage> {
     if !topic.is_message() {
-        return None;
+        return pinned_topic(topic, self_uid);
     }
     let p = topic.params.as_ref()?;
     let creator = topic.creator_id.as_str();
@@ -336,6 +398,7 @@ pub fn pinned(topic: &Topic, self_uid: &str) -> Option<PinnedMessage> {
         ts: Timestamp(0),
         pinned_at: Timestamp(topic.create_time.as_i64().unwrap_or(0)),
         pinned_by: (!creator.is_empty() && creator != "0").then(|| sender(creator, self_uid)),
+        picture: pin_picture(p),
     })
 }
 
@@ -353,6 +416,7 @@ pub fn pinned_from_message(m: &GroupMsg, self_uid: &str) -> PinnedMessage {
             .map_or(Timestamp(0), Timestamp),
         pinned_at: now(),
         pinned_by: Some(UserId::new(self_uid)),
+        picture: pin_picture(&params),
     }
 }
 
@@ -361,6 +425,52 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    fn a_pinned_photo_keeps_its_picture() {
+        let topic = |params: serde_json::Value| -> Topic {
+            from_value_lenient(json!({"id": "1", "type": 2, "params": params.to_string()})).unwrap()
+        };
+        let picture = |params| pinned(&topic(params), "me").unwrap().picture;
+        let photo = picture(json!({"global_msg_id": "7", "msg_type": 32,
+            "thumb": "https://p.test/jxl/t.jxl"}))
+        .unwrap();
+        assert_eq!(photo.thumb, "https://p.test/jpg/t.jpg");
+        assert_eq!(photo.full.as_deref(), Some("https://p.test/jpg/t.jpg"));
+        let larger = picture(json!({"global_msg_id": "7", "msg_type": 32,
+            "thumb": "https://p.test/t.jpg", "oriUrl": "https://p.test/o.jpg"}))
+        .unwrap();
+        assert_eq!(larger.full.as_deref(), Some("https://p.test/o.jpg"));
+        let video = picture(json!({"global_msg_id": "7", "msg_type": 44,
+            "thumb": "https://p.test/v.jpg"}))
+        .unwrap();
+        assert_eq!(video.full, None);
+        assert!(picture(json!({"global_msg_id": "7", "msg_type": 32})).is_none());
+        assert!(
+            picture(json!({"global_msg_id": "7", "msg_type": 1,
+                "thumb": "https://p.test/t.jpg"}))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_pinned_poll_and_note_are_pins() {
+        let pin = |v| {
+            let topic: Topic = from_value_lenient(v).unwrap();
+            pinned(&topic, "me")
+        };
+        let poll = pin(json!({"id": "9", "type": 3, "creatorId": "u5",
+            "params": "{\"pollId\":42,\"question\":\"Lunch?\"}"}))
+        .unwrap();
+        assert_eq!(poll.msg.as_str(), "topic:3:9:42");
+        assert_eq!(zalor_model::topic_pin(&poll.msg), Some((3, Some(42))));
+        assert_eq!(poll.preview, "Lunch?");
+        assert_eq!(poll.sender, UserId::new("u5"));
+        let note = pin(json!({"id": "5", "type": 0, "params": "{\"title\":\"a note\"}"})).unwrap();
+        assert_eq!(zalor_model::topic_pin(&note.msg), Some((0, None)));
+        assert!(pin(json!({"id": "4", "type": 4, "params": "{}"})).is_none());
+        assert_eq!(zalor_model::topic_pin(&MsgId::new("7")), None);
+    }
 
     #[test]
     fn conv_ids_round_trip() {
@@ -696,6 +806,12 @@ mod tests {
             assert_eq!(reaction_for(icon).unwrap().icon, *icon);
         }
         assert_eq!(reaction_for("👍").unwrap().r_type, 3);
+        // The default quick reaction goes out as the heart it shows.
+        let heart = reaction_for("❤").unwrap();
+        assert_eq!(
+            (heart.icon.as_str(), heart.r_type),
+            zalo_client::api::reaction_icons::DEFAULT
+        );
         // An icon with no emoji is shown, and sent back, as its text.
         assert_eq!(reaction_emoji(":-dig", Some(42)).as_deref(), Some(":-dig"));
         assert_eq!(reaction_for(":-dig").unwrap().r_type, 42);
@@ -721,7 +837,7 @@ mod tests {
         let note: Topic =
             from_value_lenient(json!({"id": "n", "type": 0, "params": "{\"title\":\"x\"}"}))
                 .unwrap();
-        assert!(pinned(&note, "me").is_none());
+        assert_eq!(pinned(&note, "me").unwrap().preview, "x");
         let m: GroupMsg = from_value_lenient(json!({
             "msgId": "77", "cliMsgId": "1", "uidFrom": "42", "dName": "An",
             "msgType": "chat.sticker", "content": {"id": 1}, "ts": "1700000000200"

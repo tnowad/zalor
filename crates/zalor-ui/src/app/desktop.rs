@@ -443,6 +443,25 @@ impl UiApp {
                     self.section = Section::Messages;
                     self.chat_list.open_new_group();
                 }
+                LaunchIntent::Home(crate::home_view::Action::MyDocuments) => {
+                    let cloud = core
+                        .state()
+                        .conversations()
+                        .find(|c| c.special == zalor_model::SpecialChat::MyCloud)
+                        .filter(|c| !core.state().is_hidden(&c.id))
+                        .map(|c| c.id.clone());
+                    if let Some(conv) = cloud {
+                        self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
+                    }
+                }
+                LaunchIntent::Home(crate::home_view::Action::ScanQr) => {
+                    self.leave(core, Leave::Section(Section::Contacts));
+                    self.contacts.open_find();
+                    // Straight to the camera. Launches wait behind the app lock, so this does.
+                    if crate::qr_scan::has_camera() {
+                        crate::qr_scan::request_camera(ctx);
+                    }
+                }
                 LaunchIntent::SendFiles(files) => match &mut self.send_to {
                     Some(dialog) => dialog.add_files(files),
                     None => self.send_to = SendToDialog::new(files),

@@ -7,8 +7,10 @@ import android.os.Build;
 import android.os.IBinder;
 
 /**
- * Keeps a voice message playing behind another app, under the notification of
- * {@link VoiceControls}, which starts and ends it.
+ * Keeps a voice message playing behind another app and with the screen off, under the
+ * notification of {@link VoiceControls}, which starts and ends it. It is its own service, started
+ * while the app is in front by the press that plays the message: from Android 17 audio needs a
+ * foreground service started that way, and one that is never a short service.
  */
 public final class PlaybackService extends Service {
     private static PlaybackService running;

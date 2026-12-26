@@ -647,6 +647,7 @@ fn the_menus_of_the_pins_fit() {
             ts: zalor_model::Timestamp(1_700_000_000_000),
             pinned_at: zalor_model::Timestamp(0),
             pinned_by: None,
+            picture: None,
         }],
     }];
     let menus = menus_fit("pins", 1, || app_with(&events, |_| {}));

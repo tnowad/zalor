@@ -75,6 +75,33 @@ use crate::window::{Window, WindowAttributes};
 
 use self::activity::{AndroidApp, ConfigurationRef, Rect};
 
+/// A motion of a stylus or its eraser, with what [`crate::event::Touch`] has no room for
+/// (zalor patch Z2).
+#[cfg(android_platform)]
+#[derive(Clone, Copy, Debug)]
+pub struct StylusMotion {
+    /// `Down` and `Up` also stand for `PointerDown` and `PointerUp`. Hovering has its own actions,
+    /// which winit otherwise drops.
+    pub action: activity::input::MotionAction,
+    pub tool: activity::input::ToolType,
+    pub buttons: activity::input::ButtonState,
+    pub pointer_id: i32,
+    /// In the window's physical pixels.
+    pub x: f32,
+    pub y: f32,
+}
+
+#[cfg(android_platform)]
+pub(crate) static STYLUS_HANDLER: std::sync::OnceLock<fn(&StylusMotion) -> bool> =
+    std::sync::OnceLock::new();
+
+/// Gives every stylus and eraser motion to `handler`, on the event loop's thread. Where it answers
+/// `true` the motion is its own, and no `Touch` event follows. The first handler stays.
+#[cfg(android_platform)]
+pub fn set_stylus_handler(handler: fn(&StylusMotion) -> bool) {
+    let _ = STYLUS_HANDLER.set(handler);
+}
+
 /// Additional methods on [`EventLoop`] that are specific to Android.
 pub trait EventLoopExtAndroid {
     /// Get the [`AndroidApp`] which was used to create this event loop.

@@ -38,6 +38,8 @@ use super::{Live, map};
 const SEEN_REACTIONS: usize = 4_000;
 /// How long a fetched group board answers a second reader on conversation open.
 const BOARD_FRESH: Duration = Duration::from_secs(10);
+/// `board/pin/list` answer "your data is up to date": nothing newer than the version sent.
+const BOARD_UP_TO_DATE: i64 = 265;
 
 /// One conversation's board as the server last described it.
 #[derive(Clone, Debug, Default)]
@@ -259,11 +261,16 @@ async fn fetch_board<T: Transport + 'static>(
     };
     match thread {
         ThreadKind::Group => {
-            let r = live
-                .api
-                .call_api(&GetGroupPins::new(id), &live.codec)
-                .await?;
-            Ok(record_board(live, conv, r.board_version, &r.items))
+            match live.api.call_api(&GetGroupPins::new(id), &live.codec).await {
+                Ok(r) => Ok(record_board(live, conv, r.board_version, &r.items)),
+                // Version 0 is sent: the group's board has never held anything.
+                Err(e)
+                    if e.api_code().map(zalo_client::ApiCode::code) == Some(BOARD_UP_TO_DATE) =>
+                {
+                    Ok(record_board(live, conv, 0, &[]))
+                }
+                Err(e) => Err(e),
+            }
         }
         ThreadKind::User => {
             let r = live
@@ -423,13 +430,19 @@ async fn unpin_call<T: Transport + 'static>(
     thread: ThreadKind,
     id: &str,
     topic: &str,
+    msg: &MsgId,
     version: i64,
 ) -> Result<(), zalo_client::Error> {
+    let mut topic_ref = TopicRef::message(topic);
+    // A poll or a note keeps its own topic type.
+    if let Some((kind, _)) = zalor_model::topic_pin(msg) {
+        topic_ref.topic_type = kind;
+    }
     match thread {
         ThreadKind::Group => {
             let call = UnpinGroupTopic {
                 grid: id.to_owned(),
-                topic: TopicRef::message(topic),
+                topic: topic_ref,
                 board_version: version,
             };
             live.api.call_api_raw(&call, &live.codec).await.map(drop)
@@ -437,7 +450,7 @@ async fn unpin_call<T: Transport + 'static>(
         ThreadKind::User => {
             let call = UnpinFriendTopics {
                 conversation_id: id.to_owned(),
-                topics: vec![TopicRef::message(topic)],
+                topics: vec![topic_ref],
                 version,
                 lang: "vi".to_owned(),
             };
@@ -540,7 +553,7 @@ pub async fn unpin<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msg
             // Not on the board (any more): nothing to unpin.
             return live.emit(ClientEvent::PinRemoved { conv, msg });
         };
-        match unpin_call(&live, thread, id, &topic, version).await {
+        match unpin_call(&live, thread, id, &topic, &msg, version).await {
             Ok(()) => {
                 if let Some(board) = live.social().boards.get_mut(&conv) {
                     board.topics.remove(msg.as_str());
@@ -607,7 +620,7 @@ pub fn pin_change<T: Transport + 'static>(
                     msg: MsgId::new(msg),
                 });
             }
-            // Notes, polls and reminders are not shown.
+            // Reminders are not shown.
             if let Some(pin) = map::pinned(&topic, &live.uid) {
                 board
                     .topics

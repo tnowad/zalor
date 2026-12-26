@@ -21,9 +21,12 @@ struct Feed {
     _capture: Box<dyn CaptureGuard>,
 }
 
-impl StillCamera for Camera {
-    fn open(&self) -> Result<Box<dyn CameraFeed>, String> {
+impl Camera {
+    fn start(&self, back: bool) -> Result<Box<dyn CameraFeed>, String> {
         (self.0)()?;
+        if let Some(controls) = crate::platform_media::scan_controls() {
+            (controls.prefer_back)(back);
+        }
         let latest = Latest::default();
         let slot = latest.clone();
         let (tx, errors) = unbounded_channel();
@@ -43,6 +46,16 @@ impl StillCamera for Camera {
     }
 }
 
+impl StillCamera for Camera {
+    fn open(&self) -> Result<Box<dyn CameraFeed>, String> {
+        self.start(false)
+    }
+
+    fn open_back(&self) -> Result<Box<dyn CameraFeed>, String> {
+        self.start(true)
+    }
+}
+
 impl CameraFeed for Feed {
     fn frame(&mut self) -> Option<Result<image::RgbaImage, String>> {
         if let Ok(error) = self.errors.try_recv() {
@@ -58,6 +71,16 @@ impl CameraFeed for Feed {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
             .map(Ok)
+    }
+
+    fn has_torch(&self) -> bool {
+        crate::platform_media::scan_controls().is_some_and(|c| (c.has_torch)())
+    }
+
+    fn set_torch(&mut self, on: bool) {
+        if let Some(controls) = crate::platform_media::scan_controls() {
+            (controls.set_torch)(on);
+        }
     }
 }
 

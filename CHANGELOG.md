@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Reaction animation
+
+- A reaction added to a message on screen now animates, as in Zalo: with a mouse, copies of the
+  icon burst out above the react button, as on PC; under a finger, they explode from the message,
+  and a tap on the react button shows a count rising with the icon, as on Android. "Reduce
+  motion" turns it off. Run `zalor icons extract` again to get PC's own movement.
+- The palette's icons grow under the pointer.
+
+### Android
+
+- GIFs and stickers from the keyboard keep moving, and pictures and files can be pasted.
+- Drop onto a chat in the list, drag or share several selected messages, and share a text message.
+- Scan a QR code with the camera (Contacts), add a reminder or a message's time to the calendar,
+  and have a message read aloud.
+- "Send to..." shows small previews of the pictures.
+- Desktop windows and large screens: the pointer changes over links and text, Meta+/ lists the
+  keyboard shortcuts, a stylus hovers, right-clicks with its button and writes into the
+  message box (Android 14), and a foldable half open keeps a call's picture above the fold.
+  Now targets Android 16.
+
+### Android home screen and Quick Settings (not tried on a device)
+
+- A scrollable chat-list widget and a single-chat widget, which say how old they are. Message
+  text in widgets is off until switched on in Settings, Notifications, Home screen.
+- A chat's info page can add its widget and its shortcut. New app shortcuts: Search, My Documents,
+  Scan QR (opens the scanner).
+- Quick Settings tiles: mute message notifications for an hour or until 8:00, and zalor's state.
+- With an app passcode, or for a hidden chat, none of these names anything.
+
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus
@@ -27,7 +56,8 @@
 ### Fixed
 
 - Android: after a chat's bubble closed, zalor no longer stops noticing when it goes to the
-  background or comes back (not tried on a device).
+  background or comes back, and a bubble no longer counts as zalor being in front (not tried
+  on a device).
 - A picture pasted while a voice message is being recorded, or where only admins write, says why
   it was not added. On the web a waiting picture no longer goes into a chat opened later.
 - Messages held while another zalor process has the key store go as soon as it lets go of it,
@@ -75,14 +105,33 @@
 
 ### Android, more like an Android app (not tried on a real phone)
 
+- Message notifications: "Like" (one-to-one) or "Mute 1 hour" (groups) beside Reply and "Mark
+  as read", all four on a watch; "Sound and priority" in a chat's info; channels for reactions
+  and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
+  never with an app lock); progress with Cancel for files while zalor is in the background; a
+  photo's small picture in its notification (none for a disappearing photo, a hidden chat or
+  with an app lock). A backup or restore that runs while zalor is in the background shows in the
+  same progress notification.
 - zalor stays connected after it is swiped away, while background delivery is on. The ongoing
   notification has "Disconnect", which stops it until zalor is opened again.
 - A running call goes on when Android destroys zalor's window; its camera is shut until zalor
   is open again.
+- Incoming calls take the screen, also over the lock screen, with Answer, Decline, Message and,
+  for video, answering without the camera. Answering needs no unlock and shows no chats.
+- A running call has a notification with a timer, mute, loudspeaker and hang up.
+- With a headset, a call has an output menu in place of the loudspeaker button.
+- "Use system call handling" (off by default): headset and car buttons answer and hang up, and a
+  phone call holds the Zalo call.
+- A missed call offers "Call back" and "Message".
+- Picture in picture opens by itself on leaving a call, and not at all while the app is locked
+  or for a hidden chat.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
-- A voice message goes on when you leave zalor, under a media notification (play, pause, stop,
-  seek) that names no chat or person and goes away by itself. A call takes precedence.
+- A voice message goes on when you leave zalor and on the lock screen, under media controls
+  (play, pause, seek, speed up to 2x, next, stop) that name no chat or person and go away by
+  themselves. With "play voice messages in turn" on, the next one not yet played follows. It
+  holds the audio focus, pauses for calls and unplugged headphones, goes on after a passing
+  interruption, and plays in the earpiece when held to the ear.
 - An unfolded phone or small tablet shows the chat list beside the conversation, and the two
   meet at the hinge where the phone says where it is.
 - A screen reader walking past the end of a list scrolls it on.

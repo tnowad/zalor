@@ -62,6 +62,15 @@ pub(crate) fn textures() -> (usize, usize) {
     }
 }
 
+/// The most one sticker's sprite sheet takes as a texture.
+pub(crate) fn sheet_bytes() -> usize {
+    if low_memory() {
+        4 * 1024 * 1024
+    } else {
+        8 * 1024 * 1024
+    }
+}
+
 /// The longer side of a picture opened in the viewer. With little memory no more than the
 /// screen shows.
 pub(crate) fn full_side() -> u32 {

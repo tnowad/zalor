@@ -255,7 +255,7 @@ pub(crate) fn viewer_items(state: &State, url: &str) -> (Vec<ViewerItem>, usize)
 }
 
 /// The last path segment of `url`, or `image.<ext>`.
-fn file_name_of(url: &str, ext: &str) -> String {
+pub(crate) fn file_name_of(url: &str, ext: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     let last = path.rsplit('/').next().unwrap_or_default();
     if last.contains('.') && last.len() <= 80 {

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use zalor_model::{ConvId, MsgId, MuteUpdate, State};
+use zalor_model::{Command, ConvId, MsgId, MuteUpdate, State};
 
 use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
@@ -50,6 +50,52 @@ pub fn leave_to_background() -> bool {
         .is_some_and(|handler| handler())
 }
 
+// ---- what the phone is asked to do ------------------------------------------------------------
+
+static SHOW_IN_CAR: AtomicBool = AtomicBool::new(true);
+
+/// Whether a car (Android Auto) is offered the message notifications. Never with an app lock.
+pub fn show_in_car() -> bool {
+    SHOW_IN_CAR.load(Ordering::Relaxed)
+}
+
+pub fn set_show_in_car(on: bool) {
+    SHOW_IN_CAR.store(on, Ordering::Relaxed);
+}
+
+/// A conversation whose "Sound and priority" the user asks for.
+pub struct ConversationSettings<'a> {
+    pub conv: &'a ConvId,
+    pub name: &'a str,
+    pub avatar_url: Option<&'a str>,
+    pub group: bool,
+}
+
+type OpenSettings = Box<dyn Fn(&ConversationSettings<'_>) + Send>;
+static OPEN_SETTINGS: Mutex<Option<OpenSettings>> = Mutex::new(None);
+
+/// What opens the system's notification settings of a conversation. The handler runs with the
+/// model locked and must not lock it.
+pub fn set_conversation_settings_handler(handler: OpenSettings) {
+    *OPEN_SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(handler);
+}
+
+/// Whether the platform has such settings (only Android sets a handler).
+#[must_use]
+pub fn has_conversation_settings() -> bool {
+    OPEN_SETTINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
+
+pub fn open_conversation_settings(conversation: &ConversationSettings<'_>) {
+    let handler = OPEN_SETTINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(handler) = handler.as_ref() {
+        handler(conversation);
+    }
+}
+
 // ---- settings kept between runs ---------------------------------------------------------------
 
 /// The part of the preferences that decides notifications (and the theme and language, which
@@ -58,6 +104,8 @@ pub fn leave_to_background() -> bool {
 #[serde(default)]
 pub struct StoredPrefs {
     pub background_off: bool,
+    /// "Show messages in the car" is off.
+    pub car_off: bool,
     pub theme: ThemeChoice,
     pub language: String,
     pub notify: NotifyPrefs,
@@ -85,6 +133,7 @@ impl StoredPrefs {
     pub fn from_prefs(prefs: &AppPrefs, background: bool) -> Self {
         Self {
             background_off: !background,
+            car_off: false,
             theme: prefs.theme,
             language: prefs
                 .language
@@ -162,6 +211,10 @@ pub struct Line {
     pub msg: Option<MsgId>,
     /// When that message disappears, in milliseconds.
     pub expires_ms: Option<i64>,
+    /// A message somebody wrote, which can be liked.
+    pub likeable: bool,
+    /// The thumbnail of the line's photo, where the notification may show it.
+    pub picture: Option<String>,
 }
 
 /// Which notification channel a post belongs to, so that each kind can be set up by itself in
@@ -173,8 +226,12 @@ pub enum Channel {
     Group,
     /// A message that mentions the account or everyone.
     Mention,
-    /// Reminders, reactions, birthdays and friend requests.
+    /// Birthdays, friend requests and the daily summary.
     Other,
+    /// Reactions to the account's messages.
+    Reaction,
+    /// Due reminders and snoozes.
+    Reminder,
 }
 
 /// A conversation's notification as it should look now.
@@ -198,6 +255,8 @@ pub struct Post {
     pub avatar_url: Option<String>,
     /// The chat is named and its text shown: it may get a shortcut and a bubble.
     pub named: bool,
+    /// The message "Like" reacts to: the newest line's, where there is one and actions are on.
+    pub like: Option<MsgId>,
 }
 
 impl Post {
@@ -231,6 +290,22 @@ struct Thread {
     preview: bool,
     /// The last post, without its lines.
     post: Option<Post>,
+}
+
+impl Thread {
+    /// `post` with the lines as they are now.
+    fn shown(&self, post: Post) -> Post {
+        let like = self
+            .lines
+            .back()
+            .filter(|line| post.actions && line.likeable)
+            .and_then(|line| line.msg.clone());
+        Post {
+            lines: self.lines.iter().cloned().collect(),
+            like,
+            ..post
+        }
+    }
 }
 
 /// The conversation notifications on screen.
@@ -278,7 +353,11 @@ impl Board {
         let request = notice.request;
         // The daily summary is of no chat: nothing to answer, mark or keep a shortcut to.
         let no_chat = notice.kind == NoticeKind::CatchUp || conv.as_str() == NO_CHAT;
-        let channel = if request || notice.reminder || notice.kind != NoticeKind::Message {
+        let channel = if notice.reminder || notice.kind == NoticeKind::Snooze {
+            Channel::Reminder
+        } else if notice.kind == NoticeKind::Reaction {
+            Channel::Reaction
+        } else if request || notice.kind != NoticeKind::Message {
             Channel::Other
         } else if notice.mention {
             Channel::Mention
@@ -288,7 +367,11 @@ impl Board {
             Channel::Direct
         };
         let avatar_url = notice.avatar_url.clone().filter(|_| !hidden);
+        let likeable =
+            !hidden && matches!(channel, Channel::Direct | Channel::Group | Channel::Mention);
         let (msg, expires_ms) = (notice.msg.clone(), notice.expires_ms);
+        // Nothing to look at where the words are not shown either.
+        let picture = notice.picture.clone().filter(|_| !hidden && preview);
         let conv_name = notice.conv_name.clone();
         let sender_name = notice.sender_name.clone();
         let (heading, mut text) = Toast::Conversation {
@@ -319,6 +402,8 @@ impl Board {
             ts_ms,
             msg,
             expires_ms,
+            likeable,
+            picture,
         });
         while thread.lines.len() > MAX_LINES {
             thread.lines.pop_front();
@@ -339,12 +424,27 @@ impl Board {
             channel,
             avatar_url,
             named: !hidden && !request && !no_chat && preview,
+            like: None,
         };
         thread.post = Some(post.clone());
-        Post {
-            lines: thread.lines.iter().cloned().collect(),
-            ..post
-        }
+        thread.shown(post)
+    }
+
+    /// The notifications that show the picture at `url`, to be shown again now that it is
+    /// here: without a sound.
+    #[must_use]
+    pub fn with_picture(&self, url: &str) -> Vec<Post> {
+        self.threads
+            .values()
+            .filter(|t| t.lines.iter().any(|l| l.picture.as_deref() == Some(url)))
+            .filter_map(|t| {
+                let post = t.post.clone()?;
+                Some(t.shown(Post {
+                    alert: false,
+                    ..post
+                }))
+            })
+            .collect()
     }
 
     /// Takes the message `msg` of `conv` out: it was recalled, deleted or disappeared. `None`
@@ -361,11 +461,10 @@ impl Board {
             self.threads.remove(conv);
             return Some(Withdrawn::Cancel(conv.clone()));
         };
-        Some(Withdrawn::Update(Box::new(Post {
-            lines: thread.lines.iter().cloned().collect(),
+        Some(Withdrawn::Update(Box::new(thread.shown(Post {
             alert: false,
             ..post
-        })))
+        }))))
     }
 
     /// Takes the report of which conversations have unread messages (sorted) and returns those
@@ -396,6 +495,127 @@ pub fn actionable(state: &State, conv: &ConvId, locked: bool) -> bool {
         && state.conversation(conv).is_some()
         && !state.is_hidden(conv)
         && !locked
+}
+
+/// How long "Mute 1 hour" mutes.
+pub const MUTE_HOUR_MS: i64 = 60 * 60 * 1000;
+
+/// Mutes `conv` for an hour from `now_ms`, never shortening a longer mute. Returns the end.
+pub fn mute_an_hour(mutes: &mut MuteList, conv: &ConvId, now_ms: i64) -> i64 {
+    let until = (now_ms + MUTE_HOUR_MS).max(mutes.until(conv.as_str(), now_ms).unwrap_or(0));
+    mutes.mute(conv.as_str(), until);
+    until
+}
+
+/// The reaction "Like" sends.
+const LIKE: &str = "/-strong";
+
+/// Likes the message `msg` of `conv`; `None` when it is no longer there to like.
+pub fn like(state: &mut State, conv: &ConvId, msg: &MsgId) -> Option<Command> {
+    let uid = state.messages(conv)?.by_server_id(msg)?.uid;
+    state.react(conv, uid, Some(LIKE))
+}
+
+// ---- the pictures notifications wait for --------------------------------------------------------
+
+/// How many thumbnails are fetched for notifications at a time.
+const MAX_PICTURES: usize = 4;
+/// A picture that has not arrived by then is not waited for any more.
+const PICTURE_WAIT: Duration = Duration::from_secs(60);
+
+/// The thumbnails being fetched for notifications already shown.
+#[derive(Default)]
+pub struct Pictures(Vec<(String, Instant)>);
+
+impl Pictures {
+    /// Whether to fetch `url`: not one already waited for, and not too many at once.
+    pub fn want(&mut self, url: &str, now: Instant) -> bool {
+        self.0
+            .retain(|(_, since)| now.duration_since(*since) < PICTURE_WAIT);
+        let wanted = self.0.len() < MAX_PICTURES && !self.0.iter().any(|(u, _)| u == url);
+        if wanted {
+            self.0.push((url.to_owned(), now));
+        }
+        wanted
+    }
+
+    #[must_use]
+    pub fn waiting(&self) -> Vec<String> {
+        self.0.iter().map(|(url, _)| url.clone()).collect()
+    }
+
+    /// `url` arrived, or will not.
+    pub fn done(&mut self, url: &str) {
+        self.0.retain(|(u, _)| u != url);
+    }
+}
+
+// ---- files on the way -------------------------------------------------------------------------
+
+/// A transfer from this size on is worth a Live Update (Android 16).
+const LONG_TRANSFER: u64 = 20_000_000;
+
+/// The files being sent or fetched, for one progress notification that names none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transfers {
+    /// Uploads, when there are any; otherwise downloads.
+    pub sending: bool,
+    pub count: usize,
+    /// 0 to 100 over all of them; `None` while a size is not known.
+    pub percent: Option<u8>,
+    pub long: bool,
+}
+
+/// What is on the way now; `None` when nothing is.
+#[must_use]
+pub fn transfers(state: &State) -> Option<Transfers> {
+    let up: Vec<_> = state
+        .all_uploads()
+        .map(|u| Some((u.sent, u.total)))
+        .collect();
+    if up.is_empty() {
+        let down: Vec<_> = state
+            .file_downloads()
+            .map(|(_, t)| t.and_then(|t| Some((t.done, t.total?))))
+            .collect();
+        total_of(false, &down)
+    } else {
+        total_of(true, &up)
+    }
+}
+
+fn total_of(sending: bool, files: &[Option<(u64, u64)>]) -> Option<Transfers> {
+    if files.is_empty() {
+        return None;
+    }
+    let sums = files.iter().try_fold((0u64, 0u64), |(done, total), file| {
+        let (d, t) = (*file)?;
+        Some((done.saturating_add(d.min(t)), total.saturating_add(t)))
+    });
+    let percent = sums
+        .filter(|(_, total)| *total > 0)
+        .and_then(|(done, total)| u8::try_from(u128::from(done) * 100 / u128::from(total)).ok());
+    Some(Transfers {
+        sending,
+        count: files.len(),
+        percent,
+        long: sums.is_some_and(|(_, total)| total >= LONG_TRANSFER),
+    })
+}
+
+/// Cancels every upload, or every file download, as [`transfers`] counted them.
+pub fn cancel_transfers(state: &mut State) -> Vec<Command> {
+    let uploads: Vec<_> = state.all_uploads().map(|u| u.local_id).collect();
+    if !uploads.is_empty() {
+        return uploads
+            .into_iter()
+            .filter_map(|id| state.cancel_upload(id))
+            .collect();
+    }
+    let urls: Vec<String> = state.file_downloads().map(|(u, _)| u.to_owned()).collect();
+    urls.iter()
+        .filter_map(|url| state.cancel_download(url))
+        .collect()
 }
 
 /// The sign-in and the app lock as last reported.
@@ -528,8 +748,78 @@ mod tests {
             expires_ms: None,
             avatar_url: None,
             private: false,
+            picture: None,
             kind: NoticeKind::Message,
         }
+    }
+
+    #[test]
+    fn like_is_offered_only_for_a_message_that_can_be_answered() {
+        let with_msg = |kind, private| {
+            let mut n = notice("a", "x");
+            n.msg = Some(MsgId::new("m1"));
+            n.kind = kind;
+            n.private = private;
+            Board::default().push(n, true, false, Instant::now())
+        };
+        let post = with_msg(NoticeKind::Message, false);
+        assert_eq!(post.like, Some(MsgId::new("m1")));
+        let reaction = with_msg(NoticeKind::Reaction, false);
+        assert!(reaction.like.is_none() && reaction.channel == Channel::Reaction);
+        assert!(with_msg(NoticeKind::Message, true).like.is_none());
+        assert_eq!(
+            with_msg(NoticeKind::Snooze, false).channel,
+            Channel::Reminder
+        );
+    }
+
+    #[test]
+    fn an_hour_of_mute_does_not_cut_a_longer_one_short() {
+        let (mut mutes, conv) = (MuteList::default(), ConvId::new("a"));
+        assert_eq!(mute_an_hour(&mut mutes, &conv, 10), 10 + MUTE_HOUR_MS);
+        mutes.mute("a", i64::MAX);
+        assert_eq!(mute_an_hour(&mut mutes, &conv, 10), i64::MAX);
+    }
+
+    #[test]
+    fn transfers_are_counted_together_and_named_nowhere() {
+        assert_eq!(total_of(true, &[]), None);
+        let t = total_of(true, &[Some((5, 10)), Some((0, 10))]).unwrap();
+        assert_eq!((t.count, t.percent, t.long), (2, Some(25), false));
+        let unknown = total_of(false, &[Some((5, 10)), None]).unwrap();
+        assert_eq!((unknown.percent, unknown.long), (None, false));
+        assert!(total_of(true, &[Some((0, LONG_TRANSFER))]).unwrap().long);
+    }
+
+    #[test]
+    fn a_picture_is_kept_only_where_the_words_are_shown() {
+        let show = |preview, private, locked| {
+            let mut n = notice("a", "x");
+            n.picture = Some("u".into());
+            n.private = private;
+            let mut board = Board::default();
+            let post = board.push(n, preview, locked, Instant::now());
+            let again = board.with_picture("u");
+            assert!(again.iter().all(|p| !p.alert));
+            (post.lines[0].picture.is_some(), again.len())
+        };
+        assert_eq!(show(true, false, false), (true, 1));
+        assert_eq!(show(false, false, false), (false, 0));
+        assert_eq!(show(true, true, false), (false, 0));
+        assert_eq!(show(true, false, true), (false, 0));
+    }
+
+    #[test]
+    fn only_a_few_pictures_are_fetched_at_once() {
+        let (mut pictures, now) = (Pictures::default(), Instant::now());
+        for i in 0..MAX_PICTURES {
+            assert!(pictures.want(&i.to_string(), now));
+        }
+        assert!(!pictures.want("0", now) && !pictures.want("more", now));
+        pictures.done("0");
+        assert!(pictures.want("more", now));
+        assert!(pictures.want("late", now + PICTURE_WAIT));
+        assert_eq!(pictures.waiting(), ["late"]);
     }
 
     #[test]
@@ -830,7 +1120,7 @@ mod tests {
         );
         assert_eq!(
             push(&mut board, |n| n.reminder = true, true, false).channel,
-            Channel::Other
+            Channel::Reminder
         );
         assert!(!push(&mut board, |_| {}, false, false).named);
         for post in [

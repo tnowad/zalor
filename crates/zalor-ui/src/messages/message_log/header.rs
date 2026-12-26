@@ -10,6 +10,7 @@ use crate::avatar;
 use crate::i18n::t;
 use crate::theme;
 use crate::tokens::text;
+use egui::Align;
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
@@ -18,6 +19,7 @@ use egui::Pos2;
 use egui::Rect;
 use egui::Stroke;
 use egui::Ui;
+use egui::text::LayoutJob;
 use egui::vec2;
 use std::sync::Arc;
 use zalor_model::ConvId;
@@ -67,10 +69,22 @@ pub(super) fn paint_header(
     if !text.is_empty() {
         let painter = ui.painter();
         let color = theme::palette(ui).text_secondary;
-        let galley = painter.layout_no_wrap(text.to_owned(), theme::regular(text::CAPTION), color);
+        // A notice is longer than a narrow pane is wide.
+        let mut job = LayoutJob::simple(
+            text.to_owned(),
+            theme::regular(text::CAPTION),
+            color,
+            (rect.width() - 2.0 * EDGE).max(1.0),
+        );
+        job.halign = Align::Center;
+        let galley = painter.layout_job(job);
         let at = Rect::from_center_size(rect.center(), galley.size());
         crate::chat_bg::backing(ui.ctx(), painter, at.expand2(vec2(8.0, 3.0)), 8);
-        painter.galley(at.min, galley, Color32::PLACEHOLDER);
+        painter.galley(
+            Pos2::new(at.center().x, at.min.y),
+            galley,
+            Color32::PLACEHOLDER,
+        );
     }
 }
 

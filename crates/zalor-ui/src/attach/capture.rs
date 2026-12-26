@@ -18,6 +18,10 @@ use crate::i18n::t;
 /// Takes a picture of the screen. Called on a background thread.
 pub trait ScreenCapture: Send + Sync {
     fn capture(&self) -> Result<RgbaImage, String>;
+    /// Whether there is a screen to capture; where not, the screenshot actions are not offered.
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 /// All monitors through `xcap`, stitched at their desktop positions.
@@ -103,6 +107,10 @@ pub fn non_empty(img: RgbaImage) -> Result<RgbaImage, String> {
 pub struct NoCapture;
 
 impl ScreenCapture for NoCapture {
+    fn available(&self) -> bool {
+        false
+    }
+
     fn capture(&self) -> Result<RgbaImage, String> {
         Err(t("attach.err_no_capture").into())
     }

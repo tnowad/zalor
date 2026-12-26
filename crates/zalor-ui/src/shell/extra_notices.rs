@@ -46,6 +46,7 @@ pub(crate) fn reaction(
             msg: None,
             expires_ms: None,
             private: false,
+            picture: None,
         }
         .redacted_if_hidden(state),
     )
@@ -87,6 +88,7 @@ pub(crate) fn birthdays(
         msg: None,
         expires_ms: None,
         private: false,
+        picture: None,
     })
 }
 

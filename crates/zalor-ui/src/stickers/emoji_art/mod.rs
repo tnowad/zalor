@@ -580,7 +580,7 @@ fn draw(painter: &Painter, sheet: Option<&Installed>, what: &What, rect: Rect, c
 /// An emoji at `size` in a `cell`-sized square (reaction palette): from zalor's art or the sheet
 /// when it has it, else with the emoji font. Clickable.
 pub fn button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
-    button_in(ui, emoji, emoji, size, Vec2::splat(cell))
+    button_in(ui, emoji, emoji, size, Vec2::splat(cell), false)
 }
 
 /// Draws the emoji with sheet key `key` as a `side` point picture centred in `rect` (the picker's
@@ -638,14 +638,38 @@ pub fn reaction(ui: &Ui, emoji: &str, rect: Rect, side: f32) {
     sprite(ui, key, picture_of(emoji), rect, side);
 }
 
-/// [`button`] for a reaction.
+/// [`button`] for a reaction. Under the pointer the picture grows by [`HOVER_GROW`] over
+/// [`HOVER_SECS`] and drops back at once, as Zalo PC's palette does
+/// (`hover-reaction-icon`).
 pub fn reaction_button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
     let sheet = installed(ui.ctx());
     let key = reaction_key(sheet.as_deref(), emoji);
-    button_in(ui, key, emoji, size, Vec2::splat(cell))
+    button_in(ui, key, emoji, size, Vec2::splat(cell), true)
 }
 
-fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2) -> Response {
+/// How much larger a hovered reaction is, and how long it takes to get there.
+const HOVER_GROW: f32 = 0.3;
+const HOVER_SECS: f32 = 0.1;
+
+/// A reaction's picture `side` points wide at `center`, `opacity` of it.
+pub fn reaction_picture(painter: &Painter, emoji: &str, center: Pos2, side: f32, opacity: f32) {
+    let sheet = installed(painter.ctx());
+    let font = FontId::proportional(side * 0.8);
+    let fallback = picture_of(emoji);
+    let what = What {
+        key: reaction_key(sheet.as_deref(), emoji),
+        fallback,
+        font: &font,
+        side: Some(side),
+    };
+    let mut painter = painter.clone();
+    painter.multiply_opacity(opacity);
+    let rect = Rect::from_center_size(center, Vec2::splat(side));
+    let color = painter.ctx().global_style().visuals.text_color();
+    draw(&painter, sheet.as_deref(), &what, rect, color);
+}
+
+fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2, grows: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
     crate::components::named(&response, || emoji.to_owned());
     if ui.is_rect_visible(rect) {
@@ -662,11 +686,23 @@ fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2) -> Resp
             .next()
             .map(String::from)
             .unwrap_or_default();
+        let grown_side = grows.then(|| {
+            let hovered = response.hovered();
+            let secs = if hovered && !crate::look::reduced_motion(ui.ctx()) {
+                HOVER_SECS
+            } else {
+                0.0
+            };
+            let id = response.id.with("grow");
+            let hover = ui.ctx().animate_bool_with_time(id, hovered, secs);
+            // What `draw` gives an unsized picture, and the growth on top.
+            (size * SCALE).min(rect.height().max(size)) * (1.0 + HOVER_GROW * hover)
+        });
         let what = What {
             key,
             fallback: &fallback,
             font: &font,
-            side: None,
+            side: grown_side,
         };
         draw(ui.painter(), sheet.as_deref(), &what, rect, color);
     }

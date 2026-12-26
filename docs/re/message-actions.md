@@ -308,6 +308,12 @@ or vi lang files (only `STR_VOICE_MESSAGE` "Voice message" / "Tin nhắn thoại
 duration limit and the encoder are zalor's choices, modelled on the mobile apps, and only the
 wire shape comes from the bundle. [I]
 
+**Since 2026-12-26** zalor uploads the recording as a file and sends it with `forward`, `msgType` 3
+(`{voiceUrl, m4aUrl, fileSize}`), the way PC forwards voice (offsets 6128616, 15084757):
+a voice message sent when zalor used `voicemp3` ended in HTTP 404. `voice/upload` finishes with the control
+`voice_aac_success` (`{amr, aac}`, offsets 15013716, 15017985) and takes `fileType` `aac` or `amr`
+only, so zalor's MP3 does not go there. The list below is the earlier reading.
+
 The wire (all **unverified live**):
 
 - `sendVoice(toid, blob, isGroup, clientId)` at offset 15545747 is dead code in the bundle but

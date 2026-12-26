@@ -96,6 +96,7 @@ use media::file_types;
 pub use media::gif;
 pub use media::hub as media_hub;
 pub use media::my_stickers;
+pub use media::reaction_burst;
 pub use media::retention;
 pub use media::sticker;
 pub use media::transfer;
@@ -176,10 +177,10 @@ pub use outbox::{OutboxCommand, OutboxEntry, OutboxRow, OutboxState};
 pub use password_login::{
     PasswordCommand, PasswordEvent, PasswordForm, ResetStep, Secret, SecurityQuestion, SignIn,
 };
-pub use pins::{PinBoard, PinnedMessage};
+pub use pins::{PinBoard, PinPicture, PinnedMessage, topic_pin, topic_pin_id};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
-pub use reactions::Reactions;
+pub use reactions::{BurstSource, ReactionBurst, Reactions};
 pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
 pub use sharing::SharingEvent;
@@ -203,6 +204,7 @@ pub use state::{
     SearchHit, SendState, Session, Snapshot, State, VideoLoad, fold_live_updates, forwardable,
 };
 pub use state::{MAX_GONE, MAX_PHOTOS, PhotoGone, PhotoText};
+pub use state::{local_voice_id, local_voice_url};
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{

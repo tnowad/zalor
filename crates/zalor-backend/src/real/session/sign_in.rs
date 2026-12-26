@@ -357,7 +357,7 @@ impl<P: Platform> Runner<P> {
             pin_fetch: tokio::sync::Mutex::default(),
             in_flight: files::InFlight::default(),
             fence,
-            attachments: attach::Attachments::default(),
+            attachments: attach::Attachments::new(self.platform.upload_chunk()),
             tools: group_tools::Tools::default(),
             e2ee: Arc::new(e2ee),
             vanish: ttls,
@@ -523,7 +523,7 @@ impl<P: Platform> Runner<P> {
         )
         .with_video(self.video.clone(), crate::video::SystemCamera);
         let signals = Arc::new(call::LiveSignals { live: live.clone() });
-        tokio::spawn(driver.run(signals, rx));
+        self.call_task = Some(tokio::spawn(driver.run(signals, rx)));
         let _ = live.call_task.set(tx.downgrade());
         self.calls = Some(tx);
     }

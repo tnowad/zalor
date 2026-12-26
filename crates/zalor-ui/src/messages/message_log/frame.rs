@@ -295,6 +295,7 @@ impl MessageLog {
         }
         let held = view.last_offset;
         let swipe = &mut self.swipe;
+        let bursts = &mut self.bursts;
         let settled = view.placed;
         let now = ui.input(|i| i.time);
         let sticky_visible = view.scrolled_at.is_some_and(|at| now - at < STICKY_SECS);
@@ -334,6 +335,7 @@ impl MessageLog {
                 Rect::from_min_size(origin, vec2(width, rows.header)),
             );
             let mut buttons = Vec::new();
+            bursts.begin(ui, state, conv);
             for row in geometry.visible(viewport.min.y, viewport.max.y) {
                 let rect = Rect::from_min_size(
                     origin + vec2(0.0, geometry.top(row)),
@@ -374,6 +376,8 @@ impl MessageLog {
                     &mut buttons,
                 ));
             }
+            // Under the buttons, which stay clickable through it.
+            bursts.paint(ui, state, conv);
             paint_react_buttons(ui, &buttons, &mut actions);
             let shown = if sticky_visible {
                 paint_sticky_day(ui, rows, origin, width, viewport.min.y)

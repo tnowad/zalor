@@ -15,7 +15,7 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
         if (notify == null) {
             // The process that posted it is gone, and the connection with it.
             NotificationManager manager = context.getSystemService(NotificationManager.class);
-            manager.cancelAll();
+            StoppedNotice.cancelOthers(manager);
             if (Notify.ACTION_REPLY.equals(intent.getAction())) {
                 // The typed reply was not sent: say so.
                 Notify.replyLost(context, manager);
@@ -26,6 +26,10 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             return;
         }
         String action = intent.getAction();
+        if (Notify.ACTION_CANCEL_TRANSFERS.equals(action)) {
+            Notify.nativeCancelTransfers();
+            return;
+        }
         String conv = intent.getStringExtra(Notify.EXTRA_CONV);
         if (conv == null) {
             return;
@@ -34,6 +38,19 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             notify.cancel(conv);
         } else if (Notify.ACTION_READ.equals(action)) {
             if (Notify.nativeMarkRead(conv)) {
+                notify.cancel(conv);
+            } else {
+                notify.failed(conv);
+            }
+        } else if (Notify.ACTION_MUTE.equals(action)) {
+            if (Notify.nativeMute(conv)) {
+                notify.cancel(conv);
+            } else {
+                notify.failed(conv);
+            }
+        } else if (Notify.ACTION_LIKE.equals(action)) {
+            String msg = intent.getStringExtra(Notify.EXTRA_MSG);
+            if (msg != null && Notify.nativeLike(conv, msg)) {
                 notify.cancel(conv);
             } else {
                 notify.failed(conv);

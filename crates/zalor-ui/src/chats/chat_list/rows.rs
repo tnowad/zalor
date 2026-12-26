@@ -137,6 +137,10 @@ pub(super) fn label_filter(
     }
     popup.show(|ui| {
         ui.set_min_width(190.0);
+        // egui's menus pad their words by 2 pt, which under a finger's tall rows reads as none.
+        if input_mode::is_touch(ui.ctx()) {
+            ui.spacing_mut().button_padding.x = space::M;
+        }
         menu_body(ui, |ui| {
             filter_menu(ui, state, filters, &mut picked);
         });
@@ -427,7 +431,13 @@ pub(super) fn row(
         line1,
         line2,
     } = row_geometry(rect);
-    if selected {
+    // Something dragged in from another app would be meant for this chat: the row says so.
+    #[cfg(not(target_arch = "wasm32"))]
+    let dropping =
+        !state.is_hidden(&conv.id) && crate::platform::drop_target::row(ui, rect, &conv.id);
+    #[cfg(target_arch = "wasm32")]
+    let dropping = false;
+    if selected || dropping {
         painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_selected);
     } else if response.hovered() {
         painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_hover);

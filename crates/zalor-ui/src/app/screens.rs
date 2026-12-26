@@ -122,7 +122,8 @@ impl UiApp {
             self.desktop_info = desktop.hooks.desktop_info();
         }
         if let Some(desktop) = &mut self.desktop {
-            crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
+            let private = core.state().active().filter(|c| core.state().is_hidden(c));
+            crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut(), private);
         }
         if matches!(self.dialog, Some(Dialog::Settings(_))) {
             self.settings_page.ownerless.found = self.ownerless(self.backup_status.unowned_history);

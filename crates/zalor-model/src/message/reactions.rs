@@ -10,10 +10,10 @@
 //! a failure (`ReactionFailed`) rolls it back.
 
 use crate::system_line::encode;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::event::Command;
-use crate::ids::{ConvId, MsgId, UserId};
+use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::state::State;
 
 /// Pending own reactions kept for echoes and rollbacks.
@@ -22,6 +22,8 @@ const MAX_PENDING: usize = 200;
 const MAX_APPLIED: usize = 100;
 /// Different icons on one message: a sender can make up as many as they like.
 const MAX_ICONS: usize = 64;
+/// Bursts kept for the log to pick up on its next frame.
+const MAX_BURSTS: usize = 32;
 
 /// The reactions on one message: icon (an emoji, or Zalo's icon text when it has no emoji) →
 /// user → how many times they reacted with it.
@@ -210,6 +212,84 @@ pub(crate) struct PendingReaction {
 
 zalo_redact::redacted_debug!(struct PendingReaction { conv, msg });
 
+/// A reaction just added to a loaded message, for the log to animate (Zalo PC plays a burst of
+/// the icon over the react button).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReactionBurst {
+    pub conv: ConvId,
+    /// The message's row id.
+    pub uid: u64,
+    pub icon: String,
+    pub source: BurstSource,
+    /// When it arrived, once [`State::stamp_reaction_bursts`] said; `None` for one not told.
+    pub at: Option<Timestamp>,
+}
+
+zalo_redact::redacted_debug!(struct ReactionBurst { conv, uid, source });
+
+/// Where a [`ReactionBurst`] came from. The Android app does not animate the account's own
+/// reactions made on another device; Zalo PC does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurstSource {
+    /// Made here.
+    Local,
+    /// The account's own, from another device.
+    OwnElsewhere,
+    /// Somebody else's.
+    Other,
+}
+
+/// The latest [`ReactionBurst`]s, numbered so a reader takes each once. Not kept on disk:
+/// reactions that come with loaded history are never in here.
+#[derive(Clone, Default)]
+pub(crate) struct ReactionBursts {
+    total: u64,
+    recent: VecDeque<ReactionBurst>,
+}
+
+impl State {
+    /// How many reaction bursts there have been.
+    pub fn reaction_burst_count(&self) -> u64 {
+        self.reaction_bursts.total
+    }
+
+    /// The bursts after the first `seen`, oldest first (the newest [`MAX_BURSTS`] of them).
+    pub fn reaction_bursts_since(&self, seen: u64) -> impl Iterator<Item = &ReactionBurst> {
+        let bursts = &self.reaction_bursts;
+        let new = usize::try_from(bursts.total.saturating_sub(seen)).unwrap_or(usize::MAX);
+        bursts
+            .recent
+            .iter()
+            .skip(bursts.recent.len().saturating_sub(new))
+    }
+
+    /// Tells the bursts not told yet that they arrived `now`: the model reads no clock. One
+    /// drawn long after it arrived (the window was hidden) is past and not animated.
+    pub fn stamp_reaction_bursts(&mut self, now: Timestamp) {
+        for burst in self.reaction_bursts.recent.iter_mut().rev() {
+            if burst.at.is_some() {
+                break;
+            }
+            burst.at = Some(now);
+        }
+    }
+
+    fn note_burst(&mut self, conv: &ConvId, uid: u64, icon: &str, source: BurstSource) {
+        let bursts = &mut self.reaction_bursts;
+        if bursts.recent.len() >= MAX_BURSTS {
+            bursts.recent.pop_front();
+        }
+        bursts.recent.push_back(ReactionBurst {
+            conv: conv.clone(),
+            uid,
+            icon: icon.to_owned(),
+            source,
+            at: None,
+        });
+        bursts.total += 1;
+    }
+}
+
 impl State {
     /// Reacts to the message `uid` of `conv` with `icon` (one more), or with `None` takes all the
     /// own reactions on it back. Applied at once; the returned command sends it.
@@ -227,6 +307,9 @@ impl State {
             Some(icon) => m.reactions.add(icon, &me, 1),
             None => before = m.reactions.remove_user(&me),
         });
+        if let Some(icon) = icon {
+            self.note_burst(conv, uid, icon, BurstSource::Local);
+        }
         if self.pending_reactions.len() >= MAX_PENDING {
             self.pending_reactions.remove(0);
         }
@@ -300,6 +383,14 @@ impl State {
                     m.reactions.remove_user(user);
                 }
             });
+            if let Some(icon) = &icon_seen {
+                let source = if self.my_id() == Some(user) {
+                    BurstSource::OwnElsewhere
+                } else {
+                    BurstSource::Other
+                };
+                self.note_burst(conv, uid, icon, source);
+            }
         }
         self.note_reaction_line(conv, msg, user, icon_seen.as_deref());
         self.note_notice_reaction(conv, msg, user, icon_seen.as_deref());

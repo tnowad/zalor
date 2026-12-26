@@ -17,6 +17,7 @@ import android.graphics.BitmapFactory;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.CalendarContract;
 import android.os.Environment;
 import android.os.Parcelable;
 import android.os.PersistableBundle;
@@ -40,6 +41,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,6 +75,8 @@ public final class FileActions {
     private static final long FREE_MARGIN_BYTES = 200L * 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 25 * 1024 * 1024;
     private static final int MAX_TEXT_CHARS = 20000;
+    /** How long an event made from a message lasts until the user says otherwise. */
+    private static final long EVENT_MS = 30L * 60 * 1000;
     private static final long OUT_LIFETIME_MS = 24L * 60 * 60 * 1000;
     // Request codes: pickers from here, save dialogs from SAVE_BASE.
     private static final int PICK_BASE = 1000;
@@ -83,7 +87,16 @@ public final class FileActions {
 
     private static native void nativeShared(String[] paths, String text, String target, String from);
 
-    private static native void nativeDropped(String[] paths, String text);
+    private static native void nativeDropped(String[] paths, String text, String target);
+
+    /** Where a drag from another app is, in window pixels; a negative x when it is gone. */
+    private static native void nativeDragAt(float x, float y);
+
+    /** The chat whose row the drag is over, or null. */
+    private static native String nativeDropTarget();
+
+    /** Private copies of what the keyboard or the clipboard put in. */
+    private static native void nativeInserted(String[] paths);
 
     private static native void nativeNotice(int notice);
 
@@ -105,11 +118,13 @@ public final class FileActions {
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final SparseArray<File> saving = new SparseArray<>();
+    private final Speaker speaker;
     private int nextSave = SAVE_BASE;
     private int nextCopy;
 
     FileActions(Activity activity) {
         this.activity = activity;
+        speaker = new Speaker(activity);
         synchronized (FileActions.class) {
             if (!purged) {
                 purged = true;
@@ -133,6 +148,9 @@ public final class FileActions {
                 }
                 intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,
                         Math.min(MAX_FILES, MediaStore.getPickImagesMaxLimit()));
+                // Sent in the order they were ticked, where the picker can number them
+                // (MediaStore.EXTRA_PICK_IMAGES_IN_ORDER).
+                intent.putExtra("android.provider.extra.PICK_IMAGES_IN_ORDER", true);
             } else {
                 intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -228,6 +246,14 @@ public final class FileActions {
                     }
                     text = extra.subSequence(0, length).toString();
                 }
+                // Some apps put the files in the clip data alone. Beside a text, the clip data is
+                // the share sheet's preview picture and no file that was shared.
+                ClipData clip = intent.getClipData();
+                if (!selected && uris.isEmpty() && text == null && clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        add(uris, clip.getItemAt(i).getUri());
+                    }
+                }
             }
         } catch (RuntimeException e) {
             nativeNotice(NOTICE_REFUSED);
@@ -292,6 +318,8 @@ public final class FileActions {
         }
         CharSequence text = clip.getItemAt(0).getText();
         if (text == null) {
+            // A picture or files were copied: they are pasted from here.
+            paste(clip);
             return null;
         }
         return text.subSequence(0, Math.min(text.length(), MAX_TEXT_CHARS)).toString();
@@ -304,13 +332,25 @@ public final class FileActions {
         if (event.getLocalState() != null) {
             return false;
         }
-        if (event.getAction() != DragEvent.ACTION_DROP) {
-            return true;
+        switch (event.getAction()) {
+            case DragEvent.ACTION_DRAG_LOCATION:
+                nativeDragAt(event.getX(), event.getY());
+                return true;
+            case DragEvent.ACTION_DRAG_EXITED:
+            case DragEvent.ACTION_DRAG_ENDED:
+                nativeDragAt(-1, -1);
+                return true;
+            case DragEvent.ACTION_DROP:
+                break;
+            default:
+                return true;
         }
         ClipData clip = event.getClipData();
         if (clip == null) {
             return false;
         }
+        // The row lit up under the finger, read before the drag ends.
+        String target = nativeDropTarget();
         // Held until the copies are made.
         DragAndDropPermissions permissions = activity.requestDragAndDropPermissions(event);
         List<Uri> uris = new ArrayList<>();
@@ -330,7 +370,7 @@ public final class FileActions {
                 permissions.release();
             }
             if (paths != null && (paths.length > 0 || text.length() > 0)) {
-                nativeDropped(paths, text.length() > 0 ? text.toString() : null);
+                nativeDropped(paths, text.length() > 0 ? text.toString() : null, target);
             }
         });
         return true;
@@ -491,21 +531,48 @@ public final class FileActions {
         }
     }
 
-    /** {@code done} runs after the read: it gives back a grant, which must live until then. */
-    void pasteImage(Uri uri, Runnable done) {
+    /**
+     * What the keyboard inserted: copied at once, and Rust makes a picture chip of it or asks
+     * before sending. {@code done} runs after the copy: it gives back a grant, which must live
+     * until then.
+     */
+    void insert(Uri uri, Runnable done) {
+        insert(Collections.singletonList(uri), done);
+    }
+
+    private void insert(List<Uri> uris, Runnable done) {
         worker.execute(() -> {
-            byte[] image = readImage(uri);
+            String[] paths = copyAll(uris);
             done.run();
-            deliver(image);
+            if (paths != null && paths.length > 0) {
+                nativeInserted(paths);
+            }
         });
     }
 
     /**
-     * Pastes the clipboard's picture. Our own provider stays refused: for the picture we copied
-     * ourselves, the file we wrote is read instead, and nothing is opened through the URI.
+     * Pastes the pictures and files on the clipboard; false when it holds none. Our own
+     * provider stays refused: for the picture we copied ourselves, the file we wrote is read
+     * instead, and nothing is opened through the URI.
      */
-    void pasteClipboardImage(Uri uri) {
-        worker.execute(() -> deliver(uri.equals(copiedUri) ? readCopied() : readImage(uri)));
+    boolean paste(ClipData clip) {
+        List<Uri> uris = new ArrayList<>();
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            Uri uri = clip.getItemAt(i).getUri();
+            if (uri == null) {
+                continue;
+            }
+            if (uri.equals(copiedUri)) {
+                worker.execute(() -> deliver(readCopied()));
+                return true;
+            }
+            add(uris, uri);
+        }
+        if (uris.isEmpty()) {
+            return false;
+        }
+        insert(uris, () -> {});
+        return true;
     }
 
     private byte[] readCopied() {
@@ -632,19 +699,78 @@ public final class FileActions {
     }
 
     public void shareFile(String path) {
+        share(null, new String[] {path});
+    }
+
+    /** The system's share sheet with {@code text} (may be null) and copies of {@code paths}. */
+    public void share(String text, String[] paths) {
         worker.execute(() -> {
-            Uri uri = expose(new File(path));
-            if (uri == null) {
-                nativeNotice(NOTICE_NO_APP);
-                return;
+            ArrayList<Uri> uris = new ArrayList<>();
+            String type = null;
+            for (String path : paths) {
+                Uri uri = expose(new File(path));
+                if (uri == null) {
+                    nativeNotice(NOTICE_NO_APP);
+                    return;
+                }
+                uris.add(uri);
+                type = common(type, mime(new File(path)));
             }
-            Intent intent = new Intent(Intent.ACTION_SEND);
-            intent.setType(mime(new File(path)));
-            intent.putExtra(Intent.EXTRA_STREAM, uri);
-            intent.setClipData(ClipData.newRawUri(null, uri));
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent intent = new Intent(
+                    uris.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
+            intent.setType(type == null ? "text/plain" : type);
+            if (text != null) {
+                intent.putExtra(Intent.EXTRA_TEXT, text);
+            }
+            if (!uris.isEmpty()) {
+                if (uris.size() > 1) {
+                    intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                } else {
+                    intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                }
+                // The share sheet draws its preview from the clip data, and passes the grant.
+                ClipData clip = ClipData.newRawUri(null, uris.get(0));
+                for (int i = 1; i < uris.size(); i++) {
+                    clip.addItem(new ClipData.Item(uris.get(i)));
+                }
+                intent.setClipData(clip);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
             start(Intent.createChooser(intent, null));
         });
+    }
+
+    /** The type that covers both, as SEND_MULTIPLE wants one. */
+    static String common(String a, String b) {
+        if (a == null || a.equals(b)) {
+            return b;
+        }
+        int slash = a.indexOf('/');
+        return b.startsWith(a.substring(0, slash + 1)) ? a.substring(0, slash + 1) + "*" : "*/*";
+    }
+
+    // ---- Calendar and voice ----
+
+    /** The calendar app's new event, filled in; nothing is saved until the user saves it. */
+    public void calendar(String title, long begin, String repeat) {
+        Intent intent = new Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI);
+        intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin);
+        intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, begin + EVENT_MS);
+        intent.putExtra(CalendarContract.Events.TITLE, title);
+        if (repeat != null) {
+            intent.putExtra(CalendarContract.Events.RRULE, repeat);
+        }
+        start(intent);
+    }
+
+    /** Called from the Rust thread. */
+    public void speak(String text) {
+        activity.runOnUiThread(() -> speaker.speak(text));
+    }
+
+    /** Called from the Rust thread. */
+    public int speechState() {
+        return speaker.state();
     }
 
     /** Whether data or power is to be spared: videos then do not play by themselves. */
@@ -697,19 +823,26 @@ public final class FileActions {
     // ---- Out to other apps (Outward.java) ----
 
     /** Called from the Rust thread. */
-    public void dragFile(String path) {
-        worker.execute(() -> drag(expose(new File(path))));
+    public void dragFiles(String[] paths) {
+        worker.execute(() -> {
+            List<Uri> uris = new ArrayList<>();
+            for (String path : paths) {
+                Uri uri = expose(new File(path));
+                if (uri != null) {
+                    uris.add(uri);
+                }
+            }
+            if (!uris.isEmpty()) {
+                activity.runOnUiThread(
+                        () -> Outward.drag((ZalorActivity) activity, uris, null));
+            }
+        });
     }
 
     /** Called from the Rust thread. */
     public void dragText(String text) {
-        activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, null, text));
-    }
-
-    private void drag(Uri uri) {
-        if (uri != null) {
-            activity.runOnUiThread(() -> Outward.drag((ZalorActivity) activity, uri, null));
-        }
+        activity.runOnUiThread(() -> Outward.drag(
+                (ZalorActivity) activity, Collections.emptyList(), text));
     }
 
     /** Called from the Rust thread. */

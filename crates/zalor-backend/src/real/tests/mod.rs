@@ -347,6 +347,10 @@ impl Platform for TestPlatform {
         }
     }
 
+    fn upload_chunk(&self) -> Option<usize> {
+        Some(zalo_client::api::upload::CHUNK_SIZE)
+    }
+
     fn outbox_limits(&self) -> super::outbox::Limits {
         super::outbox::Limits {
             gap: Duration::ZERO,
@@ -451,6 +455,10 @@ impl Harness {
         let pins = group_pins.clone();
         http.route(&url::<GetGroupPins>(), move |_| {
             let data = pins.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            // A test may set a whole refusal (`error_code`) instead of a board.
+            if data.get("error_code").is_some() {
+                return Ok(reply(data.to_string()));
+            }
             Ok(reply(encrypted(&data)))
         });
         http.route(&url::<GetFriendPins>(), |_| {
@@ -812,6 +820,7 @@ mod outbox;
 mod outbox_forced;
 mod password_login;
 mod profile_social;
+mod quit_call;
 mod reactions;
 mod relink;
 mod row_sync;

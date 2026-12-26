@@ -4,8 +4,9 @@
 use crate::components::dialog::Footer;
 use crate::tokens::{pad, space};
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 
-use egui::{Context, RichText, Ui};
+use egui::{Context, RichText, TextureHandle, Ui};
 use zalor_model::{ConvId, State};
 
 use crate::forward_dialog::candidates;
@@ -33,7 +34,111 @@ pub struct SendToDialog {
     preselected: Option<String>,
     /// The apps the system says the shares come from.
     from: Vec<String>,
+    previews: Previews,
 }
+
+/// Small pictures of the first pictures to be sent, made off the UI thread.
+#[derive(Default)]
+struct Previews {
+    /// The files they were made for.
+    of: Vec<PathBuf>,
+    making: Option<Receiver<Vec<egui::ColorImage>>>,
+    shown: Vec<TextureHandle>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The longest side of a preview, in pixels.
+const PREVIEW_SIDE: u32 = 240;
+#[cfg(not(target_arch = "wasm32"))]
+/// A picture larger than this has no preview.
+const PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn thumbnail(file: &std::path::Path) -> Option<egui::ColorImage> {
+    if std::fs::metadata(file).ok()?.len() > PREVIEW_MAX_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    // Another app's picture: a failure inside the decoder only loses the preview.
+    let small = zalo_redact::catching(|| {
+        let picture = crate::picture::decode(&bytes).ok()?;
+        Some(picture.thumbnail(PREVIEW_SIDE, PREVIEW_SIDE).to_rgba8())
+    })
+    .ok()??;
+    let size = [small.width() as usize, small.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        small.as_raw(),
+    ))
+}
+
+impl Previews {
+    fn show(&mut self, ui: &mut Ui, files: &[PathBuf]) {
+        let of: Vec<PathBuf> = files
+            .iter()
+            .filter(|f| crate::attach::pick::is_photo(f))
+            .take(NAMED_FILES)
+            .cloned()
+            .collect();
+        if of != self.of {
+            self.of.clone_from(&of);
+            self.shown.clear();
+            self.make(ui.ctx(), of);
+        }
+        if let Some(rx) = &self.making
+            && let Ok(pictures) = rx.try_recv()
+        {
+            self.making = None;
+            self.shown = pictures
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, picture)| {
+                    let name = format!("zalor-send-preview-{i}");
+                    crate::texture::load(ui.ctx(), &name, picture, egui::TextureOptions::default())
+                })
+                .collect();
+        }
+        if self.shown.is_empty() {
+            return;
+        }
+        ui.add_space(space::S);
+        ui.horizontal_wrapped(|ui| {
+            for picture in &self.shown {
+                let size = picture.size_vec2();
+                let scale = (PREVIEW_SHOWN / size.x.max(size.y)).min(1.0);
+                ui.add(egui::Image::new((picture.id(), size * scale)));
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn make(&mut self, ctx: &Context, files: Vec<PathBuf>) {
+        self.making = None;
+        if files.is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-share-preview".into())
+            .spawn(move || {
+                let _ = tx.send(files.iter().filter_map(|f| thumbnail(f)).collect());
+                ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => self.making = Some(rx),
+            Err(e) => log::warn!("cannot make the previews: {e}"),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn make(&mut self, _: &Context, _: Vec<PathBuf>) {
+        self.making = None;
+    }
+}
+
+/// The longest side a preview is drawn at.
+const PREVIEW_SHOWN: f32 = 72.0;
 
 /// What a frame of the dialog decided.
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +165,7 @@ impl SendToDialog {
             picked: Vec::new(),
             preselected: None,
             from: Vec::new(),
+            previews: Previews::default(),
         })
     }
 
@@ -72,6 +178,7 @@ impl SendToDialog {
             picked: Vec::new(),
             preselected: None,
             from: Vec::new(),
+            previews: Previews::default(),
         };
         // The chat the share sheet named, ticked before the user has seen the dialog.
         dialog.preselected = share.target.as_ref().map(|t| t.as_str().to_owned());
@@ -198,6 +305,7 @@ impl SendToDialog {
                     .color(p.text_secondary)
                     .italics();
                 ui.add(egui::Label::new(summary).wrap());
+                self.previews.show(ui, &self.files);
             });
         ui.add_space(space::S);
         picker::search_field(ui, &mut self.search, t("chat.forward_search"));
@@ -232,6 +340,19 @@ impl SendToDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_readable_picture_gets_a_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = dir.path().join("a.png");
+        image::RgbaImage::new(600, 300).save(&picture).unwrap();
+        let small = thumbnail(&picture).unwrap();
+        assert_eq!(small.size, [240, 120]);
+        let broken = dir.path().join("b.png");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        assert!(thumbnail(&broken).is_none());
+        assert!(thumbnail(&dir.path().join("missing.png")).is_none());
+    }
 
     #[test]
     fn only_existing_files_are_offered() {

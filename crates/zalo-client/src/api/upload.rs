@@ -11,7 +11,8 @@
 //!
 //! The flow (PC `RawFile` handler, `__waitAsyncFileInfo`):
 //!
-//! 1. [`UploadChunk`] posts the file in [`CHUNK_SIZE`] slices to
+//! 1. [`UploadChunk`] posts the file in slices of the server's chunk size
+//!    ([`chunk_size_of_server_info`]) to
 //!    `photo_original/upload` or `asyncfile/upload` (multipart field
 //!    `chunkContent`, encrypted params in the query). `chunkId` is 1-based.
 //! 2. The last chunk's answer has `finished` and the `photoId` / `fileId`.
@@ -41,6 +42,8 @@ pub use data::{Patch, UploadData};
 /// `getDefaultChunkSize()`: bytes per upload chunk when the server sets no
 /// `sharefile.chunk_size_file` (PC).
 pub const CHUNK_SIZE: usize = 256_000;
+/// The smallest `chunk_size_file` taken from the server (PC `getDefaultChunkSize`).
+const MIN_CHUNK_SIZE: u64 = 64_000;
 /// `upload_file_timeout_replay_last_chunk[0]`: seconds without the control
 /// before the last chunk is sent again (PC).
 pub const REPLAY_AFTER: Duration = Duration::from_secs(30);
@@ -156,6 +159,25 @@ impl UploadKind {
     fn is_photo_like(self) -> bool {
         matches!(self, Self::Photo | Self::VideoThumb | Self::PhotoThumb)
     }
+}
+
+/// Bytes per upload chunk by a `getServerInfo` answer: `setttings.features.sharefile.
+/// chunk_size_file` when it is at least 64000, else [`CHUNK_SIZE`] (PC `getDefaultChunkSize`,
+/// `PC@4066080`; the settings are merged at `PC@8381912`).
+pub fn chunk_size_of_server_info(server_info: &Value) -> usize {
+    ["setttings", "settings"]
+        .into_iter()
+        .find_map(|k| {
+            let size = server_info
+                .get(k)?
+                .get("features")?
+                .get("sharefile")?
+                .get("chunk_size_file")?;
+            size.as_u64().or_else(|| size.as_str()?.parse().ok())
+        })
+        .filter(|n| *n >= MIN_CHUNK_SIZE)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(CHUNK_SIZE)
 }
 
 /// The number of chunks for `size` bytes (at least one, for empty files).
@@ -510,6 +532,18 @@ pub fn is_cancelled(e: &Error) -> bool {
     matches!(e, Error::Storage(m) if m == "upload cancelled")
 }
 
+/// Which chunk the server refused, in numbers only: the first of several points at the chunk
+/// size or the request, a later one at the counting.
+fn log_failed_chunk(e: &Error, job: &UploadJob, chunk_id: u32, total_chunk: u32) {
+    if !is_cancelled(e) {
+        log::warn!(
+            "upload chunk {chunk_id} of {total_chunk} failed: up to {} bytes each, {} in all",
+            job.chunk_size,
+            job.data.len(),
+        );
+    }
+}
+
 /// Uploads `job` chunk by chunk, then waits for its control on `hub`.
 /// `progress(sent, total)` is called after each chunk. Chunks go one at a
 /// time (PC sends up to 12 of a 20 MB part in parallel).
@@ -551,7 +585,9 @@ pub async fn upload<T: Transport>(
         if cancel.is_cancelled() {
             return Err(cancelled_error());
         }
-        last = send(chunk(chunk_id)?).await?;
+        last = send(chunk(chunk_id)?)
+            .await
+            .inspect_err(|e| log_failed_chunk(e, job, chunk_id, total_chunk))?;
         log::debug!(
             "upload chunk {chunk_id}/{total_chunk} ({} of {total} bytes) answered: finished {}, id {}",
             chunk_range(size, job.chunk_size, chunk_id).1,

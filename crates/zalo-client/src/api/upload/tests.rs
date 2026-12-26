@@ -42,6 +42,23 @@ fn ok(data: &Value) -> Result<HttpResponse, crate::TransportError> {
     })
 }
 
+/// PC `getDefaultChunkSize`: the server's size when it is a number of at least 64000.
+#[test]
+fn the_chunk_size_is_the_servers() {
+    let info =
+        |size: Value| json!({"setttings": {"features": {"sharefile": {"chunk_size_file": size}}}});
+    assert_eq!(
+        chunk_size_of_server_info(&info(json!(3_145_728))),
+        3_145_728
+    );
+    assert_eq!(chunk_size_of_server_info(&info(json!("512000"))), 512_000);
+    assert_eq!(chunk_size_of_server_info(&info(json!(64_000))), 64_000);
+    for bad in [json!(63_999), json!("x"), json!(null), json!(-1)] {
+        assert_eq!(chunk_size_of_server_info(&info(bad)), CHUNK_SIZE);
+    }
+    assert_eq!(chunk_size_of_server_info(&json!({})), CHUNK_SIZE);
+}
+
 #[test]
 fn chunking_splits_on_chunk_size() {
     assert_eq!(chunk_count(0, 4), 1);

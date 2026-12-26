@@ -108,6 +108,21 @@ two fingers.
 | 49 | Unfold the phone with zalor open | The chat list and the conversation side by side. If the screen has a vertical hinge or fold that the phone reports, they meet at it. |
 | 50 | Fold it again; turn it; use split screen | Back to one pane where narrow; no crash. |
 
+## Desktop windows, mouse, keyboard, stylus
+
+| # | Do | Expect |
+|---|---|---|
+| D1 | Split screen with another app; drag the divider through its positions | One or two panes by width, nothing cut off, the draft stays, no restart. |
+| D2 | Desktop mode or a freeform window: open zalor, resize it from large to smallest | Opens about 960 x 720; stops at a phone's size; the caption buttons cover nothing and stay readable in light and dark. |
+| D3 | With a mouse, point at a link, the message box, the edge between list and chat | Hand, text bar, resize arrows. |
+| D4 | Right-click a message and a chat; wheel and two-finger scroll; Ctrl+wheel | The menus open; scrolling follows; the app zooms. |
+| D5 | With a hardware keyboard press Meta+/ | The system lists zalor's shortcuts by group, with no "new window" or screenshot entry. |
+| D6 | Ctrl+K, Ctrl+Tab, Ctrl+/, Enter and Shift+Enter in the message box | Palette, next chat, the list, send, new line. |
+| D7 | Stylus, no mouse attached: tap, drag a list, hover over a link, tap a message with the barrel button held, rest the palm while tapping | As a finger; the hover effect shows; the message's menu opens; the palm clicks nothing. |
+| D7b | Android 14+, Gboard: tap the message box, then write on it with the stylus; do the same in a password field | The handwriting turns into text in the box; a tap still places the cursor; nothing in the password field. |
+| D8 | Move the window to an external screen and back | Text and controls keep a readable size. |
+| D9 | On a foldable, hold it half open with the fold across during a video call | Pictures above the fold, buttons below; flat again, the usual layout. |
+
 ## Sending back a report
 
 1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one

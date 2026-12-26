@@ -15,7 +15,7 @@
 //! | `LoadConversations` | `hiddenconvers/get-all` first, then `getlg/v4` + `getmg-v2` + `get-last-msgs` + `getfriends` + `pinconvers/list` + `archivedchat/list` + `conv/getUnreadMark` (+ `getminiprofiles` for non-friends), with the synced store (as `zalor chats`) |
 //! | `LoadHistory` (group) | `getrecentv2`; an empty newest page falls back to the synced copy, else `HistoryUnavailable` with the reason |
 //! | `LoadHistory` (1-1) | the copy synced from the phone (local store), else `HistoryUnavailable` |
-//! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded` |
+//! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded`, then `LoadConversations` again |
 //! | `CancelSync` | ends the running sync (cmd 591 reason 0) |
 //! | `SendText` (group) | `group/sendmsg` with `clientId` = `local_id`; ack → `SendAcked`, cmd 521 echo reconciles |
 //! | `SendText` (1-1) | `message/sms` (`SendText`, request matched against PC; docs/re/api-verification.md); to an end-to-end encrypted peer `/api/e2ee/pc/message/sms` ([`e2ee`], docs/re/e2ee.md) |
@@ -48,6 +48,8 @@ mod files;
 mod groups;
 mod live;
 mod map;
+/// What [`zalor_model::State::terminated`] says after another session took the connection.
+pub use map::TAKEN_OVER;
 mod outbox;
 pub(crate) use outbox::taking_back;
 mod phrases;
@@ -341,6 +343,8 @@ struct Runner<P: Platform> {
     temp_key: Option<String>,
     /// The signed-in account's call task ([`call::CallDriver`]).
     calls: Option<UnboundedSender<call::CallInput>>,
+    /// That task, waited for on the way out so that a hang-up leaves.
+    call_task: Option<tokio::task::JoinHandle<()>>,
     /// Where the pictures of video calls go.
     video: zalor_model::VideoFeed,
 }

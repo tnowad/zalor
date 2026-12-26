@@ -1,68 +1,74 @@
-//! Sending a recorded voice message: one multipart POST of an MP3.
+//! Sending a recorded voice message that is already uploaded: `forward` with `msgType` 3.
 //!
-//! **Unverified on the wire.** The shape is PC 26.11.20's `sendVoice(toid, blob, isGroup,
-//! clientId)` (renderer bundle `compact-app-pc`, byte offset 15545747): a POST to
-//! `{file}/api/message/voicemp3` (command 11148) for a user, `{file}/api/group/sendmp3`
-//! (11169) for a group, with the AES-encrypted params `{"toid"|"grid": id, "clientId": n}` and
-//! `type` (2 / 11) in the query, the audio as multipart field `fileContent`, and a 60 s
-//! timeout. Zalo PC itself never calls it (`isOffVoiceRecord: true`, no recorder in the
-//! bundle), so the server's acceptance, the audio formats it takes and the answer are not
-//! known; zalor sends MP3 because the endpoint is named for it. The params carry no duration:
-//! the server derives it.
-
-use std::sync::Arc;
-use std::time::Duration;
+//! **Unverified on the wire.** PC 26.11.20 sends voice only this way (renderer bundle
+//! `compact-app-pc`, byte offsets 6128616 and 15084757: `forwardMessage(..,
+//! MSGTYPE_FORWARD_VOICE, {voiceUrl, m4aUrl})`): POST `{file}/api/message/forward` (11199) for a
+//! user, `{file}/api/group/forward` (11818) for a group. Its one-request `sendVoice`
+//! (`/api/message/voicemp3`, offset 15545747) is dead code, and a voice message sent when
+//! zalor used it ended in HTTP 404 (2026-12-26).
+//!
+//! The recording is uploaded as a file first (`asyncfile/upload`, then `file_done`). PC uploads
+//! a voice message it sends on through `voice/upload`, but only as `fileType` `aac` or `amr`,
+//! and zalor records MP3. `fileSize`, and `m4aUrl` equal to `voiceUrl`, are what the native
+//! client zalos sends (MIT, `zalo_session.cpp`).
 
 use crate::codec::Params;
 use crate::hosts::DomainType;
-use crate::http::{ApiRequest, Multipart, Part};
+use crate::http::{ApiRequest, ClientInfo};
 
 use super::upload::Dest;
 
-/// `sendVoice`'s request timeout (60 000 ms, PC).
-pub const SEND_TIMEOUT: Duration = Duration::from_mins(1);
+/// `msgType` of a voice message (PC `MSGTYPE_FORWARD_VOICE`).
+pub const MSG_TYPE_VOICE: i64 = 3;
 
-/// A recorded voice message to send.
-#[derive(Debug, Clone)]
+/// An uploaded voice message to send.
+#[derive(Clone)]
 pub struct SendVoice {
     pub dest: Dest,
+    /// `file_done`'s URL.
+    pub voice_url: String,
+    pub file_size: u64,
     pub client_id: i64,
-    /// The MP3 bytes.
-    pub data: Arc<[u8]>,
+    pub ttl: i64,
 }
 
+zalo_redact::redacted_debug!(struct SendVoice { file_size, client_id, ttl });
+
 impl SendVoice {
-    /// `{"toid"|"grid", "clientId"}`, in PC's key order, both as text (PC builds the string
-    /// by hand with quotes around each).
-    pub fn params(&self) -> Params {
-        let key = if self.dest.group { "grid" } else { "toid" };
+    pub fn msg_info(&self) -> String {
         Params::new()
-            .with(key, self.dest.id.as_str())
-            .with("clientId", self.client_id.to_string())
+            .with("voiceUrl", self.voice_url.as_str())
+            .with("m4aUrl", self.voice_url.as_str())
+            .with("fileSize", self.file_size)
+            .to_json()
     }
 
-    pub fn request(&self) -> ApiRequest {
-        self.request_with(Multipart::new())
-    }
-
-    fn request_with(&self, body: Multipart) -> ApiRequest {
-        let path = if self.dest.group {
-            "/api/group/sendmp3"
+    /// `toId, imei` or `grid, visibility`; then `ttl, zsource, msgType, clientId, msgInfo` (PC
+    /// `transformForwardMessage`).
+    pub fn params(&self, info: &ClientInfo) -> Params {
+        let p = if self.dest.group {
+            Params::new()
+                .with("grid", self.dest.id.as_str())
+                .with("visibility", 0)
         } else {
-            "/api/message/voicemp3"
+            Params::new()
+                .with("toId", self.dest.id.as_str())
+                .with("imei", info.imei.as_str())
         };
-        // PC appends a `Blob`, which the browser names "blob".
-        let body = body.part(Part::file(
-            "fileContent",
-            "blob",
-            "audio/mpeg",
-            self.data.clone(),
-        ));
-        ApiRequest::post(DomainType::File, path)
-            .params(self.params())
-            .query("type", self.dest.upload_type())
-            .multipart(body)
-            .timeout(SEND_TIMEOUT)
+        p.with("ttl", self.ttl)
+            .with("zsource", -1)
+            .with("msgType", MSG_TYPE_VOICE)
+            .with("clientId", self.client_id)
+            .with("msgInfo", self.msg_info())
+    }
+
+    pub fn request(&self, info: &ClientInfo) -> ApiRequest {
+        let path = if self.dest.group {
+            "/api/group/forward"
+        } else {
+            "/api/message/forward"
+        };
+        ApiRequest::post(DomainType::File, path).params(self.params(info))
     }
 }
 
@@ -74,40 +80,35 @@ mod tests {
     fn voice(dest: Dest) -> SendVoice {
         SendVoice {
             dest,
+            voice_url: "https://f/1".into(),
+            file_size: 15_882,
             client_id: 1700,
-            data: b"ID3".to_vec().into(),
+            ttl: 0,
         }
     }
 
-    fn path(r: &ApiRequest) -> &str {
-        match &r.target {
-            Target::Domain(_, p) => p,
-            Target::Url(u) => u,
-        }
-    }
-
-    // Source: PC `sendVoice` (`compact-app-pc`): `'{"toid":"'+id+'", "clientId":"'+id+'"}'`.
+    // Source: PC `forwardMessage` / `transformForwardMessage` (`compact-app-pc` @15540100).
     #[test]
-    fn a_user_voice_goes_to_voicemp3_with_toid() {
-        let v = voice(Dest::user("42"));
-        assert_eq!(v.params().to_json(), r#"{"toid":"42","clientId":"1700"}"#);
-        let r = v.request_with(Multipart::with_boundary("B"));
-        assert_eq!(path(&r), "/api/message/voicemp3");
-        assert_eq!(r.query, [("type".to_owned(), "2".to_owned())]);
-        assert_eq!(r.timeout, Some(SEND_TIMEOUT));
-        let body = r.multipart.expect("multipart");
-        assert_eq!(body.parts.len(), 1);
-        assert_eq!(body.parts[0].name, "fileContent");
-        assert_eq!(body.parts[0].content_type.as_deref(), Some("audio/mpeg"));
-        assert_eq!(&*body.parts[0].data, b"ID3");
-    }
+    fn a_voice_message_is_a_forward_of_type_3() {
+        let info = ClientInfo::new("imei-1", "box");
+        let file = |path: &str| Target::Domain(DomainType::File, path.to_owned());
+        let tail = concat!(
+            r#""ttl":0,"zsource":-1,"msgType":3,"clientId":1700,"msgInfo":"#,
+            r#""{\"voiceUrl\":\"https://f/1\",\"m4aUrl\":\"https://f/1\",\"fileSize\":15882}"}"#
+        );
 
-    #[test]
-    fn a_group_voice_goes_to_sendmp3_with_grid() {
-        let v = voice(Dest::group("77"));
-        assert_eq!(v.params().to_json(), r#"{"grid":"77","clientId":"1700"}"#);
-        let r = v.request();
-        assert_eq!(path(&r), "/api/group/sendmp3");
-        assert_eq!(r.query, [("type".to_owned(), "11".to_owned())]);
+        let user = voice(Dest::user("42"));
+        assert_eq!(
+            user.params(&info).to_json(),
+            format!(r#"{{"toId":"42","imei":"imei-1",{tail}"#)
+        );
+        assert_eq!(user.request(&info).target, file("/api/message/forward"));
+
+        let group = voice(Dest::group("77"));
+        assert_eq!(
+            group.params(&info).to_json(),
+            format!(r#"{{"grid":"77","visibility":0,{tail}"#)
+        );
+        assert_eq!(group.request(&info).target, file("/api/group/forward"));
     }
 }

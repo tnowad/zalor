@@ -16,8 +16,15 @@ play their sound through the same output as voice messages.
 ## What it does now
 
 - **Voice messages and video messages** play through cpal (AAudio), as before.
+  A voice message holds the audio focus, plays on behind other apps and with the screen off
+  (`android-build.md`), and goes to the earpiece when held to the ear.
 - **Recording** asks for `RECORD_AUDIO` on the first tap of the microphone button. The composer
   says to allow it and record again; once Android stops asking, it says where to turn it on.
+  It captures with `AudioRecord` (`media/mic.rs`: `MIC` source, mono 16-bit, 44.1 kHz), not
+  cpal. cpal's AAudio stream cannot choose the input preset, which is then "voice recognition";
+  a Lenovo TB320FC (Android 15) opened it, failed every read inside its HAL and handed the app
+  silence. A recording of pure silence is refused instead of sent. Each recording logs one line
+  of numbers (`voice recording ...`) when the microphone closes.
 - **Calls** use `CallAudio.java`, not cpal: `MODE_IN_COMMUNICATION`, transient audio focus, the
   `VOICE_COMMUNICATION` capture source and `AcousticEchoCanceler`, 16 kHz mono both ways. The
   software echo canceller of `zalo-call-media` still runs after the platform's.
@@ -27,6 +34,8 @@ play their sound through the same output as voice messages.
   - Hanging up, an error or a panic of the call thread drops the audio guard, which restores the
     mode and focus. If the process dies, Android restores them itself.
   - A refused microphone leaves the call running, listen-only, with a message.
+- **Scanning**: the document scanner and "Scan QR code" use the same camera; the code scan asks
+  for the back one and can switch its light on.
 - **Camera**: `CameraFeed.java` (Camera2, about 640x480), permission on first use, rotated
   upright in Rust, closed while the activity is paused. A tap on your own picture switches front
   and back; Settings > Calls picks which one a call starts with. An upright picture is encoded
@@ -51,10 +60,54 @@ mid-call, and stops it when the call ends. `phoneCall` as a type would need `MAN
 and the Telecom API. The camera is closed while the activity is paused, so the service does not
 keep video going.
 
-"Accept" on the incoming-call notification opens the app and answers once it is in front. With
-the app lock on, it answers only after unlocking: the lock screen can end, mute and switch the
-loudspeaker of a call, and decline one, but does not answer it. While our camera or screen is
-being sent it says so and can turn it off; turning it on again needs an unlock.
+## The call surfaces
+
+What each may name is decided in `zalor_ui::call_surface`; a hidden chat, and every chat while
+the app is locked, is "Zalo" with no picture, "Message" or "Call back". Not tried on a phone.
+
+- **Ringing.** A notification on a loud channel (`calls_quiet` while zalor's sounds are off),
+  with a full-screen intent to `IncomingCallActivity`, and the system's call style from
+  Android 12. The screen is plain views over the lock screen. A locked phone names the caller
+  only with "Show on the lock screen" on and no passcode; with a passcode the screen never
+  does. A volume key on the screen stops the ringtone. It has Answer, Decline, for a video call "Answer without camera", and
+  "Message", which declines and opens the chat.
+- **Answering** needs no unlock, of the phone or of zalor, and opens no chat behind either lock:
+  the call then stays on the call screen (mute, loudspeaker, hang up, timer). On an unlocked
+  phone and app, zalor opens on the call. A missing microphone or camera permission is asked
+  for on the screen; refused, the call is answered without it.
+- **Ongoing.** A call-style notification with the timer, hang up, mute and loudspeaker, posted
+  as the call service's own. Without the service (neither permission held) it is a plain
+  notification with the same buttons. Android 16 is asked to make it a Live Update.
+- **Missed.** "Call back" (not for a group) and "Message". "Call back" waits for an unlock and
+  the chat for at most a minute, then does nothing.
+- **Full-screen permission.** Android 14 lets the user refuse it: the call is then a heads-up
+  notification. Settings > Notifications says so with a button to the system's page, and the
+  first call placed offers it once.
+- **Picture in picture** opens by itself on leaving the app (Android 12: auto-enter), with mute,
+  camera and hang up. It never opens for a hidden chat, and closes when the app locks.
+- With notifications refused, a call shows only in the app.
+
+The behind-the-lock rule of the buttons: the camera is only turned off there. Mute, loudspeaker
+and hang up work, as the call goes on.
+
+## System call handling
+
+"Use system call handling" (Settings, Notifications) registers the one running call with Android's
+Telecom (`CallTelecom.java`): `TelecomManager.addCall` from Android 14, the self-managed
+`ZalorConnectionService` on 8 to 13. It is **off by default** until it has worked on a phone.
+
+- A headset, car or watch answers (a video call with the camera off) and hangs up.
+- A phone call holds the Zalo call and gives it back. A group call, or one not connected yet,
+  cannot be held: its microphone is muted instead, and unmuted unless the user had muted it.
+- The system routes the sound. `CallAudio` asks it for a route only for what zalor decides itself:
+  the loudspeaker switch, the output menu, a video call, a headset that left.
+- The call's service also carries the phone call type, which lets it start without a screen.
+- Where registering fails, takes more than 5 seconds or the system refuses the call, the call goes
+  on as with the setting off. The system's call log gets nothing and call-log access is not asked.
+- The name a car shows is the one the notification shows.
+
+The output menu (the call bar of a voice call, and the call screen) does not need the setting: it
+takes the place of the loudspeaker button when there is a headset.
 
 ## Controls in the call views
 
@@ -75,3 +128,6 @@ in mid-call (Android 12 and older versions differ); the screen at the ear; music
 a call; camera orientation for front and back in each rotation; pausing and resuming with the
 camera on; a headset plugged or unplugged during voice or video message playback (it should pause,
 and resume on the next tap).
+- System call handling on, on Android 14 or later and on one of 8 to 13: a phone call during a
+  Zalo call in both directions, a car kit's and two headsets' buttons, the output menu, a call
+  answered from a headset with the phone locked, and that nothing shows in the phone's call log.

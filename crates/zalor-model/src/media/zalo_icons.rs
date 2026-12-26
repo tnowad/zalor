@@ -15,6 +15,8 @@ pub const DIR: &str = "zalo-icons";
 pub const FONT: &str = "icons.ttf";
 /// What was extracted, for the user (the app does not read it).
 pub const MANIFEST: &str = "manifest.json";
+/// Zalo PC's reaction burst inside [`DIR`] ([`crate::reaction_burst::BurstArt`]).
+pub const BURST: &str = "reaction-burst.json";
 /// Directory of the file-type pictures inside [`DIR`], `<kind>.png`.
 pub const FILES: &str = "files";
 /// Side of the extracted file-type pictures, in pixels (designed at 48).

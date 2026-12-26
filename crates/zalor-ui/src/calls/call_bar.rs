@@ -524,8 +524,33 @@ fn mute_button(ui: &mut Ui, call: &Call) -> bool {
         .clicked()
 }
 
+/// The outputs of a call with a headset: a menu in place of the loudspeaker switch.
+fn route_menu(ui: &mut Ui) -> bool {
+    let Some(routes) = crate::calls::audio_routes() else {
+        return false;
+    };
+    let (current, all) = (routes.list)();
+    if all.len() <= 2 {
+        return false;
+    }
+    let button = ui.add(call_button(ui, t("call.audio_output"), overlay::CONTROL_BG));
+    egui::Popup::menu(&button).show(|ui| {
+        crate::components::touch_rows(ui);
+        let options: Vec<_> = all.iter().map(|r| (Some(*r), t(r.label_key()))).collect();
+        let mut picked = current;
+        crate::components::radio::show(ui, "audio_route", &options, &mut picked);
+        if let Some(route) = picked.filter(|_| picked != current) {
+            (routes.pick)(route);
+        }
+    });
+    true
+}
+
 /// The loudspeaker switch of a voice call, on platforms that have one.
 fn speaker_button(ui: &mut Ui) {
+    if route_menu(ui) {
+        return;
+    }
     let Some(platform) = crate::calls::call_controls() else {
         return;
     };

@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.view.View;
 
+import java.util.List;
+
 /**
  * What leaves zalor at the user's own hand: a drag to another app, and Android's Translate and
  * Define on selected text (crates/zalor-ui/src/platform/outward.rs).
@@ -21,16 +23,20 @@ final class Outward {
 
     private Outward() {}
 
-    /** UI thread, while a pointer is down. {@code uri} is null for text. */
-    static void drag(ZalorActivity activity, Uri uri, String text) {
-        ClipData data = uri != null
-                ? ClipData.newUri(activity.getContentResolver(), "zalor", uri)
+    /** UI thread, while a pointer is down. {@code uris} is empty (or null) for text. */
+    static void drag(ZalorActivity activity, List<Uri> uris, String text) {
+        boolean files = uris != null && !uris.isEmpty();
+        ClipData data = files
+                ? ClipData.newUri(activity.getContentResolver(), "zalor", uris.get(0))
                 : ClipData.newPlainText("zalor", clip(text));
+        for (int i = 1; files && i < uris.size(); i++) {
+            data.addItem(activity.getContentResolver(), new ClipData.Item(uris.get(i)));
+        }
         View from = activity.dragSource();
         float density = activity.getResources().getDisplayMetrics().density;
         // The window's own drop listener turns down what carries a local state: its own.
         from.startDragAndDrop(data, new Shadow(from, Math.round(48 * density)), Outward.class,
-                View.DRAG_FLAG_GLOBAL | (uri != null ? View.DRAG_FLAG_GLOBAL_URI_READ : 0));
+                View.DRAG_FLAG_GLOBAL | (files ? View.DRAG_FLAG_GLOBAL_URI_READ : 0));
     }
 
     /** Bit 0: something translates; bit 1: something defines. */

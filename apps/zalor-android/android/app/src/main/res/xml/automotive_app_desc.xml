@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What zalor offers Android Auto: its message notifications (reply and "mark as read"). -->
+<automotiveApp>
+    <uses name="notification" />
+</automotiveApp>

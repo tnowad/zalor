@@ -299,6 +299,8 @@ pub struct MessageLog {
     to_bottom: bool,
     /// The buttons to the first unread message, mentions and reactions.
     jumps: crate::jump_buttons::JumpButtons,
+    /// The animations of reactions just added.
+    bursts: crate::reaction_burst::Bursts,
     /// The open search's matches, painted over the message text.
     highlight: Option<Arc<Highlight>>,
     /// The search moved to this message: scroll to the match in it once it is painted.

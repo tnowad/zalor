@@ -383,6 +383,7 @@ impl State {
         self.save_marks.clear();
         self.clear_history_log();
         self.history_queries = super::history_query::HistoryQueries::default();
+        self.reaction_bursts = crate::reactions::ReactionBursts::default();
         // The device's setting stays; what was read is the account's.
         let (on, erase) = (self.photo_texts.on, self.photo_texts.erase);
         self.photo_texts = super::photo_text::PhotoTexts::default();

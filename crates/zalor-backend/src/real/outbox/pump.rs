@@ -18,6 +18,7 @@ use zalor_model::{
 };
 
 use super::copies;
+use super::failure_log;
 use super::{
     BLOCKED, CHAT_DELETED, CLOCK_SLACK_MS, FILE_GONE, FULL, Inner, Item, Live, MAX_QUEUED, Outbox,
     Saved, WAS_ENCRYPTED, announce, map,
@@ -935,7 +936,10 @@ async fn deliver<T: Transport + 'static>(
 
 /// The files of `files` (copies are relative to `dir`) as the send takes them; `None` when one
 /// is gone or changed.
-async fn sources(dir: Option<PathBuf>, files: Vec<QueuedFile>) -> Option<Vec<OutgoingItem>> {
+pub(super) async fn sources(
+    dir: Option<PathBuf>,
+    files: Vec<QueuedFile>,
+) -> Option<Vec<OutgoingItem>> {
     tokio::task::spawn_blocking(move || {
         files
             .into_iter()
@@ -1005,6 +1009,10 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
             });
         }
     };
+    for file in item.payload.files() {
+        let mime = failure_log::mime(&[], &file.name);
+        live.outbox.traces.about(file.local_id, mime, file.size);
+    }
     // The chat may have changed while the message waited.
     if let Err(why) = live.outbox.may_send(&conv) {
         return fail(why);
@@ -1062,6 +1070,12 @@ async fn send_payload<T: Transport + 'static>(
     let Some(local_id) = item.ids.first().copied().map(LocalId) else {
         return;
     };
+    let gone = || {
+        for &id in &item.ids {
+            live.outbox.traces.stage(id, failure_log::Stage::Read);
+        }
+        fail(FILE_GONE);
+    };
     let dir = || {
         let root = live.outbox.root.as_deref()?;
         store::files_dir(root, &live.outbox.uid)
@@ -1095,15 +1109,15 @@ async fn send_payload<T: Transport + 'static>(
         Payload::BankCard(card) => attach::send_bank(live.clone(), conv2, local_id, card).await,
         Payload::Photos { files, hd } => match sources(dir(), files).await {
             Some(items) => attach::send_photos(live.clone(), conv2, items, hd).await,
-            None => fail(FILE_GONE),
+            None => gone(),
         },
         Payload::Files(files) => match sources(dir(), files).await {
             Some(items) => attach::send_files(live.clone(), conv2, items).await,
-            None => fail(FILE_GONE),
+            None => gone(),
         },
         Payload::Videos { files, cover_ms } => match sources(dir(), files).await {
             Some(items) => attach::video::send_videos(live.clone(), conv2, items, cover_ms).await,
-            None => fail(FILE_GONE),
+            None => gone(),
         },
         Payload::Voice { file, .. } => match sources(dir(), vec![file]).await {
             Some(mut items) => {
@@ -1111,7 +1125,7 @@ async fn send_payload<T: Transport + 'static>(
                     attach::send_voice(live.clone(), conv2, item).await;
                 }
             }
-            None => fail(FILE_GONE),
+            None => gone(),
         },
     }
 }

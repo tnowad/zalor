@@ -258,6 +258,49 @@ fn reactions_count_every_tap_and_clear_per_user() {
 }
 
 #[test]
+fn a_reaction_bursts_once_and_never_for_echoes_repeats_or_removals() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    let uid = s.messages(&conv("a")).unwrap().last().unwrap().uid;
+
+    let seen = |s: &State| {
+        s.reaction_bursts_since(0)
+            .map(|b| (b.uid, b.icon.clone(), b.source))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(s.reaction_burst_count(), 0);
+    let event = |user: UserId, emoji: Option<&str>, action: &str| ClientEvent::ReactionChanged {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        user,
+        emoji: emoji.map(str::to_owned),
+        action: Some(action.to_owned()),
+    };
+    s.react(&conv("a"), uid, Some("👍"));
+    assert_eq!(seen(&s), vec![(uid, "👍".to_owned(), BurstSource::Local)]);
+    // The echo, somebody else (once, though delivered twice), and another device of one's own.
+    s.apply(event(me(), Some("👍"), "a1"));
+    s.apply(event(UserId::new("u2"), Some("❤"), "a2"));
+    s.apply(event(UserId::new("u2"), Some("❤"), "a2"));
+    s.apply(event(me(), Some("😮"), "a3"));
+    // Taking back, here and there, animates nothing.
+    s.react(&conv("a"), uid, None);
+    s.apply(event(UserId::new("u2"), None, "a4"));
+    assert_eq!(
+        seen(&s)[1..],
+        [
+            (uid, "❤".to_owned(), BurstSource::Other),
+            (uid, "😮".to_owned(), BurstSource::OwnElsewhere),
+        ]
+    );
+    assert_eq!(s.reaction_bursts_since(2).count(), 1);
+    assert_eq!(s.reaction_bursts_since(3).count(), 0);
+}
+
+#[test]
 fn own_reactions_are_optimistic_and_settled_by_the_echo() {
     let mut s = signed_in();
     s.apply(ClientEvent::MessageReceived {
@@ -370,6 +413,7 @@ fn pins_load_once_and_follow_changes() {
         ts: Timestamp(300),
         pinned_at: Timestamp(400),
         pinned_by: Some(UserId::new("alice")),
+        picture: None,
     };
     assert!(
         s.open_conversation(&conv("a"))

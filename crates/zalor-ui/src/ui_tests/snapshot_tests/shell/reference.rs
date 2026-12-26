@@ -560,6 +560,7 @@ pub(in crate::ui_tests::snapshot_tests) fn ref_one() -> Shell {
                     ts: ts(base, -600),
                     pinned_at: ts(base, -500),
                     pinned_by: None,
+                    picture: None,
                 }],
             });
         },

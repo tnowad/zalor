@@ -160,7 +160,7 @@ pub struct Settings {
     /// Where files are saved, auto-download and the extensions that open without asking
     /// (Settings → Data & storage).
     pub files: zalor_model::storage::FilePrefs,
-    /// The react button's default icon (empty: a like).
+    /// The react button's default icon (empty: a heart).
     pub quick_reaction: String,
     pub react_button: bool,
     /// Sounds per kind, global shortcuts and the check for new versions.

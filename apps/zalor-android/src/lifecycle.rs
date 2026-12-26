@@ -3,17 +3,46 @@
 
 /// What there is to stay for.
 #[derive(Clone, Copy, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "facts about the account, not one state"
+)]
 pub struct Held {
     pub signed_in: bool,
     /// The "stay connected" setting, on unless the user turned it off.
     pub delivery: bool,
     pub in_call: bool,
+    /// The server ended the session, or the connection was taken over: the account is still
+    /// shown, but nothing more arrives until the user acts in the window.
+    pub revoked: bool,
 }
 
 impl Held {
     /// Whether the user swiping zalor away leaves it running.
     fn outlives_a_swipe(self) -> bool {
-        self.in_call || (self.delivery && self.signed_in)
+        !self.revoked && (self.in_call || (self.delivery && self.signed_in))
+    }
+}
+
+/// Why messages stopped arriving while the account is still there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// Zalo opened elsewhere. Reconnecting is the user's choice: nothing does it by itself.
+    TakenOver,
+    /// The session has to be signed in again.
+    Expired,
+    /// The connection ended for good for another reason.
+    Lost,
+}
+
+/// Why, from the model: `terminated` says whether the ended connection was taken over. With no
+/// account (the user signed out) there is nothing to tell.
+pub fn stopped(account: bool, expired: bool, terminated: Option<bool>) -> Option<Stopped> {
+    match (account, expired, terminated) {
+        (false, ..) | (true, false, None) => None,
+        (true, true, _) => Some(Stopped::Expired),
+        (true, false, Some(true)) => Some(Stopped::TakenOver),
+        (true, false, Some(false)) => Some(Stopped::Lost),
     }
 }
 
@@ -82,6 +111,8 @@ impl Lifecycle {
         self.signed_in = held.signed_in;
         let next = match how {
             Closed::Quit => Next::EndProcess,
+            // With no window there is nothing to act in.
+            Closed::Destroyed if held.revoked => Next::EndProcess,
             Closed::Destroyed => Next::KeepRunning,
             Closed::Finished => {
                 self.finished = true;
@@ -96,15 +127,15 @@ impl Lifecycle {
         next
     }
 
-    /// Something happened in the model. With no window, signing out ends everything, and so
-    /// does the end of what a swiped-away app stayed for. `EndProcess` is answered once.
+    /// Something happened in the model. With no window, signing out or a revoked session ends
+    /// everything, and so does the end of what a swiped-away app stayed for. `EndProcess` is answered once.
     pub fn changed(&mut self, held: Held) -> Next {
         let signed_out = self.signed_in && !held.signed_in;
         self.signed_in = held.signed_in;
         if self.attached || self.ending {
             return Next::KeepRunning;
         }
-        if signed_out || (self.finished && !held.outlives_a_swipe()) {
+        if signed_out || held.revoked || (self.finished && !held.outlives_a_swipe()) {
             self.ending = true;
             return Next::EndProcess;
         }
