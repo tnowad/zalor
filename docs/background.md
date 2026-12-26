@@ -145,7 +145,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `apps/zalor-android/src/alarms.rs` | 1 | Hands the reminder times to the system's alarms | Times only, never words | Emptied with the model: the alarms are cancelled | The alarms stay, to remind while closed | Same |
 | `apps/zalor-android/src/backups.rs` | 1 | Folder picked for backups | Setup, through `AutoBackup::request` | Request dropped: nobody is signed in | - | Bound to the followed sign-in |
-| `apps/zalor-android/src/chat_windows.rs` | 1 | The last chat window closes | With no main window, the process may end | Every window closes, and one left from before is not followed | Ends with the process | Closes the windows first, so that none brings the app back |
+| `apps/zalor-android/src/chat_windows.rs` | 2 | A chat window is created, or the last one closes | With no main window, the process may end | Every window closes, and one left from before is not followed | Ends with the process | Closes the windows first, so that none brings the app back |
 | `apps/zalor-android/src/guard.rs` | 2 | App lock changes | Lock state | Not of an account | - | - |
 | `apps/zalor-android/src/notify/mod.rs` | 6 | Attach, foreground, a notification tap, network, wake | Requests to the model | A tap on a chat the model no longer has does nothing | Service stopped with the process | Same |
 | `apps/zalor-android/src/notify/messages.rs` | 6 | Notification reply, mark as read, like, mute, dismiss, cancel transfers | Requests to the model | Notifications cancelled (`mobile_notify`); a request for a chat the model no longer has does nothing | Ends with the process | Same |

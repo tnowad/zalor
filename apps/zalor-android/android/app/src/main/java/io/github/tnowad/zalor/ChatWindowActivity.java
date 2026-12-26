@@ -35,6 +35,11 @@ public final class ChatWindowActivity extends BubbleActivity {
      * four is what fits beside the app on a tablet, and more do not fit a screen side by side.
      */
     static final int MOST = 4;
+    /** A window asked for and not created within this is not coming. */
+    private static final long STARTS_WITHIN = 5_000;
+    private static Runnable look;
+
+    private static native void nativeOpened();
 
     private static native void nativeLastClosed();
 
@@ -50,11 +55,26 @@ public final class ChatWindowActivity extends BubbleActivity {
                     return false;
                 }
                 STARTING.add(key);
+                releaseUnlessStarted(from.getApplicationContext(), key);
             }
         }
         preferences(from).edit().putString("account", account).apply();
         from.runOnUiThread(() -> from.startActivity(intent(from, account, conv)));
         return true;
+    }
+
+    /** A window that never appears holds no place, and does not keep zalor running. */
+    private static void releaseUnlessStarted(Context app, String key) {
+        MAIN.postDelayed(() -> {
+            synchronized (WINDOWS) {
+                if (!STARTING.remove(key) || !WINDOWS.isEmpty()) {
+                    return;
+                }
+            }
+            if (!any(app)) {
+                lastClosed();
+            }
+        }, STARTS_WITHIN);
     }
 
     /** The tasks of the chat windows, also of those whose activity Android has destroyed. */
@@ -116,6 +136,7 @@ public final class ChatWindowActivity extends BubbleActivity {
         synchronized (WINDOWS) {
             STARTING.clear();
         }
+        MAIN.removeCallbacksAndMessages(null);
         for (ActivityManager.AppTask task : tasks(context)) {
             task.finishAndRemoveTask();
         }
@@ -141,6 +162,12 @@ public final class ChatWindowActivity extends BubbleActivity {
         synchronized (WINDOWS) {
             WINDOWS.add(this);
             STARTING.remove(getIntent().getDataString());
+        }
+        try {
+            System.loadLibrary("zalor_android");
+            nativeOpened();
+        } catch (UnsatisfiedLinkError e) {
+            // Nothing of zalor runs here: nothing to tell.
         }
         super.onCreate(savedInstanceState);
     }
@@ -236,8 +263,8 @@ public final class ChatWindowActivity extends BubbleActivity {
      * recent apps reports nothing, so the tasks are looked at until a window is back or none is.
      */
     private static void lookAgain(Context app) {
-        MAIN.removeCallbacksAndMessages(null);
-        MAIN.postDelayed(() -> {
+        MAIN.removeCallbacks(look);
+        look = () -> {
             synchronized (WINDOWS) {
                 if (!WINDOWS.isEmpty()) {
                     return;
@@ -248,7 +275,8 @@ public final class ChatWindowActivity extends BubbleActivity {
             } else {
                 lastClosed();
             }
-        }, LOOK_AGAIN);
+        };
+        MAIN.postDelayed(look, LOOK_AGAIN);
     }
 
     private static void lastClosed() {

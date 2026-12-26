@@ -80,15 +80,31 @@ fn why_stopped() -> Option<Stopped> {
 /// "Disconnect" was pressed: the user knows that messages stop.
 static DISCONNECTED: AtomicBool = AtomicBool::new(false);
 
-fn held() -> Held {
+/// What Android last said of the chat windows ([`lifecycle::chat_windows`]).
+static HAS_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+/// `attached`: a main window is open. Not to be called with [`LIFE`] locked.
+fn held(attached: bool) -> Held {
+    let windows = lifecycle::chat_windows(
+        attached,
+        crate::chat_windows::opened(),
+        HAS_WINDOWS.load(Ordering::SeqCst),
+        crate::chat_windows::any_open,
+    );
+    HAS_WINDOWS.store(windows, Ordering::SeqCst);
+    // Asked only where it can change anything, as above: a call into the system too.
+    let views = !attached
+        && !windows
+        && crate::chat_windows::opened()
+        && (crate::chat_windows::other_views()
+            || media_hub::hub().now().is_some_and(|now| now.playing));
     Held {
         revoked: why_stopped().is_some(),
         signed_in: *lock(&SIGNED_IN),
         delivery: mobile_notify::background_delivery(),
         in_call: notify::in_call(),
-        windows: crate::chat_windows::any_open(),
-        views: crate::chat_windows::other_views()
-            || media_hub::hub().now().is_some_and(|now| now.playing),
+        windows,
+        views,
     }
 }
 
@@ -143,7 +159,9 @@ pub(crate) fn closed(window: u64) -> (Next, Closed) {
         Some(true) => Closed::Finished,
     };
     zalor_ui::platform::set_detaching(false);
-    let held = held();
+    // An older window closing leaves the newest one attached.
+    let attached = !lock(&LIFE).is_newest(window);
+    let held = held(attached);
     let (next, newest) = {
         let mut life = lock(&LIFE);
         let next = life.closed(window, how, held);
@@ -221,7 +239,8 @@ fn exit_now(status: i32) -> ! {
 
 /// The last chat window closed: with no main window either, there may be nothing to stay for.
 pub(crate) fn windows_closed() {
-    let held = held();
+    let attached = lock(&LIFE).attached();
+    let held = held(attached);
     if lock(&LIFE).changed(held) == Next::EndProcess {
         end_soon();
     }
@@ -246,7 +265,8 @@ impl Watched {
         *lock(&SIGNED_IN) = status.signed_in;
         // Also with the activity still there but out of sight, where nothing else says it.
         stopped::say(why_stopped(), false);
-        let held = held();
+        let attached = lock(&LIFE).attached();
+        let held = held(attached);
         let next = lock(&LIFE).changed(held);
         if next == Next::EndProcess {
             end_soon();

@@ -3,7 +3,7 @@
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
 
-use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, stopped};
+use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, chat_windows, stopped};
 
 const ON: Held = Held {
     signed_in: true,
@@ -207,4 +207,37 @@ fn the_last_chat_window_closing_cuts_off_no_bubble_or_head() {
     let mut life = Lifecycle::new();
     let main = life.attach();
     assert_eq!(life.closed(main, Closed::Finished, views), Next::EndProcess);
+}
+
+#[test]
+fn android_is_asked_about_chat_windows_only_when_it_can_matter() {
+    // (main window attached, a window opened here): asked in one case of the four.
+    for (attached, opened, asks) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        for kept in [false, true] {
+            let mut asked = false;
+            let answer = chat_windows(attached, opened, kept, || {
+                asked = true;
+                !kept
+            });
+            assert_eq!(asked, asks, "{attached} {opened}");
+            assert_eq!(answer, if asks { !kept } else { kept });
+        }
+    }
+}
+
+#[test]
+fn a_main_window_is_attached_until_the_newest_closes() {
+    let mut life = Lifecycle::new();
+    assert!(!life.attached());
+    let old = life.attach();
+    let new = life.attach();
+    life.closed(old, Closed::Destroyed, ON);
+    assert!(life.attached());
+    life.closed(new, Closed::Destroyed, ON);
+    assert!(!life.attached());
 }

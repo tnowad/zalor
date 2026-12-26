@@ -546,6 +546,7 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   A window that cannot draw its chat starts the app on it, unless a passcode is set or the chat
   is hidden or another account's. The windows are counted from their tasks; one Android keeps
   without an activity is looked for every 15 seconds, so that swiping it away lets zalor end.
+  A window that does not appear within 5 seconds gives its place back.
 - **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
   (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
   `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,
