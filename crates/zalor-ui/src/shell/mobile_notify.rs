@@ -126,11 +126,10 @@ pub struct StoredPrefs {
     /// The warning before a second account was accepted.
     pub accounts_warned: bool,
     /// What is picked inside a chat: the react button's emoji, the picker's recent and favourite
-    /// ones, sticker suggestions turned off, and the chats whose messages may be translated.
+    /// ones, and sticker suggestions turned off.
     pub quick_reaction: String,
     pub emoji: crate::emoji_picker::KeptEmoji,
     pub sticker_suggest_off: bool,
-    pub translate_allowed: std::collections::BTreeSet<String>,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -158,7 +157,6 @@ impl StoredPrefs {
             quick_reaction: prefs.quick_reaction.clone(),
             emoji: (*prefs.emoji).clone(),
             sticker_suggest_off: !prefs.sticker_suggest,
-            translate_allowed: (*prefs.translate_allowed).clone(),
             extra: serde_json::Map::new(),
         }
     }
@@ -179,7 +177,6 @@ impl StoredPrefs {
             quick_reaction: self.quick_reaction.clone(),
             emoji: Arc::new(self.emoji.clone()),
             sticker_suggest: !self.sticker_suggest_off,
-            translate_allowed: Arc::new(self.translate_allowed.clone()),
             ..AppPrefs::default()
         }
     }
