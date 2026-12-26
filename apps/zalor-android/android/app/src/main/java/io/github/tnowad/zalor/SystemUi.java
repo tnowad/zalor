@@ -97,6 +97,10 @@ final class SystemUi {
             if (bars != null) {
                 int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                // The caption bar of a desktop window is drawn over the app as the other bars.
+                if (Build.VERSION.SDK_INT >= 35) {
+                    light |= WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS;
+                }
                 bars.setSystemBarsAppearance(dark ? 0 : light, light);
             }
         }

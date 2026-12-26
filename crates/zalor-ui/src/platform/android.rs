@@ -13,6 +13,7 @@ pub use winit::platform::android::activity::AndroidApp;
 use crate::app::Back;
 use crate::diagnostics::vitals;
 use crate::ime_bridge::{Bridge, ToJava};
+use crate::platform::desktop_mode;
 use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
@@ -70,6 +71,10 @@ pub fn launch_android(
                 crate::platform::set_waker(cc.egui_ctx.clone());
             }
             android_ime::set_context(cc.egui_ctx.clone());
+            cc.egui_ctx.add_plugin(DesktopMode {
+                app: android_app.clone(),
+                pointer: None,
+            });
             let layer: Arc<Mutex<android_a11y::State>> = Arc::default();
             cc.egui_ctx.add_plugin(ScreenReader {
                 layer: layer.clone(),
@@ -103,6 +108,31 @@ impl egui::Plugin for ScreenReader {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .after_frame(&self.app, &output.platform_output);
+    }
+}
+
+/// The mouse's pointer and the keys of the system's shortcut helper (`desktop_mode`).
+struct DesktopMode {
+    app: AndroidApp,
+    /// The pointer last asked for.
+    pointer: Option<i32>,
+}
+
+impl egui::Plugin for DesktopMode {
+    fn debug_name(&self) -> &'static str {
+        "zalor-desktop-mode"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        desktop_mode::note_keys(ui.ctx());
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let icon = desktop_mode::pointer_icon(output.platform_output.cursor_icon);
+        if self.pointer != Some(icon) {
+            self.pointer = Some(icon);
+            android_window::tell_pointer(&self.app, icon);
+        }
     }
 }
 
@@ -207,6 +237,12 @@ impl eframe::App for AndroidShell {
         #[expect(clippy::cast_precision_loss, reason = "pixels of a screen")]
         let fold = android_window::fold_px().map(|at| at as f32 / ctx.pixels_per_point());
         crate::layout::set_fold(ctx, fold);
+        #[expect(clippy::cast_precision_loss, reason = "pixels of a screen")]
+        let table = android_window::table_px().map(|(top, bottom)| {
+            let ppp = ctx.pixels_per_point();
+            (top as f32 / ppp, bottom as f32 / ppp)
+        });
+        crate::layout::set_table(ctx, table);
         // Last, so that nothing else of this frame reads a zoom that is about to change.
         if let Some(system) = system_config::current() {
             system_config::follow_font_scale(ctx, system);

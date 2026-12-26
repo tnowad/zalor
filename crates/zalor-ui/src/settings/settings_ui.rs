@@ -444,19 +444,12 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
         Scope::Viewer,
     ] {
         let mut rows: Vec<(String, String)> = Vec::new();
-        let mut seen = Vec::new();
-        for binding in crate::keymap::live(&ctx)
-            .iter()
-            .filter(|b| b.scope == scope)
-        {
+        let android = cfg!(target_os = "android");
+        for binding in shortcuts::listed(&crate::keymap::live(&ctx), scope, android) {
             let action = binding.action;
-            if seen.contains(&action) {
-                continue;
-            }
-            seen.push(action);
             // Ctrl+1 to Ctrl+9 are one line.
             let (label, keys) = match action {
-                Action::GoTo(1) => (
+                Action::GoTo(_) => (
                     t("shortcuts.go_to").to_owned(),
                     format!(
                         "{} - {}",
@@ -464,7 +457,6 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
                         shortcuts::keys_text(&ctx, Action::GoTo(9))
                     ),
                 ),
-                Action::GoTo(_) => continue,
                 other => (
                     shortcuts::label(other).to_owned(),
                     shortcuts::keys_text(&ctx, other),

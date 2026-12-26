@@ -359,6 +359,8 @@ impl VideoView {
             ),
             stage.max,
         );
+        // Half open on a table, the pictures stay above the fold and the buttons lie below it.
+        let floor = video_floor(crate::layout::table(ui.ctx()), stage, controls.min.y);
         // What is at the top, one under the other: the sharing line, then the view buttons with
         // the group's name beside them.
         let top = if call.sharing {
@@ -384,11 +386,11 @@ impl VideoView {
             );
             let area = Rect::from_min_max(
                 pos2(stage.min.x + MARGIN, line.max.y + space::M),
-                pos2(stage.max.x - MARGIN, controls.min.y - MARGIN),
+                pos2(stage.max.x - MARGIN, floor - MARGIN),
             );
             action = action.or(self.grid(ui, model, call, g, line, area, now));
         } else if self.alt_view && self.remote.handle.is_some() && self.local.handle.is_some() {
-            let area = Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y));
+            let area = Rect::from_min_max(stage.min, pos2(stage.max.x, floor));
             let half = (area.width() - GAP) / 2.0;
             for (i, tex) in [&self.remote, &self.local].iter().enumerate() {
                 let Some(tex) = &tex.handle else { continue };
@@ -406,7 +408,8 @@ impl VideoView {
                 image.paint_at(ui, Rect::from_center_size(into.center(), size * k));
             }
         } else {
-            let l = layout(stage, self.remote.size(), self.local.size());
+            let upper = Rect::from_min_max(stage.min, pos2(stage.max.x, floor + CONTROLS_HEIGHT));
+            let l = layout(upper, self.remote.size(), self.local.size());
             match (&self.remote.handle, l.remote) {
                 (Some(tex), Some(rect)) => {
                     egui::Image::from_texture(tex).paint_at(ui, rect);
@@ -435,7 +438,7 @@ impl VideoView {
             }
         }
         if self.remote.handle.is_some() && call.group.is_none() {
-            connection_pill(ui, controls.min.y, call);
+            connection_pill(ui, floor, call);
         }
         if call.sharing {
             action = action.or(self.sharing_line(ui, stage));
@@ -1198,6 +1201,17 @@ fn connection_pill(ui: &Ui, bottom: f32, call: &Call) {
     painter.galley(rect.center() - galley.size() / 2.0, galley, overlay::FG);
 }
 
+/// The room pictures need above a fold for it to be used.
+const TABLE_ROOM: f32 = 160.0;
+
+/// Where the pictures of a stage end: above a fold across it (`table`), else at the control row.
+fn video_floor(table: Option<(f32, f32)>, stage: Rect, controls_top: f32) -> f32 {
+    table
+        .map(|(top, _)| top)
+        .filter(|top| *top >= stage.min.y + TABLE_ROOM && *top < controls_top)
+        .unwrap_or(controls_top)
+}
+
 /// The peer's avatar, name and state where its picture would be.
 fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Call, now: Timestamp) {
     let area = Rect::from_min_max(stage.min, pos2(stage.max.x, bottom));
@@ -1256,6 +1270,17 @@ fn member_words(m: &CallMember, silenced: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_open_on_a_table_the_pictures_stay_above_the_fold() {
+        let stage = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 800.0));
+        let controls = 800.0 - CONTROLS_HEIGHT;
+        assert_eq!(video_floor(Some((390.0, 410.0)), stage, controls), 390.0);
+        assert_eq!(video_floor(None, stage, controls), controls);
+        // A fold under the buttons or too near the top divides nothing.
+        assert_eq!(video_floor(Some((780.0, 790.0)), stage, controls), controls);
+        assert_eq!(video_floor(Some((60.0, 70.0)), stage, controls), controls);
+    }
 
     #[test]
     fn stage_layout_fits_and_keeps_the_pip_clear_of_the_controls() {
