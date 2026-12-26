@@ -41,4 +41,5 @@
     <string name="home_mute_hour">1 giờ</string>
     <string name="home_mute_until">Đến {t}</string>
     <string name="shortcut_scan_qr">Quét mã QR</string>
+    <string name="head_copy_too_slow">Sao chép quá lâu. Một số tệp có thể bị thiếu.</string>
 </resources>
