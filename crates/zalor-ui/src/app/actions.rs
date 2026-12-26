@@ -164,6 +164,8 @@ impl UiApp {
             ui.ctx().request_repaint_of(ViewportId::ROOT);
         }
         self.prefs.zoom = layout::user_zoom(ui.ctx());
+        // The chat views drawn apart from this window are zoomed the same.
+        crate::host::HostPrefs::shared().publish_zoom(self.prefs.zoom);
         self.prefs.info_open = self.info_open;
         self.after_recording_bar(ui.ctx());
         crate::modal::restore_focus(ui.ctx());

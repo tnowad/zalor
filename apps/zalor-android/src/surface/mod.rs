@@ -225,6 +225,17 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpenInApp<
     .resolve::<Quiet>();
 }
 
+/// The system's font size changed, which a chat view hears of with no activity of the app's.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeFontScale<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    font_scale: f32,
+) {
+    zalor_ui::platform::system_config::report_font_scale(font_scale);
+}
+
 /// 0: not offered; the caller shows something else.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]

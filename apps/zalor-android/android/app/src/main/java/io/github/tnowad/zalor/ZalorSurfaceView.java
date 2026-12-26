@@ -3,6 +3,7 @@ package io.github.tnowad.zalor;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -107,6 +108,15 @@ final class ZalorSurfaceView extends FrameLayout {
     }
 
     private static native void nativeOpenInApp(String account, String conv);
+
+    private static native void nativeFontScale(float fontScale);
+
+    /** The main window may be gone, which otherwise says what the system's font size is. */
+    @Override
+    protected void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        nativeFontScale(configuration.fontScale);
+    }
 
     ZalorSurfaceView(Context context, String conv, Listener listener) {
         this(context, null, conv, listener);
@@ -293,6 +303,7 @@ final class ZalorSurfaceView extends FrameLayout {
                 return;
             }
             attached = true;
+            nativeFontScale(getResources().getConfiguration().fontScale);
             nativeAttach(handle, holder.getSurface(), width, height, density);
             reader.start();
         }

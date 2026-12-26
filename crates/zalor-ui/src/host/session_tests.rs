@@ -218,3 +218,56 @@ fn a_surface_that_left_the_screen_starts_the_keyboard_anew() {
     frames(&mut session, &mut sink, 3);
     assert_eq!(session.core().app().composer().typed(&big_conv()), "hello");
 }
+
+/// Frames of a view `width` pixels wide, then the message box, which must be inside it.
+fn box_in_view(session: &mut Session, sink: &mut Sink, geometry: Geometry) -> egui::Rect {
+    for _ in 0..4 {
+        session.frame(geometry, 4096, sink).textures_delta.clear();
+    }
+    let ctx = session.ctx().clone();
+    let view = ctx.content_rect();
+    let input = ctx
+        .read_response(crate::composer::input_id())
+        .expect("the message box")
+        .rect;
+    assert!(
+        view.expand(0.5).contains_rect(input),
+        "{input:?} in {view:?}"
+    );
+    input
+}
+
+#[test]
+fn the_users_zoom_reaches_a_surface_also_while_it_is_open() {
+    let (mut session, prefs, mut sink) = session();
+    session.input(SurfaceInput::Focus(true));
+    let width = |session: &Session| session.ctx().content_rect().width();
+    box_in_view(&mut session, &mut sink, GEOMETRY);
+    assert!((width(&session) - 432.0).abs() < 0.5, "{}", width(&session));
+    for zoom in [1.3, 0.8, 1.0] {
+        prefs.publish_zoom(zoom);
+        box_in_view(&mut session, &mut sink, GEOMETRY);
+        assert!((session.ctx().zoom_factor() - zoom).abs() < 0.001);
+        assert!(
+            (width(&session) - 432.0 / zoom).abs() < 0.5,
+            "{}",
+            width(&session)
+        );
+    }
+}
+
+#[test]
+fn a_small_surface_at_twice_the_size_keeps_its_message_box() {
+    let (mut session, prefs, mut sink) = session();
+    session.input(SurfaceInput::Focus(true));
+    prefs.publish_zoom(2.0);
+    // 320 dp wide, and short, as with the keyboard up.
+    let small = Geometry {
+        width: 800,
+        height: 900,
+        density: 2.5,
+    };
+    box_in_view(&mut session, &mut sink, small);
+    crate::layout::set_system_text_rest(&session.ctx().clone(), 2.0);
+    box_in_view(&mut session, &mut sink, small);
+}

@@ -165,6 +165,12 @@ impl SurfaceCore {
         }
     }
 
+    /// The user's UI zoom.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn zoom(&self) -> f32 {
+        self.prefs.zoom()
+    }
+
     pub fn conv(&self) -> &ConvId {
         &self.conv
     }

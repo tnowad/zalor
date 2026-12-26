@@ -306,6 +306,10 @@ impl Session {
             self.events.extend(self.a11y.ask(id, ask, &text, ppp));
         }
         self.ime.before_frame(&mut self.events);
+        let system = crate::platform::system_config::current();
+        #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
+        let width_dp = geometry.width as f32 / geometry.density;
+        crate::platform::system_config::zoom_surface(&self.ctx, system, self.core.zoom(), width_dp);
         let zoomed = geometry.density * self.ctx.zoom_factor();
         #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
         let size = egui::vec2(geometry.width as f32, geometry.height as f32) / zoomed;
@@ -322,7 +326,6 @@ impl Session {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(geometry.density);
-        let system = crate::platform::system_config::current();
         if let Some(system) = system {
             crate::platform::system_config::follow_theme(system, &mut input);
         }
@@ -330,9 +333,6 @@ impl Session {
         let mut output = self
             .ctx
             .run_ui(input, |ui| shown = self.core.frame(ui, self.focused));
-        if let Some(system) = system {
-            crate::platform::system_config::follow_font_scale(&self.ctx, system);
-        }
         self.drew_chat = shown == Shown::Chat;
         let on = self.core.sounds();
         if std::mem::replace(&mut self.sounding, on) != on {

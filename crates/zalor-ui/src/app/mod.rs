@@ -538,6 +538,7 @@ impl UiApp {
         self.prefs = prefs.sanitized();
         self.reported_prefs = self.prefs;
         self.info_open = self.prefs.info_open;
+        crate::host::HostPrefs::shared().publish_zoom(self.prefs.zoom);
         self
     }
 
