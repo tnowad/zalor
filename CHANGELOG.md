@@ -10,7 +10,7 @@
   motion" turns it off. Run `zalor icons extract` again to get PC's own movement.
 - The palette's icons grow under the pointer.
 
-### Android
+### Android input, scanning and large screens (not tried on a real phone)
 
 - GIFs and stickers from the keyboard keep moving, and pictures and files can be pasted.
 - Drop onto a chat in the list, drag or share several selected messages, and share a text message.
