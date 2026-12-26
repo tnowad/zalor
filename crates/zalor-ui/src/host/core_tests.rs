@@ -744,7 +744,7 @@ fn where_the_microphone_cannot_be_asked_for_recording_opens_the_app() {
     assert!(surface.core.take_open_app());
     let account = model.lock().state().account().unwrap().user_id.clone();
     let want = handoff::take(account.as_str());
-    assert!(want == Some(handoff::Want::Chat(big_conv())));
+    assert_eq!(want, Some(handoff::Want::Chat(big_conv())));
 }
 
 #[test]

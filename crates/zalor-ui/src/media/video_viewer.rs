@@ -135,6 +135,7 @@ pub(crate) fn of(conv: &ConvId) -> bool {
 }
 
 /// Whether that video is playing.
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn sounds(conv: &ConvId) -> bool {
     of(conv)
         && VIEWER.with(|v| {

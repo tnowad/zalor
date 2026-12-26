@@ -427,6 +427,7 @@ pub(crate) fn forget() {
 }
 
 /// Whether this thread's deck is playing a message of `conv`.
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn sounds(conv: &zalor_model::ConvId) -> bool {
     DECK.with(|cell| {
         cell.borrow()
