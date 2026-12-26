@@ -1,7 +1,8 @@
 //! zalor in the system's file picker: the downloaded files, by date, never by chat.
 //!
 //! This is a way into the app for other apps, so it says little and fails closed. It is off
-//! until turned on for the signed-in account. What `ZalorDocuments.java` may list is the index
+//! until turned on for the signed-in account, and offers nothing while the server has ended the
+//! session or the connection was taken over. What `ZalorDocuments.java` may list is the index
 //! written here, `documents/index` in the app's private files; no index, nothing to list. There
 //! is none while the account has an app passcode, while nobody is signed in, and until the
 //! hidden chats and the chats that block sharing are known. A file of a hidden chat, of a chat
@@ -62,7 +63,14 @@ pub(super) fn signed_out(state: &State) -> bool {
 
 /// Whether it was the user who signed out, or a new sign-in is asked for: the setting goes.
 fn forget_setting(state: &State) -> bool {
-    matches!(state.session(), Session::QrLogin(_)) || state.signed_out_by_user().is_some()
+    matches!(state.session(), Session::QrLogin(_)) && !state.signing_in_again()
+        || state.signed_out_by_user().is_some()
+}
+
+/// The server ended the session or the connection was taken over: the account still shows, but
+/// its files are not offered until it is signed in again. The setting stays.
+fn revoked(state: &State) -> bool {
+    state.session_expired() || state.terminated().is_some()
 }
 
 /// What the index was made for, kept beside it: a process started without a screen must know
@@ -429,7 +437,10 @@ impl Documents {
             let mut inner = self.lock();
             inner.account.clone_from(&account);
             inner.passcode = passcode;
-            let wanted = account.is_some() && self.turned_on_for() == account && !passcode;
+            let wanted = account.is_some()
+                && self.turned_on_for() == account
+                && !passcode
+                && !revoked(state);
             if !wanted {
                 self.off(&mut inner);
             }
@@ -531,7 +542,7 @@ impl Documents {
     /// take the list away at once.
     pub(crate) fn model_changed(&self, state: &State) {
         let mut inner = self.lock();
-        if signed_out(state) {
+        if signed_out(state) || revoked(state) {
             if forget_setting(state) {
                 let _ = std::fs::remove_file(self.dir.join("on"));
             }

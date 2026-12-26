@@ -414,3 +414,50 @@ fn a_list_nothing_is_known_about_is_removed() {
     let _fresh = Documents::new(&rig.root, rig.told.clone());
     assert_eq!(rig.index(), "");
 }
+
+#[test]
+fn an_ended_session_or_a_takeover_unlists_until_the_same_account_is_back() {
+    for event in [
+        ClientEvent::SessionExpired,
+        ClientEvent::Terminated {
+            reason: "elsewhere".into(),
+        },
+    ] {
+        let mut rig = Rig::new(&format!(
+            "revoked-{}",
+            matches!(event, ClientEvent::SessionExpired)
+        ));
+        let a = rig.file("a.pdf");
+        rig.send("u:2", &[&a]);
+        rig.turn_on();
+        let id = rig.id_of("a.pdf");
+        rig.told.take();
+        rig.state.apply(event.clone());
+        // Without a frame.
+        rig.documents.model_changed(&rig.state);
+        assert_eq!(rig.index(), "");
+        assert_eq!(rig.told.take(), [(false, vec![id])]);
+        rig.frame(false);
+        assert_eq!(rig.index(), "");
+        assert!(rig.documents.turned_on_for().is_some(), "the setting stays");
+    }
+    // Signing in again after the session ended goes through the QR screen, which keeps it too.
+    let mut rig = Rig::new("relogin");
+    let a = rig.file("a.pdf");
+    rig.send("u:2", &[&a]);
+    rig.turn_on();
+    rig.state.apply(ClientEvent::SessionExpired);
+    assert!(rig.state.log_in_again().is_some());
+    rig.documents.model_changed(&rig.state);
+    rig.frame(false);
+    assert_eq!(rig.index(), "");
+    assert!(rig.documents.turned_on_for().is_some());
+    rig.state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    rig.again();
+    assert_eq!(rig.names(), ["a.pdf"]);
+}

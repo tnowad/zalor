@@ -478,6 +478,12 @@ impl State {
         self.session_expired
     }
 
+    /// Whether the QR login showing is that of an expired session: the account was not signed
+    /// out, and what it had turned on still stands.
+    pub fn signing_in_again(&self) -> bool {
+        self.kept_account.is_some()
+    }
+
     /// The "Log in" button of the expired-session prompt: starts a QR login. The account's chats
     /// stay (and stay cached) until a login brings in another account. `None` when the session
     /// has not expired.
