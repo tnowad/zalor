@@ -227,8 +227,7 @@ fn the_first_widgets_names_are_deleted() {
 /// notification would, whether the call rings or already runs.
 #[test]
 fn the_system_is_told_a_name_only_where_it_may_be_shown() {
-    let java =
-        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/CallNotify.java");
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/CallNotify.java");
     for told in ["CallTelecom.ringing(", "CallTelecom.running("] {
         let (_, rest) = java.split_once(told).expect(told);
         let call = rest.split_once(';').expect("a statement").0;
