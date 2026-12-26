@@ -142,6 +142,26 @@ Nobody has tried any of these on a phone yet.
 | N11 | Add both widgets and both Quick Settings tiles; mute with the tile and have someone message you | No message text in widgets unless switched on; no notification while muted, also with zalor closed. |
 | N12 | Long press the zalor icon, "Scan QR" | The camera opens to scan; with an app lock, only after unlocking. |
 
+## Chat heads (not tried on a phone)
+
+Settings, Notifications, "Chat heads over other apps". Use an install from the APK file, not
+`adb install`, for H1. Without an app passcode unless said otherwise.
+
+| # | Do | Expect |
+|---|---|---|
+| H1 | Turn the switch on, follow the steps shown until the permission is allowed (Android 15+: note whether "restricted setting" appeared) | The red note goes; no other question is asked. With the switch off, nothing about the permission is shown. |
+| H2 | On a chat's info panel tap "Float as chat head", then go to the home screen | A head with the chat's picture or first letter at the right edge. None while zalor is in front. |
+| H3 | Have that chat message you; float three more chats | The count appears; three heads at most, the oldest gone; a muted chat shows no count. |
+| H4 | Drag the column around and let go; fling it sideways; turn the phone; fold and unfold | It follows, snaps to an edge and keeps its edge and height; nothing ends up off screen. |
+| H5 | Drag one head onto the cross | Only that chat's head goes. |
+| H6 | Tap a head | zalor opens on that chat; the heads hide until you leave it. |
+| H7 | With TalkBack: focus a head, open its actions | It reads the name and count; open, remove and move to the other side work. |
+| H8 | Turn on "A head for new direct messages"; get a direct and a group message | Only the direct chat gets a head. |
+| H9 | With the switch on and a notification showing as a bubble before it | The bubble goes, the notification stays; new messages make no bubble. Off again: the next message can bubble. |
+| H10 | With heads showing: hide a floated chat; set a passcode; sign out or switch account; press "Disconnect" | The hidden one's head goes; then all heads go each time, and none come back by themselves. |
+| H11 | Get a call with the phone locked, and one while another app is open | No head over the call screen or the lock screen. |
+| H12 | Take the permission away in system settings while heads show | They go, and the switch in zalor turns off. |
+
 ## Sending back a report
 
 1. In zalor: Settings, Help, **Save report**. It lands in Downloads. It is one
