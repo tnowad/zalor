@@ -1225,18 +1225,14 @@ impl UiApp {
     /// When the account signs out, drops what was waiting to be sent from it: a share must not
     /// turn up for whoever signs in next.
     fn follow_account(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        Self::clean_up_departed(core);
         let account = match core.state().session() {
             Session::SignedIn(account) => Some(account.user_id.as_str().to_owned()),
             _ => None,
         };
         if self.account.is_some() && self.account != account {
-            crate::leaving::left();
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
-            discard_copies(&crate::platform::drop_shares());
-            if let Some(platform) = crate::platform::get() {
-                platform.forget_handed_out();
-            }
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
@@ -1271,6 +1267,19 @@ impl UiApp {
         self.follow_account_prefs(account.as_deref());
         self.cover_accounts(core, account.as_deref());
         self.account = account;
+    }
+
+    /// What an account that left had in the process, beside what each window holds: once,
+    /// whichever window or surface sees it first.
+    pub(crate) fn clean_up_departed(core: &mut ModelCore) {
+        if !core.take_departed() {
+            return;
+        }
+        crate::leaving::left();
+        discard_copies(&crate::platform::drop_shares());
+        if let Some(platform) = crate::platform::get() {
+            platform.forget_handed_out();
+        }
     }
 
     /// What lies over the window, plays or waits for an answer on behalf of the account that

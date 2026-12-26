@@ -121,6 +121,10 @@ pub struct ModelCore {
     /// When chats nobody opened were last let go of their old messages, in ms.
     trimmed_at: Option<i64>,
     accounts: crate::app::account_watch::AccountWatch,
+    /// The account signed in at the last look, and whether one left that nobody has cleaned
+    /// up after yet ([`Self::take_departed`]).
+    signed_in_as: Option<zalor_model::UserId>,
+    departed: bool,
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
     /// Tells the reminder thread when to look next; `None` where there is none.
@@ -345,6 +349,26 @@ impl ModelCore {
     fn look_at_account(&mut self) {
         let account = self.state.account().map(|a| a.user_id.as_str());
         self.accounts.look(account);
+        self.note_departure();
+    }
+
+    fn note_departure(&mut self) {
+        let now = match self.state.session() {
+            zalor_model::Session::SignedIn(account) => Some(&account.user_id),
+            _ => None,
+        };
+        if self.signed_in_as.as_ref() != now {
+            self.departed |= self.signed_in_as.is_some();
+            self.signed_in_as = now.cloned();
+        }
+    }
+
+    /// Whether an account left since this was last asked. Answered yes once in the process,
+    /// whichever window or surface asks first: what is to be cleaned up for the whole process
+    /// is cleaned up by it.
+    pub(crate) fn take_departed(&mut self) -> bool {
+        self.note_departure();
+        std::mem::take(&mut self.departed)
     }
 
     /// [`Self::apply`] without the status: a batch builds one for all its notices.
@@ -914,6 +938,8 @@ impl SharedModel {
             max_events_per_batch: options.max_events_per_batch,
             trimmed_at: None,
             accounts: crate::app::account_watch::AccountWatch::default(),
+            signed_in_as: None,
+            departed: false,
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             mutes: crate::mute::MuteList::default(),

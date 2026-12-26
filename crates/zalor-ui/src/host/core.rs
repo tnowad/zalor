@@ -99,6 +99,13 @@ pub struct SurfaceCore {
 
 impl SurfaceCore {
     pub fn new(model: SharedModel, conv: ConvId, prefs: HostPrefs) -> Self {
+        // Its chat is this account's, though nothing has been drawn yet: conversation ids
+        // repeat across accounts.
+        let account = model
+            .lock()
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned());
         Self {
             id: next_id(),
             app: UiApp::follower(model.clone()),
@@ -106,7 +113,7 @@ impl SurfaceCore {
             conv,
             prefs,
             applied: None,
-            account: None,
+            account,
             prepared: false,
         }
     }
@@ -126,6 +133,8 @@ impl SurfaceCore {
         }
         let model = self.model.clone();
         let mut core = model.lock();
+        // With no main window drawing, nobody else would.
+        UiApp::clean_up_departed(&mut core);
         match self.gate(core.state()) {
             Ok((user, revision, prefs)) => {
                 let now = (revision, user);
@@ -147,6 +156,11 @@ impl SurfaceCore {
                 Shown::Chat
             }
             Err(why) => {
+                if why == Blocked::AccountGone {
+                    // The deck is this thread's: what the account played stops here.
+                    crate::voice::forget();
+                    crate::msg_select::forget(&ctx);
+                }
                 core.forget_surface(self.id);
                 drop(core);
                 egui::CentralPanel::default().show(ui, |_| {});

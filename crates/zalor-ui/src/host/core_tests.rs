@@ -342,3 +342,28 @@ fn every_surface_and_a_popout_keep_their_own_chat_watched() {
     assert_eq!(arrive_in(&big_conv()), 1);
     assert!(!model.lock().status().attended());
 }
+
+#[test]
+fn signing_out_closes_every_surface_and_is_cleaned_up_once() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let host = published(&AppPrefs::default());
+    let mut first = surface(&model, &host);
+    let mut second = surface(&model, &host);
+    first.settled();
+    assert!(!model.lock().take_departed());
+    model.lock().apply(ClientEvent::LoggedOut { reason: None });
+    let departed = model.lock().take_departed();
+    assert!(departed);
+    assert!(!model.lock().take_departed());
+    // The one that never drew was made for that account too.
+    for surface in [&mut first, &mut second] {
+        let (shown, texts) = surface.frame(Vec::new(), true);
+        assert_eq!(texts, Vec::<String>::new());
+        assert!(
+            matches!(shown, Shown::Blank(Blocked::AccountGone)),
+            "{shown:?}"
+        );
+    }
+    assert!(Blocked::AccountGone.closes());
+}
