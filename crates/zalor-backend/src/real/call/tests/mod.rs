@@ -9,6 +9,7 @@ mod devices;
 mod group;
 mod soak;
 mod video;
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -48,6 +49,23 @@ fn conv_for(id: &str) -> ConvId {
     ConvId::new(format!("u:{id}"))
 }
 
+/// The next datagram; `None` when the socket is of no more use. Windows reports here the "port
+/// unreachable" that an earlier send drew from a socket closed since: that ends nothing, and a
+/// fake that stopped at it would leave the call silent for good.
+async fn next_datagram(socket: &UdpSocket, buf: &mut [u8]) -> Option<(usize, SocketAddr)> {
+    loop {
+        match socket.recv_from(buf).await {
+            Ok(got) => return Some(got),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused
+                ) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Answers `InitZRTP` with a token, sends audio (type 3) and video (13) back down (4, 14), and
 /// RTCP (5, 15) back as it is.
 async fn fake_relay() -> SocketAddr {
@@ -55,7 +73,7 @@ async fn fake_relay() -> SocketAddr {
     let addr = socket.local_addr().unwrap();
     tokio::spawn(async move {
         let mut buf = vec![0u8; 2048];
-        while let Ok((n, from)) = socket.recv_from(&mut buf).await {
+        while let Some((n, from)) = next_datagram(&socket, &mut buf).await {
             let reply = match zrtp::unwrap_packet(&buf[..n]) {
                 Some(Packet::Control(cp))
                     if cp.header.cmd == command::INIT_CALL_CALLER
@@ -153,9 +171,9 @@ impl FakeSfu {
                         let _ = socket.send_to(&data, to).await;
                         continue;
                     }
-                    got = socket.recv_from(&mut buf) => match got {
-                        Ok(got) => got,
-                        Err(_) => break,
+                    got = next_datagram(&socket, &mut buf) => match got {
+                        Some(got) => got,
+                        None => break,
                     },
                 };
                 let note = |s: Seen| seen.lock().unwrap_or_else(PoisonError::into_inner).push(s);
