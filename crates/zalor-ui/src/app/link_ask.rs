@@ -59,8 +59,10 @@ pub(crate) fn may_call(state: &State, conv: &ConvId) -> bool {
 pub(super) struct CallAsk(Option<ConvId>);
 
 impl CallAsk {
+    /// Ignored while a question is pending: the person asked about never changes under the
+    /// user's finger.
     pub(super) fn ask(&mut self, conv: ConvId) {
-        self.0 = Some(conv);
+        self.0.get_or_insert(conv);
     }
 
     /// Draws the question; returns the chat to call once confirmed.
@@ -101,6 +103,14 @@ mod call_tests {
     use zalor_model::{Account, ClientEvent, Conversation, ListEvent, UserId};
 
     use super::*;
+
+    #[test]
+    fn a_second_call_link_does_not_change_who_is_asked_about() {
+        let mut ask = CallAsk::default();
+        ask.ask(ConvId::new("u:2"));
+        ask.ask(ConvId::new("u:3"));
+        assert_eq!(ask.0, Some(ConvId::new("u:2")));
+    }
 
     #[test]
     fn a_call_shortcut_is_only_for_a_persons_chat_that_is_not_hidden() {
