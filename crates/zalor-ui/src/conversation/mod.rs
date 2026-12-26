@@ -174,8 +174,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         actions.extend(avatar_click(ui, c, center, avatar));
     }
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
-    // Ringing needs the main window.
-    let calls = has_calls(c) && !crate::host::on_surface(ui.ctx());
+    let calls = has_calls(c);
     let text_left = rect.min.x + if avatar > 0.0 { avatar + 12.0 } else { 0.0 };
     // Room for the end-to-end encryption lock after the name.
     let lock_room = if state.e2ee(&c.id).is_some() {

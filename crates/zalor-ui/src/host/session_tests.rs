@@ -45,6 +45,14 @@ impl SurfaceSink for Sink {
     fn failed(&mut self) {
         self.say("failed".to_owned());
     }
+
+    fn backable(&mut self, can: bool) {
+        self.say(format!("backable {can}"));
+    }
+
+    fn open_app(&mut self) {
+        self.say("open app".to_owned());
+    }
 }
 
 const GEOMETRY: Geometry = Geometry {

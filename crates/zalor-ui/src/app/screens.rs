@@ -694,6 +694,12 @@ impl UiApp {
             .show(ui, |ui| {
                 self.attach.show(ui, core, conv);
                 for action in self.conversation.show(ui, core.state(), conv, chrome) {
+                    if crate::host::on_surface(ui.ctx())
+                        && let Some(want) = super::handoff::needs_window(&action, conv)
+                    {
+                        self.surface_want = Some(want);
+                        continue;
+                    }
                     let command = match action {
                         ConversationAction::Composer(out) => {
                             let ctx = ui.ctx().clone();

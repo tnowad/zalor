@@ -1,6 +1,7 @@
 package io.github.tnowad.zalor;
 
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -30,6 +31,14 @@ final class ZalorSurfaceView extends FrameLayout {
 
         /** It cannot be drawn: show something else. */
         void failed();
+
+        /** The app's own window was opened for something asked here. */
+        default void openedApp() {
+        }
+
+        /** Whether {@link ZalorSurfaceView#back} now has something to close. */
+        default void backChanged(boolean can) {
+        }
     }
 
     private static native long nativeOpen(
@@ -50,6 +59,8 @@ final class ZalorSurfaceView extends FrameLayout {
 
     private static native void nativeTouch(long handle, int action, int finger, float x, float y);
 
+    private static native void nativeBack(long handle);
+
     private static native void nativeFocus(long handle, boolean focused);
 
     private static native void nativeImeState(
@@ -62,6 +73,7 @@ final class ZalorSurfaceView extends FrameLayout {
     private static native void nativeAsk(long handle, int id, int ask, String text);
 
     private final Listener listener;
+    private boolean canBack;
     private final Screen screen;
     private final ImeView ime;
     private final InputLayer reader;
@@ -134,6 +146,22 @@ final class ZalorSurfaceView extends FrameLayout {
         if (handle != 0) {
             nativeFocus(handle, focused);
         }
+    }
+
+    /** Back: closes what is open inside the chat. False when nothing is. */
+    boolean back() {
+        if (handle == 0 || !canBack) {
+            return false;
+        }
+        nativeBack(handle);
+        return true;
+    }
+
+    public void backable(boolean can) {
+        post(() -> {
+            canBack = can;
+            listener.backChanged(can);
+        });
     }
 
     /** The system is short of memory. */
@@ -282,5 +310,13 @@ final class ZalorSurfaceView extends FrameLayout {
 
     public void failed() {
         post(listener::failed);
+    }
+
+    public void openApp() {
+        post(() -> {
+            getContext().startActivity(new Intent(getContext(), ZalorActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            listener.openedApp();
+        });
     }
 }

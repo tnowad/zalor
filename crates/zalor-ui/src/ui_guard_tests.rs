@@ -299,6 +299,8 @@ const SENDERS: &[(&str, usize)] = &[
     ("app/actions.rs", 3),
     // "Send to...": the files and the text, after its Send.
     ("app/desktop.rs", 2),
+    // A call asked for on a chat bubble, after the window's own "Call" question.
+    ("app/handoff.rs", 2),
     // The call buttons, retry, a reaction, "Save to My Documents" and the forward dialog's Send.
     ("app/screens.rs", 10),
     // The picture and video editors' Send.

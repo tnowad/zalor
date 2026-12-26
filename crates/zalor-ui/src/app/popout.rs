@@ -8,6 +8,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use crate::composer::Composer;
+use crate::contacts::ContactsAction;
+use crate::host::handoff::Want;
 use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
@@ -349,13 +351,40 @@ impl UiApp {
         core.dispatch_all(commands);
         self.popout_body(ui, core, conv);
         self.report_composer(core, by, conv);
+        let before = core.state().active().cloned();
         self.surface_dialogs(&ctx, core);
+        if core.state().active() != before.as_ref() {
+            self.stay_on(core, conv, before);
+        }
         let fetches = crate::media::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(&ctx, core.state_mut());
         core.dispatch_all(fetches);
+        // Cards' layouts are asked for and parsed by the thread that draws them.
+        let widgets = crate::widget_card::revision();
+        let fetches = crate::widget_card::after_frame(core.state_mut());
+        if widgets != crate::widget_card::revision() {
+            ctx.request_repaint();
+        }
+        core.dispatch_all(fetches);
+        // Videos do not play by themselves here: what the log noted is let go.
+        crate::media::autoplay::discard_wanted();
+    }
+
+    /// Something drawn on this surface opened another chat: the main window shows that one, and
+    /// the open conversation is `before` again.
+    fn stay_on(&mut self, core: &mut ModelCore, conv: &ConvId, before: Option<ConvId>) {
+        if let Some(other) = core.state().active().filter(|other| *other != conv) {
+            self.surface_want = Some(Want::Chat(other.clone()));
+        }
+        core.state_mut().swap_active(before);
+    }
+
+    /// What this app's surface wants of the main window, once.
+    pub(crate) fn take_surface_want(&mut self) -> Option<Want> {
+        self.surface_want.take()
     }
 
     /// What the chat opens over itself and the main window's screens would draw: on a surface
@@ -373,6 +402,31 @@ impl UiApp {
         }
         if let Some(action) = image_viewer::show(ctx, core.state()) {
             self.viewer_action(action, core);
+        }
+        if let Some((url, name)) = self
+            .open_gate
+            .show(ctx, &mut self.app_prefs.files, core.state())
+        {
+            let command = core.state_mut().open_file(&url, &name);
+            core.dispatch_all(command);
+        }
+        // Before the dialogs that take `zalo.me` links.
+        self.qr_scan.show(ctx);
+        self.invite.show(ctx, core);
+        if let Some(of) = self.invite.take_copy() {
+            self.surface_want = Some(Want::CopyGroup(of));
+        }
+        if let Some(user) = self.invite.take_create_with() {
+            self.surface_want = Some(Want::GroupWith(user));
+        }
+        crate::ocr::dialog::show(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let commands = self.file_jobs.poll(ctx, core.state_mut());
+            core.dispatch_all(commands);
+        }
+        if let Some(other) = self.contacts.dialog(ctx, core) {
+            self.surface_want = Some(Want::Chat(other));
         }
         self.tidy_sent(ctx, core);
     }
@@ -404,14 +458,22 @@ impl UiApp {
             self.pending_jump = None;
             ui.ctx().request_repaint();
         }
+        let surface = crate::host::on_surface(ui.ctx());
         match self.card_actions.show(ui.ctx(), core, &mut self.contacts) {
             Some(crate::card_actions::Nav::Messages) => self.section = Section::Messages,
+            // The search's answer is on a page of the main window.
+            Some(crate::card_actions::Nav::Contacts) if surface => {
+                let find = ContactsAction::Find(self.contacts.typed_phone().to_owned());
+                self.surface_want = Some(Want::Contacts(find));
+            }
             Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,
             None => {}
         }
         crate::modal::restore_focus(ui.ctx());
-        // An action above may have opened another chat in the main window: that one stays.
-        if core.state().active() == Some(conv) {
+        if surface {
+            self.stay_on(core, conv, before);
+        } else if core.state().active() == Some(conv) {
+            // An action above may have opened another chat in the main window: that one stays.
             core.state_mut().swap_active(before);
         }
         #[cfg(not(target_arch = "wasm32"))]

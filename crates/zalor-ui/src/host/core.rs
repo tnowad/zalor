@@ -6,8 +6,8 @@ use egui::{Context, Ui};
 use zalor_model::{ConvId, Session, State, SurfaceId};
 
 use super::HostPrefs;
-use super::SurfaceChange;
-use crate::app::UiApp;
+use super::{SurfaceChange, handoff};
+use crate::app::{Layer, UiApp};
 use crate::app_lock_ui;
 use crate::app_prefs::AppPrefs;
 use crate::model::SharedModel;
@@ -108,6 +108,10 @@ pub struct SurfaceCore {
     /// Whose chat this is, once shown.
     account: Option<String>,
     prepared: bool,
+    /// Something was left for the main window: the host is to open the app.
+    open_app: bool,
+    /// What Back would close here, as of the last frame.
+    top: Option<Layer>,
 }
 
 impl SurfaceCore {
@@ -135,6 +139,8 @@ impl SurfaceCore {
             given: None,
             account,
             prepared: false,
+            open_app: false,
+            top: None,
         }
     }
 
@@ -191,6 +197,13 @@ impl SurfaceCore {
                 }
                 self.app
                     .surface_draw(ui, &mut core, self.id, &self.conv, in_front);
+                if let Some(want) = self.app.take_surface_want()
+                    && let Some(account) = &self.account
+                {
+                    handoff::put(account, want);
+                    self.open_app = true;
+                }
+                self.top = self.app.surface_top(&ctx, &mut core, &self.conv);
                 let change = self
                     .given
                     .as_deref()
@@ -216,6 +229,7 @@ impl SurfaceCore {
                     self.app.surface_rest(&mut core, self.id, &self.conv);
                 }
                 core.forget_surface(self.id);
+                self.top = None;
                 drop(core);
                 egui::CentralPanel::default().show(ui, |_| {});
                 Shown::Blank(why)
@@ -226,6 +240,26 @@ impl SurfaceCore {
     #[cfg(test)]
     pub(crate) fn app(&mut self) -> &mut UiApp {
         &mut self.app
+    }
+
+    /// Whether Back has something to close here.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.top.is_some()
+    }
+
+    /// Closes what Back closes. True when the key is to reach what is open as Escape.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn back(&mut self, ctx: &Context) -> bool {
+        self.top
+            .take()
+            .is_some_and(|top| self.app.surface_back(ctx, top))
+    }
+
+    /// Whether the app is to be opened for something asked here, once.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn take_open_app(&mut self) -> bool {
+        std::mem::take(&mut self.open_app)
     }
 
     /// A setting changed in this surface: the others see it, and the owner saves it.
@@ -265,6 +299,9 @@ impl SurfaceCore {
             super::mark_surface(ctx);
             crate::fonts::install(ctx);
             crate::theme::apply(ctx);
+            if crate::platform::budget::low_memory() {
+                crate::look::set_light(ctx);
+            }
         }
     }
 }
