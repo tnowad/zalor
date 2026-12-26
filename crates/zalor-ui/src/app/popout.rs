@@ -324,7 +324,7 @@ impl UiApp {
     pub(crate) fn surface_call(&mut self) {
         let composer = self.conversation.composer_mut();
         // Once: holding what is kept already would take back the question about discarding it.
-        if composer.mic_live() {
+        if composer.mic_live() || composer.preview_playing() {
             composer.hold_recording();
         }
     }

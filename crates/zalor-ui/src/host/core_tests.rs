@@ -986,6 +986,21 @@ fn back_asks_about_a_kept_recording_while_a_call_runs() {
 }
 
 #[test]
+fn a_call_stops_the_preview_of_a_kept_recording() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    let composer = surface.core.app().composer_mut();
+    composer.click_record_for_test(&big_conv());
+    composer.play_preview_for_test();
+    assert!(composer.preview_playing());
+    model.lock().state_mut().start_call(&big_conv());
+    surface.frame(Vec::new(), true);
+    assert!(!surface.core.app().composer_mut().preview_playing());
+}
+
+#[test]
 fn text_typed_on_a_surface_is_not_saved_into_another_account_s_draft() {
     says_unlocked();
     let (model, _commands) = model();

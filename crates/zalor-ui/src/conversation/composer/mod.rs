@@ -652,6 +652,11 @@ impl Composer {
         self.voice.is_live()
     }
 
+    /// Whether a kept recording is being listened to.
+    pub fn preview_playing(&self) -> bool {
+        self.voice.preview_playing()
+    }
+
     /// Whether there is a recording (live or kept) in any conversation.
     pub fn has_recording(&self) -> bool {
         self.voice.is_recording()
