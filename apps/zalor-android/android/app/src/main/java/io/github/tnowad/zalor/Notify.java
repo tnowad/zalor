@@ -72,7 +72,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private static final int ID_SUMMARY = 2;
     static final int ID_SERVICE = 4;
     private static final int ID_BACKUP = 6;
-    private static final int ID_TRANSFERS = 7;
+    private static final int ID_TRANSFERS = 9;
     private static final String CHANNEL_TRANSFERS = "transfers";
 
     /**
