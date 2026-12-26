@@ -28,12 +28,16 @@ public final class HeadFiles {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    HeadFiles(Context context) {
+    /** The chat of the head, which its results are for. */
+    private final String conv;
+
+    HeadFiles(Context context, String conv) {
         this.context = context;
+        this.conv = conv;
     }
 
     private void act(Consumer<FileActions> what) {
-        main.post(() -> HeadTrampolineActivity.run(context, what));
+        main.post(() -> HeadTrampolineActivity.run(context, conv, what));
     }
 
     public void pick(int request, int kind) {
@@ -119,7 +123,9 @@ public final class HeadFiles {
     public void speak(String text) {}
 
     /** The question this guards is only drawn in the main window. */
-    public void hideOverlays(boolean on) {}
+    public boolean hideOverlays(boolean on) {
+        return false;
+    }
 
     public int textActions() {
         return 0;

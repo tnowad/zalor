@@ -16,7 +16,7 @@ use zalor_ui::platform::drop_target;
 use zalor_ui::platform::system_config::{self, SystemConfig};
 use zalor_ui::platform::{
     CalendarEvent, ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri,
-    deliver, safe_file_name, set_platform, shared_text, wake,
+    deliver, deliver_notice, safe_file_name, set_platform, shared_text, wake,
 };
 
 /// The pickers still open, by request number.
@@ -174,10 +174,40 @@ fn set_front<'local>(mut env: EnvUnowned<'local>, files: &JObject<'local>, in_fr
     .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
+/// Runs `call` with the main activity's `FileActions`, where there is an activity.
+#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+fn with_main(call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<(), jni::errors::Error>) {
+    let Some(app) = crate::runtime::current_app() else {
+        return;
+    };
+    // SAFETY: the VM pointer is the process's Java VM.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        // SAFETY: the activity is a global reference that outlives `android_main`; a
+        // `JObject` does not delete it.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let done = env
+            .call_method(
+                &activity,
+                jni_str!("files"),
+                jni_sig!(() -> io.github.tnowad.zalor.FileActions),
+                &[],
+            )
+            .and_then(jni::objects::JValueOwned::l)
+            .and_then(|files| call(env, &files));
+        if done.is_err() {
+            env.exception_clear();
+        }
+        done
+    });
+    if done.is_err() {
+        log::warn!("a system action failed");
+    }
+}
+
 impl Android {
     /// Runs `call` with the `FileActions` of whoever is in front. A failure is logged without its details,
     /// which may quote a path or a link.
-    #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
     #[expect(
         clippy::unused_self,
         reason = "the handle holds no activity of its own"
@@ -202,32 +232,7 @@ impl Android {
             }
             return;
         }
-        let Some(app) = crate::runtime::current_app() else {
-            return;
-        };
-        // SAFETY: the VM pointer is the process's Java VM.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-        let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-            // SAFETY: the activity is a global reference that outlives `android_main`; a
-            // `JObject` does not delete it.
-            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-            let done = env
-                .call_method(
-                    &activity,
-                    jni_str!("files"),
-                    jni_sig!(() -> io.github.tnowad.zalor.FileActions),
-                    &[],
-                )
-                .and_then(jni::objects::JValueOwned::l)
-                .and_then(|files| call(env, &files));
-            if done.is_err() {
-                env.exception_clear();
-            }
-            done
-        });
-        if done.is_err() {
-            log::warn!("a system action failed");
-        }
+        with_main(call);
     }
 
     /// `FileActions.<method>(String)`.
@@ -417,16 +422,21 @@ impl Platform for Android {
         text
     }
 
-    fn hide_overlays(&self, on: bool) {
-        self.with_files(|env, files| {
-            env.call_method(
-                files,
-                jni_str!("hideOverlays"),
-                jni_sig!("(Z)V"),
-                &[JValue::Bool(on)],
-            )?;
+    /// The main window's `FileActions` alone: a bubble or head in front has no such question.
+    fn hide_overlays(&self, on: bool) -> bool {
+        let mut done = false;
+        with_main(|env, files| {
+            done = env
+                .call_method(
+                    files,
+                    jni_str!("hideOverlays"),
+                    jni_sig!("(Z)Z"),
+                    &[JValue::Bool(on)],
+                )?
+                .z()?;
             Ok(())
         });
+        done
     }
 
     fn discard(&self, files: &[PathBuf]) {
@@ -577,18 +587,29 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeNotice<'local>(
-    _env: EnvUnowned<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
+    from: JString<'local>,
     notice: i32,
 ) {
-    deliver(Incoming::Notice(match notice {
-        0 => Notice::Saved,
-        1 => Notice::SaveFailed,
-        2 => Notice::Refused,
-        4 => Notice::TooLarge,
-        5 => Notice::NotAttached,
-        _ => Notice::NoApp,
-    }));
+    env.with_env(|env| {
+        let chat = if from.is_null() {
+            None
+        } else {
+            Some(zalor_model::ConvId::new(from.try_to_string(env)?))
+        };
+        let notice = match notice {
+            0 => Notice::Saved,
+            1 => Notice::SaveFailed,
+            2 => Notice::Refused,
+            4 => Notice::TooLarge,
+            5 => Notice::NotAttached,
+            _ => Notice::NoApp,
+        };
+        deliver_notice(chat, notice);
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

@@ -30,6 +30,7 @@ public final class HeadTrampolineActivity extends Activity {
     /** Whether an answer is waited for, across a recreation. */
     private static final String PICKING = "picking";
     private static final String CODE = "code";
+    private static final String FROM = "from";
     /** A copy that takes longer is left to fail, and the user is told. */
     private static final long HOLD_AT_MOST = 5 * 60_000;
 
@@ -50,8 +51,12 @@ public final class HeadTrampolineActivity extends Activity {
         finish();
     };
 
-    /** Main thread. */
-    static void run(Context context, Consumer<FileActions> what) {
+    /** Main thread. {@code from}: the chat whose head asks. */
+    static void run(Context context, String from, Consumer<FileActions> asked) {
+        Consumer<FileActions> what = files -> {
+            files.from = from;
+            asked.accept(files);
+        };
         WAITING.add(what);
         try {
             context.startActivity(new Intent(context, HeadTrampolineActivity.class)
@@ -60,7 +65,7 @@ public final class HeadTrampolineActivity extends Activity {
                             | Intent.FLAG_ACTIVITY_NO_ANIMATION));
         } catch (RuntimeException e) {
             WAITING.remove(what);
-            FileActions.couldNotStart();
+            FileActions.couldNotStart(from);
             Log.w(TAG, "cannot leave the panel: " + e.getClass().getSimpleName());
         }
     }
@@ -96,6 +101,7 @@ public final class HeadTrampolineActivity extends Activity {
             return;
         }
         files = new FileActions(this);
+        files.from = saved == null ? null : saved.getString(FROM);
         picking = saved != null && saved.getBoolean(PICKING);
         code = saved == null ? 0 : saved.getInt(CODE);
         Consumer<FileActions> what = saved == null ? WAITING.poll() : null;
@@ -152,6 +158,7 @@ public final class HeadTrampolineActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putBoolean(PICKING, picking);
         out.putInt(CODE, code);
+        out.putString(FROM, files == null ? null : files.from);
     }
 
     @Override

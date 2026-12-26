@@ -128,8 +128,11 @@ pub trait Platform: Send + Sync {
     fn forget_handed_out(&self) {}
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
-    /// Keeps other apps' windows off zalor's while a question must be read as it is drawn.
-    fn hide_overlays(&self, _on: bool) {}
+    /// Keeps other apps' windows off the main window while a question must be read as it is
+    /// drawn. False where nothing was done.
+    fn hide_overlays(&self, _on: bool) -> bool {
+        false
+    }
 }
 
 static PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();
@@ -174,6 +177,10 @@ pub enum Notice {
     NotAttached,
     /// A save, open or share was dropped because its chat view closed first.
     NotDone,
+    /// Files that waited for their chat too long, or were too large to keep, were removed.
+    NotKept,
+    /// A picture was copied.
+    Copied,
 }
 
 impl Notice {
@@ -187,6 +194,8 @@ impl Notice {
             Self::TooLarge => "platform.too_large",
             Self::NotAttached => "platform.not_attached",
             Self::NotDone => "platform.not_done",
+            Self::NotKept => "platform.not_kept",
+            Self::Copied => "files.image_copied",
         })
     }
 }
@@ -282,14 +291,12 @@ struct Inbox {
     images: Vec<Arc<egui::ColorImage>>,
     /// What [`Incoming::Inserted`] brought, with when it did.
     inserted: Vec<(Vec<PathBuf>, i64)>,
-    notices: Vec<Notice>,
 }
 
 static INBOX: Mutex<Inbox> = Mutex::new(Inbox {
     shares: Shares(Vec::new()),
     images: Vec::new(),
     inserted: Vec::new(),
-    notices: Vec::new(),
 });
 
 fn inbox() -> std::sync::MutexGuard<'static, Inbox> {
@@ -383,10 +390,10 @@ pub fn deliver(incoming: Incoming) {
         }
         Incoming::PastedImage(bytes) => match decode_pasted(&bytes) {
             Some(image) => inbox().images.push(Arc::new(image)),
-            None => inbox().notices.push(Notice::Refused),
+            None => with_notices(|n| n.push(None, Notice::Refused)),
         },
         Incoming::Inserted(files) => deliver_inserted(files),
-        Incoming::Notice(notice) => inbox().notices.push(notice),
+        Incoming::Notice(notice) => with_notices(|n| n.push(None, notice)),
     }
     wake();
 }
@@ -444,9 +451,110 @@ pub(crate) fn drop_shares() -> Vec<PathBuf> {
     files
 }
 
+/// The most notices kept.
+const NOTICES: usize = 16;
+
+struct Told {
+    /// The chat whose own window (a head or bubble) caused it; `None` for the main window's.
+    chat: Option<ConvId>,
+    notice: Notice,
+    /// The main window has shown it.
+    in_main: bool,
+}
+
+/// The notices not dealt with. The main window shows every one once; a chat's own window shows
+/// those it caused until they are dismissed there, whatever the main window did with them.
+#[derive(Default)]
+struct Notices(Vec<Told>);
+
+impl Notices {
+    fn push(&mut self, chat: Option<ConvId>, notice: Notice) {
+        self.0.retain(|t| t.chat != chat || t.notice != notice);
+        self.0.push(Told {
+            chat,
+            notice,
+            in_main: false,
+        });
+        let over = self.0.len().saturating_sub(NOTICES);
+        self.0.drain(..over);
+    }
+
+    fn take_for_main(&mut self) -> Vec<Notice> {
+        let new = self.0.iter_mut().filter(|t| !t.in_main);
+        let taken = new
+            .map(|t| {
+                t.in_main = true;
+                t.notice
+            })
+            .collect();
+        self.0.retain(|t| t.chat.is_some());
+        taken
+    }
+
+    fn of(&self, chat: &ConvId) -> Vec<Notice> {
+        let own = self.0.iter().filter(|t| t.chat.as_ref() == Some(chat));
+        own.map(|t| t.notice).collect()
+    }
+
+    /// Dismissed in `chat`'s own window: the main window still shows what it has not.
+    fn dismiss(&mut self, chat: &ConvId) {
+        self.0
+            .retain(|t| t.chat.as_ref() != Some(chat) || !t.in_main);
+        for told in &mut self.0 {
+            if told.chat.as_ref() == Some(chat) {
+                told.chat = None;
+            }
+        }
+    }
+
+    /// Conversation ids repeat across accounts.
+    fn forget_chats(&mut self) {
+        self.0.retain(|t| t.chat.is_none());
+    }
+}
+
+/// The process's. Tests run side by side: each thread has its own.
+fn with_notices<R>(f: impl FnOnce(&mut Notices) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        static NOTICES_KEPT: std::sync::Mutex<Notices> = std::sync::Mutex::new(Notices(Vec::new()));
+        f(&mut NOTICES_KEPT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+    #[cfg(test)]
+    {
+        thread_local! {
+            static NOTICES_KEPT: std::cell::RefCell<Notices> =
+                const { std::cell::RefCell::new(Notices(Vec::new())) };
+        }
+        NOTICES_KEPT.with_borrow_mut(f)
+    }
+}
+
+/// [`Incoming::Notice`] with where it was caused. Callable from any thread.
+pub fn deliver_notice(chat: Option<ConvId>, notice: Notice) {
+    with_notices(|n| n.push(chat, notice));
+    wake();
+}
+
+/// What the main window has not shown yet.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn take_notices() -> Vec<Notice> {
-    std::mem::take(&mut inbox().notices)
+    with_notices(Notices::take_for_main)
+}
+
+/// What `chat`'s own window shows.
+pub(crate) fn notices_of(chat: &ConvId) -> Vec<Notice> {
+    with_notices(|n| n.of(chat))
+}
+
+pub(crate) fn dismiss_notices(chat: &ConvId) {
+    with_notices(|n| n.dismiss(chat));
+}
+
+pub(crate) fn forget_chat_notices() {
+    with_notices(Notices::forget_chats);
 }
 
 /// The pictures pasted since the last frame, as egui's paste events.

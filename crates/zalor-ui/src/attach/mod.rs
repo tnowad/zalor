@@ -51,11 +51,13 @@ use egui::{ViewportCommand, ViewportId};
 use zalor_model::{Command, ConvId, State};
 
 use crate::model::ModelCore;
+use crate::platform::Notice;
 use crate::{icons, theme, time_fmt, widgets};
 use capture::ScreenCapture;
 use dialogs::{BankDialog, BankOutcome, ContactOutcome, ContactPicker, CropDialog, CropOutcome};
 pub(crate) use editing::take_edited;
 pub(crate) use parked::drop_all as drop_parked;
+pub(crate) use parked::sweep as sweep_parked;
 use pick::{MAX_PER_SEND, PickKind};
 use store::{Prefs, PrefsStore};
 
@@ -287,6 +289,8 @@ impl AttachUi {
     pub(crate) fn forget(&mut self) {
         self.refuse_picks();
         parked::drop_all();
+        // The chats' notices are the account's.
+        crate::platform::forget_chat_notices();
         self.shot = (None, Shot::Idle);
         self.contacts = None;
         self.docs = None;
@@ -299,26 +303,51 @@ impl AttachUi {
     fn take_picks(&mut self) -> Vec<parked::Held> {
         let pickers = std::mem::take(&mut self.dialogs)
             .into_iter()
-            .map(|(conv, kind, rx)| parked::Held::Picker(conv, kind, rx));
+            .map(|(conv, kind, rx)| parked::Held::Picker(conv, kind, rx, None));
         let questions = self.asked.take().into_iter().chain(self.later.drain(..));
-        pickers
+        let mut held: Vec<_> = pickers
             .chain(questions.map(parked::Held::Question))
-            .collect()
+            .collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_prepared(&mut held);
+        held
+    }
+
+    /// The files past the question: a send still being prepared cannot wait, as it would go out
+    /// by surprise later; the question about their details can.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_prepared(&mut self, held: &mut Vec<parked::Held>) {
+        held.extend(self.asking.drain(..).map(parked::Held::Details));
+        held.extend(self.probing.drain(..).map(videos::Probe::lost));
+        let open = [
+            self.video_edit.take().map(|edit| edit.conv().clone()),
+            self.editing.take().map(|editing| editing.conv().clone()),
+            self.scanning.take().map(|(conv, _)| conv),
+        ];
+        held.extend(
+            open.into_iter()
+                .flatten()
+                .map(|conv| parked::Held::Lost(conv, Vec::new())),
+        );
     }
 
     /// Drops what was picked and not sent, and says so.
     pub(crate) fn refuse_picks(&mut self) {
         let held = self.take_picks();
-        parked::refuse(held);
+        parked::refuse(held, Notice::NotAttached, false);
     }
 
-    /// The view is going away while `account` may still have it: what was picked waits for the
+    /// The view is going away while `account` may still have it: what can wait does, for the
     /// next view of its chat.
     pub(crate) fn park_picks(&mut self) {
-        let held = self.take_picks();
+        let (lost, held): (Vec<_>, Vec<_>) = self
+            .take_picks()
+            .into_iter()
+            .partition(|held| matches!(held, parked::Held::Lost(..)));
+        parked::refuse(lost, Notice::NotAttached, true);
         match &self.account {
             Some(account) => parked::park(&zalor_model::UserId::new(account.as_str()), held),
-            None => parked::refuse(held),
+            None => parked::refuse(held, Notice::NotAttached, false),
         }
     }
 
@@ -326,8 +355,19 @@ impl AttachUi {
     fn claim_picks(&mut self, state: &State, conv: &ConvId) {
         for held in parked::claim(state, conv) {
             match held {
-                parked::Held::Picker(conv, kind, rx) => self.dialogs.push((conv, kind, rx)),
+                parked::Held::Picker(conv, kind, rx, answer) => {
+                    // An answer already taken from the picker is given again.
+                    let rx = answer.map_or(rx, |paths| {
+                        let (tx, rx) = mpsc::channel();
+                        let _ = tx.send(paths);
+                        rx
+                    });
+                    self.dialogs.push((conv, kind, rx));
+                }
                 parked::Held::Question(asked) => self.later.push_back(asked),
+                #[cfg(not(target_arch = "wasm32"))]
+                parked::Held::Details(asking) => self.asking.push(asking),
+                parked::Held::Lost(..) => {}
             }
         }
     }

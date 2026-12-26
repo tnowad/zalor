@@ -60,7 +60,7 @@ use egui::Context;
 use zalor_model::{AdminCommand, Command, ConvId, State, UserId};
 
 use crate::i18n::{t, tf};
-use crate::platform::{ExportTo, Platform};
+use crate::platform::{ExportTo, Notice, Platform};
 
 /// What the context menu asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +123,9 @@ pub struct FileJobs {
     platform: Option<Arc<dyn Platform>>,
     dialogs: Vec<(String, String, Receiver<SaveAnswer>)>,
     pending: Vec<Pending>,
+    /// Set on a chat's own window (a head or bubble): results are that window's notices, which
+    /// name no file, and not the model's banner.
+    chat: Option<ConvId>,
 }
 
 impl Default for FileJobs {
@@ -131,6 +134,7 @@ impl Default for FileJobs {
             platform: crate::platform::get(),
             dialogs: Vec::new(),
             pending: Vec::new(),
+            chat: None,
         }
     }
 }
@@ -140,6 +144,19 @@ impl FileJobs {
     pub(crate) fn forget(&mut self) {
         self.dialogs.clear();
         self.pending.clear();
+    }
+
+    /// This one is the window of `conv` alone.
+    pub(crate) fn of_chat(&mut self, conv: &ConvId) {
+        self.chat = Some(conv.clone());
+    }
+
+    /// Says a result: `text` in the main window, `notice` in a chat's own window.
+    fn say(&self, state: &mut State, text: &str, notice: Notice) {
+        match &self.chat {
+            Some(chat) => crate::platform::deliver_notice(Some(chat.clone()), notice),
+            None => tell(state, text),
+        }
     }
 
     /// Whether a save, open or share is still waiting for its file.
@@ -233,7 +250,7 @@ impl FileJobs {
     /// Runs every frame: answers from save dialogs, and jobs whose download finished.
     pub fn poll(&mut self, ctx: &Context, state: &mut State) -> Vec<Command> {
         let mut commands = Vec::new();
-        if self.platform.is_some() {
+        if self.platform.is_some() && self.chat.is_none() {
             let notices = crate::platform::take_notices();
             if !notices.is_empty() {
                 ctx.request_repaint();
@@ -263,8 +280,12 @@ impl FileJobs {
                 waiting.push(p);
                 continue;
             }
-            // A failed download leaves no path (and the model already reports the error).
+            // A failed download leaves no path (and the model already reports the error, but
+            // only in the main window).
             let Some(path) = state.downloaded_path(&p.url).map(PathBuf::from) else {
+                if let Some(chat) = &self.chat {
+                    crate::platform::deliver_notice(Some(chat.clone()), Notice::SaveFailed);
+                }
                 continue;
             };
             if let Job::GroupAvatar(conv) = &p.job {
@@ -273,14 +294,26 @@ impl FileJobs {
                         conv: conv.clone(),
                         image,
                     })),
-                    Err(e) => tell(state, &tf("files.err", &[("e", &e.to_string())])),
+                    Err(e) => {
+                        let text = tf("files.err", &[("e", &e.to_string())]);
+                        self.say(state, &text, Notice::SaveFailed);
+                    }
                 }
                 continue;
             }
             match run(ctx, self.platform.as_deref(), &p, &path) {
-                Ok(Some(info)) => tell(state, &info),
+                Ok(Some(info)) => {
+                    let notice = match p.job {
+                        Job::CopyImage => Notice::Copied,
+                        _ => Notice::Saved,
+                    };
+                    self.say(state, &info, notice);
+                }
                 Ok(None) => {}
-                Err(e) => tell(state, &tf("files.err", &[("e", e.as_str())])),
+                Err(e) => {
+                    let text = tf("files.err", &[("e", e.as_str())]);
+                    self.say(state, &text, Notice::SaveFailed);
+                }
             }
         }
         if !waiting.is_empty() {

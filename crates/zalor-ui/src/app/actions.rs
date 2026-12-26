@@ -165,6 +165,7 @@ impl UiApp {
         }
         self.prefs.zoom = layout::user_zoom(ui.ctx());
         self.prefs.info_open = self.info_open;
+        self.overlays.frame_end(ui.input(|i| i.focused));
         self.after_recording_bar(ui.ctx());
         crate::modal::restore_focus(ui.ctx());
         let time = ui.input(|i| i.time);

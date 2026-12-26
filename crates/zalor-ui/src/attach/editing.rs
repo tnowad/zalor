@@ -39,6 +39,10 @@ pub(super) struct Editing {
 }
 
 impl Editing {
+    pub(super) fn conv(&self) -> &ConvId {
+        &self.conv
+    }
+
     fn open(conv: &ConvId, target: Target, image: RgbaImage) -> Self {
         Self {
             conv: conv.clone(),

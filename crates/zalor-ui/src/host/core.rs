@@ -243,7 +243,11 @@ impl SurfaceCore {
                 }
                 if why.closes() || matches!(why, Blocked::LockSet | Blocked::RestoredLock) {
                     self.app.surface_refuse_picks();
-                    crate::attach::drop_parked();
+                    // Another chat's picks go with a lock or the account, not with this chat
+                    // being hidden: theirs are looked at on their own.
+                    if why != Blocked::Hidden {
+                        crate::attach::drop_parked();
+                    }
                 }
                 core.forget_surface(self.id);
                 self.top = None;
@@ -373,7 +377,7 @@ impl Drop for SurfaceCore {
         }
         core.forget_surface(self.id);
         let keep = self.gate(core.state()).is_ok();
-        self.app.surface_leave(keep);
+        self.app.surface_leave(&self.conv, keep);
         self.rest(&mut core);
     }
 }

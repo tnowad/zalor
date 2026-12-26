@@ -99,7 +99,7 @@ final class HeadWindow {
         this.windows = windows;
         context = new ContextThemeWrapper(windowContext, R.style.Theme_Bubble);
         density = context.getResources().getDisplayMetrics().density;
-        files = new HeadFiles(windowContext.getApplicationContext());
+        files = new HeadFiles(windowContext.getApplicationContext(), conv);
         offerApp = () -> offer();
 
         root = new Root(context);

@@ -49,12 +49,37 @@ pub(crate) fn call_question(ctx: &egui::Context, name: &str, video: bool) -> Opt
         .0
 }
 
-fn guard_question(on: bool) {
-    static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if GUARDED.swap(on, std::sync::atomic::Ordering::Relaxed) != on
-        && let Some(platform) = crate::platform::get()
-    {
-        platform.hide_overlays(on);
+/// Other apps' windows are kept off the main window while its call question is up. The activity
+/// is a native one, so it cannot refuse covered touches itself (Android 12 and later).
+#[derive(Default)]
+pub(super) struct OverlayGuard {
+    /// Android was told to, and did.
+    on: bool,
+    /// The question was drawn in this frame.
+    pub(super) asked: bool,
+}
+
+impl OverlayGuard {
+    /// Call at the end of every frame: anything that did not draw the question (a lock, a
+    /// sign-out, the window losing the user) takes the guard back.
+    pub(super) fn frame_end(&mut self, focused: bool) {
+        let want = std::mem::take(&mut self.asked) && focused;
+        self.set(want, crate::platform::get().as_deref());
+    }
+
+    fn set(&mut self, want: bool, platform: Option<&dyn crate::platform::Platform>) {
+        if want != self.on && platform.is_some_and(|p| p.hide_overlays(want)) {
+            self.on = want;
+        }
+    }
+}
+
+/// The window closing, or a panic unwinding through it, leaves nothing hidden.
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        if self.on {
+            self.set(false, crate::platform::get().as_deref());
+        }
     }
 }
 
@@ -126,9 +151,6 @@ impl UiApp {
     }
 
     fn ask_call(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
-        // The activity is a native one, so it cannot refuse covered touches itself: other apps'
-        // windows are kept off it while the question is up (Android 12 and later).
-        guard_question(self.asking_call.is_some());
         let Some((conv, video)) = self.asking_call.clone() else {
             return;
         };
@@ -142,6 +164,7 @@ impl UiApp {
             self.asking_call = None;
             return;
         };
+        self.overlays.asked = true;
         let choice = call_question(ctx, &name, video);
         if choice == Some(Choice::Confirm) {
             let command = if video {
@@ -154,5 +177,29 @@ impl UiApp {
         if choice.is_some() {
             self.asking_call = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::OverlayGuard;
+    use crate::platform::tests::Recorder;
+
+    #[test]
+    fn other_windows_are_kept_off_only_while_the_question_is_drawn() {
+        let platform = Recorder::default();
+        let mut guard = OverlayGuard::default();
+        guard.set(false, Some(&platform));
+        // Where the call to the system fails, nothing is recorded as hidden.
+        guard.set(true, None);
+        assert!(!guard.on);
+        guard.set(true, Some(&platform));
+        guard.set(true, Some(&platform));
+        assert!(guard.on);
+        guard.set(false, Some(&platform));
+        assert_eq!(
+            platform.calls(),
+            ["overlays hidden true", "overlays hidden false"]
+        );
     }
 }
