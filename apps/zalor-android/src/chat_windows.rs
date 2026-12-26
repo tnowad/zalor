@@ -1,7 +1,8 @@
 //! Chats in windows of their own on a large screen (`ChatWindowActivity.java`): the main
 //! window's activity says whether the screen is large, and starts them.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jni::objects::{JClass, JObject, JValue};
 use jni::refs::Global;
@@ -9,7 +10,16 @@ use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::AndroidApp;
 use zalor_ui::host::ChatWindows;
 
-static ACTIVITY: Mutex<Option<(JavaVM, Global<JObject<'static>>)>> = Mutex::new(None);
+type Activity = Arc<(JavaVM, Global<JObject<'static>>)>;
+
+static ACTIVITY: Mutex<Option<Activity>> = Mutex::new(None);
+
+/// A chat window was opened or restored in this process.
+static OPENED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn opened() -> bool {
+    OPENED.load(Ordering::SeqCst)
+}
 
 /// Takes the activity now on screen; call for each one.
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
@@ -24,7 +34,8 @@ pub(crate) fn install(app: &AndroidApp) {
     });
     match activity {
         Ok(activity) => {
-            *ACTIVITY.lock().unwrap_or_else(PoisonError::into_inner) = Some((vm, activity));
+            *ACTIVITY.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::new((vm, activity)));
             zalor_ui::host::set_chat_windows(Box::new(Windows));
         }
         Err(e) => log::warn!("no chat windows: {e}"),
@@ -34,8 +45,12 @@ pub(crate) fn install(app: &AndroidApp) {
 struct Windows;
 
 fn with<T>(call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>) -> Option<T> {
-    let held = ACTIVITY.lock().unwrap_or_else(PoisonError::into_inner);
-    let (vm, activity) = held.as_ref()?;
+    // Not held across the call, which goes into the system.
+    let held = ACTIVITY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    let (vm, activity) = &*held;
     vm.attach_current_thread(|env| {
         let answer = call(env, activity.as_obj());
         if answer.is_err() {
@@ -62,7 +77,7 @@ impl ChatWindows for Windows {
     }
 
     fn open(&self, account: &str, conv: &str) -> bool {
-        with(|env, activity| {
+        let opened = with(|env, activity| {
             let account = env.new_string(account)?;
             let conv = env.new_string(conv)?;
             env.call_method(
@@ -73,7 +88,9 @@ impl ChatWindows for Windows {
             )?
             .z()
         })
-        .unwrap_or(false)
+        .unwrap_or(false);
+        OPENED.fetch_or(opened, Ordering::SeqCst);
+        opened
     }
 }
 
@@ -111,6 +128,16 @@ pub(crate) fn account_changed() {
         )?;
         Ok(())
     });
+}
+
+/// A window was created, which also Android does by itself when it restores one.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ChatWindowActivity_nativeOpened<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    OPENED.store(true, Ordering::SeqCst);
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

@@ -26,6 +26,14 @@ impl Held {
     }
 }
 
+/// Whether chats have windows. Android is asked, by `ask`, only where the answer counts and can
+/// be yes: with no main window attached, and after a window was `opened` (or restored) in this
+/// process. The answer `kept` from before stands otherwise: asking is a call into the system,
+/// and this is looked at after every batch of the model's.
+pub fn chat_windows(attached: bool, opened: bool, kept: bool, ask: impl FnOnce() -> bool) -> bool {
+    if attached || !opened { kept } else { ask() }
+}
+
 /// Why messages stopped arriving while the account is still there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stopped {
@@ -96,6 +104,11 @@ impl Lifecycle {
         self.attached = true;
         self.finished = false;
         self.newest
+    }
+
+    /// Whether a main window is open.
+    pub fn attached(&self) -> bool {
+        self.attached
     }
 
     pub fn is_newest(&self, window: u64) -> bool {
