@@ -1,11 +1,13 @@
 //! What a surface cannot do, handed to the main window: it has no chat list, no pages and no
 //! call screen. The surface leaves the wish here and asks its host to open the app.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use zalor_model::{ConvId, UserId};
 
 use crate::contacts::ContactsAction;
+use crate::model::SharedModel;
 
 /// Longer than opening the app takes: what was asked for earlier no longer happens.
 const STALE: Duration = Duration::from_secs(120);
@@ -34,38 +36,64 @@ impl std::fmt::Debug for Want {
     }
 }
 
-type Held = Option<(String, Want, Instant)>;
+/// What one app core was asked for. It is the core's: only a window of that core takes it, not
+/// one of another that happens to be signed in to the same account.
+#[derive(Default)]
+pub(crate) struct Wishes(Option<(String, Want, Instant)>);
 
-#[cfg(not(test))]
-fn held<T>(f: impl FnOnce(&mut Held) -> T) -> T {
-    static HELD: std::sync::Mutex<Held> = std::sync::Mutex::new(None);
-    f(&mut HELD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner))
-}
-
-// Of one test's thread: every signed-in window takes the wish, and tests run side by side.
-#[cfg(test)]
-fn held<T>(f: impl FnOnce(&mut Held) -> T) -> T {
-    thread_local! {
-        static HELD: std::cell::RefCell<Held> = const { std::cell::RefCell::new(None) };
+impl Wishes {
+    /// Leaves `want` for the main window of `account`. A newer wish takes the place of an
+    /// older one.
+    pub(crate) fn put(&mut self, account: &str, want: Want) {
+        self.0 = Some((account.to_owned(), want, Instant::now()));
     }
-    HELD.with_borrow_mut(f)
+
+    /// What `account` was asked for, once. Another account's wish is dropped.
+    pub(crate) fn take(&mut self, account: &str) -> Option<Want> {
+        fresh(self.0.take()?, account, Instant::now())
+    }
 }
 
-/// Leaves `want` for the main window of `account`. A newer wish takes the place of an older one.
-pub(crate) fn put(account: &str, want: Want) {
-    held(|held| *held = Some((account.to_owned(), want, Instant::now())));
+/// The core of the app's own window, once there is one, and what was wished before that.
+#[derive(Default)]
+struct App {
+    core: Option<SharedModel>,
+    early: Wishes,
+}
+
+static APP: Mutex<Option<App>> = Mutex::new(None);
+
+fn app<T>(f: impl FnOnce(&mut App) -> T) -> T {
+    let mut app = APP.lock().unwrap_or_else(PoisonError::into_inner);
+    f(app.get_or_insert_default())
+}
+
+/// `model` is the app's window's from now on: it gets what was wished while there was none.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn attach(model: &SharedModel) {
+    let early = app(|app| {
+        app.core = Some(model.clone());
+        app.early.0.take()
+    });
+    if early.is_some() {
+        model.lock().wishes.0 = early;
+    }
 }
 
 /// A chat the app is to open, of `account` only: signed in to another one by then, it does not.
+/// For a caller that holds no core, as a bubble left from a process that is gone.
 pub fn open_in_app(account: &str, conv: &str) {
-    put(account, Want::Chat(ConvId::new(conv)));
-}
-
-/// What `account` was asked for, once. Another account's wish is dropped.
-pub(crate) fn take(account: &str) -> Option<Want> {
-    fresh(held(Option::take)?, account, Instant::now())
+    let want = Want::Chat(ConvId::new(conv));
+    // The core is locked after this lock is let go.
+    let core = app(|app| {
+        if app.core.is_none() {
+            app.early.put(account, want.clone());
+        }
+        app.core.clone()
+    });
+    if let Some(core) = core {
+        core.lock().wishes.put(account, want);
+    }
 }
 
 fn fresh(held: (String, Want, Instant), account: &str, now: Instant) -> Option<Want> {

@@ -6,7 +6,7 @@ use egui::{Context, Ui};
 use zalor_model::{ConvId, Session, State, SurfaceId};
 
 use super::HostPrefs;
-use super::{SurfaceChange, handoff};
+use super::SurfaceChange;
 use crate::app::{Layer, UiApp};
 use crate::app_lock_ui;
 use crate::app_prefs::AppPrefs;
@@ -208,7 +208,7 @@ impl SurfaceCore {
                 if let Some(want) = self.app.take_surface_want()
                     && let Some(account) = &self.account
                 {
-                    handoff::put(account, want);
+                    core.wishes.put(account, want);
                     self.open_app = true;
                 }
                 self.top = self.app.surface_top(&ctx, &mut core, &self.conv);
