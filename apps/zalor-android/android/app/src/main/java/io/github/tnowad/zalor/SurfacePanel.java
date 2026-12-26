@@ -29,6 +29,11 @@ final class SurfacePanel implements HeadPanel {
                         public void failed() {
                             listener.failed();
                         }
+
+                        @Override
+                        public void openedApp() {
+                            listener.openedApp();
+                        }
                     });
             if (!view.opened()) {
                 return null;
@@ -50,7 +55,7 @@ final class SurfacePanel implements HeadPanel {
 
     @Override
     public boolean back() {
-        return false;
+        return chat != null && chat.back();
     }
 
     @Override
