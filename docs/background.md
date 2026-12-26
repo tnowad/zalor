@@ -86,7 +86,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/files/media.rs` | 3 | Picture cache reads and writes | Shared picture cache | `Fence::write` | Aborted | Shared cache, removed at sign-out |
 | `crates/zalor-backend/src/real/files/mod.rs` | 5 | File save and open | User's folder, `media/<uid>/` | `Fence::write`, tracked and fenced | Partial files swept at start | Per sign-in |
 | `crates/zalor-backend/src/real/files/tasks.rs` | 2 | The registry of cancellable downloads | - | `fenced` | Aborted | - |
-| `crates/zalor-backend/src/real/composer/emoji.rs` | 2 | Emoji sheet, public | Shared cache, event | Not of an account | Runtime ends | Not of an account |
+| `crates/zalor-backend/src/real/composer/emoji.rs` | 1 | Emoji sheet, public; tried again until the whole one is there | Shared cache, event | Not of an account | Runtime ends | Not of an account |
 | `crates/zalor-backend/src/real/todo/mod.rs` | 6 | To-do board and setting | `todo/`, session, events | `Fence::write`; session not saved after `zalor logout` | Runtime ends | Per sign-in |
 | `crates/zalor-backend/src/real/stores/draft_store.rs` | 1 | Draft file writes | `drafts/` | Writer closed and waited for | Last write may be lost | Per uid |
 | `crates/zalor-backend/src/real/stores/versions_live.rs` | 2 | List versions writes | `settings-cache/` | Writer closed and waited for | Last write may be lost | Per uid |
@@ -204,6 +204,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalo-realtime/src/client.rs` | 1 | The connection driver | Events; queue cursors under the fence | `shutdown` | Same | New client per sign-in |
 | `crates/zalor-ui/src/ocr/mod.rs` | 2 | Asking once which engine there is; reading the words of one picture | The engine found, or words, to the view that asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
+| `crates/zalor-ui/src/stickers/emoji_art/mod.rs` | 1 | A window or chat view decodes the emoji sheet | Memory only | Not of an account | Ends with the process | Not of an account |
 | `crates/zalor-ocr/src/engine.rs` | 1 | Text recognition by the system's engine, with a time limit | Words of one picture, to who asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/tesseract.rs` | 2 | Feeds and reads the `tesseract` program | Same | Cancelled: the program is killed | Ends with the process | Same |
 | `crates/zalor-audio/src/remote.rs` | 1 | Carries a voice message on while no frame is drawn | Sound | Ends when the playback stops | Ends with the process | Same |
