@@ -60,6 +60,17 @@ pub(crate) fn settings_rows(ui: &mut Ui) {
     if direct != status.gate.direct {
         (handling.set_direct)(direct);
     }
+    let mut collapse = status.collapse_on_screen_off;
+    switch::setting(
+        ui,
+        &mut collapse,
+        t("settings.chat_heads_collapse"),
+        None,
+        true,
+    );
+    if collapse != status.collapse_on_screen_off {
+        (handling.set_collapse)(collapse);
+    }
 }
 
 /// "Float as chat head" among a chat's actions, while chat heads are on and allowed.

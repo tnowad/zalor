@@ -40,6 +40,7 @@ const PERMITTED: i32 = 2;
 const DIRECT_TOO: i32 = 4;
 const PASSCODE: i32 = 8;
 const RESTRICTED_HELP: i32 = 16;
+const COLLAPSE_ON_SCREEN_OFF: i32 = 32;
 
 fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut guard: MutexGuard<'_, Option<State>> =
@@ -53,6 +54,7 @@ pub(crate) fn install() {
         status,
         set_enabled,
         set_direct,
+        set_collapse,
         allow,
         app_info,
         float,
@@ -72,7 +74,7 @@ pub(super) fn reset() {
         s.floats.clear();
         s.sent = Some(Vec::new());
     });
-    give(&[]);
+    give("", &[]);
 }
 
 /// A message the user is notified of arrived in `conv`.
@@ -120,19 +122,24 @@ pub(super) fn sync(at_once: bool) {
     };
     let (now_ms, _) = notify_rules::local_now();
     let (mutes, synced) = hub(|h| (h.prefs.mutes.clone(), h.prefs.mutes_synced));
-    let shown = {
+    let (account, shown) = {
         let core = model.lock();
         let model = core.state();
         let pending = model.pending_mute_updates().to_vec();
         let mutes = mobile_notify::mutes_with_pending(&mutes, &pending, synced);
         let mut gate: Gate = status.gate;
         gate.passcode |= passcode(model);
-        state(|s| {
+        let account = model
+            .account()
+            .map(|a| a.user_id.as_str().to_owned())
+            .unwrap_or_default();
+        let shown = state(|s| {
             for conv in std::mem::take(&mut s.floats) {
                 s.heads.float(model, &conv, gate);
             }
             s.heads.shown(model, &mutes, now_ms, gate)
-        })
+        });
+        (account, shown)
     };
     let changed = state(|s| {
         let changed = s.sent.as_ref() != Some(&shown);
@@ -142,11 +149,11 @@ pub(super) fn sync(at_once: bool) {
         changed
     });
     if changed {
-        give(&shown);
+        give(&account, &shown);
     }
 }
 
-fn give(shown: &[Head]) {
+fn give(account: &str, shown: &[Head]) {
     // Only a picture already on disk: a head fetches nothing.
     let avatars: Vec<String> = shown
         .iter()
@@ -172,8 +179,11 @@ fn give(shown: &[Head]) {
         t("chat_heads.remove"),
         t("chat_heads.move"),
         t("chat_heads.close"),
+        t("chat_heads.open_in_app"),
+        t("chat_heads.collapse"),
     ];
     call("update", |env, object| {
+        let account = env.new_string(account)?;
         let convs = strings(env, &convs)?;
         let names = strings(env, &names)?;
         let avatars = strings(env, &avatars)?;
@@ -184,9 +194,11 @@ fn give(shown: &[Head]) {
             object,
             jni_str!("update"),
             jni_sig!(
-                "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[Ljava/lang/String;)V"
+                "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I\
+                 [Ljava/lang/String;)V"
             ),
             &[
+                JValue::Object(&account),
                 JValue::Object(&convs),
                 JValue::Object(&names),
                 JValue::Object(&avatars),
@@ -220,6 +232,7 @@ fn status() -> Option<Status> {
             passcode: bits & PASSCODE != 0,
         },
         restricted_help: bits & RESTRICTED_HELP != 0,
+        collapse_on_screen_off: bits & COLLAPSE_ON_SCREEN_OFF != 0,
     })
 }
 
@@ -248,6 +261,18 @@ fn set_direct(on: bool) {
         env.call_method(
             object,
             jni_str!("setDirect"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(on)],
+        )?;
+        Ok(())
+    });
+}
+
+fn set_collapse(on: bool) {
+    call("setCollapse", |env, object| {
+        env.call_method(
+            object,
+            jni_str!("setCollapse"),
             jni_sig!("(Z)V"),
             &[JValue::Bool(on)],
         )?;

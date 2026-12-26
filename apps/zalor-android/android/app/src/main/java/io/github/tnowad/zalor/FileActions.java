@@ -135,6 +135,11 @@ public final class FileActions {
         }
     }
 
+    /** Runs {@code done} on the UI thread once the work asked for so far has started. */
+    void whenIdle(Runnable done) {
+        worker.execute(() -> activity.runOnUiThread(done));
+    }
+
     /** For an owner that ends before the process: a bubble. */
     void release() {
         worker.shutdown();
@@ -927,9 +932,13 @@ public final class FileActions {
 
     /** Deletes a copy made from another app's content; other paths are left alone. */
     public void discard(String path) {
+        discard(activity, path);
+    }
+
+    static void discard(Context context, String path) {
         try {
             File directory = new File(path).getCanonicalFile().getParentFile();
-            if (directory != null && new File(shared(), "in").getCanonicalFile()
+            if (directory != null && new File(shared(context), "in").getCanonicalFile()
                     .equals(directory.getParentFile())) {
                 delete(directory);
             }
@@ -939,7 +948,11 @@ public final class FileActions {
     }
 
     private File shared() {
-        return new File(activity.getCacheDir(), "shared");
+        return shared(activity);
+    }
+
+    private static File shared(Context context) {
+        return new File(context.getCacheDir(), "shared");
     }
 
     private synchronized File fresh(String side) throws IOException {
@@ -956,7 +969,11 @@ public final class FileActions {
 
     /** Called from the Rust thread, at sign-out. */
     public void forgetOut() {
-        worker.execute(() -> delete(new File(shared(), "out")));
+        worker.execute(() -> forgetOut(activity));
+    }
+
+    static void forgetOut(Context context) {
+        delete(new File(shared(context), "out"));
     }
 
     private void expireOut() {

@@ -121,8 +121,8 @@ impl Android {
     }
 }
 
-/// The `FileActions` of a bubble while it is in front: its pickers and their answers belong to
-/// it, and the window may be gone.
+/// The `FileActions` of a bubble, or the `HeadFiles` of a chat head's panel, while it is in
+/// front: its pickers and their answers belong to it, and the window may be gone.
 static FRONT: Mutex<Option<(JavaVM, Arc<Global<JObject<'static>>>)>> = Mutex::new(None);
 
 fn front() -> std::sync::MutexGuard<'static, Option<(JavaVM, Arc<Global<JObject<'static>>>)>> {
@@ -133,15 +133,30 @@ fn front() -> std::sync::MutexGuard<'static, Option<(JavaVM, Arc<Global<JObject<
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_BubbleActivity_nativeFront<'local>(
-    mut env: EnvUnowned<'local>,
+    env: EnvUnowned<'local>,
     _class: JClass<'local>,
     files: JObject<'local>,
 ) {
+    set_front(env, &files);
+}
+
+/// UI thread: the same for the panel of a chat head, with its `HeadFiles`.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ChatHeads_nativeFront<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files: JObject<'local>,
+) {
+    set_front(env, &files);
+}
+
+fn set_front<'local>(mut env: EnvUnowned<'local>, files: &JObject<'local>) {
     env.with_env(|env| {
         let next = if files.is_null() {
             None
         } else {
-            Some((env.get_java_vm()?, Arc::new(env.new_global_ref(&files)?)))
+            Some((env.get_java_vm()?, Arc::new(env.new_global_ref(files)?)))
         };
         *front() = next;
         Ok::<_, jni::errors::Error>(())

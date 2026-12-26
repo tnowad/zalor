@@ -959,7 +959,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 resumed = true;
             }
         }
-        ChatHeads.inFront(true);
+        ChatHeads.inFront(true, app);
         if (app) {
             nativeForeground(true);
         }
@@ -980,7 +980,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             }
         }
         if (left) {
-            ChatHeads.inFront(false);
+            ChatHeads.inFront(false, false);
         }
         if (!(a instanceof ZalorActivity)) {
             return;

@@ -157,6 +157,8 @@ pub struct Handling {
     pub status: fn() -> Option<Status>,
     pub set_enabled: fn(bool),
     pub set_direct: fn(bool),
+    /// Whether an opened head closes when the screen goes off.
+    pub set_collapse: fn(bool),
     /// The system's screen for "Display over other apps".
     pub allow: fn(),
     /// zalor's page in the system settings, where restricted settings are allowed.
@@ -172,6 +174,7 @@ pub struct Status {
     /// Android may refuse the permission to an app installed from a file until the user
     /// allows restricted settings.
     pub restricted_help: bool,
+    pub collapse_on_screen_off: bool,
 }
 
 static HANDLING: OnceLock<Handling> = OnceLock::new();

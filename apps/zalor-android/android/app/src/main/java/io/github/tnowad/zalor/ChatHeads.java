@@ -40,18 +40,19 @@ import java.util.List;
 
 /**
  * Chat heads over other apps: a column of up to three {@link ChatHeadView}s at one edge, in
- * overlay windows of their own that take no focus. Which chats have one is the Rust side's to
+ * overlay windows of their own that take no focus, and one of them opened ({@link HeadWindow}). Which chats have one is the Rust side's to
  * say (zalor_ui::chat_heads); whether they show now is {@link HeadRules}'. The process that draws
  * them is held by DeliveryService; nothing here starts one.
  *
  * <p>The windows are touched on the main thread only.
  */
-public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks {
+public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks {
     private static final String TAG = "zalor-heads";
     private static final String PREFERENCES = "chat_heads";
     private static final String ENABLED = "enabled";
     private static final String DIRECT = "direct";
     private static final String PERMITTED_ONCE = "permitted_once";
+    private static final String COLLAPSE = "collapse_on_screen_off";
     private static final String SIDE = "side";
     private static final String HEIGHT = "height";
 
@@ -61,6 +62,7 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
     private static final int DIRECT_TOO = 4;
     private static final int PASSCODE = 8;
     private static final int RESTRICTED_HELP = 16;
+    private static final int COLLAPSE_ON_OFF = 32;
 
     private static final int GAP_DP = 8;
     private static final int TARGET_DP = 64;
@@ -70,11 +72,14 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
     private static ChatHeads instance;
     /** A screen of zalor is resumed: the app itself, or the incoming call screen. */
     private static boolean inFront;
+    /** That screen is the app itself. */
+    private static boolean appInFront;
 
     private static native void nativeAttach(ChatHeads heads);
     private static native void nativeDismissed(String conv);
+    private static native void nativeFront(HeadFiles files);
 
-    private static final class Head {
+    static final class Head {
         final String conv;
         final String name;
         final String avatar;
@@ -110,8 +115,14 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
     private final List<Head> heads = new ArrayList<>();
     /** Those on the screen, in the same order. */
     private final List<Window> shown = new ArrayList<>();
-    /** "{name}", "{name}, {n} unread", "Remove", "Move to the other side", "Drop to close". */
-    private String[] labels = {"{name}", "{name} {n}", "", "", ""};
+    /** The opened head's window, or null while all are collapsed. */
+    private HeadWindow opened;
+    /** A picker or another screen of the trampoline's is up. */
+    private boolean aside;
+    /** Whose chats the heads are. */
+    private String account;
+    /** As notify/heads.rs lists them. */
+    private String[] labels = {"{name}", "{name} {n}", "", "", "", "", ""};
     private View target;
     private boolean dragging;
     private boolean replacing;
@@ -140,7 +151,8 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
         nativeAttach(instance);
     }
 
-    private static synchronized ChatHeads get() {
+    /** Null until the activity attached the native library. */
+    static synchronized ChatHeads running() {
         return instance;
     }
 
@@ -176,7 +188,8 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
                 | (p.getBoolean(DIRECT, false) ? DIRECT_TOO : 0)
                 | (Guard.locks(context) ? PASSCODE : 0)
                 // Restricted settings came with Android 13.
-                | (Build.VERSION.SDK_INT >= 33 ? RESTRICTED_HELP : 0);
+                | (Build.VERSION.SDK_INT >= 33 ? RESTRICTED_HELP : 0)
+                | (collapsesOnScreenOff() ? COLLAPSE_ON_OFF : 0);
     }
 
     public void setEnabled(boolean on) {
@@ -186,6 +199,15 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
 
     public void setDirect(boolean on) {
         preferences().edit().putBoolean(DIRECT, on).apply();
+    }
+
+    public void setCollapse(boolean on) {
+        preferences().edit().putBoolean(COLLAPSE, on).apply();
+    }
+
+    @Override
+    public boolean collapsesOnScreenOff() {
+        return preferences().getBoolean(COLLAPSE, true);
     }
 
     /** "Display over other apps"; from Android 11 the system shows its list of apps. */
@@ -212,13 +234,14 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
     // ---- which heads, and whether they show --------------------------------------------------
 
     /** The heads there are to be, the newest last. Any thread. */
-    public void update(String[] convs, String[] names, String[] avatars, int[] unread,
-            String[] words) {
+    public void update(String owner, String[] convs, String[] names, String[] avatars,
+            int[] unread, String[] words) {
         List<Head> wanted = new ArrayList<>(convs.length);
         for (int i = convs.length - 1; i >= 0; i--) {
             wanted.add(new Head(convs[i], names[i], avatars[i], unread[i]));
         }
         main.post(() -> {
+            account = owner.isEmpty() ? null : owner;
             labels = words;
             heads.clear();
             heads.addAll(wanted);
@@ -227,9 +250,10 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
     }
 
     /** A screen of zalor was resumed or left. */
-    static void inFront(boolean front) {
+    static void inFront(boolean front, boolean app) {
         inFront = front;
-        ChatHeads it = get();
+        appInFront = app;
+        ChatHeads it = running();
         if (it != null) {
             it.main.post(it::sync);
         }
@@ -237,7 +261,7 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
 
     /** A chat that was hidden or is gone: at once, whatever the Rust side says next. */
     static void remove(String conv) {
-        ChatHeads it = get();
+        ChatHeads it = running();
         if (it != null) {
             it.main.post(() -> {
                 it.heads.removeIf(head -> head.conv.equals(conv));
@@ -246,9 +270,35 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
         }
     }
 
+    /** The trampoline's screen is up, or gone: the opened chat makes way for it. */
+    static void standAside(boolean on) {
+        ChatHeads it = running();
+        if (it != null) {
+            it.main.post(() -> {
+                it.aside = on;
+                if (it.opened != null) {
+                    it.opened.aside(HeadWindow.PICKER, on);
+                }
+            });
+        }
+    }
+
+    /** Another app was opened from the panel. */
+    static void collapsePanel() {
+        ChatHeads it = running();
+        if (it != null) {
+            it.main.post(it::collapse);
+        }
+    }
+
+    /** The panel came to the front with files, or (null) left (platform.rs). */
+    static void front(HeadFiles files) {
+        nativeFront(files);
+    }
+
     /** A passcode was set, or "Disconnect". */
     static void removeAll() {
-        ChatHeads it = get();
+        ChatHeads it = running();
         if (it != null) {
             it.main.post(() -> {
                 it.heads.clear();
@@ -273,6 +323,20 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
         if (passcode || !enabled) {
             heads.clear();
         }
+        if (!replaces || heads.isEmpty() || appInFront) {
+            release();
+        }
+        if (opened != null) {
+            if (heads.stream().noneMatch(head -> head.conv.equals(opened.conv))) {
+                release();
+            } else {
+                opened.heads(heads, labels);
+                // Over the call screen the panel waits.
+                opened.aside(HeadWindow.CALL, inFront);
+                takeDown();
+                return;
+            }
+        }
         if (!HeadRules.shows(enabled, permitted, passcode, inFront) || heads.isEmpty()) {
             takeDown();
             return;
@@ -296,8 +360,8 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
             } else {
                 before.remove(window);
             }
-            window.view.show(head.name, head.avatar, head.unread, description(head), labels[2],
-                    labels[3]);
+            window.view.show(head.name, head.avatar, head.unread, describe(head, labels),
+                    labels[2], labels[3]);
             shown.add(window);
         }
         if (dragging && !before.isEmpty()) {
@@ -311,7 +375,8 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
         }
     }
 
-    private String description(Head head) {
+    /** What a screen reader says of a head. */
+    static String describe(Head head, String[] labels) {
         String words = head.unread > 0 ? labels[1] : labels[0];
         return words.replace("{n}", String.valueOf(head.unread)).replace("{name}", head.name);
     }
@@ -369,11 +434,40 @@ public final class ChatHeads implements ChatHeadView.Actions, ComponentCallbacks
         hideTarget();
     }
 
-    /**
-     * The head opens its chat. A {@link HeadPanel} is to show it here; until the surface host
-     * gives one, the app does.
-     */
-    private void open(String conv) {
+    /** Opens conv's chat under the heads; in the app where that cannot be done. */
+    @Override
+    public void open(String conv) {
+        release();
+        HeadWindow window = new HeadWindow(windowContext, windows, conv, this);
+        if (!window.show(account)) {
+            openInApp(conv);
+            return;
+        }
+        opened = window;
+        window.aside(HeadWindow.PICKER, aside);
+        sync();
+    }
+
+    @Override
+    public void collapse() {
+        if (opened != null) {
+            release();
+            sync();
+        }
+    }
+
+    /** Lets go of the opened chat without looking at what is to show instead. */
+    private void release() {
+        if (opened != null) {
+            HeadWindow window = opened;
+            opened = null;
+            window.release();
+        }
+    }
+
+    @Override
+    public void openInApp(String conv) {
+        collapse();
         Notify notify = Notify.get();
         if (notify == null) {
             return;

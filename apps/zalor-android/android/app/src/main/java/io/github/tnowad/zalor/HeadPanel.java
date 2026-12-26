@@ -4,16 +4,34 @@ import android.content.Context;
 import android.view.View;
 
 /**
- * The chat opened under a tapped head, drawn by the surface host. Without one (and where it
- * returns null) a tap opens the chat in the app.
- *
- * <p>The caller puts the view in a focusable window of its own, below the row of heads, and
- * takes it down on back, a tap outside, the screen going off, and whenever the head goes.
+ * The chat under an opened head: what HeadWindow puts below its row of heads. One object shows
+ * one chat once.
  */
 interface HeadPanel {
-    /** conv's chat for a window of context; collapse takes the window down. */
-    View open(Context context, String conv, Runnable collapse);
+    /** UI thread. */
+    interface Listener {
+        /** The chat is on the screen. */
+        void shown();
 
-    /** The view is off the screen for good: what it holds is let go. */
-    void close(View view);
+        /** It must go: app lock, hidden chat, another account. */
+        void closed();
+
+        /** It cannot be shown here: open the chat in the app. */
+        void failed();
+
+        /** It opened the app itself (the microphone needs an activity). */
+        void openedApp();
+    }
+
+    /** The view of conv's chat for a window of context, or null where there is none. */
+    View open(Context context, String account, String conv, Listener listener);
+
+    /** Whether the user looks at it: only then is the chat read and typing goes to it. */
+    void front(boolean focused);
+
+    /** Back: true where it closed something of its own, else the whole panel closes. */
+    boolean back();
+
+    /** The view is gone for good: what it holds is let go. */
+    void close();
 }
