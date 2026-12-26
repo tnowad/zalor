@@ -138,7 +138,6 @@ pub(crate) use handoff::{call_question, needs_window};
 mod leave;
 mod link_ask;
 mod popout;
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
 pub(crate) use back::plain_escape;
 #[cfg(any(target_os = "android", target_arch = "wasm32", test))]

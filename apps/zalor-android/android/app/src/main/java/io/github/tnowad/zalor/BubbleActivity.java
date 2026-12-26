@@ -1,7 +1,9 @@
 package io.github.tnowad.zalor;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.text.InputType;
@@ -13,6 +15,8 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -41,6 +45,8 @@ public final class BubbleActivity extends Activity {
     private String account;
     private FileActions files;
     private ZalorSurfaceView chat;
+    /** An OnBackInvokedCallback, which older Android has no class for. */
+    private Object backCallback;
     private Runnable giveUp;
     private boolean drawn;
     private TextView text;
@@ -92,8 +98,17 @@ public final class BubbleActivity extends Activity {
         conv = getIntent().getStringExtra(Notify.EXTRA_CONV);
         account = getIntent().getStringExtra(Notify.EXTRA_ACCOUNT);
         Notify notify = Notify.get();
-        if (conv == null || account == null || notify == null || !mine(notify.shown(conv))
-                || Guard.locks(this)) {
+        if (conv == null || account == null || Guard.locks(this)) {
+            finish();
+            return;
+        }
+        if (notify == null || notify.shown(conv) == null) {
+            // The process that knew the chat is gone: the app opens it.
+            startActivity(Notify.openChat(this, conv));
+            finish();
+            return;
+        }
+        if (!mine(notify.shown(conv))) {
             finish();
             return;
         }
@@ -126,6 +141,11 @@ public final class BubbleActivity extends Activity {
                 }
 
                 @Override
+                public void backChanged(boolean can) {
+                    takeBack(can);
+                }
+
+                @Override
                 public void closed() {
                     finish();
                 }
@@ -154,6 +174,37 @@ public final class BubbleActivity extends Activity {
         }
     }
 
+    /** Back goes to the chat while something is open in it; otherwise it is the system's. */
+    private void takeBack(boolean take) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (backCallback == null) {
+            backCallback = (OnBackInvokedCallback) () -> {
+                if (chat != null) {
+                    chat.back();
+                }
+            };
+        }
+        OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+        OnBackInvokedCallback callback = (OnBackInvokedCallback) backCallback;
+        dispatcher.unregisterOnBackInvokedCallback(callback);
+        if (take) {
+            dispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+        }
+    }
+
+    /** For Android before 13; later ones call {@link #takeBack}'s callback. */
+    @Override
+    @SuppressWarnings("deprecation")
+    @SuppressLint("GestureBackNavigation")
+    public void onBackPressed() {
+        if (chat == null || !chat.back()) {
+            super.onBackPressed();
+        }
+    }
+
     private void fallBack() {
         if (chat == null || isFinishing() || isDestroyed()) {
             return;
@@ -168,6 +219,7 @@ public final class BubbleActivity extends Activity {
         }
         getWindow().getDecorView().removeCallbacks(giveUp);
         nativeFront(files, false);
+        takeBack(false);
         chat.release();
         chat = null;
         files.release();

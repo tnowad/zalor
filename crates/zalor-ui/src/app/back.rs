@@ -93,6 +93,13 @@ impl UiApp {
             let asking = false;
             return asking.then_some(Layer::Dialog).into_iter().collect();
         }
+        let mut layers = Self::layers_over(ctx);
+        self.layers_under(&mut layers, ctx, self.model.lock().state());
+        layers
+    }
+
+    /// The dialogs, menus and viewers, which are over every screen.
+    fn layers_over(ctx: &egui::Context) -> Vec<Layer> {
         let mut layers = Vec::new();
         let mut add = |open: bool, layer| {
             if open {
@@ -116,11 +123,24 @@ impl UiApp {
         let viewer = viewer || crate::video_viewer::is_open();
         add(viewer, Layer::Viewer);
 
-        let core = self.model.lock();
-        let state = core.state();
+        layers
+    }
+
+    /// What the signed-in screens have under those.
+    fn layers_under(
+        &self,
+        layers: &mut Vec<Layer>,
+        ctx: &egui::Context,
+        state: &zalor_model::State,
+    ) {
+        let mut add = |open: bool, layer| {
+            if open {
+                layers.push(layer);
+            }
+        };
         // Nothing below shows behind the login screen.
         if !matches!(state.session(), Session::SignedIn(_)) {
-            return layers;
+            return;
         }
         let in_messages = matches!(
             self.section,
@@ -166,7 +186,28 @@ impl UiApp {
         let gallery = self.section == Section::Gallery && self.gallery.has_layer();
         add(gallery, Layer::Gallery);
         add(self.section != Section::Messages, Layer::Section);
+    }
+
+    /// What Back would close on a surface showing `conv`: what is open over or in that chat,
+    /// never the chat itself or a page of the main window.
+    pub(crate) fn surface_top(
+        &self,
+        ctx: &egui::Context,
+        core: &mut crate::model::ModelCore,
+        conv: &zalor_model::ConvId,
+    ) -> Option<Layer> {
+        let mut layers = Self::layers_over(ctx);
+        let before = core.state_mut().swap_active(Some(conv.clone()));
+        self.layers_under(&mut layers, ctx, core.state());
+        core.state_mut().swap_active(before);
         layers
+            .into_iter()
+            .find(|layer| !matches!(layer, Layer::Conversation | Layer::Section))
+    }
+
+    /// Back on a surface: closes `top`. True when it is to be given to what is open as Escape.
+    pub(crate) fn surface_back(&mut self, ctx: &egui::Context, top: Layer) -> bool {
+        self.close_layer(ctx, top) == Back::Escape
     }
 
     /// How many times [`Self::back`] can act before it returns [`Back::Leave`].
@@ -223,6 +264,10 @@ impl UiApp {
         let Some(&top) = self.layers(ctx).first() else {
             return Back::Leave;
         };
+        self.close_layer(ctx, top)
+    }
+
+    fn close_layer(&mut self, ctx: &egui::Context, top: Layer) -> Back {
         match top {
             Layer::Dialog | Layer::Viewer => return Back::Escape,
             Layer::Menu => egui::Popup::close_all(ctx),

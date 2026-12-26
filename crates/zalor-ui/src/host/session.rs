@@ -37,6 +37,8 @@ pub enum SurfaceInput {
     ReaderAsks { id: i32, ask: i32, text: String },
     /// The surface's window has the user's attention, or lost it.
     Focus(bool),
+    /// Android's Back, while [`SurfaceSink::backable`] says there is something to close.
+    Back,
 }
 
 /// What the keyboard's editor is to do.
@@ -75,6 +77,8 @@ pub trait SurfaceSink: Send {
     fn failed(&mut self);
     /// Something asked here is done by the app's own window: open it.
     fn open_app(&mut self);
+    /// Whether Back now has something to close inside the surface.
+    fn backable(&mut self, can: bool);
 }
 
 /// The surface's size, and how many pixels make a point.
@@ -95,6 +99,8 @@ pub(crate) struct Session {
     asks: Vec<(i32, Ask, String)>,
     reading: bool,
     focused: bool,
+    /// What [`SurfaceSink::backable`] was last told.
+    backable: bool,
     /// The finger that is also the pointer, and how many are down.
     primary: Option<i32>,
     fingers: u32,
@@ -123,6 +129,7 @@ impl Session {
             asks: Vec::new(),
             reading: false,
             focused: false,
+            backable: false,
             primary: None,
             fingers: 0,
             started: Instant::now(),
@@ -176,6 +183,13 @@ impl Session {
                 }
             }
             SurfaceInput::Focus(focused) => self.focused = focused,
+            SurfaceInput::Back => {
+                if self.core.back(&self.ctx) {
+                    for pressed in [true, false] {
+                        self.events.push(crate::app::escape_key(pressed));
+                    }
+                }
+            }
         }
     }
 
@@ -252,7 +266,6 @@ impl Session {
         self.core.out_of_sight();
         // The view empties its editor as it goes.
         self.ime.forget();
-        self.focused = false;
         self.events.clear();
         self.fingers = 0;
         self.primary = None;
@@ -299,6 +312,10 @@ impl Session {
             crate::platform::system_config::follow_font_scale(&self.ctx, system);
         }
         self.drew_chat = shown == Shown::Chat;
+        let can = self.core.can_go_back();
+        if std::mem::replace(&mut self.backable, can) != can {
+            sink.backable(can);
+        }
         if self.core.take_open_app() {
             sink.open_app();
         }

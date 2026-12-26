@@ -707,3 +707,24 @@ fn asked_for_a_call_the_window_asks_before_ringing() {
     assert!(model.lock().state().call().is_none());
     drop(commands);
 }
+
+#[test]
+fn back_closes_what_is_open_in_the_chat_and_never_the_chat() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    assert!(!surface.core.can_go_back(), "the chat alone");
+    egui::Popup::open_id(&surface.ctx, egui::Id::unique("a menu"));
+    surface.frame(Vec::new(), true);
+    assert!(surface.core.can_go_back(), "a menu is open");
+    let ctx = surface.ctx.clone();
+    assert!(!surface.core.back(&ctx), "a menu needs no key");
+    surface.frame(Vec::new(), true);
+    assert!(!surface.core.can_go_back());
+    assert_eq!(
+        model.lock().state().active(),
+        None,
+        "the window's chat was touched"
+    );
+}

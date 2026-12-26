@@ -146,6 +146,18 @@ impl SurfaceSink for View {
     fn open_app(&mut self) {
         self.plain(jni_str!("openApp"));
     }
+
+    fn backable(&mut self, can: bool) {
+        self.call(|env, view| {
+            env.call_method(
+                view,
+                jni_str!("backable"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(can)],
+            )?;
+            Ok(())
+        });
+    }
 }
 
 #[expect(
@@ -297,6 +309,16 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeFocus<'loc
     focused: bool,
 ) {
     host::input(handle(id), SurfaceInput::Focus(focused));
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeBack<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+) {
+    host::input(handle(id), SurfaceInput::Back);
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

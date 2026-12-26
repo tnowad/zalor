@@ -46,6 +46,10 @@ impl SurfaceSink for Sink {
         self.say("failed".to_owned());
     }
 
+    fn backable(&mut self, can: bool) {
+        self.say(format!("backable {can}"));
+    }
+
     fn open_app(&mut self) {
         self.say("open app".to_owned());
     }
