@@ -29,6 +29,19 @@ final class HomeRules {
         return all;
     }
 
+    /** {@link #each} for steps that say whether they are done: false if one is not. */
+    static boolean all(java.util.function.BooleanSupplier... steps) {
+        boolean all = true;
+        for (java.util.function.BooleanSupplier step : steps) {
+            try {
+                all &= step.getAsBoolean();
+            } catch (RuntimeException e) {
+                all = false;
+            }
+        }
+        return all;
+    }
+
     /** A time in the future is a clock set back: nothing is known about the age then either. */
     static boolean stale(long now, long at) {
         return now - at >= STALE_MS || now < at;

@@ -27,6 +27,12 @@ public final class HomeRulesTest {
         }, () -> ran.append('c')), "a failure is told");
         check(ran.toString().equals("ac"), "the later steps still run");
         check(HomeRules.each(() -> ran.append('d')), "all ran");
+        check(!HomeRules.all(() -> false, () -> ran.append('e') != null), "one not done");
+        check(!HomeRules.all(() -> {
+            throw new IllegalStateException();
+        }, () -> ran.append('f') != null), "one failed");
+        check(ran.toString().equals("acdef"), "every step ran");
+        check(HomeRules.all(() -> true), "all done");
         System.out.println("HomeRulesTest: ok");
     }
 
