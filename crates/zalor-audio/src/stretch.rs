@@ -44,8 +44,7 @@ impl Stretch {
     /// Fills `out` from `pos` on. `false` at the end of the audio.
     #[expect(
         clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        reason = "frame counts are far below 2^52, samples are floats"
+        reason = "frame counts are far below 2^52"
     )]
     pub(crate) fn fill(&mut self, pcm: &Pcm, pos: &mut f64, out: &mut [f32], rates: Rates) -> bool {
         let frames = pcm.frames();

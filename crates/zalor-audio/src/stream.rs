@@ -125,7 +125,8 @@ impl Feed {
             b.speed = Some(speed.clamp(0.25, 4.0));
         } else {
             let speed = speed.clamp(0.5, 3.0).to_bits();
-            self.speed.store(speed, std::sync::atomic::Ordering::Relaxed);
+            self.speed
+                .store(speed, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

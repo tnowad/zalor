@@ -17,6 +17,10 @@ pub enum OutputError {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "playing and not paused is what it says"
+)]
 pub(crate) struct Playing {
     /// Position in source frames (fractional while resampling).
     pub(crate) pos: f64,

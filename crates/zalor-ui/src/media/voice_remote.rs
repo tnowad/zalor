@@ -12,6 +12,10 @@ use zalor_model::{AttachmentKind, ConvId, MessageBody, MsgId, State, UserId};
 
 /// The voice message the player held at the last frame.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four separate things about the message"
+)]
 pub struct Offered {
     pub audio: Remote,
     /// Its number on the media hub.
@@ -53,24 +57,32 @@ impl Offered {
     /// The voice message after this one in its chat, for while no frame is drawn. With
     /// `unheard`, the first one that was not played since the start. One kept on another site
     /// waits for a press on its card, and is passed over.
-    pub fn next(&self, state: &State, now_ms: i64, unheard: bool) -> Option<(Option<MsgId>, String)> {
+    pub fn next(
+        &self,
+        state: &State,
+        now_ms: i64,
+        unheard: bool,
+    ) -> Option<(Option<MsgId>, String)> {
         if self.check || state.is_hidden(&self.conv) {
             return None;
         }
         let heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut voices = state.messages(&self.conv)?.iter().filter_map(|m| match &m.body {
-            MessageBody::Attachment(a) if a.kind == AttachmentKind::Voice => {
-                a.url.as_ref().map(|url| (m, url))
-            }
-            _ => None,
-        });
+        let mut voices = state
+            .messages(&self.conv)?
+            .iter()
+            .filter_map(|m| match &m.body {
+                MessageBody::Attachment(a) if a.kind == AttachmentKind::Voice => {
+                    a.url.as_ref().map(|url| (m, url))
+                }
+                _ => None,
+            });
         voices.find(|(_, url)| **url == self.url)?;
         voices
             .find(|(m, url)| {
                 zalor_model::links::is_zalo_media(url)
-                    && !state.moved().contains_key(url.as_str())
-                    && !zalor_model::vanish::expired(state.message_ttl(m), m.ts, now_ms)
-                    && !(unheard && heard.contains(url.as_str()))
+                    && !(state.moved().contains_key(url.as_str())
+                        || zalor_model::vanish::expired(state.message_ttl(m), m.ts, now_ms)
+                        || (unheard && heard.contains(url.as_str())))
             })
             .map(|(m, url)| (m.server_id.clone(), url.clone()))
     }
@@ -240,7 +252,11 @@ mod tests {
         });
         offered.url = first.into();
         let next = |o: &Offered, unheard| o.next(&state, 20_000, unheard).map(|n| n.1);
-        assert_eq!(next(&offered, true).as_deref(), Some(second), "not elsewhere");
+        assert_eq!(
+            next(&offered, true).as_deref(),
+            Some(second),
+            "not elsewhere"
+        );
         mark_heard(second);
         assert_eq!(next(&offered, true).as_deref(), Some(third));
         assert_eq!(next(&offered, false).as_deref(), Some(second));
