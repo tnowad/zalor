@@ -75,6 +75,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private static final int ID_TRANSFERS = 7;
     private static final String CHANNEL_TRANSFERS = "transfers";
 
+    /**
+     * A screen of zalor other than the app's own (the incoming call screen): while one is
+     * resumed, a foreground service may start and a permission may be asked, but the app is
+     * not "in front": no chat counts as seen and messages still notify.
+     */
+    interface Screen {}
+
     private static Notify instance;
 
     private final Map<String, Shown> lines = new ConcurrentHashMap<>();
@@ -87,6 +94,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private final HomeSurfaces home;
     private Activity activity;
     private boolean resumed;
+    /** The resumed screen, ZalorActivity or a {@link Screen}; see visibleScreen(). */
+    private Activity visible;
     private boolean serviceWanted;
     private boolean serviceRunning;
     private boolean serviceForeground;
@@ -723,6 +732,15 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         return activity;
     }
 
+    /**
+     * The zalor screen the user sees now (ZalorActivity or a {@link Screen}), or null. Not null
+     * means Android lets a foreground service start, and a permission can be asked from it. For
+     * "the app is in front" use resumed().
+     */
+    synchronized Activity visibleScreen() {
+        return visible;
+    }
+
     synchronized boolean resumed() {
         return resumed;
     }
@@ -810,7 +828,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     private synchronized void syncService() {
         Intent intent = new Intent(context, DeliveryService.class);
-        if (serviceWanted && !serviceRunning && resumed && !serviceText.isEmpty()) {
+        if (serviceWanted && !serviceRunning && visible != null && !serviceText.isEmpty()) {
             // Only from the foreground: Android 12 refuses a start from the background.
             context.startForegroundService(intent);
             serviceRunning = true;
@@ -878,21 +896,34 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     public void onActivityResumed(Activity a) {
         // Only the app's screens are "the app in front". A bubble over another app is not: it
         // must not mark chats read, answer a call or take a permission question.
-        if (!(a instanceof ZalorActivity)) {
+        boolean app = a instanceof ZalorActivity;
+        if (!app && !(a instanceof Screen)) {
             return;
         }
         synchronized (this) {
-            activity = a;
-            resumed = true;
+            visible = a;
+            if (app) {
+                activity = a;
+                resumed = true;
+            }
         }
-        nativeForeground(true);
+        if (app) {
+            nativeForeground(true);
+        }
         syncService();
         calls.syncCallService();
-        syncPermission();
+        if (app) {
+            syncPermission();
+        }
     }
 
     @Override
     public void onActivityPaused(Activity a) {
+        synchronized (this) {
+            if (visible == a) {
+                visible = null;
+            }
+        }
         if (!(a instanceof ZalorActivity)) {
             return;
         }
