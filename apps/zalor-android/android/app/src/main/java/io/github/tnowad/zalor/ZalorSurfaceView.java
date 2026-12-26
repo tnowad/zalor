@@ -32,7 +32,10 @@ final class ZalorSurfaceView extends FrameLayout {
         void failed();
     }
 
-    private static native long nativeOpen(ZalorSurfaceView view, String conv);
+    private static native long nativeOpen(
+            ZalorSurfaceView view, String conv, String account);
+
+    private static native boolean nativeSimpleBubble();
 
     private static native void nativeAttach(
             long handle, Surface surface, int width, int height, float density);
@@ -63,7 +66,18 @@ final class ZalorSurfaceView extends FrameLayout {
     private volatile long handle;
     private boolean attached;
 
+    /** Whether the user chose the plain view for bubbles (Settings, Notifications). */
+    static boolean simpleBubbleChosen() {
+        System.loadLibrary("zalor_android");
+        return nativeSimpleBubble();
+    }
+
     ZalorSurfaceView(Context context, String conv, Listener listener) {
+        this(context, null, conv, listener);
+    }
+
+    /** {@code account}: whose chat it is, refused if another is signed in; null: the one now. */
+    ZalorSurfaceView(Context context, String account, String conv, Listener listener) {
         super(context);
         this.listener = listener;
         System.loadLibrary("zalor_android");
@@ -104,7 +118,7 @@ final class ZalorSurfaceView extends FrameLayout {
         addView(ime, new ViewGroup.LayoutParams(1, 1));
         addView(screen, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        handle = nativeOpen(this, conv);
+        handle = nativeOpen(this, conv, account);
         Log.i(TAG, handle != 0 ? "opened" : "not offered");
     }
 

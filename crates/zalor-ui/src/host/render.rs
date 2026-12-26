@@ -85,6 +85,13 @@ fn send(msg: Msg) {
     }
 }
 
+/// The user asked for the plain view in bubbles.
+pub fn simple_bubble() -> bool {
+    HostPrefs::shared()
+        .read()
+        .is_some_and(|(_, settings)| settings.notify.simple_bubble)
+}
+
 /// A surface for `conv`, or nothing: then something else is to be shown.
 pub fn open(conv: &str, account: Option<&str>, sink: Box<dyn SurfaceSink>) -> Option<u64> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -97,12 +104,13 @@ pub fn open(conv: &str, account: Option<&str>, sink: Box<dyn SurfaceSink>) -> Op
         log::info!("surface: not offered, no settings yet");
         return None;
     };
-    if settings.notify.simple_bubble {
-        log::info!("surface: not offered, the simple bubble was chosen");
-        return None;
-    }
     let conv = ConvId::new(conv);
-    let refused = super::core::may_show(model.lock().state(), &settings, &conv).err();
+    let refused = match super::core::may_show(model.lock().state(), &settings, &conv) {
+        Ok(user) => account
+            .is_some_and(|wanted| wanted != user)
+            .then_some(super::Blocked::AccountGone),
+        Err(why) => Some(why),
+    };
     if let Some(why) = refused.filter(|why| why.closes()) {
         log::info!("surface: not offered: {why:?}");
         return None;

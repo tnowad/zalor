@@ -35,6 +35,7 @@ public final class BubbleActivity extends Activity {
     private static native void nativeFront(FileActions files);
 
     private String conv;
+    private String account;
     private FileActions files;
     private ZalorSurfaceView chat;
     private Runnable giveUp;
@@ -86,8 +87,10 @@ public final class BubbleActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         conv = getIntent().getStringExtra(Notify.EXTRA_CONV);
+        account = getIntent().getStringExtra(Notify.EXTRA_ACCOUNT);
         Notify notify = Notify.get();
-        if (conv == null || notify == null || notify.shown(conv) == null || Guard.locks(this)) {
+        if (conv == null || account == null || notify == null || !mine(notify.shown(conv))
+                || Guard.locks(this)) {
             finish();
             return;
         }
@@ -100,10 +103,18 @@ public final class BubbleActivity extends Activity {
         }
     }
 
+    /** A notification of this chat, of the account the bubble was made for. */
+    private boolean mine(Notify.Shown shown) {
+        return shown != null && shown.account.equals(account);
+    }
+
     /** The chat itself; false when the plain view is to be shown instead. */
     private boolean chat() {
         try {
-            ZalorSurfaceView view = new ZalorSurfaceView(this, conv, new ZalorSurfaceView.Listener() {
+            if (ZalorSurfaceView.simpleBubbleChosen()) {
+                return false;
+            }
+            ZalorSurfaceView view = new ZalorSurfaceView(this, account, conv, new ZalorSurfaceView.Listener() {
                 @Override
                 public void shown() {
                     Log.i(TAG, "the chat is drawn");
@@ -265,7 +276,7 @@ public final class BubbleActivity extends Activity {
         Notify notify = Notify.get();
         Notify.Shown shown = notify == null ? null : notify.shown(conv);
         // Null while the chat itself is drawn.
-        if (shown == null || text == null) {
+        if (!mine(shown) || text == null) {
             return;
         }
         StringBuilder all = new StringBuilder();
