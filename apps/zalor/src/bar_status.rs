@@ -111,11 +111,6 @@ impl BarStatus {
 }
 
 #[cfg(target_os = "linux")]
-#[expect(
-    clippy::needless_pass_by_value,
-    clippy::unused_self,
-    reason = "zbus passes arguments by value and by name"
-)]
 mod imp {
     use std::sync::mpsc::Receiver;
 

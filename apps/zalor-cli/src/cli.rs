@@ -44,6 +44,9 @@ pub enum Command {
     Whoami,
     /// List the accounts remembered on this computer (no network)
     Accounts,
+    /// The running app's unread count for Waybar, Polybar, i3blocks and scripts, from the
+    /// session bus (Linux, no network; docs/bars.md)
+    Bar(BarArgs),
     /// Show your own profile (connects to Zalo)
     Me(OutputArgs),
     /// List your friends (connects to Zalo)
@@ -91,6 +94,39 @@ pub enum Command {
     /// Work with Zalo PC backup files
     #[command(subcommand)]
     Backup(BackupCmd),
+}
+
+#[derive(Args)]
+pub struct BarArgs {
+    /// How each line is written
+    #[arg(long, value_enum, default_value_t = BarFormat::Text)]
+    pub format: BarFormat,
+    /// Keep running and write a line at each change, also across restarts of the app
+    #[arg(long)]
+    pub follow: bool,
+    /// Show or hide the app's window instead of writing anything
+    #[arg(long, conflicts_with_all = ["format", "follow", "hide_zero", "prefix"])]
+    pub toggle: bool,
+    /// Write an empty text when nothing is unread
+    #[arg(long)]
+    pub hide_zero: bool,
+    /// Put this before the count; left out whenever the text is empty
+    #[arg(long, value_name = "TEXT")]
+    pub prefix: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BarFormat {
+    /// The count alone; an empty line when the app is not running or signed out
+    Text,
+    /// A Waybar custom module's JSON, with `return-type: json`
+    Waybar,
+    /// A Polybar script's line
+    Polybar,
+    /// An i3blocks block, with `format=json`; with `--follow`, a left click shows or hides
+    I3blocks,
+    /// Every field as JSON, for other programs
+    Json,
 }
 
 #[derive(Args)]
