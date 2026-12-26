@@ -169,6 +169,7 @@ Settings, Notifications, "Chat heads over other apps". Use an install from the A
 | H18 | With a head open, have that chat and another message you; then close it and have it message you again | Only the open chat is read, and only while it is in front. |
 | H19 | With a head open: get a call | The head's chat makes way for the call screen and returns after it. |
 | H20 | With a head open: hide that chat on another device, set a passcode, switch account, or take the permission away | The chat closes at once. |
+| H21 | In an opened head: tap the microphone; open the emoji panel and press Back; play a voice message and a video, then close the head | The head closes and zalor opens on that chat to record. Back closes the panel first, then the head. Sound stops with the head. |
 
 ## Sending back a report
 
