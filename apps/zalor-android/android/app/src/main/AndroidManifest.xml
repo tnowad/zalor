@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- An incoming call takes the screen; the user can turn it off (Android 14). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Keeps other apps' windows off the question before a call (Android 12 and later). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Android 16: a running call or a long file transfer as a Live Update. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Reminders' alarms are set again after a restart (ReminderAlarms.java). -->
