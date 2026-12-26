@@ -81,6 +81,25 @@ the app is locked, is "Zalo" with no picture, "Message" or "Call back". Not trie
 The behind-the-lock rule of the buttons: the camera is only turned off there. Mute, loudspeaker
 and hang up work, as the call goes on.
 
+## System call handling
+
+"Use system call handling" (Settings, Notifications) registers the one running call with Android's
+Telecom (`CallTelecom.java`): `TelecomManager.addCall` from Android 14, the self-managed
+`ZalorConnectionService` on 8 to 13. It is **off by default** until it has worked on a phone.
+
+- A headset, car or watch answers (a video call with the camera off) and hangs up.
+- A phone call holds the Zalo call and gives it back. A group call, or one not connected yet,
+  cannot be held: its microphone is muted instead, and unmuted unless the user had muted it.
+- The system routes the sound. `CallAudio` asks it for a route only for what zalor decides itself:
+  the loudspeaker switch, the output menu, a video call, a headset that left.
+- The call's service also carries the phone call type, which lets it start without a screen.
+- Where registering fails, takes more than 5 seconds or the system refuses the call, the call goes
+  on as with the setting off. The system's call log gets nothing and call-log access is not asked.
+- The name a car shows is the one the notification shows.
+
+The output menu (the call bar of a voice call, and the call screen) does not need the setting: it
+takes the place of the loudspeaker button when there is a headset.
+
 ## Controls in the call views
 
 Shown where `zalor_ui::call_controls()` is `Some`, which is Android:
@@ -100,3 +119,6 @@ in mid-call (Android 12 and older versions differ); the screen at the ear; music
 a call; camera orientation for front and back in each rotation; pausing and resuming with the
 camera on; a headset plugged or unplugged during voice or video message playback (it should pause,
 and resume on the next tap).
+- System call handling on, on Android 14 or later and on one of 8 to 13: a phone call during a
+  Zalo call in both directions, a car kit's and two headsets' buttons, the output menu, a call
+  answered from a headset with the phone locked, and that nothing shows in the phone's call log.
