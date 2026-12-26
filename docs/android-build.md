@@ -371,7 +371,7 @@ own websocket. `DeliveryService` is a foreground service that does nothing but k
 there, with a low-importance ongoing notification. It runs while signed in and can be turned off
 (Settings, Notifications, "Keep receiving messages in the background").
 
-Service type, at target SDK 35:
+Service type, at target SDK 36:
 
 - `dataSync` is limited to 6 hours in 24 in the background, then `onTimeout`
   ([timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)).
@@ -521,16 +521,37 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   disappears also carries that time as its system timeout. Android's own notification history
   (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
   native view: the app's screens draw into one window only).
-- **Home screen** (`Shortcuts.java`, `ChatsWidget.java`, `zalor_ui::home_view`): four recent
-  chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app
-  last wrote, so they can lag while the app is not running.
+- **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
+  (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
+  `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,
+  pinned chat shortcuts (`Shortcuts.java`), and two Quick Settings tiles (`MuteTile.java`,
+  `StatusTile.java`). All draw what the app last wrote, so they work without the process and can
+  lag; a widget says when it was written and, after half an hour, that it is old. Message text in
+  widgets is opt-in, and never of a chat whose messages disappear. The mute tile holds message notifications, not calls or reminders,
+  and works without the process. Nothing here starts zalor without its screen.
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
   if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
   asks before it sends it to Zalo, as on the desktop.
 - **Hardware keyboard and drag and drop.** winit reports no modifiers on Android, so
   `ImeView.onKeyPreIme` does. Files or text dropped from another app open the send picker with the
   chat whose row they were dropped on chosen, or else the chat in view.
-- **Not possible with this winit:** it drops mouse hover, wheel and the secondary button
-  (`MotionAction` other than touch), so a mouse clicks and drags like a finger and a long press
-  opens menus.
+- **Mouse, trackpad and stylus** (`InputLayer.java`). winit drops mouse hover, the wheel and
+  the other buttons, so while a mouse or trackpad (or a screen reader) is there they arrive at
+  the layer window instead. It also shapes the pointer (hand over a link, bar over text, arrows
+  at the column's edge). Through the layer a stylus hovers, its barrel button right-clicks and a
+  palm Android cancelled clicks nothing. Without the layer the same comes through winit (patch
+  Z2, `desktop_mode::Pen`): hover, a right click with the barrel button, a cancelled palm. A plain
+  tip and the eraser act as a finger (zalor erases nothing).
+- **Handwriting** (Android 14 and later). A stylus moved over the field being typed in starts the
+  system's handwriting (`ImeView.handwrite`), where the keyboard in use has it (Gboard does).
+  Focus the field first; not in password fields, and not while the input layer is there.
+- **Desktop windows and multi-window.** The activity resizes freely down to 320 x 360 dp and a
+  desktop window opens at 960 x 720 dp. It is not recreated for it (`configChanges`), and the
+  layout follows the window's width. The caption bar is inside the system bar insets, its
+  buttons follow the app's light or dark. The system's shortcut helper (Meta+/) lists the same
+  keys as Ctrl+/ (`KeyboardHelp.java`, `desktop_mode.rs`). Enter sends from a hardware keyboard
+  unless that setting is off.
+- **Foldables** (`Fold.java`). A fold from top to bottom is where the two panes meet. Held half
+  open with the fold across, or with a hinge there, a call keeps its pictures above the fold and
+  its buttons below.
 

@@ -24,6 +24,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 
 /**
  * The notifications of calls, the service of a running call and what the call screen
@@ -31,7 +32,7 @@ import android.provider.Settings;
  * (src/notify/calls.rs) calls in from its own threads and decides what may be named. The state
  * here is guarded by the {@code Notify} monitor, which also guards whether the app is in front.
  */
-public final class CallNotify {
+public final class CallNotify implements CallTelecom.Calls {
     static final String ACTION_DECLINE = "decline";
     static final String EXTRA_CALL = "io.github.tnowad.zalor.call";
     static final String EXTRA_ANSWER = "io.github.tnowad.zalor.answer";
@@ -62,6 +63,9 @@ public final class CallNotify {
     private static final int ALLOW = 12;
     private static final int NOT_NOW = 13;
     private static final int QUIET_CHANNEL = 14;
+    static final int AUDIO_OUTPUT = 15;
+    /** Followed by the other three, in CallRoute's order. */
+    static final int ROUTE_EARPIECE = 16;
 
     /** A call that rings here. */
     static final class Ringing {
@@ -86,6 +90,7 @@ public final class CallNotify {
         boolean muted;
         boolean speaker;
         boolean video;
+        boolean held;
     }
 
     private final Notify notify;
@@ -113,6 +118,11 @@ public final class CallNotify {
     static native void nativeAccept(int callId, boolean camera);
     static native void nativeDecline(int callId);
     private static native void nativeCallBack(String conv, boolean video);
+    /** The system holds or resumes the call (a phone call came and went). */
+    private static native void nativeHold(boolean on);
+    private static native void nativeSystemMuted(boolean on);
+    /** The system took the call or moved its sound. */
+    private static native void nativeSystemChanged();
     static native boolean nativeAppLocked();
     private static native boolean nativeNamed(
             boolean screen, boolean locked, boolean passcode, boolean onLockScreen);
@@ -223,6 +233,7 @@ public final class CallNotify {
         synchronized (notify) {
             ringing = call;
         }
+        CallTelecom.ringing(context, this, id, named(false) ? name : "Zalo", video);
         postRinging(call);
         refreshScreen();
     }
@@ -231,6 +242,10 @@ public final class CallNotify {
     public void callOver() {
         synchronized (notify) {
             ringing = null;
+            // A call that was taken is running already.
+            if (ongoing == null) {
+                CallTelecom.rungOut();
+            }
         }
         manager.cancel(ID_CALL);
         refreshScreen();
@@ -267,7 +282,7 @@ public final class CallNotify {
 
     /** The running call as it is now, for its notification and the call screen. */
     public void ongoing(String name, String status, String avatar, long connectedAt, boolean muted,
-            boolean speaker, boolean video, boolean outgoing) {
+            boolean speaker, boolean video, boolean outgoing, boolean held) {
         Ongoing call = new Ongoing();
         call.name = name;
         call.status = status;
@@ -276,6 +291,9 @@ public final class CallNotify {
         call.muted = muted;
         call.speaker = speaker;
         call.video = video;
+        call.held = held;
+        CallTelecom.running(context, this, named(false) ? name : "Zalo", video,
+                connectedAt > 0, held);
         boolean placed;
         synchronized (notify) {
             placed = ongoing == null && outgoing;
@@ -292,6 +310,7 @@ public final class CallNotify {
     public void ended() {
         synchronized (notify) {
             ongoing = null;
+            CallTelecom.ended();
             if (!callRunning) {
                 manager.cancel(ID_CALL_SERVICE);
             }
@@ -329,6 +348,58 @@ public final class CallNotify {
         } catch (ActivityNotFoundException e) {
             // No such page on this phone.
         }
+    }
+
+    public boolean systemCallsSupported() {
+        return CallTelecom.supported(context);
+    }
+
+    public boolean systemCalls() {
+        return CallTelecom.enabled(context);
+    }
+
+    public void setSystemCalls(boolean on) {
+        CallTelecom.setEnabled(context, on);
+    }
+
+    // ---- asked by the system's call handling (CallTelecom), main thread -------------------------
+
+    @Override
+    public void telecomAnswer(int call) {
+        // A headset shows nothing: the camera stays off.
+        nativeAccept(call, false);
+    }
+
+    @Override
+    public void telecomHangUp(boolean ringingCall, int call) {
+        if (ringingCall) {
+            nativeDecline(call);
+            callOver();
+        } else {
+            Pip.nativeCallButton(Pip.HANG_UP);
+        }
+    }
+
+    @Override
+    public void telecomHold(boolean on) {
+        nativeHold(on);
+    }
+
+    @Override
+    public void telecomMute(boolean on) {
+        nativeSystemMuted(on);
+    }
+
+    @Override
+    public void telecomSilence() {
+        silence();
+    }
+
+    @Override
+    public void telecomChanged() {
+        syncCallService();
+        nativeSystemChanged();
+        refreshScreen();
     }
 
     // ---- for the call screen and the service ----------------------------------------------------
@@ -455,6 +526,8 @@ public final class CallNotify {
         return intent.getBooleanExtra(EXTRA_VIDEO, false);
     }
 
+    /** Only for CallStyle, so never under Android 12. */
+    @android.annotation.TargetApi(31)
     private Person person(String name, String avatar) {
         Person.Builder person = new Person.Builder().setName(name).setImportant(true);
         Bitmap picture = Shortcuts.picture(avatar);
@@ -593,6 +666,10 @@ public final class CallNotify {
                 == PackageManager.PERMISSION_GRANTED) {
             types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
         }
+        // A call the system knows may hold its service as a phone call.
+        if (Build.VERSION.SDK_INT >= 29 && CallTelecom.routing()) {
+            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
+        }
         return types;
     }
 
@@ -601,20 +678,29 @@ public final class CallNotify {
      * and camera types. The one place that asks: the call screen counts as much as the app.
      */
     private boolean screenVisible() {
-        return notify.visibleScreen() != null;
+        // The screen is asked too: the fallback of a call screen with no window of the app left.
+        return notify.visibleScreen() != null || screen != null && screen.visible();
     }
 
     void syncCallService() {
         synchronized (notify) {
             Intent intent = new Intent(context, CallService.class);
             int types = callWanted ? callServiceTypes(context) : 0;
-            if (types != 0 && screenVisible() && !notify.serviceText.isEmpty()
-                    && (!callRunning || types != callTypes)) {
-                // Android 14 gives these types only to an app in the foreground. A permission
-                // granted mid-call restarts it with the new type, when its dialog closes.
-                context.startForegroundService(intent);
-                callRunning = true;
-                callTypes = types;
+            // Android 14 gives these types to an app in the foreground, or to a call the system
+            // knows. A permission granted mid-call restarts it with the new type, when its
+            // dialog closes.
+            boolean start = types != 0 && !notify.serviceText.isEmpty()
+                    && (screenVisible() && (!callRunning || types != callTypes)
+                            || CallTelecom.routing() && !callRunning);
+            if (start) {
+                try {
+                    context.startForegroundService(intent);
+                    callRunning = true;
+                    callTypes = types;
+                } catch (IllegalStateException | SecurityException e) {
+                    // Not from the background here: when a screen shows.
+                    Log.w("zalor", "the call's service may not start now: " + e);
+                }
             } else if (!callWanted && callRunning && callForeground) {
                 context.stopService(intent);
                 callRunning = false;
@@ -623,8 +709,10 @@ public final class CallNotify {
         }
     }
 
-    void callServiceStarted() {
+    /** types: what the service got, less than asked where the app is in the background. */
+    void callServiceStarted(int types) {
         synchronized (notify) {
+            callTypes = types;
             callRunning = true;
             callForeground = true;
             // What changed while it was starting.

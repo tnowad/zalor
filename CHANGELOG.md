@@ -10,13 +10,26 @@
   motion" turns it off. Run `zalor icons extract` again to get PC's own movement.
 - The palette's icons grow under the pointer.
 
-### Android
+### Android input, scanning and large screens (not tried on a real phone)
 
 - GIFs and stickers from the keyboard keep moving, and pictures and files can be pasted.
 - Drop onto a chat in the list, drag or share several selected messages, and share a text message.
 - Scan a QR code with the camera (Contacts), add a reminder or a message's time to the calendar,
   and have a message read aloud.
 - "Send to..." shows small previews of the pictures.
+- Desktop windows and large screens: the pointer changes over links and text, Meta+/ lists the
+  keyboard shortcuts, a stylus hovers, right-clicks with its button and writes into the
+  message box (Android 14), and a foldable half open keeps a call's picture above the fold.
+  Now targets Android 16.
+
+### Android home screen and Quick Settings (not tried on a device)
+
+- A scrollable chat-list widget and a single-chat widget, which say how old they are. Message
+  text in widgets is off until switched on in Settings, Notifications, Home screen.
+- A chat's info page can add its widget and its shortcut. New app shortcuts: Search, My Documents,
+  Scan QR (opens the scanner).
+- Quick Settings tiles: mute message notifications for an hour or until 8:00, and zalor's state.
+- With an app passcode, or for a hidden chat, none of these names anything.
 
 ### Security
 
@@ -106,6 +119,9 @@
 - Incoming calls take the screen, also over the lock screen, with Answer, Decline, Message and,
   for video, answering without the camera. Answering needs no unlock and shows no chats.
 - A running call has a notification with a timer, mute, loudspeaker and hang up.
+- With a headset, a call has an output menu in place of the loudspeaker button.
+- "Use system call handling" (off by default): headset and car buttons answer and hang up, and a
+  phone call holds the Zalo call.
 - A missed call offers "Call back" and "Message".
 - Picture in picture opens by itself on leaving a call, and not at all while the app is locked
   or for a hidden chat.

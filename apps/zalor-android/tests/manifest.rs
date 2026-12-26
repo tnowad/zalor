@@ -62,6 +62,20 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
+/// From target 36 a screen of 600 dp and up ignores these: the app may not rely on one.
+#[test]
+fn no_screen_is_locked_to_a_shape() {
+    for limit in [
+        "screenOrientation",
+        "resizeableActivity=\"false\"",
+        "minAspectRatio",
+        "maxAspectRatio",
+        "PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY",
+    ] {
+        assert!(!MANIFEST.contains(limit), "{limit}");
+    }
+}
+
 /// NativeActivity.onCreate replaces the manifest's soft input mode, so the activity sets it again
 /// afterwards; without the hidden state the keyboard opens at launch.
 #[test]
@@ -79,10 +93,12 @@ fn the_keyboard_stays_down_at_launch() {
     assert!(call.contains("SOFT_INPUT_ADJUST_RESIZE"));
 }
 
-/// Every component the manifest declares, with whether other apps can reach it: only the
-/// launcher activity, which also takes shares and Zalo links.
+/// Every component the manifest declares, with whether other apps can reach it: the launcher
+/// activity, which also takes shares and Zalo links; the widget's chat picker, which the
+/// launcher starts; the two tiles, which only the system can bind; and the service Telecom
+/// binds, which only the system may.
 #[test]
-fn only_the_activity_is_exported() {
+fn only_these_components_are_exported() {
     // A checkout on Windows ends the lines with CR LF.
     let manifest = MANIFEST.replace("\r\n", "\n");
     let mut components = Vec::new();
@@ -102,18 +118,120 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            ("activity", ".ChatWidgetConfigure", true),
             ("activity", ".IncomingCallActivity", false),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
+            ("receiver", ".ChatWidget", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
             ("receiver", ".NotificationActionReceiver", false),
             ("receiver", ".ReminderAlarms", false),
             ("service", ".CallService", false),
+            ("service", ".ChatsWidgetService", false),
             ("service", ".DeliveryService", false),
+            ("service", ".MuteTile", true),
             ("service", ".PlaybackService", false),
+            ("service", ".StatusTile", true),
+            ("service", ".ZalorConnectionService", true),
         ]
     );
+    let telecom = manifest
+        .split_once("android:name=\".ZalorConnectionService\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map(|(tag, _)| tag)
+        .expect("the connection service");
+    assert!(telecom.contains("android.permission.BIND_TELECOM_CONNECTION_SERVICE"));
     // What a service falls back to when it has nothing to hold (Services.java).
     assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
+}
+
+/// The glue's `onDestroy` waits for the Rust side to close the window: it has to know before
+/// that only the window goes (src/runtime.rs).
+#[test]
+fn the_rust_side_hears_of_the_destroy_before_the_glue_runs() {
+    let body = ACTIVITY
+        .split_once("protected void onDestroy() {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(body, _)| body)
+        .expect("onDestroy");
+    let ours = body.find("nativeDestroying(").expect("nativeDestroying()");
+    assert!(ours < body.find("super.onDestroy();").expect("super"));
+}
+
+#[test]
+fn what_the_system_binds_is_guarded_by_its_permission() {
+    let manifest = MANIFEST.replace("\r\n", "\n");
+    for (name, permission) in [
+        (".MuteTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".StatusTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".ChatsWidgetService", "BIND_REMOTEVIEWS"),
+    ] {
+        let element = manifest
+            .split("<service\n")
+            .find(|e| e.contains(&format!("android:name=\"{name}\"")))
+            .expect(name);
+        let tag = element.split_once('>').expect("an element").0;
+        let guarded = format!("android:permission=\"android.permission.{permission}\"");
+        assert!(tag.contains(&guarded), "{name}");
+    }
+}
+
+/// The process may exit as soon as a sign-out is handled: what takes names off the home screen
+/// is on disk before that, and whose they were is noted only once they are gone.
+#[test]
+fn what_clears_the_home_screen_is_written_at_once() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let home = java
+        .split_once("public synchronized void home(String json)")
+        .and_then(|(_, rest)| rest.split_once("private void recent("))
+        .map(|(inside, _)| inside)
+        .expect("HomeSurfaces.home");
+    assert!(!home.contains(".apply()"));
+    let data = home.find("editor.commit()").expect("the data");
+    let owner = home
+        .find(r#"putString("home_account""#)
+        .expect("the account");
+    assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
+    assert!(home.find("placed(data)").expect("placed") < owner);
+}
+
+/// The system refuses to remove a manifest shortcut, also a pinned one ("New message"), and one
+/// refusal would keep every chat in the call.
+#[test]
+fn a_sign_out_removes_no_manifest_shortcut() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Shortcuts.java");
+    let kept = java
+        .split_once("private static void removeKept(")
+        .map(|(_, rest)| rest)
+        .expect("Shortcuts.removeKept");
+    let skip = kept.find("!shortcut.isDeclaredInManifest()").expect("skip");
+    assert!(skip < kept.find("removeLongLivedShortcuts(ids)").expect("remove"));
+}
+
+/// The first widget kept chat names in preferences nothing reads any more: an upgrade drops them.
+#[test]
+fn the_first_widgets_names_are_deleted() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let attach = java
+        .split_once("void attach() {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(body, _)| body)
+        .expect("HomeSurfaces.attach");
+    assert!(attach.contains(r#"deleteSharedPreferences("widget")"#));
+}
+
+/// Telecom shows the name on car kits and watches: it gets one only where the ringing
+/// notification would, whether the call rings or already runs.
+#[test]
+fn the_system_is_told_a_name_only_where_it_may_be_shown() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/CallNotify.java");
+    for told in ["CallTelecom.ringing(", "CallTelecom.running("] {
+        let (_, rest) = java.split_once(told).expect(told);
+        let call = rest.split_once(';').expect("a statement").0;
+        assert!(call.contains(r#"named(false) ? name : "Zalo""#), "{told}");
+    }
 }

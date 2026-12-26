@@ -19,6 +19,9 @@ pub(crate) mod android_ime;
 #[cfg(target_os = "android")]
 pub(crate) mod android_window;
 pub mod desktop_facts;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod desktop_mode;
 pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod drop_target;

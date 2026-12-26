@@ -446,14 +446,25 @@ Socket (binary, little-endian; int=4, short=2, long=8 bytes (`vl20`); header f=3
 ## Left over from screen reader, large screens and system integration
 
 - Nothing has run on a device: [device-checks.md](device-checks.md).
-- Foldables: no hinge or posture. Telling where the fold is needs Jetpack WindowManager, which
-  brings the Kotlin runtime into an app that has none. An unfolded screen narrower than 720 dp
-  shows one pane.
+- Foldables without the vendor's `androidx.window.extensions`: no hinge or posture. Telling
+  where the fold is there needs Jetpack WindowManager, which brings the Kotlin runtime into an
+  app that has none. An unfolded screen narrower than 660 dp shows one pane.
 - Dragging pictures or text out of zalor into another app.
 - "Translate" and the other system actions on text selected inside zalor: the selection is
   egui's, and no system toolbar is shown for it.
 - TalkBack does not scroll a list by swiping past its end (the tree has no scroll containers).
 - Voice message controls work only while zalor is visible: the player lives in the UI's frames.
   No media notification.
-- Android 16 (targetSdk 36) ignores orientation and size limits on large screens: check before
-  raising it.
+- A chat in its own window ("Open in new window", two chats side by side) and several main
+  windows: winit draws one window per process. They need the surface host of the bubbles work
+  with: an activity of their own (`documentLaunchMode="always"`, resizeable, started with
+  `FLAG_ACTIVITY_LAUNCH_ADJACENT | FLAG_ACTIVITY_NEW_DOCUMENT` and only the account and chat
+  id), a `SurfaceView` showing one conversation with its own `ImeView` and input layer, pickers
+  and permission results that come back to that window, one composer per chat across windows,
+  `FLAG_SECURE` and the app lock per window, hidden chats never offered, and the windows closed
+  on lock, sign-out or account switch. Ctrl+Shift+O and the menu entry then come back.
+- A desktop window's title stays "zalor": a chat's name there would also show in the recent apps.
+- Stylus: handwriting needs the field to have the focus already, and does not start through the
+  input layer (mouse or screen reader attached). Handwriting's editing gestures (strike out to
+  delete and the like) are not declared: the view would have to tell the keyboard where the
+  text is drawn.

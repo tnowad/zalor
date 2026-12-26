@@ -250,4 +250,20 @@ public final class MediaBridge {
             call.setSpeaker(on);
         }
     }
+
+    /** The route menu: the route in use and those there are (CallRoute.pack); 0: no audio. */
+    public synchronized int audioRoutes() {
+        return call == null ? 0 : call.routes();
+    }
+
+    public synchronized void pickAudioRoute(int route) {
+        if (call != null) {
+            call.pick(route);
+        }
+    }
+
+    /** The one bridge, for the call screen; null before the first activity made it. */
+    static synchronized MediaBridge made() {
+        return made;
+    }
 }

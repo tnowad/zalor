@@ -87,10 +87,13 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.notify_muted_mentions", Page::Notifications),
     ("settings.notify_calls", Page::Notifications),
     ("settings.notify_lock_screen", Page::Notifications),
+    ("settings.system_calls", Page::Notifications),
     ("settings.dnd", Page::Notifications),
     ("settings.follow_system_dnd", Page::Notifications),
     ("settings.background_delivery", Page::Notifications),
     ("settings.notify_car", Page::Notifications),
+    ("home.section", Page::Notifications),
+    ("home.message_text", Page::Notifications),
     ("settings.muted", Page::Notifications),
     ("callmute.title", Page::Notifications),
     ("autoreply.manage", Page::Notifications),
@@ -220,6 +223,8 @@ fn drawn_on(key: &str, os: &str) -> bool {
         "settings.background_delivery"
         | "settings.keep_video_playing"
         | "settings.notify_car"
+        | "home.section"
+        | "home.message_text"
         | "settings.notify_lock_screen"
         | "applock.biometric"
         | "applock.hide_screen" => os == "android",

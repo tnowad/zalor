@@ -1,17 +1,18 @@
 # zalor's copy
 
 This directory is https://github.com/storytold/winit at rev
-`3fd7ae64762f82a73b78bd24f453f82c4291067d` (branch `craft/0.30.13`) with one patch, Z1, below. The
+`3fd7ae64762f82a73b78bd24f453f82c4291067d` (branch `craft/0.30.13`) with two patches, Z1 and Z2, below. The
 licence is `LICENSE` (Apache-2.0). `Cargo.toml` is trimmed: no workspace, examples, tests or
 dev-dependencies, and `serde` is named in full instead of through the fork's workspace.
 
 | # | Change | Upstream | Remove when |
 |---|---|---|---|
 | Z1 | Android: leave the event loop on `MainEvent::Destroy` (`src/platform_impl/android/mod.rs`), and allow another event loop in the same process (`src/event_loop.rs`). android-activity's `onDestroy` blocks the Java main thread until `android_main` returns, and it starts `android_main` again for the next activity | to be proposed | a revision that has it is pinned |
+| Z2 | Android: hand stylus and eraser motions (tool type, button state, hovering) to a handler the app sets (`set_stylus_handler`, `src/platform/android.rs`), and report a palm (tool type, or `AMOTION_EVENT_FLAG_CANCELED`) as a cancelled touch (`src/platform_impl/android/mod.rs`). Android code only | to be proposed, if winit's `Touch` gains no tool type | a pinned revision reports them |
 
-To turn it into a pin: apply Z1 as one commit on top of the rev above in a fork, delete this
+To turn it into a pin: apply Z1 and Z2 as one commit each on top of the rev above in a fork, delete this
 directory and the `exclude` line, and point `winit` in the root `[patch.crates-io]` at the commit.
-Z1 is what differs between `src/` here and at that rev; a diff of the two is the patch.
+Z1 and Z2 are what differs between `src/` here and at that rev; a diff of the two is both patches.
 
 The rest of this file is the fork's own.
 

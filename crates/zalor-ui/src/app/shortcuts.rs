@@ -320,6 +320,31 @@ pub fn format(ctx: &Context, shortcut: &KeyboardShortcut) -> String {
     }
 }
 
+/// Whether `action` exists where zalor runs: Android has no windows of the app's own to open
+/// and takes its own screenshots.
+pub fn offered(action: Action, android: bool) -> bool {
+    !android
+        || !matches!(
+            action,
+            Action::OpenWindow | Action::Screenshot | Action::ScreenshotHidden
+        )
+}
+
+/// The lines of a list of shortcuts for `scope`: the first binding of each action, and Ctrl+1 to
+/// Ctrl+9 as one.
+pub fn listed(bindings: &[Binding], scope: Scope, android: bool) -> Vec<Binding> {
+    let mut out: Vec<Binding> = Vec::new();
+    for b in bindings.iter().filter(|b| b.scope == scope) {
+        if offered(b.action, android)
+            && !matches!(b.action, Action::GoTo(2..))
+            && !out.iter().any(|o| o.action == b.action)
+        {
+            out.push(*b);
+        }
+    }
+    out
+}
+
 /// The keys of `action`, formatted for this platform.
 pub fn keys_text(ctx: &Context, action: Action) -> String {
     let shots = crate::screenshot_keys::current(ctx);

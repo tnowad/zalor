@@ -13,7 +13,7 @@ use zalor_ui::call_surface::{self, Button, Caller, Phone, Surface};
 use zalor_ui::i18n::t;
 use zalor_ui::mobile_notify;
 use zalor_ui::notify_rules::{self, Rules};
-use zalor_ui::{CallNotice, FullScreenCalls, ShellRequest};
+use zalor_ui::{CallNotice, FullScreenCalls, ShellRequest, SystemCallHandling};
 
 use super::{FOREGROUND, Java, call_on, hub, model, strings, with_string};
 
@@ -32,6 +32,8 @@ pub(super) struct State {
     service: bool,
     /// What the ongoing notification and picture in picture were last told.
     shown: Option<Shown>,
+    /// The system's hold muted a call that cannot be held.
+    muted_for_hold: bool,
 }
 
 /// The call that rings.
@@ -78,6 +80,7 @@ struct Shown {
     speaker: bool,
     outgoing: bool,
     may_float: bool,
+    held: bool,
 }
 
 impl State {
@@ -107,6 +110,10 @@ pub(crate) fn in_call() -> bool {
 /// Makes the call service follow the call's audio, and tells the settings about the
 /// full-screen permission. Call before the backend starts.
 pub(crate) fn install_call_hook() {
+    zalor_ui::set_system_call_handling(SystemCallHandling {
+        enabled: system_calls,
+        set: set_system_calls,
+    });
     zalor_ui::set_full_screen_calls(FullScreenCalls {
         allowed: full_screen_allowed,
         open_settings: open_full_screen_settings,
@@ -156,6 +163,7 @@ struct Running {
     video: bool,
     camera_on: bool,
     outgoing: bool,
+    held: bool,
 }
 
 impl Running {
@@ -165,6 +173,7 @@ impl Running {
             name,
             avatar: self.avatar.filter(|_| reachable),
             status: match self.phase {
+                _ if self.held => "call.on_hold",
                 CallPhase::Dialing => "call.calling",
                 CallPhase::Ringing => "call.ringing",
                 CallPhase::Connected => "notify.in_call",
@@ -177,6 +186,7 @@ impl Running {
             speaker,
             outgoing: self.outgoing,
             may_float: call_surface::may_float(self.hidden, locked),
+            held: self.held,
         }
     }
 }
@@ -207,6 +217,7 @@ pub(super) fn sync() {
                 video: c.video,
                 camera_on: c.camera_on,
                 outgoing: c.outgoing,
+                held: c.held,
             });
         (c.map(|c| (c.call_id, c.phase)), running)
     };
@@ -227,6 +238,7 @@ pub(super) fn sync() {
     }
     let (picked_up, change, cover) = hub(|h| {
         h.calls.live = live;
+        h.calls.muted_for_hold &= live;
         let picked_up = h
             .calls
             .ringing
@@ -419,6 +431,11 @@ fn say_words() {
         t("call.allow"),
         t("call.not_now"),
         t("notify.channel_calls_quiet"),
+        t("call.audio_output"),
+        t("call.route_earpiece"),
+        t("call.route_speaker"),
+        t("call.route_headset"),
+        t("call.route_bluetooth"),
     ];
     call_calls("words", |env, object| {
         let words = strings(env, &words)?;
@@ -519,7 +536,7 @@ fn show_call(shown: Option<&Shown>) {
             env.call_method(
                 object,
                 jni_str!("ongoing"),
-                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZZZZ)V"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZZZZZ)V"),
                 &[
                     JValue::Object(&name),
                     JValue::Object(&status),
@@ -529,6 +546,7 @@ fn show_call(shown: Option<&Shown>) {
                     JValue::Bool(call.speaker),
                     JValue::Bool(call.video),
                     JValue::Bool(call.outgoing),
+                    JValue::Bool(call.held),
                 ],
             )?;
             Ok(())
@@ -577,6 +595,71 @@ fn open_full_screen_settings() {
         )?;
         Ok(())
     });
+}
+
+/// Whether "Use system call handling" is on; `None` where the phone has none.
+fn system_calls() -> Option<bool> {
+    let mut on = None;
+    call_calls("systemCalls", |env, object| {
+        let supported = env
+            .call_method(
+                object,
+                jni_str!("systemCallsSupported"),
+                jni_sig!("()Z"),
+                &[],
+            )?
+            .z()?;
+        if supported {
+            on = Some(
+                env.call_method(object, jni_str!("systemCalls"), jni_sig!("()Z"), &[])?
+                    .z()?,
+            );
+        }
+        Ok(())
+    });
+    on
+}
+
+fn set_system_calls(on: bool) {
+    call_calls("setSystemCalls", |env, object| {
+        env.call_method(
+            object,
+            jni_str!("setSystemCalls"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(on)],
+        )?;
+        Ok(())
+    });
+}
+
+/// The system holds the call, or gives it back.
+fn system_hold(on: bool) {
+    let Some((model, _, waker)) = model() else {
+        return;
+    };
+    let mut muted_by_us = hub(|h| h.calls.muted_for_hold);
+    model.lock().call_intent(|state| {
+        let call = state.call()?;
+        let (held, muted) = (call.held, call.muted);
+        let step = call_surface::system_hold(on, held, muted, &mut muted_by_us);
+        match step {
+            call_surface::Hold::Call(on) => {
+                let command = state.set_call_held(on);
+                // A group call, or one not connected yet, cannot be held: muted instead.
+                if command.is_none() && on && !muted {
+                    muted_by_us = true;
+                    state.set_call_muted(true)
+                } else {
+                    command
+                }
+            }
+            call_surface::Hold::Unmute => state.set_call_muted(false),
+            call_surface::Hold::Nothing => None,
+        }
+    });
+    hub(|h| h.calls.muted_for_hold = muted_by_us);
+    sync();
+    waker.wake();
 }
 
 /// A button of the ongoing notification, the call screen or the picture-in-picture window.
@@ -722,6 +805,44 @@ extern "system" fn Java_io_github_tnowad_zalor_CallNotify_nativeCallBack<'local>
         });
         answer_if_ready();
     });
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_CallNotify_nativeHold<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    on: bool,
+) {
+    system_hold(on);
+}
+
+/// A car's or headset's mute button.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_CallNotify_nativeSystemMuted<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    on: bool,
+) {
+    let Some((model, _, waker)) = model() else {
+        return;
+    };
+    model.lock().call_intent(|state| state.set_call_muted(on));
+    sync();
+    waker.wake();
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_CallNotify_nativeSystemChanged<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    sync();
+    if let Some((.., waker)) = model() {
+        waker.wake();
+    }
 }
 
 /// `call_surface::named`, with what Java knows of the phone.

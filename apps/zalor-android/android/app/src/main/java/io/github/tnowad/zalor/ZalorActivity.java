@@ -5,8 +5,11 @@ import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.KeyboardShortcutGroup;
+import android.view.Menu;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import java.util.List;
 
 /**
  * NativeActivity plus the view the soft keyboard types into (ImeView). The ime* methods are
@@ -196,6 +199,23 @@ public class ZalorActivity extends NativeActivity {
     private static native void nativeConfiguration(
             float fontScale, boolean dark, String languages, int widthDp, int heightDp);
 
+    /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
+    public void pointerIcon(int icon) {
+        runOnUiThread(() -> {
+            if (layer != null) {
+                layer.pointerIcon(icon);
+            }
+        });
+    }
+
+    /** Meta+/ with a hardware keyboard. */
+    @Override
+    public void onProvideKeyboardShortcuts(
+            List<KeyboardShortcutGroup> groups, Menu menu, int deviceId) {
+        super.onProvideKeyboardShortcuts(groups, menu, deviceId);
+        KeyboardHelp.add(groups);
+    }
+
     /** The view a mouse's events arrive at, which a drag has to start from (Outward.java). */
     View dragSource() {
         View mouse = layer.view();
@@ -295,6 +315,10 @@ public class ZalorActivity extends NativeActivity {
 
     public void imeSelect(int epoch, int start, int end) {
         runOnUiThread(() -> ime.select(epoch, start, end));
+    }
+
+    public void imeHandwrite() {
+        runOnUiThread(() -> ime.handwrite());
     }
 
     public void imeShow() {

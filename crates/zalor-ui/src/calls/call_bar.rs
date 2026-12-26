@@ -524,8 +524,30 @@ fn mute_button(ui: &mut Ui, call: &Call) -> bool {
         .clicked()
 }
 
+/// The outputs of a call with a headset: a menu in place of the loudspeaker switch.
+fn route_menu(ui: &mut Ui, routes: &crate::calls::AudioRoutes) -> bool {
+    let (current, all) = (routes.list)();
+    if all.len() <= 2 {
+        return false;
+    }
+    let button = ui.add(call_button(ui, t("call.audio_output"), overlay::CONTROL_BG));
+    egui::Popup::menu(&button).show(|ui| {
+        crate::components::touch_rows(ui);
+        let options: Vec<_> = all.iter().map(|r| (Some(*r), t(r.label_key()))).collect();
+        let mut picked = current;
+        crate::components::radio::show(ui, "audio_route", &options, &mut picked);
+        if let Some(route) = picked.filter(|_| picked != current) {
+            (routes.pick)(route);
+        }
+    });
+    true
+}
+
 /// The loudspeaker switch of a voice call, on platforms that have one.
 fn speaker_button(ui: &mut Ui) {
+    if crate::calls::audio_routes().is_some_and(|routes| route_menu(ui, routes)) {
+        return;
+    }
     let Some(platform) = crate::calls::call_controls() else {
         return;
     };
@@ -1092,5 +1114,19 @@ mod sandbox_camera_tests {
         assert_eq!(problem_key(CallProblem::NoCamera, true), "sec_fp.camera");
         assert_eq!(problem_key(CallProblem::NoCamera, false), "call.no_camera");
         assert!(crate::i18n::t("sec_fp.camera").contains("camera portal"));
+    }
+
+    #[test]
+    fn the_output_menu_of_a_call_fits() {
+        const ROUTES: crate::calls::AudioRoutes = crate::calls::AudioRoutes {
+            list: || {
+                let all = crate::calls::AudioRoute::ALL;
+                (Some(crate::calls::AudioRoute::Speaker), all.to_vec())
+            },
+            pick: |_| {},
+        };
+        crate::menu_check::menus_fit("call outputs", 1, || {
+            |ui: &mut egui::Ui| assert!(route_menu(ui, &ROUTES))
+        });
     }
 }
