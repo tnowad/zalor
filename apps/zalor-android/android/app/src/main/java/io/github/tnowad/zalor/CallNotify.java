@@ -601,7 +601,9 @@ public final class CallNotify {
      * and camera types. The one place that asks: the call screen counts as much as the app.
      */
     private boolean screenVisible() {
-        return notify.resumed();
+        // The call screen may show with no window of the app left, and so with nothing of
+        // Notify watching the activities.
+        return notify.resumed() || screen != null && screen.visible();
     }
 
     void syncCallService() {

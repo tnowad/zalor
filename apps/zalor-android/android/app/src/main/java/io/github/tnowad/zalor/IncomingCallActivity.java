@@ -46,6 +46,8 @@ public final class IncomingCallActivity extends Activity {
     private CallNotify calls;
     private KeyguardManager keyguard;
     private boolean answering;
+    private boolean resumed;
+    private boolean gone;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -87,9 +89,21 @@ public final class IncomingCallActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (calls != null) {
             calls.syncCallService();
         }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    /** On screen. Main thread. */
+    boolean visible() {
+        return resumed;
     }
 
     /** A volume key while it rings stops the sound, as on the phone's own call screen. */
@@ -106,6 +120,9 @@ public final class IncomingCallActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        // A question still up goes with the screen, and answers no call.
+        gone = true;
+        Permissions.detach(this);
         main.removeCallbacks(rungOut);
         if (calls != null) {
             calls.screenGone(this);
@@ -227,6 +244,9 @@ public final class IncomingCallActivity extends Activity {
 
     private void accept(int id, boolean camera) {
         answering = false;
+        if (gone) {
+            return;
+        }
         CallNotify.nativeAccept(id, camera);
         // Behind the lock screen or the app lock the call stays here: no chat is opened.
         if (!keyguard.isKeyguardLocked() && !CallNotify.nativeAppLocked()) {

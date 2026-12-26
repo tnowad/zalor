@@ -137,6 +137,7 @@
              brings no chat window along. -->
         <activity
             android:name=".IncomingCallActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
