@@ -12,7 +12,7 @@ public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
-            HeadlessStart.request(context, HeadlessStart.BOOT, null);
+            HeadlessStart.boot(context);
         }
     }
 }

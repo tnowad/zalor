@@ -46,6 +46,11 @@ public final class DeliveryService extends Service {
         }
         // Within the seconds Android allows, before anything else is done.
         if (!foreground(notify)) {
+            HeadlessStart.refused();
+            // A restart Android would not let into the foreground: say so, do not go quiet.
+            if (intent == null && HeadlessStart.may(this, HeadlessStart.RESTART)) {
+                StoppedNotice.notReceiving(this);
+            }
             return START_NOT_STICKY;
         }
         boolean goes = HeadlessStart.begin(this, cause == HeadlessStart.NONE

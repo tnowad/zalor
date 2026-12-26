@@ -43,4 +43,5 @@
     <string name="home_mute_hour">1 hour</string>
     <string name="home_mute_until">Until {t}</string>
     <string name="shortcut_scan_qr">Scan QR</string>
+    <string name="not_receiving">zalor is not receiving messages. Tap to open.</string>
 </resources>

@@ -107,6 +107,15 @@ extern "system" fn Java_io_github_tnowad_zalor_HeadlessStart_nativeRunning<'loca
     crate::runtime::is_running()
 }
 
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_HeadlessStart_nativeConnected<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jboolean {
+    crate::runtime::is_connected()
+}
+
 /// Starts the runtime if this process has none. False if it may not or cannot: the service then
 /// stops. Not on the main thread.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

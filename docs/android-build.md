@@ -382,7 +382,7 @@ Service type, at target SDK 36:
   ([types](https://developer.android.com/develop/background-work/services/fgs/service-types)).
 
 zalor uses `specialUse`. The service is started only from the foreground (Android 12 refuses
-background starts), takes no wake lock and is not restarted after a reboot. Back on the chat list
+background starts), takes no wake lock. Back on the chat list
 moves the app to the background instead of quitting.
 
 #### The process and the activity
@@ -416,8 +416,7 @@ A new activity finds the model as it is. A passcode locks again. A running call'
 its camera is shut until there is an activity. A voice message that played without an activity
 goes on until another one is started. Swiping zalor away ends a playing voice message.
 
-It is not yet started without an activity: after a reboot, or after the system ends the process,
-nothing connects until zalor is opened. winit needs a patch for all this ("egui and winit" in
+It can also start with no activity ("Starting with no window" below). winit needs a patch for all this ("egui and winit" in
 [architecture.md](architecture.md)).
 
 To confirm on a phone (none of this has run on one). `adb shell pidof io.github.tnowad.zalor`
@@ -452,7 +451,7 @@ for each process.
 ### Starting with no window
 
 `DeliveryService` is sticky. When Android starts it again after ending the process, or the phone
-boots with "Start after restart" on (off by default), or something calls `HeadlessStart.wake`,
+boots with "Start after restart" on (off by default), or a notification button is pressed with no process,
 the same runtime starts with a `HeadlessHost` context in place of an activity. No `ndk-context`
 is initialised and nothing uses cpal until a window exists. The first activity attaches to it.
 
@@ -461,8 +460,12 @@ anything connects. It refuses after "Disconnect" or Quit, after a takeover or an
 (until zalor is opened), with background delivery off, before the first unlock, without a
 readable session, and after 3 such starts in 10 minutes. An app lock counts as locked.
 
-For a notification action, tile or widget with no process: `HeadlessStart.wake(context, then)`
-runs `then` once zalor runs, or returns false, and then the action was not done. Bridges that
+Reply, "Mark as read", "Like" and "Mute 1 hour" with no process go through
+`HeadlessStart.perform`: the action runs once zalor is connected, within 30 seconds, or the
+notification says it was not done. A Quick Settings tile's tap opens zalor, which needs no such
+path, and the tiles and widgets draw from what was last written. If Android refuses a restarted
+service the foreground, one notification says that zalor is not receiving messages, at most once
+a day. Bridges that
 follow the model are installed in `runtime.rs` (`install_bridges`), or for `zalor-ui`'s own in
 `platform/android_bridges.rs`; never from `launch_android`.
 
@@ -480,6 +483,15 @@ To confirm on a phone:
 7. After a takeover or signing the device out remotely, reboot: nothing connects.
 8. Quit zalor, then reboot: nothing starts.
 9. On Android 12, 14 and 15, steps 1 and 5 show no crash in `adb logcat`.
+10. After `am kill`, before the notification returns or with the setting off and a reboot: on an
+    old message notification, Reply. The message arrives once, or the notification says it was
+    not sent. The same for "Mark as read" and "Mute 1 hour"; "Like" may say it was not done if
+    the message is not loaded again in time.
+11. The same with an app lock, and for a chat hidden since: nothing is sent, and it says so.
+12. After "Disconnect", a button of an old notification says it was not done and nothing starts.
+13. After a headless start, open zalor: reading a chat clears its notification, a new message of
+    the open chat does not notify, and the permission questions still come. Signed out with
+    "Start after restart" on, reboot and open zalor: no ongoing notification on the sign-in page.
 
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden

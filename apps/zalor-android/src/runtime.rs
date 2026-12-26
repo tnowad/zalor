@@ -17,7 +17,7 @@ use jni::sys::jboolean;
 use zalor_backend::backend::ClientThread;
 use zalor_backend::cache;
 use zalor_backend::real::{Platform as _, SystemPlatform, TAKEN_OVER};
-use zalor_model::{Command, ConvId, MsgId, Session, VideoFeed};
+use zalor_model::{Command, ConnectionState, ConvId, MsgId, Session, VideoFeed};
 use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
     AndroidApp, CallNotice, CallTone, Desktop, EventSink, MessageNotice, ModelOptions, ModelThread,
@@ -149,6 +149,14 @@ pub(crate) fn attach(app: &AndroidApp) -> Result<Attached, Box<dyn std::error::E
 /// Whether this process has its runtime.
 pub(crate) fn is_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
+}
+
+/// Whether there is a runtime and it is connected to Zalo now.
+pub(crate) fn is_connected() -> bool {
+    is_running()
+        && MODEL
+            .get()
+            .is_some_and(|model| model.lock().state().connection() == ConnectionState::Online)
 }
 
 /// Starts the runtime for the service, with no activity. `Ok(false)`: there is nothing to

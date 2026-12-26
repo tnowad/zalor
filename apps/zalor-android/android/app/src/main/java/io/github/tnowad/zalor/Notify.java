@@ -148,21 +148,33 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     /**
-     * For a start by {@link HeadlessStart}, before the Rust side. The service that asks is in
-     * the foreground, and stays until Rust has said once that it is wanted: until the account is
-     * back, it would say it is not.
+     * For a start by {@link HeadlessStart}, before the Rust side; {@code running}: there is one
+     * already. The service that asks is in the foreground, and stays until Rust has said once
+     * that it is wanted: until the account is back, it would say it is not.
      */
-    static synchronized void attachWithoutActivity(Context context) {
-        if (instance != null) {
-            return;
+    static synchronized void attachWithoutActivity(Context context, boolean running) {
+        boolean first = instance == null;
+        if (first) {
+            instance = new Notify(context);
         }
-        instance = new Notify(context);
-        instance.serviceWanted = true;
-        instance.held = true;
-        instance.calls.attach();
-        instance.home.attach();
-        nativeAttach(instance);
-        instance.watchSystem();
+        if (!running) {
+            instance.serviceWanted = true;
+            instance.held = true;
+        }
+        if (first) {
+            instance.calls.attach();
+            instance.home.attach();
+            nativeAttach(instance);
+            instance.watchSystem();
+        }
+    }
+
+    /** A headless start did not come to anything: nothing of it wants the service any more. */
+    synchronized void startFailed() {
+        if (held) {
+            held = false;
+            serviceWanted = false;
+        }
     }
 
     static synchronized void attach(Activity activity, boolean freshStart) {
@@ -742,17 +754,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build());
     }
 
-    /** A reply typed into a notification that outlived its process. */
-    static void replyLost(Context context, NotificationManager manager) {
-        Intent open = new Intent(context, ZalorActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        manager.notify(ID_MESSAGE, new Notification.Builder(context, CHANNEL_QUIET)
+    /**
+     * A button of {@code conv}'s notification was not carried out, said in its place. Needs no
+     * running app.
+     */
+    static void notDone(Context context, String conv) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.notify(conv, ID_MESSAGE, new Notification.Builder(context, CHANNEL_QUIET)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("zalor")
                 .setContentText(context.getString(R.string.notify_failed))
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, 0, open,
-                        PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(context, 0,
+                        openChat(context, conv), PendingIntent.FLAG_IMMUTABLE
+                                | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());
     }
 

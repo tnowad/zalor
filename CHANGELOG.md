@@ -106,7 +106,8 @@
 ### Android, more like an Android app (not tried on a real phone)
 
 - zalor connects again by itself after Android ends it, and, if "Start after restart" is turned
-  on, after a reboot. Not after "Disconnect", Quit or a takeover.
+  on, after a reboot. Not after "Disconnect", Quit or a takeover. A notification's Reply, "Mark
+  as read", "Like" and "Mute 1 hour" work when zalor is not running, or say they were not done.
 - Message notifications: "Like" (one-to-one) or "Mute 1 hour" (groups) beside Reply and "Mark
   as read", all four on a watch; "Sound and priority" in a chat's info; channels for reactions
   and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
