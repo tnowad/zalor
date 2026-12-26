@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="io.github.tnowad.zalor.ChatWidgetConfigure"
+    android:description="@string/widget_chat_description"
+    android:initialLayout="@layout/widget_chat"
+    android:minWidth="56dp"
+    android:minHeight="70dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="1"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="0"
+    android:widgetFeatures="reconfigurable"
+    android:widgetCategory="home_screen" />
