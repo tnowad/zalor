@@ -70,7 +70,13 @@ impl CallAsk {
     }
 
     /// Draws the question; returns the chat to call once confirmed.
-    pub(super) fn show(&mut self, ctx: &Context, state: &State) -> Option<ConvId> {
+    /// `drawn` is set where the question is on screen, for what guards it.
+    pub(super) fn show(
+        &mut self,
+        ctx: &Context,
+        state: &State,
+        drawn: &mut bool,
+    ) -> Option<ConvId> {
         let conv = self.0.as_ref()?;
         // Kept until it is known whether the chat is hidden.
         if state.account().is_none() || !state.hidden_known() {
@@ -83,6 +89,7 @@ impl CallAsk {
             self.0 = None;
             return None;
         };
+        *drawn = true;
         let (choice, ()) = ConfirmDialog::new(
             "zalor-call-shortcut",
             t("phone.call_title"),
@@ -126,9 +133,11 @@ mod call_tests {
         state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
         let mut ask = CallAsk::default();
         ask.ask(ConvId::new("u:2"));
+        let mut drawn = false;
         crate::responsive_tests::fits_a_finger("call shortcut", |ui| {
-            ask.show(ui.ctx(), &state);
+            ask.show(ui.ctx(), &state, &mut drawn);
         });
+        assert!(drawn, "what guards the question must be told of it");
     }
 
     #[test]

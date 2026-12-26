@@ -97,6 +97,8 @@ zalo_redact::redacted_debug!(
 /// Behind the lock nothing plays, and no chat video keeps a decoder.
 #[cfg(not(target_arch = "wasm32"))]
 fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
+    // Nor do files picked in a chat head and not sent wait out the lock.
+    crate::attach::drop_parked();
     crate::video_viewer::pause();
     crate::video_viewer::float::withdraw();
     let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
@@ -270,6 +272,8 @@ pub struct UiApp {
     asking_logout: bool,
     /// A surface asked for a call in this chat (video or not).
     asking_call: Option<(ConvId, bool)>,
+    /// Keeps other apps' windows off while the call question is drawn.
+    overlays: handoff::OverlayGuard,
     /// What this app's surface wants of the main window.
     surface_want: Option<crate::host::handoff::Want>,
     /// The box of the sign-out question: the imported messages go too.
@@ -471,6 +475,7 @@ impl UiApp {
             expired_logout: false,
             asking_logout: false,
             asking_call: None,
+            overlays: handoff::OverlayGuard::default(),
             surface_want: None,
             logout_imported: false,
             open_gate: crate::storage_ui::OpenGate::default(),
@@ -1122,6 +1127,7 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
         self.push_chat_prefs(ctx);
+        crate::attach::sweep_parked(core.state());
         core.state_mut()
             .set_photo_search(self.app_prefs.chat.photo_search);
         let read = crate::ocr::index::tick(ctx, core.state_mut());

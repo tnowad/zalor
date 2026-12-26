@@ -140,6 +140,7 @@ fn only_these_components_are_exported() {
         [
             ("activity", ".BubbleActivity", false),
             ("activity", ".ChatWidgetConfigure", true),
+            ("activity", ".HeadTrampolineActivity", false),
             ("activity", ".IncomingCallActivity", false),
             ("activity", ".PhoneContacts", false),
             ("activity", ".ZalorActivity", true),
@@ -291,6 +292,17 @@ fn a_failed_clean_up_step_does_not_stop_the_others() {
         let (_, rest) = notify.split_once(method).expect(method);
         let body = rest.split_once("\n    }\n").expect("the end").0;
         assert!(body.contains("BubbleActivity::closeAll"), "{method}");
+    }
+    for (method, step) in [
+        (
+            "public void gone(String conv) {",
+            "() -> ChatHeads.remove(conv)",
+        ),
+        ("void forgetChats() {", "ChatHeads::removeAll"),
+    ] {
+        let (_, rest) = notify.split_once(method).expect(method);
+        let body = rest.split_once("\n    }\n").expect("the end").0;
+        assert!(body.contains(step), "{method}");
     }
     let documents =
         include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorDocuments.java")

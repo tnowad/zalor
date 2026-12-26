@@ -356,6 +356,34 @@ impl UiApp {
         &self.app_prefs
     }
 
+    #[cfg(test)]
+    pub(crate) fn attach_mut(&mut self) -> &mut crate::attach::AttachUi {
+        &mut self.attach
+    }
+
+    /// The surface may no longer show its chat: what was picked for it is dropped.
+    pub(crate) fn surface_refuse_picks(&mut self) {
+        self.attach.refuse_picks();
+    }
+
+    /// The surface is closing. With `keep`, what was picked waits for the chat's next view.
+    pub(crate) fn surface_leave(&mut self, conv: &ConvId, keep: bool) {
+        // Where the chat may no longer be seen, only the main window is told.
+        #[cfg(not(target_arch = "wasm32"))]
+        let conv = keep.then(|| conv.clone());
+        #[cfg(target_arch = "wasm32")]
+        let _ = conv;
+        if keep {
+            self.attach.park_picks();
+        } else {
+            self.attach.refuse_picks();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.file_jobs.unfinished() {
+            crate::platform::deliver_notice(conv, crate::platform::Notice::NotDone);
+        }
+    }
+
     /// One frame of `conv` on a surface. The caller has checked that it may be shown.
     pub(crate) fn surface_draw(
         &mut self,
@@ -377,6 +405,9 @@ impl UiApp {
         self.push_chat_prefs(&ctx);
         let commands = core.state_mut().load_apart(conv);
         core.dispatch_all(commands);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.file_jobs.of_chat(conv);
+        surface_notices(ui, conv);
         self.popout_body(ui, core, conv);
         self.report_composer(core, by, conv);
         let before = core.state().active().cloned();
@@ -535,3 +566,28 @@ impl UiApp {
 #[cfg(test)]
 #[path = "popout_tests.rs"]
 mod tests;
+/// What became of the files this chat's window saved, opened or attached: it has no banners.
+/// Only its own notices: the window is over other apps, and the model's banners may name other
+/// chats and files.
+fn surface_notices(ui: &mut Ui, conv: &ConvId) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let notices = crate::platform::notices_of(conv);
+        if notices.is_empty() {
+            return;
+        }
+        egui::Panel::top("zalor-surface-notices").show(ui, |ui| {
+            for notice in notices {
+                ui.add(egui::Label::new(notice.text()).wrap());
+            }
+            let dismiss =
+                crate::components::button::Button::secondary(crate::i18n::t("common.dismiss"));
+            if dismiss.show(ui).clicked() {
+                crate::platform::dismiss_notices(conv);
+                ui.ctx().request_repaint();
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (ui, conv);
+}

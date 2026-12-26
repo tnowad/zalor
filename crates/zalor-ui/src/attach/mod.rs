@@ -23,6 +23,7 @@ pub mod editor;
 mod history;
 #[cfg(test)]
 mod layout_tests;
+mod parked;
 pub mod pick;
 pub mod scan;
 pub mod store;
@@ -50,10 +51,13 @@ use egui::{ViewportCommand, ViewportId};
 use zalor_model::{Command, ConvId, State};
 
 use crate::model::ModelCore;
+use crate::platform::Notice;
 use crate::{icons, theme, time_fmt, widgets};
 use capture::ScreenCapture;
 use dialogs::{BankDialog, BankOutcome, ContactOutcome, ContactPicker, CropDialog, CropOutcome};
 pub(crate) use editing::take_edited;
+pub(crate) use parked::drop_all as drop_parked;
+pub(crate) use parked::sweep as sweep_parked;
 use pick::{MAX_PER_SEND, PickKind};
 use store::{Prefs, PrefsStore};
 
@@ -283,13 +287,95 @@ impl AttachUi {
     /// Drops every dialog, picker and capture still open for a chat: the next account may have
     /// a chat of the same id, and must not be sent what was picked for the one before.
     pub(crate) fn forget(&mut self) {
-        self.dialogs.clear();
+        self.refuse_picks();
+        parked::drop_all();
+        // The chats' notices are the account's.
+        crate::platform::forget_chat_notices();
         self.shot = (None, Shot::Idle);
         self.contacts = None;
         self.docs = None;
         self.bank = None;
         self.editing = None;
         self.notice = None;
+    }
+
+    /// Everything picked and not yet sent, taken out of this view.
+    fn take_picks(&mut self) -> Vec<parked::Held> {
+        let pickers = std::mem::take(&mut self.dialogs)
+            .into_iter()
+            .map(|(conv, kind, rx)| parked::Held::Picker(conv, kind, rx, None));
+        let questions = self.asked.take().into_iter().chain(self.later.drain(..));
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut held: Vec<_> = pickers
+            .chain(questions.map(parked::Held::Question))
+            .collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_prepared(&mut held);
+        held
+    }
+
+    /// The files past the question: a send still being prepared cannot wait, as it would go out
+    /// by surprise later; the question about their details can.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_prepared(&mut self, held: &mut Vec<parked::Held>) {
+        held.extend(self.asking.drain(..).map(parked::Held::Details));
+        held.extend(self.probing.drain(..).map(videos::Probe::lost));
+        // An editor cannot wait: the copies it holds are deleted with it.
+        let open = [
+            self.video_edit
+                .take()
+                .map(|edit| (edit.conv().clone(), edit.files())),
+            self.editing
+                .take()
+                .map(|editing| (editing.conv().clone(), editing.files())),
+            self.scanning.take().map(|(conv, _)| (conv, Vec::new())),
+        ];
+        held.extend(
+            open.into_iter()
+                .flatten()
+                .map(|(conv, files)| parked::Held::Lost(conv, files)),
+        );
+    }
+
+    /// Drops what was picked and not sent, and says so.
+    pub(crate) fn refuse_picks(&mut self) {
+        let held = self.take_picks();
+        parked::refuse(held, Notice::NotAttached, false);
+    }
+
+    /// The view is going away while `account` may still have it: what can wait does, for the
+    /// next view of its chat.
+    pub(crate) fn park_picks(&mut self) {
+        let (lost, held): (Vec<_>, Vec<_>) = self
+            .take_picks()
+            .into_iter()
+            .partition(|held| matches!(held, parked::Held::Lost(..)));
+        parked::refuse(lost, Notice::NotAttached, true);
+        match &self.account {
+            Some(account) => parked::park(&zalor_model::UserId::new(account.as_str()), held),
+            None => parked::refuse(held, Notice::NotAttached, false),
+        }
+    }
+
+    /// Takes back what waited for `conv`.
+    fn claim_picks(&mut self, state: &State, conv: &ConvId) {
+        for held in parked::claim(state, conv) {
+            match held {
+                parked::Held::Picker(conv, kind, rx, answer) => {
+                    // An answer already taken from the picker is given again.
+                    let rx = answer.map_or(rx, |paths| {
+                        let (tx, rx) = mpsc::channel();
+                        let _ = tx.send(paths);
+                        rx
+                    });
+                    self.dialogs.push((conv, kind, rx));
+                }
+                parked::Held::Question(asked) => self.later.push_back(asked),
+                #[cfg(not(target_arch = "wasm32"))]
+                parked::Held::Details(asking) => self.asking.push(asking),
+                parked::Held::Lost(..) => {}
+            }
+        }
     }
 
     /// Takes the saved bank accounts of the account that is signed in now.
@@ -302,16 +388,14 @@ impl AttachUi {
         self.unowned = self.store.unowned();
         // An open dialog is about the account that left.
         self.bank = None;
-        self.editing = None;
-        self.scanning = None;
         // Files picked or a screenshot taken after this are not sent by the next account, which
         // may have a chat of the same id.
-        self.dialogs.clear();
+        self.refuse_picks();
+        self.editing = None;
+        self.scanning = None;
         self.shot = (None, Shot::Idle);
         self.contacts = None;
         self.docs = None;
-        self.asked = None;
-        self.later.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;
@@ -437,6 +521,7 @@ impl AttachUi {
 
     /// Runs every pass while `conv` is open; see the module docs.
     pub fn show(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+        self.claim_picks(core.state(), conv);
         let ctx = ui.ctx().clone();
         publish_hd(&ctx, self.prefs.hd_photos);
         publish_capture(&ctx, self.capture.available());

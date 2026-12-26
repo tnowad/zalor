@@ -411,6 +411,23 @@ impl UiApp {
         }
     }
 
+    /// A call shortcut's question; "Call" opens the chat and rings.
+    fn ask_shortcut_call(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if let Some(conv) = self
+            .call_ask
+            .show(ctx, core.state(), &mut self.overlays.asked)
+        {
+            self.section = Section::Messages;
+            self.leave(
+                core,
+                Leave::chat(conv.clone(), None, Some(Section::Messages)),
+            );
+            let call = core.state_mut().start_call(&conv);
+            core.dispatch_all(call);
+            self.shortcut_confirmed();
+        }
+    }
+
     /// Carries out what other launches asked for (links, files, desktop actions) now that the
     /// account is signed in, and draws the "Send to..." picker.
     pub(super) fn run_launches(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -476,16 +493,7 @@ impl UiApp {
             self.section = Section::Contacts;
             self.contacts.find_phone(core, &who);
         }
-        if let Some(conv) = self.call_ask.show(ctx, core.state()) {
-            self.section = Section::Messages;
-            self.leave(
-                core,
-                Leave::chat(conv.clone(), None, Some(Section::Messages)),
-            );
-            let call = core.state_mut().start_call(&conv);
-            core.dispatch_all(call);
-            self.shortcut_confirmed();
-        }
+        self.ask_shortcut_call(ctx, core);
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);
         for mut share in shares {

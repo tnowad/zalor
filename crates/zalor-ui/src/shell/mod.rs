@@ -9,6 +9,7 @@
 pub(crate) mod activation;
 pub mod call_surface;
 pub(crate) mod catch_up_notice;
+pub mod chat_heads;
 pub(crate) mod extra_notices;
 pub mod home_view;
 #[cfg(target_os = "android")]

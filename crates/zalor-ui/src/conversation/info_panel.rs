@@ -326,6 +326,7 @@ impl InfoPanel {
                     crate::home_view::pin_rows(ui, state, conv);
                 });
             }
+            crate::chat_heads::float_row(ui, state, conv);
             #[cfg(not(target_arch = "wasm32"))]
             if row(ui, crate::icons::DOWNLOAD_SIMPLE, t("export.title")) {
                 self.export = Some(conv.clone());

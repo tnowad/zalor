@@ -28,6 +28,16 @@
   message box (Android 14), and a foldable half open keeps a call's picture above the fold.
   Now targets Android 16.
 
+### Android chat heads (not tried on a phone)
+
+- Optional chat heads over other apps (Settings, Notifications, off by default): up to three
+  chats float as small buttons with their unread count; drag them, drop one on the cross to
+  close it, tap to open the chat right there, over the other app, with the keyboard and the file
+  pickers; back, a tap beside it or the screen turning off closes it. None with an app passcode or for hidden chats. While
+  on, notifications do not open as bubbles.
+- A head or bubble shows only what happened to its own files. Picked files that wait for their
+  chat are kept for 30 minutes and 512 MB at most.
+
 ### Android home screen and Quick Settings (not tried on a device)
 
 - A scrollable chat-list widget and a single-chat widget, which say how old they are. Message

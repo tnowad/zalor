@@ -6,7 +6,7 @@ use egui::{Context, Ui};
 use zalor_model::{ConvId, Session, State, SurfaceId};
 
 use super::HostPrefs;
-use super::{SurfaceChange, handoff};
+use super::SurfaceChange;
 use crate::app::{Layer, UiApp};
 use crate::app_lock_ui;
 use crate::app_prefs::AppPrefs;
@@ -208,7 +208,7 @@ impl SurfaceCore {
                 if let Some(want) = self.app.take_surface_want()
                     && let Some(account) = &self.account
                 {
-                    handoff::put(account, want);
+                    core.wishes.put(account, want);
                     self.open_app = true;
                 }
                 self.top = self.app.surface_top(&ctx, &mut core, &self.conv);
@@ -240,6 +240,14 @@ impl SurfaceCore {
                 }
                 if why != Blocked::AccountGone {
                     self.app.surface_rest(&mut core, self.id, &self.conv);
+                }
+                if why.closes() || matches!(why, Blocked::LockSet | Blocked::RestoredLock) {
+                    self.app.surface_refuse_picks();
+                    // Another chat's picks go with a lock or the account, not with this chat
+                    // being hidden: theirs are looked at on their own.
+                    if why != Blocked::Hidden {
+                        crate::attach::drop_parked();
+                    }
                 }
                 core.forget_surface(self.id);
                 self.top = None;
@@ -369,6 +377,8 @@ impl Drop for SurfaceCore {
             core.dispatch(command);
         }
         core.forget_surface(self.id);
+        let keep = self.gate(core.state()).is_ok();
+        self.app.surface_leave(&self.conv, keep);
         self.rest(&mut core);
     }
 }

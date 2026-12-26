@@ -12,7 +12,7 @@ use crate::app_prefs::{AppPrefs, ThemeChoice};
 use crate::idle_lock::MADE_UP_NOW;
 use crate::model::SharedModel;
 use crate::ui_tests::perf_tests::{Bench, big_conv, model_with};
-use crate::ui_tests::support::texts;
+use crate::ui_tests::support::{painted, texts};
 use crate::voice;
 
 const SECRET: &str = "dong tin rieng tu";
@@ -25,6 +25,8 @@ struct Surface {
     core: SurfaceCore,
     prefs: HostPrefs,
     time: f64,
+    /// The words of the last frame and where each is.
+    painted: Vec<(String, Pos2)>,
 }
 
 /// A model with a chat whose newest message is [`SECRET`], unread.
@@ -70,6 +72,7 @@ fn surface(model: &SharedModel, prefs: &HostPrefs) -> Surface {
         core: SurfaceCore::new(model.clone(), big_conv(), None, prefs.clone()),
         prefs: prefs.clone(),
         time: 0.0,
+        painted: Vec::new(),
     }
 }
 
@@ -89,7 +92,21 @@ impl Surface {
             *dark = ui.visuals().dark_mode;
         });
         output.textures_delta.clear();
+        self.painted = painted(&output);
         (shown.expect("drawn"), texts(&output))
+    }
+
+    fn click(&mut self, label: &str) {
+        let at = self.painted.iter().find(|(t, _)| t == label);
+        let at = at.unwrap_or_else(|| panic!("{label:?} not painted")).1;
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at), button(true)], true);
+        self.frame(vec![button(false)], true);
     }
 
     /// The last of a few frames, the chat's rows measured.
@@ -762,7 +779,10 @@ fn where_the_microphone_cannot_be_asked_for_recording_opens_the_app() {
     surface.frame(Vec::new(), true);
     assert!(surface.core.take_open_app());
     let account = model.lock().state().account().unwrap().user_id.clone();
-    let want = handoff::take(account.as_str());
+    // A window of another core, signed in to the same account, leaves it alone.
+    let mut other = Bench::new(self::model().0, vec2(1280.0, 800.0));
+    other.settle(5);
+    let want = model.lock().wishes.take(account.as_str());
     assert_eq!(want, Some(handoff::Want::Chat(big_conv())));
 }
 
@@ -1065,4 +1085,87 @@ fn a_video_of_a_surface_tells_the_phone_nothing() {
     until("a sounding video", &mut surface, |s| s.core.sounds());
     surface.frame(Vec::new(), true);
     assert_eq!(told.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_surface_says_only_its_own_notices_and_dismisses_only_those() {
+    use crate::platform::{Notice, deliver_notice, notices_of, take_notices};
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    model
+        .lock()
+        .state_mut()
+        .set_info("Lan sent you a friend request".into());
+    let other = ConvId::new("other");
+    deliver_notice(Some(big_conv()), Notice::SaveFailed);
+    deliver_notice(Some(other.clone()), Notice::NoApp);
+    deliver_notice(None, Notice::Saved);
+    let (_, texts) = surface.settled();
+    let says = |texts: &[String], what: &str| texts.iter().any(|t| t.contains(what));
+    assert!(says(&texts, Notice::SaveFailed.text()), "{texts:?}");
+    for not_here in [Notice::NoApp.text(), Notice::Saved.text(), "friend request"] {
+        assert!(!says(&texts, not_here), "{texts:?}");
+    }
+    // Dismissed here: the main window and the other chat keep theirs.
+    surface.click(crate::i18n::t("common.dismiss"));
+    assert!(notices_of(&big_conv()).is_empty());
+    assert_eq!(notices_of(&other), [Notice::NoApp]);
+    assert_eq!(
+        take_notices(),
+        [Notice::SaveFailed, Notice::NoApp, Notice::Saved]
+    );
+}
+
+/// A file whose location details cannot be removed, so that it is asked about.
+fn uncleanable_file(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("zalor-surface-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("clip.mkv");
+    std::fs::write(&path, b"not really a video").unwrap();
+    path
+}
+
+fn send(surface: &mut Surface, model: &SharedModel, path: std::path::PathBuf) {
+    let mut core = model.lock();
+    let attach = surface.core.app().attach_mut();
+    attach.send_paths(&mut core, &big_conv(), vec![path]);
+}
+
+#[test]
+fn a_video_still_looked_into_when_its_surface_goes_is_said_to_be_not_attached() {
+    use crate::platform::{Notice, notices_of, take_notices};
+    says_unlocked();
+    let (model, commands) = model();
+    let host = published(&AppPrefs::default());
+    let mut first = surface(&model, &host);
+    first.settled();
+    let _ = commands.try_iter().count();
+    send(&mut first, &model, uncleanable_file("probing"));
+    drop(first);
+    assert_eq!(notices_of(&big_conv()), [Notice::NotAttached]);
+    assert_eq!(take_notices(), [Notice::NotAttached]);
+    assert!(!commands.try_iter().any(|c| matches!(c, Command::Attach(_))));
+}
+
+#[test]
+fn an_unanswered_details_question_waits_for_the_chat_s_next_surface() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let host = published(&AppPrefs::default());
+    let mut first = surface(&model, &host);
+    first.settled();
+    send(&mut first, &model, uncleanable_file("asking"));
+    let title = crate::i18n::t("attach.ask_title");
+    let asks = |texts: &[String]| texts.iter().any(|t| t == title);
+    let until_asked = |surface: &mut Surface| {
+        (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            asks(&surface.frame(Vec::new(), true).1)
+        })
+    };
+    assert!(until_asked(&mut first));
+    drop(first);
+    let mut second = surface(&model, &host);
+    assert!(until_asked(&mut second));
 }

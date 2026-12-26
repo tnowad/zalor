@@ -339,6 +339,7 @@ fn notification_switches(
     );
     full_screen_calls(ui);
     system_calls(ui);
+    crate::chat_heads::settings_rows(ui);
     ui.separator();
     switch::setting(
         ui,

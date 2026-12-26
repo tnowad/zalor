@@ -58,6 +58,9 @@ pub(super) fn arrived(mut notice: MessageNotice, status: &ShellStatus) {
     if let Some((post, silent)) = post {
         // The words at once; the picture follows.
         show(&post, silent);
+        if !matches!(post.channel, Channel::Reminder | Channel::Reaction) {
+            super::heads::arrived(&post.conv);
+        }
         if let Some(url) = post.lines.last().and_then(|l| l.picture.clone()) {
             want_picture(&url);
         }

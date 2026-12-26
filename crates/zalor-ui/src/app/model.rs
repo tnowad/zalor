@@ -141,6 +141,8 @@ pub struct ModelCore {
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
     client_gone: bool,
+    /// What a chat on a surface asked of the main window.
+    pub(crate) wishes: crate::host::handoff::Wishes,
     /// The window exists, is shown and is not minimized. Set by the UI.
     visible: bool,
     /// The window has keyboard focus. Set by the UI.
@@ -964,6 +966,7 @@ impl SharedModel {
             hold: None,
             alarms: reminding::Alarms::default(),
             client_gone: false,
+            wishes: crate::host::handoff::Wishes::default(),
             visible: false,
             focused: false,
             background: false,

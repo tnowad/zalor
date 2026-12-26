@@ -56,6 +56,7 @@ fn client() -> Option<(SharedModel, Waker)> {
 
 /// What surfaces draw. The window that owns the client says it when it starts.
 pub(crate) fn set_client(model: SharedModel, waker: &Waker) {
+    super::handoff::attach(&model);
     waker.also(super::poke);
     *CLIENT.lock().unwrap_or_else(PoisonError::into_inner) = Some((model, waker.clone()));
 }
