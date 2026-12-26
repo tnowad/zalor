@@ -561,3 +561,153 @@ fn a_reaction_kept_as_its_code_is_drawn_as_a_picture() {
         );
     }
 }
+
+// ---- every context gets the sheet ---------------------------------------------------------------
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+
+use zalor_model::{Account, ClientEvent, EmojiSheetSource, State, UserId};
+
+/// A client's source: how often it was loaded, and the pixels it gave out last.
+#[derive(Default)]
+struct Loads {
+    count: AtomicUsize,
+    last: Mutex<Option<Weak<[u8]>>>,
+    broken: std::sync::atomic::AtomicBool,
+}
+
+fn deliver(state: &mut State) -> Arc<Loads> {
+    let loads = Arc::new(Loads::default());
+    let kept = loads.clone();
+    state.apply(ClientEvent::EmojiSheetLoaded(EmojiSheetSource::new(
+        move || {
+            kept.count.fetch_add(1, Ordering::SeqCst);
+            if kept.broken.load(Ordering::SeqCst) {
+                return Err("broken".to_owned());
+            }
+            let sheet = sheet();
+            *kept.last.lock().unwrap() = Some(Arc::downgrade(&sheet.rgba));
+            Ok(sheet)
+        },
+    )));
+    loads
+}
+
+fn frame(ctx: &Context, state: &State, time: f64) {
+    let input = egui::RawInput {
+        time: Some(time),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| keep(ui.ctx(), state));
+    out.textures_delta.clear();
+}
+
+/// Frames until the loading thread's sheet is uploaded.
+fn until_installed(ctx: &Context, state: &State) -> Arc<Installed> {
+    for _ in 0..1000 {
+        frame(ctx, state, 0.0);
+        if let Some(installed) = installed(ctx) {
+            return installed;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the sheet never arrived");
+}
+
+#[test]
+fn every_context_gets_the_sheet_and_none_keeps_the_pixels() {
+    let mut state = State::new();
+    let loads = deliver(&mut state);
+    let (window, bubble) = (Context::default(), Context::default());
+    // Two at once.
+    frame(&window, &state, 0.0);
+    frame(&bubble, &state, 0.0);
+    let first = until_installed(&window, &state);
+    let second = until_installed(&bubble, &state);
+    assert!(first.sheet.rgba.is_empty() && second.sheet.rgba.is_empty());
+    assert_eq!(loads.count.load(Ordering::SeqCst), 2);
+    let last = loads.last.lock().unwrap().clone().expect("loaded");
+    assert!(last.upgrade().is_none(), "pixels kept");
+    // Once per context, not once per frame.
+    frame(&window, &state, 1.0);
+    frame(&window, &state, 100.0);
+    assert_eq!(loads.count.load(Ordering::SeqCst), 2);
+    // The window opened again after the first was dropped.
+    drop(window);
+    let reopened = Context::default();
+    assert!(until_installed(&reopened, &state).uv("😀").is_some());
+    assert_eq!(loads.count.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_context_older_than_the_download_gets_the_sheet_when_it_arrives() {
+    let mut state = State::new();
+    let ctx = Context::default();
+    frame(&ctx, &state, 0.0);
+    assert!(installed(&ctx).is_none());
+    deliver(&mut state);
+    until_installed(&ctx, &state);
+}
+
+#[test]
+fn an_account_switch_keeps_the_sheet() {
+    let account = |id: &str| Account {
+        user_id: UserId::new(id),
+        display_name: id.to_owned(),
+        phone: None,
+        avatar_url: None,
+    };
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(account("1")));
+    let loads = deliver(&mut state);
+    state.apply(ClientEvent::AccountSwitched {
+        next: Some(account("2")),
+        cache: None,
+    });
+    assert_eq!(state.account().map(|a| a.user_id.as_str()), Some("2"));
+    until_installed(&Context::default(), &state);
+    assert_eq!(loads.count.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_failed_load_is_tried_again_later() {
+    let mut state = State::new();
+    let loads = deliver(&mut state);
+    loads.broken.store(true, Ordering::SeqCst);
+    let ctx = Context::default();
+    frame(&ctx, &state, 0.0);
+    // Until the thread has answered and a frame has read it.
+    let kept = || {
+        ctx.data(|d| d.get_temp::<Kept>(Id::unique("zalor-emoji-sheet-kept")))
+            .unwrap()
+    };
+    let failed = || {
+        matches!(
+            &kept().lock().unwrap().as_ref().unwrap().step,
+            Step::Failed(_)
+        )
+    };
+    for _ in 0..1000 {
+        frame(&ctx, &state, 1.0);
+        if failed() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(failed());
+    for time in [2.0, 30.0, 60.0] {
+        frame(&ctx, &state, time);
+    }
+    assert_eq!(loads.count.load(Ordering::SeqCst), 1);
+    loads.broken.store(false, Ordering::SeqCst);
+    for _ in 0..1000 {
+        frame(&ctx, &state, 62.0);
+        if installed(&ctx).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(installed(&ctx).is_some());
+    assert_eq!(loads.count.load(Ordering::SeqCst), 2);
+}
