@@ -14,6 +14,7 @@ pub(crate) mod msg_select;
 pub(crate) mod multi_actions;
 pub(crate) mod picker;
 pub(crate) mod place_ui;
+pub(crate) mod reaction_burst;
 pub(crate) mod reactions;
 pub(crate) mod seen_dialog;
 pub(crate) mod send_to;

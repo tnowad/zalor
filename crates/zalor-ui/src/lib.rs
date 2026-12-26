@@ -113,8 +113,9 @@ pub fn voice_title() -> String {
 }
 use messages::{
     card_actions, describe, forward_dialog, log_extras, log_geometry, message_log, message_parts,
-    msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
-    send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
+    msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reaction_burst, reactions,
+    seen_dialog, send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui,
+    widget_card,
 };
 #[cfg(any(target_os = "android", test))]
 use platform::a11y_bridge;
