@@ -146,34 +146,45 @@ impl Bridge for Android {
         });
     }
 
-    fn unname_calls(&self, chats: Option<Vec<String>>) {
+    fn unname_calls(&self, keep: Option<&str>, hidden: &[String]) {
+        let keep = keep.map(str::to_owned);
+        let hidden = hidden.to_vec();
         self.later(move |this| {
             this.with_class(CONTACTS, |env, context, class| {
-                let chats = match &chats {
-                    Some(chats) => JObject::from(strings(env, chats)?),
+                let keep = match &keep {
+                    Some(keep) => JObject::from(env.new_string(keep)?),
                     None => JObject::null(),
                 };
+                let hidden = strings(env, &hidden)?;
                 env.call_static_method(
                     class,
                     jni_str!("unname"),
-                    jni_sig!("(Landroid/content/Context;[Ljava/lang/String;)V"),
-                    &[JValue::Object(context), JValue::Object(&chats)],
+                    jni_sig!("(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;)V"),
+                    &[
+                        JValue::Object(context),
+                        JValue::Object(&keep),
+                        JValue::Object(&hidden),
+                    ],
                 )?;
                 Ok(true)
             });
         });
     }
 
-    fn pin_call(&self, conv: &str, name: &str) -> bool {
+    fn pin_call(&self, account: &str, conv: &str, name: &str) -> bool {
         self.with_class(CONTACTS, |env, context, class| {
+            let account = env.new_string(account)?;
             let conv = env.new_string(conv)?;
             let name = env.new_string(name)?;
             env.call_static_method(
                 class,
                 jni_str!("pinCall"),
-                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z"),
+                jni_sig!(
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"
+                ),
                 &[
                     JValue::Object(context),
+                    JValue::Object(&account),
                     JValue::Object(&conv),
                     JValue::Object(&name),
                 ],

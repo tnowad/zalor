@@ -21,10 +21,11 @@ pub(crate) trait Bridge: Send + Sync {
     /// Offers the documents to the system's file picker, or withdraws them: `revoke` are the
     /// document ids whose grants go, and with `on` false every grant does.
     fn documents(&self, on: bool, revoke: Vec<String>);
-    /// Takes the name off pinned call shortcuts: of these chats, or with `None` of all.
-    fn unname_calls(&self, chats: Option<Vec<String>>);
-    /// Asks the launcher to pin a call shortcut. False where it pins none.
-    fn pin_call(&self, conv: &str, name: &str) -> bool;
+    /// Takes the name off pinned call shortcuts: off every one that is not `keep`'s (the account
+    /// that pinned it; with `None`, off all), and off `keep`'s chats in `hidden`.
+    fn unname_calls(&self, keep: Option<&str>, hidden: &[String]);
+    /// Asks the launcher to pin a call shortcut of `account`'s. False where it pins none.
+    fn pin_call(&self, account: &str, conv: &str, name: &str) -> bool;
     /// Opens the phone's "new contact" screen. False without a contacts app.
     fn add_contact(&self, name: &str, phone: &str) -> bool;
     /// Opens the phone's contact picker; the answer comes to [`picked`].
@@ -73,11 +74,16 @@ pub(crate) fn picked(name: String, number: String) {
     *PICKED.lock().unwrap_or_else(PoisonError::into_inner) = Some((name, number));
 }
 
-/// Which chats' call shortcuts must show no name.
+/// Which call shortcuts must show no name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Unname {
     All,
-    Chats(BTreeSet<String>),
+    /// Those another account pinned, and `account`'s own `hidden` chats. The first part holds
+    /// before the hidden chats are known.
+    Others {
+        account: String,
+        hidden: BTreeSet<String>,
+    },
 }
 
 /// What holds now; `None` while nothing can be said yet.
@@ -87,14 +93,15 @@ fn unnamed(state: &State, passcode: bool) -> Option<Unname> {
         // Or the stored session is not restored yet.
         Session::SignedOut => documents::signed_out(state).then_some(Unname::All),
         Session::SignedIn(_) if passcode => Some(Unname::All),
-        Session::SignedIn(_) if !state.hidden_known() => None,
-        Session::SignedIn(_) => Some(Unname::Chats(
-            state
+        Session::SignedIn(_) => state.account().map(|account| Unname::Others {
+            account: account.user_id.as_str().to_owned(),
+            // None yet while they are not known.
+            hidden: state
                 .conversations()
-                .filter(|c| state.is_hidden(&c.id))
+                .filter(|c| state.hidden_known() && state.is_hidden(&c.id))
                 .map(|c| c.id.as_str().to_owned())
                 .collect(),
-        )),
+        }),
     }
 }
 
@@ -104,11 +111,12 @@ fn tell_names(phone: &Phone, state: &State) {
     if now.is_some() && now != names.told {
         names.told.clone_from(&now);
         match now {
-            Some(Unname::All) => phone.bridge.unname_calls(None),
-            Some(Unname::Chats(chats)) if !chats.is_empty() => {
-                phone.bridge.unname_calls(Some(chats.into_iter().collect()));
+            Some(Unname::All) => phone.bridge.unname_calls(None, &[]),
+            Some(Unname::Others { account, hidden }) => {
+                let hidden: Vec<String> = hidden.into_iter().collect();
+                phone.bridge.unname_calls(Some(&account), &hidden);
             }
-            _ => {}
+            None => {}
         }
     }
 }

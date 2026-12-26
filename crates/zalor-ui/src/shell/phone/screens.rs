@@ -30,10 +30,13 @@ pub(crate) fn profile_buttons(
     }
     let passcode = this.documents.blocked();
     if let Some(conv) = state.direct_conversation(user)
+        && let Some(account) = state.account()
         && !passcode
         && crate::app::may_call(state, conv)
         && Button::secondary(t("phone.pin_call")).show(ui).clicked()
-        && !this.bridge.pin_call(conv.as_str(), name)
+        && !this
+            .bridge
+            .pin_call(account.user_id.as_str(), conv.as_str(), name)
     {
         no_app();
     }

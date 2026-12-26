@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.PersistableBundle;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
 
@@ -25,6 +26,9 @@ import java.util.List;
 public final class PhoneContacts extends Activity {
     /** A shortcut's id is not a chat's: the chats' own shortcuts keep theirs. */
     private static final String CALL = "call:";
+    /** In a shortcut's extras: the account that pinned it, kept while it names the person. */
+    private static final String ACCOUNT = "account";
+    private static final String PLAIN = "plain";
 
     private static native void nativePicked(String name, String number);
 
@@ -56,47 +60,59 @@ public final class PhoneContacts extends Activity {
     }
 
     /** Called from Rust. Tapping it opens zalor, which asks before it calls. */
-    public static boolean pinCall(Context context, String conv, String name) {
+    public static boolean pinCall(Context context, String account, String conv, String name) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         if (!manager.isRequestPinShortcutSupported()) {
             return false;
         }
         try {
-            return manager.requestPinShortcut(call(context, conv, name), null);
+            return manager.requestPinShortcut(call(context, account, conv, name), null);
         } catch (RuntimeException e) {
             // Not in front, or too many.
             return false;
         }
     }
 
-    private static ShortcutInfo call(Context context, String conv, String name) {
+    /** name: empty for the plain shortcut, which is nobody's. */
+    private static ShortcutInfo call(Context context, String account, String conv, String name) {
         Intent intent = new Intent(context, ZalorActivity.class)
                 .setAction(Intent.ACTION_VIEW)
                 .setData(Uri.parse("zalor://call/" + conv));
         String label = name.isEmpty() ? "zalor" : name;
+        PersistableBundle extras = new PersistableBundle();
+        if (name.isEmpty()) {
+            extras.putBoolean(PLAIN, true);
+        } else {
+            extras.putString(ACCOUNT, account);
+        }
         return new ShortcutInfo.Builder(context, CALL + conv)
                 .setShortLabel(label)
                 .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
                 .setIntent(intent)
+                .setExtras(extras)
                 .build();
     }
 
     /**
-     * Called from Rust. A pinned shortcut cannot be removed: it loses the person's name. With
-     * null, every call shortcut does.
+     * Called from Rust. A pinned shortcut cannot be removed: it loses the person's name. So does
+     * every one that account keep did not pin (with null, every one), and keep's of these chats.
      */
-    public static void unname(Context context, String[] convs) {
+    public static void unname(Context context, String keep, String[] hidden) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
-        List<String> which = convs == null ? null : Arrays.asList(convs);
+        List<String> which = Arrays.asList(hidden);
         List<ShortcutInfo> plain = new ArrayList<>();
         for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
             String id = pinned.getId();
-            if (id.startsWith(CALL)) {
-                String conv = id.substring(CALL.length());
-                if (which == null || which.contains(conv)) {
-                    plain.add(call(context, conv, ""));
-                }
+            PersistableBundle extras = pinned.getExtras();
+            if (!id.startsWith(CALL) || extras != null && extras.getBoolean(PLAIN)) {
+                continue;
             }
+            String conv = id.substring(CALL.length());
+            String account = extras == null ? null : extras.getString(ACCOUNT);
+            if (keep != null && keep.equals(account) && !which.contains(conv)) {
+                continue;
+            }
+            plain.add(call(context, "", conv, ""));
         }
         if (!plain.isEmpty()) {
             try {
