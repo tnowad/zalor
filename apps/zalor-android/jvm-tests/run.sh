@@ -8,6 +8,8 @@ trap 'rm -rf "$out"' EXIT
 javac="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 "$javac" -d "$out" "$src/A11yTree.java" "$src/MediaClock.java" "$src/VoiceRules.java" \
+    "$src/ChatTags.java" "$here/ChatTagsTest.java" \
     "$here/A11yTreeTest.java" "$here/VoiceTest.java"
 "$java" -ea -cp "$out" io.github.tnowad.zalor.A11yTreeTest
 "$java" -ea -cp "$out" io.github.tnowad.zalor.VoiceTest
+"$java" -ea -cp "$out" io.github.tnowad.zalor.ChatTagsTest

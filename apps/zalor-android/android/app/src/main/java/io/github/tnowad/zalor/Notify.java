@@ -146,7 +146,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         if (first) {
             instance = new Notify(activity);
             // What a previous process left behind cannot be replied to any more.
-            instance.manager.cancelAll();
+            StoppedNotice.cancelOthers(instance.manager);
             instance.forgetPictures(null);
             // Once for the process, which outlives its activities: a second registration
             // would report everything twice.
@@ -667,13 +667,33 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     public void gone(String conv) {
         emptied(conv);
         forgetConversation(conv);
+        // A missed call and whatever else names it.
+        for (StatusBarNotification shown : manager.getActiveNotifications()) {
+            if (ChatTags.about(shown.getTag(), conv)) {
+                manager.cancel(shown.getTag(), shown.getId());
+            }
+        }
     }
 
     public void cancelAll() {
         lines.clear();
         BubbleActivity.closeAll();
-        manager.cancelAll();
+        StoppedNotice.cancelOthers(manager);
         forgetConversations();
+    }
+
+    /**
+     * A passcode was set: nothing that names a chat stays on screen or in the settings. Those
+     * notifications are the tagged ones (ChatTags).
+     */
+    void forgetChats() {
+        lines.clear();
+        forgetConversations();
+        for (StatusBarNotification shown : manager.getActiveNotifications()) {
+            if (shown.getTag() != null) {
+                manager.cancel(shown.getTag(), shown.getId());
+            }
+        }
     }
 
     /** The reply or "mark as read" did not reach the model: say so where the user typed it. */

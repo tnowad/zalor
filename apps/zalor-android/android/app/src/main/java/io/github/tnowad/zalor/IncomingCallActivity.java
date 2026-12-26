@@ -53,7 +53,7 @@ public final class IncomingCallActivity extends Activity implements Notify.Scree
         Notify notify = Notify.get();
         if (notify == null) {
             // A new process: the call went with the one that held the connection.
-            getSystemService(NotificationManager.class).cancelAll();
+            StoppedNotice.cancelOthers(getSystemService(NotificationManager.class));
             finishAndRemoveTask();
             return;
         }

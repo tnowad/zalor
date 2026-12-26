@@ -238,7 +238,7 @@ public final class CallNotify {
 
     /** A call nobody took. conv is empty when the chat may not be opened from here. */
     public void missed(String title, String text, String conv, boolean callBack, boolean video) {
-        String tag = conv.isEmpty() ? "missed" : "missed:" + conv;
+        String tag = conv.isEmpty() ? "missed" : ChatTags.of("missed", conv);
         Notification.Builder builder = notify.base(Notify.CHANNEL_QUIET)
                 .setContentTitle(title)
                 .setContentText(text)
