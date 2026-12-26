@@ -1,7 +1,6 @@
 //! What a surface cannot do, handed to the main window: it has no chat list, no pages and no
 //! call screen. The surface leaves the wish here and asks its host to open the app.
 
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use zalor_model::{ConvId, UserId};
@@ -35,12 +34,28 @@ impl std::fmt::Debug for Want {
     }
 }
 
-static HELD: Mutex<Option<(String, Want, Instant)>> = Mutex::new(None);
+type Held = Option<(String, Want, Instant)>;
+
+#[cfg(not(test))]
+fn held<T>(f: impl FnOnce(&mut Held) -> T) -> T {
+    static HELD: std::sync::Mutex<Held> = std::sync::Mutex::new(None);
+    f(&mut HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+// Of one test's thread: every signed-in window takes the wish, and tests run side by side.
+#[cfg(test)]
+fn held<T>(f: impl FnOnce(&mut Held) -> T) -> T {
+    thread_local! {
+        static HELD: std::cell::RefCell<Held> = const { std::cell::RefCell::new(None) };
+    }
+    HELD.with_borrow_mut(f)
+}
 
 /// Leaves `want` for the main window of `account`. A newer wish takes the place of an older one.
 pub(crate) fn put(account: &str, want: Want) {
-    *HELD.lock().unwrap_or_else(PoisonError::into_inner) =
-        Some((account.to_owned(), want, Instant::now()));
+    held(|held| *held = Some((account.to_owned(), want, Instant::now())));
 }
 
 /// A chat the app is to open, of `account` only: signed in to another one by then, it does not.
@@ -50,8 +65,7 @@ pub fn open_in_app(account: &str, conv: &str) {
 
 /// What `account` was asked for, once. Another account's wish is dropped.
 pub(crate) fn take(account: &str) -> Option<Want> {
-    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner).take()?;
-    fresh(held, account, Instant::now())
+    fresh(held(Option::take)?, account, Instant::now())
 }
 
 fn fresh(held: (String, Want, Instant), account: &str, now: Instant) -> Option<Want> {

@@ -476,6 +476,12 @@ fn apply(gpu: &Gpu, slot: &mut Slot, textures: &egui::TexturesDelta) {
         for texture in &textures.free {
             renderer.free_texture(texture);
         }
+        // Nothing may be drawn for a long time: the device lets the memory go when polled.
+        if !textures.free.is_empty()
+            && let Err(e) = state.device.poll(wgpu::PollType::Poll)
+        {
+            log::debug!("surface: the device was not polled: {e}");
+        }
     }
 }
 
