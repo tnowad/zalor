@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Linux status bars (not tried in a real bar)
+### Linux status bars (Polybar, i3blocks and i3status not tried)
 
 - `zalor bar` shows the running app's unread count in Waybar, Polybar, i3blocks and other
   status bars, follows it live and shows or hides the window on a click ([docs/bars.md](docs/bars.md)).
