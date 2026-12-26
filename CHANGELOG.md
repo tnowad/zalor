@@ -75,8 +75,11 @@
 
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
-- A voice message goes on when you leave zalor, under a media notification (play, pause, stop,
-  seek) that names no chat or person and goes away by itself. A call takes precedence.
+- A voice message goes on when you leave zalor and on the lock screen, under media controls
+  (play, pause, seek, speed up to 2x, next, stop) that name no chat or person and go away by
+  themselves. With "play voice messages in turn" on, the next one not yet played follows. It
+  holds the audio focus, pauses for calls and unplugged headphones, goes on after a passing
+  interruption, and plays in the earpiece when held to the ear.
 - An unfolded phone or small tablet shows the chat list beside the conversation, and the two
   meet at the hinge where the phone says where it is.
 - A screen reader walking past the end of a list scrolls it on.

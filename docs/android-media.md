@@ -16,6 +16,8 @@ play their sound through the same output as voice messages.
 ## What it does now
 
 - **Voice messages and video messages** play through cpal (AAudio), as before.
+  A voice message holds the audio focus, plays on behind other apps and with the screen off
+  (`android-build.md`), and goes to the earpiece when held to the ear.
 - **Recording** asks for `RECORD_AUDIO` on the first tap of the microphone button. The composer
   says to allow it and record again; once Android stops asking, it says where to turn it on.
   It captures with `AudioRecord` (`media/mic.rs`: `MIC` source, mono 16-bit, 44.1 kHz), not

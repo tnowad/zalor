@@ -6,7 +6,7 @@ it was run on a device or an emulator**; [device-checks.md](device-checks.md) is
 | Area (from API) | Rule | zalor |
 |---|---|---|
 | Foreground start (26) | A service started with `startForegroundService` must call `startForeground`, or the app is killed | All three services do; one with nothing to hold goes through `Services.giveUp`. Delivery is stopped only once it is in the foreground (`Notify.syncService`) |
-| Background starts (26, 31) | No background `startService`; from 31 no foreground service started from behind | Delivery and calls start while resumed; voice playback in `onStop`, and a refusal there is caught and pauses it. A notification button that finds nothing to press stops the service without asking for the foreground |
+| Background starts (26, 31) | No background `startService`; from 31 no foreground service started from behind | Delivery and calls start while resumed; voice playback with the message, while the app is visible, and a refusal there is caught. A notification button that finds nothing to press stops the service without asking for the foreground |
 | Service types (29, 34) | From 34 each type needs its permission and only what the manifest lists | `specialUse` (delivery), `microphone`/`camera` as granted (call), `mediaPlayback` (voice), `shortService` to leave. Permissions declared for each |
 | Service time limits (34, 35) | `shortService` minutes; `dataSync`, `mediaProcessing` hours | None of the limited types hold anything |
 | Microphone, camera (30, 34) | Only a service started in front may use them | `CallService` starts while resumed; a refusal is caught |
