@@ -15,12 +15,13 @@ use std::time::{Duration, Instant};
 use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
+use zalor_backend::backup::auto::Work;
 use zalor_backend::cache::CacheFlush;
 use zalor_backend::storage::{self, StorageRunner};
 use zalor_model::{CallCommand, Command, ConvId, MsgId};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
-use zalor_ui::mobile_notify::{self, Board, NetworkGate, Pictures, StoredPrefs, Transfers, Watch};
+use zalor_ui::mobile_notify::{self, Board, NetworkGate, Pictures, StoredPrefs, Watch};
 use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
@@ -65,7 +66,9 @@ struct Hub {
     /// The thumbnails being fetched for notifications.
     pictures: Pictures,
     /// The progress notification as last shown.
-    transfers: Option<Transfers>,
+    transfers: Option<messages::Progress>,
+    /// The backup or restore that is running.
+    backup: Option<Work>,
     calls: calls::State,
     home: home::State,
 }
@@ -414,6 +417,12 @@ fn save_if_changed() {
     if switched_on {
         ask_permission(true);
     }
+}
+
+/// A backup or a restore began or ended (backups.rs).
+pub(crate) fn backup_working(work: Option<Work>) {
+    hub(|h| h.backup = work);
+    messages::sync_transfers();
 }
 
 /// A scheduled backup failed (backups.rs). The words name no chat and no folder.

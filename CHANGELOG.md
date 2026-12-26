@@ -81,7 +81,8 @@
   and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
   never with an app lock); progress with Cancel for files while zalor is in the background; a
   photo's small picture in its notification (none for a disappearing photo, a hidden chat or
-  with an app lock).
+  with an app lock). A backup or restore that runs while zalor is in the background shows in the
+  same progress notification.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor, under a media notification (play, pause, stop,

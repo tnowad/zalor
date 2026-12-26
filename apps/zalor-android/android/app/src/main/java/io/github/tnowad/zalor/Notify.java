@@ -571,9 +571,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setOnlyAlertOnce(true)
                 // Should the process die, it does not stay for good.
                 .setTimeoutAfter(10 * 60_000)
-                .setContentIntent(openIntent(null))
-                .addAction(action(cancel, PendingIntent.getBroadcast(context, 0, intent,
-                        PendingIntent.FLAG_IMMUTABLE), 0).build());
+                .setContentIntent(openIntent(null));
+        // Empty for what cannot be stopped: a backup.
+        if (!cancel.isEmpty()) {
+            builder.addAction(action(cancel, PendingIntent.getBroadcast(context, 0, intent,
+                    PendingIntent.FLAG_IMMUTABLE), 0).build());
+        }
         if (Build.VERSION.SDK_INT >= 36) {
             builder.setStyle(new Notification.ProgressStyle()
                     .addProgressSegment(new Notification.ProgressStyle.Segment(100))

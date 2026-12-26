@@ -9,7 +9,7 @@ use jni::{Env, EnvUnowned, jni_sig, jni_str};
 use zalo_client::seal::SealedSecrets;
 use zalo_client::session::SecretBackend;
 use zalor_backend::backup::archive::Dirs;
-use zalor_backend::backup::auto::{App, AutoBackup, Host};
+use zalor_backend::backup::auto::{App, AutoBackup, Host, Work};
 use zalor_ui::auto_backup::{AutoBackup as _, Request, set_auto_backup};
 use zalor_ui::{AndroidApp, SharedModel, Waker};
 
@@ -179,6 +179,10 @@ impl Host for Folder {
 
     fn failed(&self) {
         crate::notify::backup_failed();
+    }
+
+    fn working(&self, work: Option<Work>) {
+        crate::notify::backup_working(work);
     }
 }
 

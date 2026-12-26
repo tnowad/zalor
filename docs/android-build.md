@@ -419,7 +419,8 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   a watch gets all four. They ask for the unlock from Android 12. Android Auto is offered reply and "mark as read" unless "Show messages in the car"
   is off or the account has a passcode (a sideloaded app also needs Auto's "Unknown sources"; no
   reply without unlocking). Files on the way while zalor is in the background show one progress
-  notification with Cancel, naming no file or chat. A photo's notification shows as words at
+  notification with Cancel, naming no file or chat; a backup or restore shows there too, without a
+  size or Cancel. A photo's notification shows as words at
   once and takes its thumbnail when it has arrived (the fetch and the hosts of the screens, four
   at a time, without a second sound), through a copy under `cache/shared/out/notify` that goes
   with the notification and at sign-out. No picture for a photo that disappears, a chat with

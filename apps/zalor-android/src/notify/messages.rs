@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use jni::objects::{JClass, JLongArray, JString, JValue};
 use jni::{EnvUnowned, jni_sig, jni_str};
+use zalor_backend::backup::auto::Work;
 use zalor_model::{ConvId, Media, MsgId, Timestamp};
 use zalor_ui::i18n;
 use zalor_ui::mobile_notify::{
@@ -336,13 +337,23 @@ pub(super) fn sync_transfers() {
     let now = if FOREGROUND.load(Ordering::SeqCst) {
         None
     } else {
-        mobile_notify::transfers(model.lock().state())
+        let files = mobile_notify::transfers(model.lock().state());
+        files
+            .map(Progress::Files)
+            .or_else(|| hub(|h| h.backup).map(Progress::Backup))
     };
     show_transfers(now);
 }
 
+/// What the progress notification is about: files on the way come first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    Files(Transfers),
+    Backup(Work),
+}
+
 /// Shows `now`, or with `None` takes the progress notification down.
-pub(super) fn show_transfers(now: Option<Transfers>) {
+pub(super) fn show_transfers(now: Option<Progress>) {
     // Nothing is remembered before there is a Java object to show it.
     let changed = hub(|h| {
         let changed = h.java.is_some() && h.transfers != now;
@@ -354,19 +365,34 @@ pub(super) fn show_transfers(now: Option<Transfers>) {
     if !changed {
         return;
     }
-    let title = now.map_or_else(String::new, |t| {
-        let key = if t.sending {
-            "notify.sending"
-        } else {
-            "notify.downloading"
-        };
-        i18n::tf(key, &[("n", &t.count.to_string())])
-    });
-    let percent = now.and_then(|t| t.percent).map_or(-1, i32::from);
+    // A backup says no size and cannot be cancelled.
+    let (title, percent, long, cancel) = match now {
+        None => (String::new(), -1, false, ""),
+        Some(Progress::Files(t)) => {
+            let key = if t.sending {
+                "notify.sending"
+            } else {
+                "notify.downloading"
+            };
+            (
+                i18n::tf(key, &[("n", &t.count.to_string())]),
+                t.percent.map_or(-1, i32::from),
+                t.long,
+                i18n::t("notify.cancel"),
+            )
+        }
+        Some(Progress::Backup(work)) => {
+            let key = match work {
+                Work::Backup => "autobackup.notify_backing_up",
+                Work::Restore => "autobackup.notify_restoring",
+            };
+            (i18n::t(key).to_owned(), -1, false, "")
+        }
+    };
     call_java("transfers", |env, object| {
         let channel = env.new_string(i18n::t("notify.channel_transfers"))?;
         let title = env.new_string(&title)?;
-        let cancel = env.new_string(i18n::t("notify.cancel"))?;
+        let cancel = env.new_string(cancel)?;
         env.call_method(
             object,
             jni_str!("transfers"),
@@ -376,7 +402,7 @@ pub(super) fn show_transfers(now: Option<Transfers>) {
                 JValue::Object(&title),
                 JValue::Object(&cancel),
                 JValue::Int(percent),
-                JValue::Bool(now.is_some_and(|t| t.long)),
+                JValue::Bool(long),
             ],
         )?;
         Ok(())
