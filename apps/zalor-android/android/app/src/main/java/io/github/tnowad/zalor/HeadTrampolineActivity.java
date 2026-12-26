@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -18,12 +21,17 @@ import java.util.function.Consumer;
  * forward. The panel stands aside while it shows and comes back with the answer, which reaches
  * the chat's surface as any picked file does; where the chat is gone by then, the copies are
  * dropped (FileActions). Not exported.
+ *
+ * <p>The grant to read what was picked, or to write where it was saved, lasts only as long as
+ * this activity: it goes to the back and stays until the copy has ended.
  */
 public final class HeadTrampolineActivity extends Activity {
     private static final String TAG = "zalor-heads";
     /** Whether an answer is waited for, across a recreation. */
     private static final String PICKING = "picking";
     private static final String CODE = "code";
+    /** A copy that takes longer is left to fail, and the user is told. */
+    private static final long HOLD_AT_MOST = 5 * 60_000;
 
     /** What the activity being started is to do. Main thread. */
     private static final ArrayDeque<Consumer<FileActions>> WAITING = new ArrayDeque<>();
@@ -35,6 +43,12 @@ public final class HeadTrampolineActivity extends Activity {
     private boolean picking;
     private boolean left;
     private int code;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable giveUp = () -> {
+        Toast.makeText(getApplicationContext(), R.string.head_copy_too_slow, Toast.LENGTH_LONG)
+                .show();
+        finish();
+    };
 
     /** Main thread. */
     static void run(Context context, Consumer<FileActions> what) {
@@ -117,11 +131,19 @@ public final class HeadTrampolineActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (files != null) {
-            files.onResult(code, result, data);
-        }
         picking = false;
-        finish();
+        if (files == null) {
+            finish();
+            return;
+        }
+        files.onResult(code, result, data);
+        // The chat comes back now; the copy goes on behind the app under it.
+        if (UP.remove(this)) {
+            ChatHeads.standAside();
+        }
+        moveTaskToBack(true);
+        main.postDelayed(giveUp, HOLD_AT_MOST);
+        files.whenIdle(this::finish);
     }
 
     @Override
@@ -133,6 +155,7 @@ public final class HeadTrampolineActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacks(giveUp);
         // After another app was opened the panel must not come back over it.
         if (isFinishing() && left) {
             ChatHeads.collapsePanel();
