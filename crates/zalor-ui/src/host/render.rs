@@ -15,13 +15,12 @@ use winit::raw_window_handle::{AndroidDisplayHandle, HasWindowHandle as _, RawDi
 use zalor_model::ConvId;
 
 use super::HostPrefs;
+use super::recover::{self, Next, Present};
 use super::session::{Geometry, Session, SurfaceInput, SurfaceSink};
 use crate::{SharedModel, Waker};
 
 /// The graphics device went away.
 static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
-/// Presents that may fail in a row before the device is taken to be unusable.
-const FAILURES: u32 = 6;
 
 /// How long the view's thread waits for its window to be let go.
 const DETACH_LIMIT: Duration = Duration::from_secs(2);
@@ -182,6 +181,8 @@ struct Slot {
     frames: u64,
     /// Presents that failed in a row.
     failures: u32,
+    /// Held back until then after a failure, whatever asks for a frame.
+    not_before: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -248,7 +249,7 @@ fn run(rx: &Receiver<Msg>, tx: &Sender<Msg>) {
         let next = slots
             .values()
             .filter(|s| s.painted.is_some())
-            .filter_map(|s| s.due)
+            .filter_map(|s| recover::draw_at(s.due, s.not_before))
             .min();
         let message = match next {
             Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -266,7 +267,10 @@ fn run(rx: &Receiver<Msg>, tx: &Sender<Msg>) {
         let now = Instant::now();
         let due: Vec<u64> = slots
             .iter()
-            .filter(|(_, s)| s.painted.is_some() && s.due.is_some_and(|at| at <= now))
+            .filter(|(_, s)| {
+                s.painted.is_some()
+                    && recover::draw_at(s.due, s.not_before).is_some_and(|at| at <= now)
+            })
             .map(|(id, _)| *id)
             .collect();
         for id in due {
@@ -281,7 +285,11 @@ fn run(rx: &Receiver<Msg>, tx: &Sender<Msg>) {
             });
             match catch_unwind(AssertUnwindSafe(|| draw(&gpu, id, slot))) {
                 Ok(true) => {}
-                Ok(false) => DEVICE_LOST.store(true, Ordering::SeqCst),
+                Ok(false) => {
+                    log::error!("surface {id}: cannot present");
+                    slot.sink.failed();
+                    slots.remove(&id);
+                }
                 Err(_) => {
                     log::error!("surface {id}: drawing failed");
                     if let Some((model, active)) = before {
@@ -341,6 +349,7 @@ fn handle(gpu: &mut Gpu, slots: &mut HashMap<u64, Slot>, tx: &Sender<Msg>, msg: 
                     due: None,
                     frames: 0,
                     failures: 0,
+                    not_before: None,
                 },
             );
         }
@@ -391,6 +400,8 @@ fn handle(gpu: &mut Gpu, slots: &mut HashMap<u64, Slot>, tx: &Sender<Msg>, msg: 
 
 fn attach_window(gpu: &mut Gpu, id: u64, slot: &mut Slot, window: NativeWindow, at: Geometry) {
     slot.geometry = at;
+    slot.failures = 0;
+    slot.not_before = None;
     match gpu.surface(window, at) {
         Ok(painted) => {
             log::info!(
@@ -423,6 +434,8 @@ fn guarded(slots: &mut HashMap<u64, Slot>, id: u64, work: impl FnOnce(&mut Slot)
 
 fn resize_window(gpu: &Gpu, slot: &mut Slot, geometry: Geometry) {
     slot.geometry = geometry;
+    slot.failures = 0;
+    slot.not_before = None;
     if let (Some(painted), Some(state)) = (&mut slot.painted, &gpu.state) {
         painted.config.width = geometry.width;
         painted.config.height = geometry.height;
@@ -436,7 +449,7 @@ fn trim_slots(gpu: &Gpu, slots: &mut HashMap<u64, Slot>) {
         let ctx = slot.session.ctx().clone();
         crate::media::trim(&ctx);
         // A detached one draws nothing that would let the textures go: an empty pass does.
-        if slot.painted.is_none()
+        if recover::frees_by_hand(slot.painted.is_some(), slot.renderer.is_some())
             && let (Some(state), Some(renderer)) = (&gpu.state, &mut slot.renderer)
         {
             let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
@@ -461,7 +474,7 @@ fn upload(
     }
 }
 
-/// One frame. False: the device cannot present any more.
+/// One frame. False: this surface cannot present.
 fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) -> bool {
     let (Some(state), Some(painted)) = (&gpu.state, &mut slot.painted) else {
         return true;
@@ -478,7 +491,7 @@ fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) -> bool {
     let ctx = slot.session.ctx().clone();
     upload(state, renderer, &output.textures_delta);
     let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
-    match painted.surface.get_current_texture() {
+    let present = match painted.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(frame)
         | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
             let screen = egui_wgpu::ScreenDescriptor {
@@ -490,21 +503,27 @@ fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) -> bool {
                 log::info!("surface {id}: first frame");
             }
             slot.frames += 1;
-            slot.failures = 0;
             slot.session.presented(slot.sink.as_mut());
+            Present::Shown
         }
-        // Not on screen for now: the next event draws.
-        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {}
-        _ => {
-            slot.failures += 1;
+        // The next event draws.
+        wgpu::CurrentSurfaceTexture::Occluded => Present::Away,
+        wgpu::CurrentSurfaceTexture::Timeout => Present::Late,
+        _ => Present::Failed,
+    };
+    let next = recover::after_present(&mut slot.failures, present);
+    slot.not_before = None;
+    if let Next::Retry(wait) = next {
+        if present == Present::Failed {
             painted.surface.configure(&state.device, &painted.config);
-            slot.due = Some(Instant::now() + Duration::from_millis(16 << slot.failures.min(6)));
         }
+        slot.not_before = Some(Instant::now() + wait);
+        slot.due = slot.not_before;
     }
     for texture in &output.textures_delta.free {
         renderer.free_texture(texture);
     }
-    slot.failures < FAILURES
+    next != Next::GiveUp
 }
 
 fn paint(
