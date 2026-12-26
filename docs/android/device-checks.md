@@ -162,7 +162,7 @@ Settings, Notifications, "Chat heads over other apps". Use an install from the A
 | H11 | Get a call with the phone locked, and one while another app is open | No head over the call screen or the lock screen. |
 | H12 | Take the permission away in system settings while heads show | They go, and the switch in zalor turns off. |
 | H13 | In an opened head, type and send, with the keyboard up; turn the phone; fold and unfold | The box stays above the keyboard; on a low screen the heads and name make way. The draft is kept. |
-| H14 | With a head open: press Back; tap beside the chat; go Home by button and by gesture; press the power button, then unlock | Each closes it, leaving the small heads. With "Close an opened chat head when the screen turns off" off, it is still open after unlocking. |
+| H14 | With a head open: press Back; tap beside the chat; go Home by button and by gesture; press the power button, then unlock | Each closes it, leaving the small heads. With gesture navigation the Home gesture may leave it open: Android tells an overlay window nothing reliable about it; note what your phone does. With "Close an opened chat head when the screen turns off" off, it is still open after unlocking. |
 | H15 | While a head is closed, use the app under it next to the head | Touches beside the head reach that app. |
 | H16 | From an opened head, attach a photo, then a file; cancel a third picker | The picker opens without zalor's window; on return the chat is open with the upload going. After cancel, the chat is as before. |
 | H17 | From an opened head, save a picture, open a file, share one, tap a link | Each works. After another app opens, the head is closed, not over it. |
@@ -170,6 +170,11 @@ Settings, Notifications, "Chat heads over other apps". Use an install from the A
 | H19 | With a head open: get a call | The head's chat makes way for the call screen and returns after it. |
 | H20 | With a head open: hide that chat on another device, set a passcode, switch account, or take the permission away | The chat closes at once. |
 | H21 | In an opened head: tap the microphone; open the emoji panel and press Back; play a voice message and a video, then close the head | The head closes and zalor opens on that chat to record. Back closes the panel first, then the head. Sound stops with the head. |
+| H22 | Float two or three chats, leave zalor | Each head shows, one under another. |
+| H23 | Open a head, Attach, press Home on the picker; then tap a head | The small heads stay over the picker and the home screen; the tap gives up the picker and opens the chat. Later heads open as usual. |
+| H24 | From an opened head attach several large files, and save a large file to a chosen place | All arrive; no "refused" or "could not save" message. |
+| H25 | Heads for new direct messages on, three heads, the oldest open; have a fourth chat write | The open chat stays; another head goes. |
+| H26 | With a screen-filter or floating-button app over an opened head, tap the panel, then start a call from the chat | Touches on a covered spot do nothing; while the call question is up, a covering window blocks it (Android 10+). |
 
 ## Sending back a report
 
