@@ -170,8 +170,10 @@ Settings, Notifications, "Home screen". Message text in widgets is **off by defa
 | # | Do | Should happen | If wrong, send |
 |---|---|---|---|
 | 24 | A chat's menu, "Open in new window"; open two, resize them, close zalor's own window | Each chat works beside the app; windows stay after the app's window closes | Device, Android version, log |
-| 25 | Split screen, drag the divider; fold and unfold; drag a picture onto zalor from a gallery | One or two panes by width, nothing cut off, the draft stays | Report |
-| 26 | With a keyboard and mouse: hover, right-click, Ctrl+K, Enter | Menus and shortcuts work as on a desktop | Report |
+| 25 | With a chat window open, play a voice message in zalor's own window, then close the chat window | It keeps playing | Device, Android version, log |
+| 26 | Turn "Keep receiving messages in the background" off (Settings, Notifications), play a long voice message, go home, pause it from the media controls, wait two or three minutes, play | It resumes where it was paused. Turn the switch on again afterwards | How long you waited, log |
+| 27 | Split screen, drag the divider; fold and unfold; drag a picture onto zalor from a gallery | One or two panes by width, nothing cut off, the draft stays | Report |
+| 28 | With a keyboard and mouse: hover, right-click, Ctrl+K, Enter | Menus and shortcuts work as on a desktop | Report |
 
 The finer points of each area (stylus, desktop mode, every head and bubble case) are in
 [device-checks.md](device-checks.md).
