@@ -54,3 +54,13 @@ fn a_chat_window_takes_ids_only_and_is_protected_first() {
     let protect = create.find("protect()").expect("protected");
     assert!(protect < create.find("super.onCreate").expect("super"));
 }
+
+/// With its process gone a bubble hands the chat to the app with its account, never by the id
+/// alone, which another account may have too.
+#[test]
+fn a_bubble_without_its_process_opens_the_chat_of_its_account_only() {
+    let activity =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/BubbleActivity.java");
+    assert!(activity.contains("ZalorSurfaceView.openInApp(account, conv)"));
+    assert!(!activity.contains("Notify.openChat(this, conv));\n            finish"));
+}

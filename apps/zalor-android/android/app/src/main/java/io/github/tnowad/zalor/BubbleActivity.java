@@ -114,7 +114,10 @@ public class BubbleActivity extends Activity {
         }
         if (notify == null || notify.shown(conv) == null) {
             // The process that knew the chat is gone: the app opens it.
-            startActivity(Notify.openChat(this, conv));
+            // Not by the chat's id alone: the same one may be another account's by now.
+            ZalorSurfaceView.openInApp(account, conv);
+            startActivity(new Intent(this, ZalorActivity.class).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
             return false;
         }
         if (!mine(notify.shown(conv))) {

@@ -58,6 +58,7 @@ use std::sync::OnceLock;
 
 pub use self::core::{Blocked, Shown, SurfaceCore};
 pub use changes::SurfaceChange;
+pub use handoff::open_in_app;
 pub use prefs::HostPrefs;
 #[cfg(target_os = "android")]
 pub(crate) use render::set_client;

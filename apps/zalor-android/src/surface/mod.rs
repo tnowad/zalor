@@ -210,6 +210,21 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeSimpleBubb
     host::simple_bubble()
 }
 
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpenInApp<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    account: JString<'local>,
+    conv: JString<'local>,
+) {
+    env.with_env(|env| {
+        host::open_in_app(&account.try_to_string(env)?, &conv.try_to_string(env)?);
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<Quiet>();
+}
+
 /// 0: not offered; the caller shows something else.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]

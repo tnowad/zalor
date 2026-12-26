@@ -43,6 +43,11 @@ pub(crate) fn put(account: &str, want: Want) {
         Some((account.to_owned(), want, Instant::now()));
 }
 
+/// A chat the app is to open, of `account` only: signed in to another one by then, it does not.
+pub fn open_in_app(account: &str, conv: &str) {
+    put(account, Want::Chat(ConvId::new(conv)));
+}
+
 /// What `account` was asked for, once. Another account's wish is dropped.
 pub(crate) fn take(account: &str) -> Option<Want> {
     let held = HELD.lock().unwrap_or_else(PoisonError::into_inner).take()?;

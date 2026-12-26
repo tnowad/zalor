@@ -322,7 +322,16 @@ impl UiApp {
 
     /// A call connected: the microphone is its own now; what was recorded is kept.
     pub(crate) fn surface_call(&mut self) {
-        self.conversation.composer_mut().hold_recording();
+        let composer = self.conversation.composer_mut();
+        // Once: holding what is kept already would take back the question about discarding it.
+        if composer.mic_live() {
+            composer.hold_recording();
+        }
+    }
+
+    /// A recording of a surface whose account is gone: thrown away, nothing saved.
+    pub(crate) fn surface_drop_recording(&mut self) {
+        self.conversation.composer_mut().drop_recording();
     }
 
     /// A surface's box goes out of sight or away: its draft is saved, a recording is not kept
@@ -467,6 +476,11 @@ impl UiApp {
     #[cfg(test)]
     pub(crate) fn composer(&self) -> &Composer {
         self.conversation.composer()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn composer_mut(&mut self) -> &mut Composer {
+        self.conversation.composer_mut()
     }
 
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
