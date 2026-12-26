@@ -209,7 +209,7 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpenInApp<
         host::open_in_app(&account.try_to_string(env)?, &conv.try_to_string(env)?);
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<Quiet>();
 }
 
 /// 0: not offered; the caller shows something else.
