@@ -369,7 +369,8 @@ final class HeadWindow {
                 owner.collapse();
             }
         } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
-            if (owner.collapsesOnScreenOff()) {
+            // Not while a picker is up: its answer is for this chat.
+            if (aside == 0 && owner.collapsesOnScreenOff()) {
                 owner.collapse();
             } else {
                 front(false);
