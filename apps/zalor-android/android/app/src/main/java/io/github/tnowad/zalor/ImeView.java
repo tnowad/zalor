@@ -3,6 +3,7 @@ package io.github.tnowad.zalor;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -116,6 +117,16 @@ final class ImeView extends View {
         imm.showSoftInput(this, 0);
     }
 
+    /**
+     * A stylus began to write over the field typed in: Android's handwriting takes its strokes
+     * and types through this view's connection, where the keyboard in use can do that.
+     */
+    void handwrite() {
+        if (Build.VERSION.SDK_INT >= 34 && !password && connection != null) {
+            imm.startStylusHandwriting(this);
+        }
+    }
+
     void stop() {
         connection = null;
         editable.clear();
@@ -147,6 +158,10 @@ final class ImeView extends View {
             // suggestions. The last is what WhatsApp-style sticker keyboards offer.
             info.contentMimeTypes = new String[] {
                     "image/*", "image/gif", "image/png", "image/webp", "image/webp.wasticker"};
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            // Tells the keyboard that a stylus may write here (ImeView.handwrite).
+            info.setStylusHandwritingEnabled(!password);
         }
         connection = new Connection();
         return connection;
