@@ -426,6 +426,16 @@ pub(crate) fn forget() {
     crate::voice_remote::forget();
 }
 
+/// Whether this thread's deck is playing a message of `conv`.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn sounds(conv: &zalor_model::ConvId) -> bool {
+    DECK.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|d| d.origin.as_ref() == Some(conv) && d.player.is_playing())
+    })
+}
+
 /// For a surface of `conv` that may no longer be heard: pauses what this thread's deck plays of
 /// it. The deck of the window is on another thread and is not touched.
 pub(crate) fn pause_from(conv: &zalor_model::ConvId) {

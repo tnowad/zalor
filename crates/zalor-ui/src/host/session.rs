@@ -37,6 +37,10 @@ pub enum SurfaceInput {
     ReaderAsks { id: i32, ask: i32, text: String },
     /// The surface's window has the user's attention, or lost it.
     Focus(bool),
+    /// The window it is in is not an activity: it cannot ask for the microphone.
+    MicElsewhere,
+    /// Another app took the sound (audio focus).
+    Silence,
     /// Android's Back, while [`SurfaceSink::backable`] says there is something to close.
     Back,
 }
@@ -79,6 +83,8 @@ pub trait SurfaceSink: Send {
     fn open_app(&mut self);
     /// Whether Back now has something to close inside the surface.
     fn backable(&mut self, can: bool);
+    /// A voice message or video started or stopped playing here: audio focus follows it.
+    fn sounding(&mut self, on: bool);
 }
 
 /// The surface's size, and how many pixels make a point.
@@ -101,6 +107,8 @@ pub(crate) struct Session {
     focused: bool,
     /// What [`SurfaceSink::backable`] was last told.
     backable: bool,
+    /// What [`SurfaceSink::sounding`] was last told.
+    sounding: bool,
     /// The finger that is also the pointer, and how many are down.
     primary: Option<i32>,
     fingers: u32,
@@ -130,6 +138,7 @@ impl Session {
             reading: false,
             focused: false,
             backable: false,
+            sounding: false,
             primary: None,
             fingers: 0,
             started: Instant::now(),
@@ -183,6 +192,8 @@ impl Session {
                 }
             }
             SurfaceInput::Focus(focused) => self.focused = focused,
+            SurfaceInput::MicElsewhere => self.core.set_mic_elsewhere(),
+            SurfaceInput::Silence => self.core.silence(),
             SurfaceInput::Back => {
                 if self.core.back(&self.ctx) {
                     for pressed in [true, false] {
@@ -264,6 +275,7 @@ impl Session {
     /// The view left the screen; the session stays for when it is back.
     pub(crate) fn out_of_sight(&mut self) {
         self.core.out_of_sight();
+        self.sounding = false;
         // The view empties its editor as it goes.
         self.ime.forget();
         self.events.clear();
@@ -312,6 +324,10 @@ impl Session {
             crate::platform::system_config::follow_font_scale(&self.ctx, system);
         }
         self.drew_chat = shown == Shown::Chat;
+        let on = self.core.sounds();
+        if std::mem::replace(&mut self.sounding, on) != on {
+            sink.sounding(on);
+        }
         let can = self.core.can_go_back();
         if std::mem::replace(&mut self.backable, can) != can {
             sink.backable(can);

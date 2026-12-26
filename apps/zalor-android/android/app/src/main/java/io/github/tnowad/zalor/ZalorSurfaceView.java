@@ -1,7 +1,11 @@
 package io.github.tnowad.zalor;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.os.Build;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -61,6 +65,10 @@ final class ZalorSurfaceView extends FrameLayout {
 
     private static native void nativeBack(long handle);
 
+    private static native void nativeMicElsewhere(long handle);
+
+    private static native void nativeSilence(long handle);
+
     private static native void nativeFocus(long handle, boolean focused);
 
     private static native void nativeImeState(
@@ -74,6 +82,8 @@ final class ZalorSurfaceView extends FrameLayout {
 
     private final Listener listener;
     private boolean canBack;
+    /** Held while a voice message or video plays here. */
+    private AudioFocusRequest focus;
     private final Screen screen;
     private final ImeView ime;
     private final InputLayer reader;
@@ -133,6 +143,9 @@ final class ZalorSurfaceView extends FrameLayout {
         addView(screen, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         handle = nativeOpen(this, conv, account);
+        if (handle != 0 && !(context instanceof Activity)) {
+            nativeMicElsewhere(handle);
+        }
         Log.i(TAG, handle != 0 ? "opened" : "not offered");
     }
 
@@ -146,6 +159,48 @@ final class ZalorSurfaceView extends FrameLayout {
         if (handle != 0) {
             nativeFocus(handle, focused);
         }
+    }
+
+    /** As VoiceControls does for the app's own window: others pause while this plays. */
+    public void sounding(boolean on) {
+        post(() -> {
+            if (on) {
+                takeSound();
+            } else {
+                leaveSound();
+            }
+        });
+    }
+
+    private void takeSound() {
+        if (focus != null) {
+            return;
+        }
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                .setOnAudioFocusChangeListener(change -> {
+                    if (change < 0 && handle != 0) {
+                        nativeSilence(handle);
+                    }
+                })
+                .build();
+        AudioManager audio = getContext().getSystemService(AudioManager.class);
+        if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                && handle != 0) {
+            // A call has the sound.
+            nativeSilence(handle);
+        }
+    }
+
+    private void leaveSound() {
+        if (focus == null) {
+            return;
+        }
+        getContext().getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        focus = null;
     }
 
     /** Back: closes what is open inside the chat. False when nothing is. */
@@ -179,6 +234,7 @@ final class ZalorSurfaceView extends FrameLayout {
     }
 
     private void detach() {
+        leaveSound();
         if (attached) {
             attached = false;
             reader.stop();

@@ -110,6 +110,8 @@ pub struct SurfaceCore {
     prepared: bool,
     /// Something was left for the main window: the host is to open the app.
     open_app: bool,
+    /// The host cannot ask for the microphone: recording is done in the app.
+    mic_elsewhere: bool,
     /// What Back would close here, as of the last frame.
     top: Option<Layer>,
 }
@@ -140,6 +142,7 @@ impl SurfaceCore {
             account,
             prepared: false,
             open_app: false,
+            mic_elsewhere: false,
             top: None,
         }
     }
@@ -192,7 +195,11 @@ impl SurfaceCore {
                     .set_shown_apart(self.id, vec![self.conv.clone()]);
                 core.set_watched_by(self.id, in_front.then(|| self.conv.clone()));
                 crate::voice::stop_if_gone(core.state(), &self.conv);
+                super::set_mic_elsewhere(&ctx, self.mic_elsewhere);
                 if core.state().call().is_some() {
+                    self.app.surface_call();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::video_viewer::pause_from(&self.conv);
                     crate::voice::pause_from(&self.conv);
                 }
                 self.app
@@ -220,6 +227,11 @@ impl SurfaceCore {
             }
             Err(why) => {
                 crate::voice::pause_from(&self.conv);
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(command) = crate::video_viewer::close_from(core.state_mut(), &self.conv)
+                {
+                    core.dispatch(command);
+                }
                 if why == Blocked::AccountGone {
                     // The deck is this thread's: what the account played stops here.
                     crate::voice::forget();
@@ -271,10 +283,33 @@ impl SurfaceCore {
         self.prefs.changed(change);
     }
 
+    /// Stops what this surface's chat sounds.
+    pub(crate) fn silence(&mut self) {
+        crate::voice::pause_from(&self.conv);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::video_viewer::pause_from(&self.conv);
+    }
+
+    /// Whether a voice message or video of this chat is playing here.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn sounds(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let video = crate::video_viewer::sounds(&self.conv);
+        #[cfg(target_arch = "wasm32")]
+        let video = false;
+        video || crate::voice::sounds(&self.conv)
+    }
+
+    /// Says the host cannot ask for the microphone.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn set_mic_elsewhere(&mut self) {
+        self.mic_elsewhere = true;
+    }
+
     /// The surface left the screen: nothing on it is being read.
     pub fn out_of_sight(&mut self) {
         // No notification controls a bubble's sound: it does not go on unseen.
-        crate::voice::pause_from(&self.conv);
+        self.silence();
         let model = self.model.clone();
         let mut core = model.lock();
         core.set_watched_by(self.id, None);
@@ -311,6 +346,10 @@ impl Drop for SurfaceCore {
         crate::voice::pause_from(&self.conv);
         let model = self.model.clone();
         let mut core = model.lock();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(command) = crate::video_viewer::close_from(core.state_mut(), &self.conv) {
+            core.dispatch(command);
+        }
         core.forget_surface(self.id);
         let now = core.state().account().map(|a| a.user_id.as_str());
         if now == self.account.as_deref() {

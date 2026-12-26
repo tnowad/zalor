@@ -83,6 +83,29 @@ fn on_surface_id() -> egui::Id {
 }
 
 /// Marks `ctx` as a surface's: controls that need the main window are left out.
+pub(crate) fn mic_elsewhere(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(mic_id())).unwrap_or(false)
+}
+
+/// Says whether this surface has no way to ask for and hold the microphone.
+pub(crate) fn set_mic_elsewhere(ctx: &egui::Context, elsewhere: bool) {
+    ctx.data_mut(|d| d.insert_temp(mic_id(), elsewhere));
+}
+
+/// The user wants to record where this surface cannot.
+pub(crate) fn ask_for_mic(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(mic_id().with("asked"), true));
+}
+
+pub(crate) fn take_mic_asked(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(mic_id().with("asked")))
+        .is_some()
+}
+
+fn mic_id() -> egui::Id {
+    egui::Id::unique("zalor-surface-mic")
+}
+
 pub(crate) fn mark_surface(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(on_surface_id(), true));
 }
