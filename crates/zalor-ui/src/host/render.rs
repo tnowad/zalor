@@ -129,6 +129,9 @@ pub fn open(
         return None;
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if window {
+        super::windows::holds(id, &conv);
+    }
     let msg = Msg::Open {
         id,
         conv,
@@ -163,6 +166,7 @@ pub fn input(id: u64, input: SurfaceInput) {
 }
 
 pub fn close(id: u64) {
+    super::windows::dropped(id);
     send(Msg::Close(id));
 }
 

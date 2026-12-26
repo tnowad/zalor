@@ -870,3 +870,24 @@ fn open_in_new_window_passes_the_ids_and_leaves_the_chat_to_it() {
         [format!("{} {}", account.as_str(), big_conv().as_str())]
     );
 }
+
+#[test]
+fn a_chat_with_a_window_is_not_opened_again_in_the_app() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let asked = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+    crate::host::set_chat_windows(Box::new(Windows(asked.clone())));
+    let mut app = crate::app::UiApp::follower(model.clone());
+    crate::host::windows::holds(1, &big_conv());
+    let open_here = |app: &mut crate::app::UiApp| {
+        let mut core = model.lock();
+        let commands = core.state_mut().open_conversation(&big_conv());
+        core.dispatch_all(commands);
+        app.keep_popouts_apart(&mut core);
+        core.state().active().cloned()
+    };
+    assert_eq!(open_here(&mut app), None, "a second message box");
+    assert_eq!(asked.lock().unwrap().len(), 1, "its window comes forward");
+    crate::host::windows::dropped(1);
+    assert_eq!(open_here(&mut app), Some(big_conv()));
+}

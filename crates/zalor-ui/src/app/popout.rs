@@ -194,7 +194,15 @@ impl UiApp {
 
     /// A conversation with a window of its own that was opened in the main one (the list, a
     /// notification, the palette): its window comes forward instead.
-    pub(super) fn keep_popouts_apart(&mut self, core: &mut ModelCore) {
+    pub(crate) fn keep_popouts_apart(&mut self, core: &mut ModelCore) {
+        // A chat window of Android's: the same, it has the chat's one message box.
+        if let Some(conv) = core.state().active().cloned()
+            && crate::host::windows::has(&conv)
+            && let zalor_model::Session::SignedIn(account) = core.state().session()
+        {
+            crate::host::windows::open(account.user_id.as_str(), &conv);
+            core.state_mut().close_conversation();
+        }
         if let Some(conv) = core.state().active().cloned()
             && self.popouts.has(&conv)
         {
