@@ -34,8 +34,6 @@
     <string name="home_chat">Chat</string>
     <string name="home_row_unread">{name}, unread: {n}</string>
     <string name="home_choose_chat">Choose a chat</string>
-    <string name="home_call_label">Call {name}</string>
-    <string name="home_video_label">Video call {name}</string>
     <string name="home_pin_refused">The home screen did not accept it</string>
     <string name="home_open_to_refresh">Open zalor to refresh</string>
     <string name="home_not_connected">Not connected</string>

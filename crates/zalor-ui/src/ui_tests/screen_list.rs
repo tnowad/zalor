@@ -24,7 +24,6 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("group-admin-settings", "group-admin-settings"),
     ("group-admin-storage", "group-admin-storage"),
     ("hidden chat PIN", "hidden-pin-gate"),
-    ("home call", "home-call"),
     ("my-docs-delete", "my-docs-delete"),
     ("my documents", "my-docs-picker"),
     ("qr-scan", "qr-scan"),

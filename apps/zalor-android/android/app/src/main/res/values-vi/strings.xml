@@ -32,8 +32,6 @@
     <string name="home_chat">Trò chuyện</string>
     <string name="home_row_unread">{name}, chưa đọc: {n}</string>
     <string name="home_choose_chat">Chọn cuộc trò chuyện</string>
-    <string name="home_call_label">Gọi {name}</string>
-    <string name="home_video_label">Gọi video {name}</string>
     <string name="home_pin_refused">Màn hình chính không nhận yêu cầu</string>
     <string name="home_open_to_refresh">Mở zalor để cập nhật</string>
     <string name="home_not_connected">Chưa kết nối</string>

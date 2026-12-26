@@ -58,5 +58,4 @@ have been seen.
 | Reply in a notification | the typed reply | the field and its button | recall |
 | Friend request: send, accept; group invitation: accept | the request or answer | dialog or card | cancel, unfriend, leave |
 | Call, video call, call back, ring again | a ring | the button | hang up |
-| Call shortcut on a phone's home screen | a ring | question naming the chat, then its button | hang up |
 | Share screen | the picture of the screen | choice of screen | stop sharing |
