@@ -292,7 +292,8 @@ public final class CallNotify implements CallTelecom.Calls {
         call.speaker = speaker;
         call.video = video;
         call.held = held;
-        CallTelecom.running(context, this, name, video, connectedAt > 0, held);
+        CallTelecom.running(context, this, named(false) ? name : "Zalo", video,
+                connectedAt > 0, held);
         boolean placed;
         synchronized (notify) {
             placed = ongoing == null && outgoing;
@@ -525,6 +526,8 @@ public final class CallNotify implements CallTelecom.Calls {
         return intent.getBooleanExtra(EXTRA_VIDEO, false);
     }
 
+    /** Only for CallStyle, so never under Android 12. */
+    @android.annotation.TargetApi(31)
     private Person person(String name, String avatar) {
         Person.Builder person = new Person.Builder().setName(name).setImportant(true);
         Bitmap picture = Shortcuts.picture(avatar);
