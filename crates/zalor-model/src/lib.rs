@@ -96,6 +96,7 @@ use media::file_types;
 pub use media::gif;
 pub use media::hub as media_hub;
 pub use media::my_stickers;
+pub use media::reaction_burst;
 pub use media::retention;
 pub use media::sticker;
 pub use media::transfer;
@@ -178,7 +179,7 @@ pub use password_login::{
 pub use pins::{PinBoard, PinnedMessage};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
-pub use reactions::Reactions;
+pub use reactions::{BurstSource, ReactionBurst, Reactions};
 pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
 pub use sharing::SharingEvent;

@@ -253,6 +253,7 @@ pub struct State {
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
+    pub(crate) reaction_bursts: crate::reactions::ReactionBursts,
     qr_generation: u64,
     /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
     pub(crate) keeps_save_marks: bool,

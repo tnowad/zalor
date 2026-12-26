@@ -119,6 +119,10 @@ pub mod overlay {
     pub const FG: Color32 = Color32::WHITE;
     /// The tint that leaves a painted picture as it is.
     pub const UNTINTED: Color32 = Color32::WHITE;
+    /// The bubble counting reactions, and the dots flashing around it, as in Zalo for Android.
+    pub const COUNTER: Color32 = Color32::from_rgb(251, 183, 26);
+    pub const FLASH_OUTER: Color32 = Color32::from_rgb(80, 227, 194);
+    pub const FLASH_INNER: Color32 = Color32::from_rgb(242, 99, 99);
     /// Secondary text on a dark stage or backdrop.
     pub const FG_DIM: Color32 = Color32::from_gray(200);
     /// The background of the call stage and of a tile waiting for video.

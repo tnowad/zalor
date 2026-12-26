@@ -313,6 +313,7 @@ impl ModelCore {
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
         let notice = self.apply_event(event);
+        self.state.stamp_reaction_bursts(crate::time_fmt::now());
         self.look_at_account();
         notice.map(|notice| (notice, self.status()))
     }
@@ -822,7 +823,10 @@ impl ModelCore {
     /// model is locked and stays usable, and a message that panics is undone and set aside by
     /// the state itself ([`State::take_rejected`]).
     fn apply_caught(&mut self, event: ClientEvent) -> Option<MessageNotice> {
-        zalo_redact::catching(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
+        let applied = zalo_redact::catching(AssertUnwindSafe(|| self.apply_event(event)));
+        // For the log, which animates a reaction only while it is new.
+        self.state.stamp_reaction_bursts(crate::time_fmt::now());
+        applied.unwrap_or_else(|_| {
             log::warn!("an event could not be applied");
             self.state.repair();
             None
@@ -1408,6 +1412,43 @@ mod tests {
         let core = model.lock();
         assert!(!core.state().is_attended());
         assert!(!core.status().visible);
+    }
+
+    #[test]
+    fn a_reaction_applied_here_is_told_when_it_arrived() {
+        let (model, _commands) = model(64);
+        let conv = ConvId::new("a");
+        let mut core = model.lock();
+        for event in [
+            ClientEvent::LoggedIn(zalor_model::Account {
+                user_id: zalor_model::UserId::new("me"),
+                display_name: "Me".into(),
+                phone: None,
+                avatar_url: None,
+            }),
+            ClientEvent::MessageReceived {
+                conv: conv.clone(),
+                message: zalor_model::IncomingMessage {
+                    server_id: zalor_model::MsgId::new("m1"),
+                    local_id: None,
+                    sender: zalor_model::UserId::new("lan"),
+                    ts: zalor_model::Timestamp(1),
+                    body: zalor_model::MessageBody::Text("hi".into()),
+                    reactions: zalor_model::Reactions::default(),
+                },
+            },
+            ClientEvent::ReactionChanged {
+                conv,
+                msg: zalor_model::MsgId::new("m1"),
+                user: zalor_model::UserId::new("lan"),
+                emoji: Some("x".into()),
+                action: None,
+            },
+        ] {
+            core.apply(event);
+        }
+        assert_eq!(core.state.reaction_burst_count(), 1);
+        assert!(core.state.reaction_bursts_since(0).all(|b| b.at.is_some()));
     }
 
     #[test]

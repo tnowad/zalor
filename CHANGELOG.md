@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Reaction animation
+
+- A reaction added to a message on screen now animates, as in Zalo: with a mouse, copies of the
+  icon burst out above the react button, as on PC; under a finger, they explode from the message,
+  and a tap on the react button shows a count rising with the icon, as on Android. "Reduce
+  motion" turns it off. Run `zalor icons extract` again to get PC's own movement.
+- The palette's icons grow under the pointer.
+
 ### Security
 
 - On Linux without a session bus, zalor goes without the keyring instead of starting a bus

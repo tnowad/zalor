@@ -294,6 +294,7 @@ pub fn react_button(
     let mut pick = None;
     if crate::front::one_press(&button) {
         pick = Some(Pick::Icon(current.unwrap_or(&quick).to_owned()));
+        crate::reaction_burst::note_quick(ui.ctx(), uid);
     }
     if open {
         let expanded = ui
