@@ -12,6 +12,8 @@ mod chat;
 mod chat_order;
 mod composer;
 mod conversations;
+mod surfaces;
+pub use surfaces::SurfaceId;
 mod gallery;
 mod group;
 mod guard;
@@ -184,15 +186,13 @@ pub struct State {
     trimmed_calls: Vec<trim::TrimmedCall>,
     /// Reactions to messages no longer loaded that were told of already, hashed.
     trimmed_reacted: std::collections::BTreeSet<u64>,
-    /// The chats in windows of their own ([`State::set_shown_apart`]).
-    shown_apart: Vec<ConvId>,
+    /// The windows and surfaces beside the main window.
+    surfaces: surfaces::Surfaces,
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,
     /// The chat that was opened while nobody was looking: still to be read as an opening.
     opened_unseen: Option<ConvId>,
-    /// See [`State::set_watched`].
-    watched: Option<ConvId>,
     last_error: Option<String>,
     terminated: Option<String>,
     /// The session expired ([`ClientEvent::SessionExpired`]) and the user has not yet asked to log
@@ -259,6 +259,8 @@ pub struct State {
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
+    /// See [`State::removals_mark`].
+    removals: history_log::Removals,
     gallery: crate::gallery::Gallery,
     history_queries: history_query::HistoryQueries,
     photo_texts: photo_text::PhotoTexts,
@@ -460,7 +462,7 @@ impl State {
 
     /// `conv` is on screen and the user is looking at it.
     fn reading(&self, conv: &ConvId) -> bool {
-        (!self.away && self.active.as_ref() == Some(conv)) || self.watched.as_ref() == Some(conv)
+        (!self.away && self.active.as_ref() == Some(conv)) || self.surfaces.watches(conv)
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -477,6 +479,12 @@ impl State {
     /// has to log in again ([`Self::log_in_again`]).
     pub fn session_expired(&self) -> bool {
         self.session_expired
+    }
+
+    /// Whether the QR login showing is that of an expired session: the account was not signed
+    /// out, and what it had turned on still stands.
+    pub fn signing_in_again(&self) -> bool {
+        self.kept_account.is_some()
     }
 
     /// The "Log in" button of the expired-session prompt: starts a QR login. The account's chats

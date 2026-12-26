@@ -24,6 +24,7 @@ public final class MediaBridge {
 
     /** The activity that shows; guarded by the class. */
     private static Activity shown;
+    private static Activity bubble;
     private static MediaBridge made;
 
     private final Context context;
@@ -41,8 +42,8 @@ public final class MediaBridge {
     private boolean cameraFront;
     private int facings;
 
-    public MediaBridge(Activity activity) {
-        context = activity.getApplicationContext();
+    public MediaBridge(Context from) {
+        context = from.getApplicationContext();
         synchronized (MediaBridge.class) {
             made = this;
         }
@@ -75,8 +76,20 @@ public final class MediaBridge {
         }
     }
 
+    /** A bubble with the chat in it is on screen: it can show Android's questions. */
+    static synchronized void inFront(Activity activity) {
+        bubble = activity;
+    }
+
+    static synchronized void gone(Activity activity) {
+        if (bubble == activity) {
+            bubble = null;
+        }
+    }
+
+    /** Where to ask: the bubble in front, else the app's window. */
     private static synchronized Activity shown() {
-        return shown;
+        return bubble != null ? bubble : shown;
     }
 
     private synchronized void attached() {

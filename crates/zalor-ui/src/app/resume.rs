@@ -48,6 +48,8 @@ impl UiApp {
         // Left: what was typed in the last moment is not to wait for a pause in typing.
         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(false)))
             && let Some(conv) = core.state().active().cloned()
+            // A bubble wrote in this box since: the window's copy is the older one.
+            && !core.composer_elsewhere(&conv, zalor_model::SurfaceId::POPOUTS)
         {
             let composer = self.conversation.composer_mut();
             let command = composer.save_now(&conv, core.state_mut());

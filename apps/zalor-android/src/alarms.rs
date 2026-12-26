@@ -9,8 +9,10 @@ use jni::objects::{JClass, JLongArray, JObject, JValue};
 use jni::refs::Global;
 use jni::{Env, JavaVM, jni_sig, jni_str};
 use zalor_model::planner::Alarm;
+use zalor_ui::SharedModel;
 use zalor_ui::i18n::t;
-use zalor_ui::{AndroidApp, SharedModel};
+
+use crate::host::Host;
 
 /// The system shows no notification of the app, as last asked.
 static BLOCKED: AtomicBool = AtomicBool::new(false);
@@ -23,14 +25,14 @@ pub(crate) fn blocked() -> bool {
 }
 
 /// Follows `model`'s reminders. Call before the model thread starts.
-pub(crate) fn install(app: &AndroidApp, model: &SharedModel) {
+pub(crate) fn install(host: &Host, model: &SharedModel) {
     let (tx, rx) = mpsc::channel::<(Vec<Alarm>, bool)>();
-    let app = app.clone();
+    let host = host.clone();
     // Java is called from here, never with the model locked.
     let spawned = std::thread::Builder::new()
         .name("zalor-alarms".into())
         .spawn(move || {
-            if let Err(e) = run(app, &rx) {
+            if let Err(e) = run(host, &rx) {
                 log::warn!("reminders are not handed to the system: {e}");
             }
         });
@@ -43,22 +45,11 @@ pub(crate) fn install(app: &AndroidApp, model: &SharedModel) {
     }
 }
 
-#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-fn run(app: AndroidApp, rx: &mpsc::Receiver<(Vec<Alarm>, bool)>) -> jni::errors::Result<()> {
-    // SAFETY: the VM pointer is the process's Java VM.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let alarms = vm.attach_current_thread(|env| {
-        // SAFETY: the activity is a global reference that outlives `android_main`; a `JObject`
-        // does not delete it.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        let created = create(env, &activity);
-        if created.is_err() {
-            env.exception_clear();
-        }
-        created
-    })?;
-    // This thread lives as long as the process: it must not keep the activity alive.
-    drop(app);
+fn run(host: Host, rx: &mpsc::Receiver<(Vec<Alarm>, bool)>) -> jni::errors::Result<()> {
+    let vm = host.vm();
+    let alarms = host.with_context(create)?;
+    // This thread lives as long as the process: it must not keep an activity alive.
+    drop(host);
     let (mut last, mut off) = (None, false);
     loop {
         ask(&vm, alarms.as_ref());
@@ -130,7 +121,7 @@ fn create(
     let class = env.cast_local::<JClass>(class)?;
     let object = env.new_object(
         &class,
-        jni_sig!((android.app.Activity) -> void),
+        jni_sig!((android.content.Context) -> void),
         &[JValue::Object(activity)],
     )?;
     env.new_global_ref(object)

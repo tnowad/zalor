@@ -240,6 +240,19 @@ fn system_calls(ui: &mut Ui) {
     }
 }
 
+/// Android: the way back, should the chat in a bubble not work on a phone.
+fn bubble_switch(ui: &mut Ui, simple: &mut bool, on: bool) {
+    if cfg!(target_os = "android") {
+        switch::setting(
+            ui,
+            simple,
+            t("settings.notify_simple_bubble"),
+            Some(t("settings.notify_simple_bubble_hint")),
+            on,
+        );
+    }
+}
+
 /// The first card of the Notifications page.
 fn notification_switches(
     ui: &mut Ui,
@@ -269,6 +282,7 @@ fn notification_switches(
         preview_groups,
         reactions,
         birthdays,
+        simple_bubble,
     } = &mut prefs.notify;
     switch::setting(
         ui,
@@ -308,6 +322,7 @@ fn notification_switches(
     });
     switch::setting(ui, reactions, t("settings.notify_reactions"), None, on);
     switch::setting(ui, birthdays, t("settings.notify_birthdays"), None, on);
+    bubble_switch(ui, simple_bubble, on);
     switch::setting(
         ui,
         muted_mentions,
@@ -324,6 +339,7 @@ fn notification_switches(
     );
     full_screen_calls(ui);
     system_calls(ui);
+    crate::chat_heads::settings_rows(ui);
     ui.separator();
     switch::setting(
         ui,
@@ -359,6 +375,15 @@ fn background_delivery_switch(ui: &mut Ui) {
         true,
     );
     crate::mobile_notify::set_background_delivery(on);
+    let mut at_boot = crate::mobile_notify::start_at_boot();
+    switch::setting(
+        ui,
+        &mut at_boot,
+        t("settings.start_at_boot"),
+        Some(t("settings.start_at_boot_hint")),
+        on,
+    );
+    crate::mobile_notify::set_start_at_boot(at_boot);
     crate::battery_ui::show(ui, on);
 }
 

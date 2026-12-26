@@ -252,3 +252,24 @@ fn the_tile_mute_holds_messages_but_not_reminders() {
     notice.reminder = true;
     assert!(!holds(10, &notice, 5));
 }
+
+#[test]
+fn what_the_phone_did_not_take_is_given_again_until_it_does() {
+    let mut phone = Unconfirmed::default();
+    assert!(!phone.given("a", true));
+    assert!(phone.to_give().is_none());
+    assert!(phone.given("b", false), "someone must wait");
+    assert!(!phone.given("c", false), "someone already does");
+    let (first, data) = phone.to_give().unwrap();
+    assert_eq!(data, "c", "the newest, never an older one");
+    assert!(!phone.given(&data, false));
+    assert!(phone.to_give().unwrap().0 > first);
+    for _ in 0..100 {
+        phone.given("c", false);
+    }
+    assert_eq!(phone.to_give().unwrap().0, Duration::from_secs(64));
+    assert!(phone.is_pending());
+    phone.given("c", true);
+    assert!(!phone.is_pending() && phone.to_give().is_none());
+    assert!(phone.given("d", false), "a new refusal is waited for anew");
+}

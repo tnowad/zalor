@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.service.notification.StatusBarNotification;
 
 /**
@@ -16,6 +17,8 @@ import android.service.notification.StatusBarNotification;
  */
 public final class StoppedNotice {
     static final int ID = 8;
+    private static final int NOT_RECEIVING_ID = 10;
+    private static final long TELL_AGAIN_MS = 24 * 60 * 60 * 1000L;
     private static final String CHANNEL = "stopped";
 
     /** Guarded by the class, as are the rest. */
@@ -57,10 +60,48 @@ public final class StoppedNotice {
     static synchronized void shown(Context at, boolean now) {
         front = now;
         if (now) {
+            receiving(at);
             at.getSystemService(NotificationManager.class).cancel(ID);
         } else if (title != null) {
             post(at.getApplicationContext());
         }
+    }
+
+    /**
+     * Android would not let a restarted zalor run. Said at most once a day, whether or not the
+     * last one was dismissed; taken down when zalor runs again.
+     */
+    static void notReceiving(Context context) {
+        SharedPreferences kept = context.getSharedPreferences("headless", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        long last = kept.getLong("told", 0);
+        if (now >= last && now - last < TELL_AGAIN_MS) {
+            return;
+        }
+        kept.edit().putLong("told", now).apply();
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        // Rust names the channel; creating it again would rename it.
+        if (manager.getNotificationChannel(CHANNEL) == null) {
+            manager.createNotificationChannel(new NotificationChannel(
+                    CHANNEL, "zalor", NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        String words = context.getString(R.string.not_receiving);
+        Intent open = new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        manager.notify(NOT_RECEIVING_ID, new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("zalor")
+                .setContentText(words)
+                .setStyle(new Notification.BigTextStyle().bigText(words))
+                .setCategory(Notification.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(context, NOT_RECEIVING_ID, open,
+                        PendingIntent.FLAG_IMMUTABLE))
+                .build());
+    }
+
+    static void receiving(Context context) {
+        context.getSystemService(NotificationManager.class).cancel(NOT_RECEIVING_ID);
     }
 
     /** Every notification but this one, which is still true when the others are stale. */

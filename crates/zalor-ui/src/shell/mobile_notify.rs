@@ -35,6 +35,18 @@ pub fn set_background_delivery(on: bool) {
     BACKGROUND_DELIVERY.store(on, Ordering::Relaxed);
 }
 
+static START_AT_BOOT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the user wants the connection opened again after the phone restarts. Off unless
+/// turned on.
+pub fn start_at_boot() -> bool {
+    START_AT_BOOT.load(Ordering::Relaxed)
+}
+
+pub fn set_start_at_boot(on: bool) {
+    START_AT_BOOT.store(on, Ordering::Relaxed);
+}
+
 /// What Back on the chat list does instead of quitting: `handler` returns `true` when it put the
 /// app in the background (quitting ends the connection).
 pub fn set_leave_handler(handler: Leave) {
@@ -102,8 +114,13 @@ pub fn open_conversation_settings(conversation: &ConversationSettings<'_>) {
 /// would otherwise override the saved ones on start). The Android app keeps it in a private file.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a stored setting of its own"
+)]
 pub struct StoredPrefs {
     pub background_off: bool,
+    pub start_at_boot: bool,
     /// "Show messages in the car" is off.
     pub car_off: bool,
     pub theme: ThemeChoice,
@@ -124,6 +141,11 @@ pub struct StoredPrefs {
     pub access: crate::app_prefs::AccessPrefs,
     /// The warning before a second account was accepted.
     pub accounts_warned: bool,
+    /// What is picked inside a chat: the react button's emoji, the picker's recent and favourite
+    /// ones, and sticker suggestions turned off.
+    pub quick_reaction: String,
+    pub emoji: crate::emoji_picker::KeptEmoji,
+    pub sticker_suggest_off: bool,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -133,6 +155,7 @@ impl StoredPrefs {
     pub fn from_prefs(prefs: &AppPrefs, background: bool) -> Self {
         Self {
             background_off: !background,
+            start_at_boot: start_at_boot(),
             car_off: false,
             theme: prefs.theme,
             language: prefs
@@ -148,6 +171,9 @@ impl StoredPrefs {
             look: prefs.look.clone(),
             access: prefs.access.clone(),
             accounts_warned: prefs.accounts_warned,
+            quick_reaction: prefs.quick_reaction.clone(),
+            emoji: (*prefs.emoji).clone(),
+            sticker_suggest_off: !prefs.sticker_suggest,
             extra: serde_json::Map::new(),
         }
     }
@@ -165,6 +191,9 @@ impl StoredPrefs {
             look: self.look.clone(),
             access: self.access.clone(),
             accounts_warned: self.accounts_warned,
+            quick_reaction: self.quick_reaction.clone(),
+            emoji: Arc::new(self.emoji.clone()),
+            sticker_suggest: !self.sticker_suggest_off,
             ..AppPrefs::default()
         }
     }

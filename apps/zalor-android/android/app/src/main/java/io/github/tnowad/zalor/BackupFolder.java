@@ -36,6 +36,11 @@ public final class BackupFolder {
     private volatile Activity activity;
     private final Context context;
 
+    /** With no window: the folder chosen earlier is written, and none can be chosen. */
+    BackupFolder(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
     BackupFolder(Activity activity) {
         this.activity = activity;
         this.context = activity.getApplicationContext();

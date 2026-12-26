@@ -47,6 +47,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String EXTRA_CONV = "io.github.tnowad.zalor.conv";
+    /** Whose chat a bubble is for. */
+    static final String EXTRA_ACCOUNT = "io.github.tnowad.zalor.account";
     static final String KEY_REPLY = "reply";
     static final String ACTION_REPLY = "reply";
     static final String ACTION_READ = "read";
@@ -97,6 +99,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     /** The resumed screen, ZalorActivity or a {@link Screen}; see visibleScreen(). */
     private Activity visible;
     private boolean serviceWanted;
+    /** Started with no activity, and Rust has not yet asked for the service itself. */
+    private boolean held;
     private boolean serviceRunning;
     private boolean serviceForeground;
     private boolean permissionWanted;
@@ -134,11 +138,47 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         failedText = context.getString(R.string.notify_failed);
         calls = new CallNotify(this, this.context, manager);
         home = new HomeSurfaces(this, this.context);
+        // Here, so once for the process whether an activity or a headless start comes first: a
+        // second registration would report everything twice, and with none the app would never
+        // count as in front.
+        ((Application) this.context).registerActivityLifecycleCallbacks(this);
     }
 
-    /** Null in a process the activity never started: the native library is not loaded then. */
+    /** Null in a process where neither the activity nor {@link HeadlessStart} attached it. */
     static synchronized Notify get() {
         return instance;
+    }
+
+    /**
+     * For a start by {@link HeadlessStart}, before the Rust side; {@code running}: there is one
+     * already. The service that asks is in the foreground, and stays until Rust has said once
+     * that it is wanted: until the account is back, it would say it is not.
+     */
+    static synchronized void attachWithoutActivity(Context context, boolean running) {
+        boolean first = instance == null;
+        if (first) {
+            instance = new Notify(context);
+        }
+        if (!running) {
+            instance.serviceWanted = true;
+            instance.held = true;
+        }
+        if (first) {
+            // Before nativeAttach, as in attach().
+            ChatHeads.attach(instance.context);
+            instance.calls.attach();
+            instance.home.attach();
+            nativeAttach(instance);
+            instance.watchSystem();
+        }
+    }
+
+    /** A headless start did not come to anything: nothing of it wants the service any more. */
+    synchronized void startFailed() {
+        if (held) {
+            held = false;
+            serviceWanted = false;
+        }
     }
 
     static synchronized void attach(Activity activity, boolean freshStart) {
@@ -148,11 +188,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             // What a previous process left behind cannot be replied to any more.
             StoppedNotice.cancelOthers(instance.manager);
             instance.forgetPictures(null);
-            // Once for the process, which outlives its activities: a second registration
-            // would report everything twice.
-            activity.getApplication().registerActivityLifecycleCallbacks(instance);
         }
         instance.activity = activity;
+        ChatHeads.attach(activity);
         // Before nativeAttach, which may answer with calls into all three.
         instance.calls.attach();
         instance.home.attach();
@@ -293,7 +331,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
             long[] times, boolean actions, boolean alert, boolean silent, int channel,
             String avatar, boolean named, long timeout, String like, boolean car,
-            String[] pictures) {
+            String[] pictures, String account) {
         Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
@@ -350,7 +388,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             builder.setTimeoutAfter(timeout);
         }
         if (named) {
-            lines.put(conv, new Shown(title, senders, texts));
+            lines.put(conv, new Shown(account, title, senders, texts));
         } else {
             lines.remove(conv);
         }
@@ -360,7 +398,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             Shortcuts.push(context, conv, title, picture);
             builder.setShortcutId(conv);
             builder.setLocusId(new LocusId(conv));
-            builder.setBubbleMetadata(bubble(conv, title, picture));
+            // With chat heads on there are no bubbles: one chat is never both.
+            if (!ChatHeads.replacesBubbles(context)) {
+                builder.setBubbleMetadata(bubble(account, conv, title, picture));
+            }
         }
         if (actions) {
             addActions(builder, conv, group, like, car && !Guard.locks(context));
@@ -547,8 +588,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** Every conversation's: sign-out, another account, the app lock. */
     void forgetConversations() {
-        forgetConversation(null);
-        forgetPictures(null);
+        HomeSurfaces.cleanUp(() -> forgetConversation(null), () -> forgetPictures(null));
     }
 
     /**
@@ -596,9 +636,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     @TargetApi(30)
-    private Notification.BubbleMetadata bubble(String conv, String title, Bitmap picture) {
+    private Notification.BubbleMetadata bubble(
+            String account, String conv, String title, Bitmap picture) {
+        // Chat ids repeat across accounts: the account is part of which bubble this is.
         Intent intent = new Intent(context, BubbleActivity.class)
-                .setData(Uri.fromParts("zalor-conv", conv, null))
+                .setData(Uri.fromParts("zalor-conv", account + "/" + conv, null))
+                .putExtra(EXTRA_ACCOUNT, account)
                 .putExtra(EXTRA_CONV, conv);
         // Mutable: the system adds to a bubble's intent. It is explicit and not exported.
         PendingIntent open = PendingIntent.getActivity(context, 0, intent,
@@ -611,13 +654,34 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build();
     }
 
+    /** Chat heads take over: the notifications that are up keep their words, not their bubble. */
+    void dropBubbles() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        BubbleActivity.closeAll();
+        for (StatusBarNotification shown : manager.getActiveNotifications()) {
+            Notification notification = shown.getNotification();
+            if (notification.getBubbleMetadata() == null) {
+                continue;
+            }
+            manager.notify(shown.getTag(), shown.getId(),
+                    Notification.Builder.recoverBuilder(context, notification)
+                            .setBubbleMetadata(null)
+                            .setOnlyAlertOnce(true)
+                            .build());
+        }
+    }
+
     /** What the notification of a chat shows now, for its bubble. */
     static final class Shown {
+        final String account;
         final String title;
         final String[] senders;
         final String[] texts;
 
-        Shown(String title, String[] senders, String[] texts) {
+        Shown(String account, String title, String[] senders, String[] texts) {
+            this.account = account;
             this.title = title;
             this.senders = senders;
             this.texts = texts;
@@ -658,42 +722,43 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** Nothing of the chat's notification is left: it goes, and its bubble with it. */
     public void emptied(String conv) {
-        BubbleActivity.close(conv);
-        cancel(conv);
-        forgetPictures(conv);
+        HomeSurfaces.cleanUp(() -> BubbleActivity.close(conv), () -> cancel(conv),
+                () -> forgetPictures(conv));
     }
 
     /** A chat that was hidden: nothing of it stays with the system. */
     public void gone(String conv) {
-        emptied(conv);
-        forgetConversation(conv);
-        // A missed call and whatever else names it.
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            if (ChatTags.about(shown.getTag(), conv)) {
-                manager.cancel(shown.getTag(), shown.getId());
+        HomeSurfaces.cleanUp(() -> ChatHeads.remove(conv), () -> emptied(conv),
+                () -> forgetConversation(conv), () -> {
+            // A missed call and whatever else names it.
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                if (ChatTags.about(shown.getTag(), conv)) {
+                    manager.cancel(shown.getTag(), shown.getId());
+                }
             }
-        }
+        });
     }
 
     public void cancelAll() {
         lines.clear();
-        BubbleActivity.closeAll();
-        StoppedNotice.cancelOthers(manager);
-        forgetConversations();
+        HomeSurfaces.cleanUp(BubbleActivity::closeAll,
+                () -> StoppedNotice.cancelOthers(manager), this::forgetConversations);
     }
 
     /**
-     * A passcode was set: nothing that names a chat stays on screen or in the settings. Those
-     * notifications are the tagged ones (ChatTags).
+     * A passcode was set: nothing that names a chat stays on screen, a bubble or chat head
+     * included, or in the settings. Those notifications are the tagged ones (ChatTags).
      */
     void forgetChats() {
         lines.clear();
-        forgetConversations();
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            if (shown.getTag() != null) {
-                manager.cancel(shown.getTag(), shown.getId());
+        HomeSurfaces.cleanUp(ChatHeads::removeAll, BubbleActivity::closeAll,
+                this::forgetConversations, () -> {
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                if (shown.getTag() != null) {
+                    manager.cancel(shown.getTag(), shown.getId());
+                }
             }
-        }
+        });
     }
 
     /** The reply or "mark as read" did not reach the model: say so where the user typed it. */
@@ -721,17 +786,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build());
     }
 
-    /** A reply typed into a notification that outlived its process. */
-    static void replyLost(Context context, NotificationManager manager) {
-        Intent open = new Intent(context, ZalorActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        manager.notify(ID_MESSAGE, new Notification.Builder(context, CHANNEL_QUIET)
+    /**
+     * A button of {@code conv}'s notification was not carried out, said in its place. Needs no
+     * running app.
+     */
+    static void notDone(Context context, String conv) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.notify(conv, ID_MESSAGE, new Notification.Builder(context, CHANNEL_QUIET)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("zalor")
                 .setContentText(context.getString(R.string.notify_failed))
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, 0, open,
-                        PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(context, 0,
+                        openChat(context, conv), PendingIntent.FLAG_IMMUTABLE
+                                | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());
     }
 
@@ -749,6 +817,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     public synchronized void service(boolean wanted) {
+        if (wanted) {
+            held = false;
+        } else if (held) {
+            return;
+        }
         serviceWanted = wanted;
         syncService();
     }
@@ -932,6 +1005,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 resumed = true;
             }
         }
+        ChatHeads.inFront(true, app);
         if (app) {
             nativeForeground(true);
         }
@@ -944,10 +1018,15 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityPaused(Activity a) {
+        boolean left;
         synchronized (this) {
-            if (visible == a) {
+            left = visible == a;
+            if (left) {
                 visible = null;
             }
+        }
+        if (left) {
+            ChatHeads.inFront(false, false);
         }
         if (!(a instanceof ZalorActivity)) {
             return;

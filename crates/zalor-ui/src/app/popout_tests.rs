@@ -436,3 +436,44 @@ fn a_chats_own_window_shows_no_offer() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Counts how often a chat's window was asked for.
+struct Asked(std::sync::Arc<std::sync::Mutex<usize>>);
+
+impl crate::host::ChatWindows for Asked {
+    fn offered(&self) -> bool {
+        true
+    }
+    fn open(&self, _: &str, _: &str) -> bool {
+        *self.0.lock().unwrap() += 1;
+        true
+    }
+}
+
+/// A call link to a chat with a window of its own: the call is made in the app, and the window
+/// does not come forward over it.
+#[test]
+fn a_call_shortcut_to_a_chat_with_a_window_calls_from_the_app() {
+    // A person's chat: a group has no call shortcut.
+    let conv = ConvId::new("u:1");
+    let mut bench = bench();
+    let asked = std::sync::Arc::<std::sync::Mutex<usize>>::default();
+    crate::host::set_chat_windows(Box::new(Asked(asked.clone())));
+    let model = bench.app.model().clone();
+    let account = model.lock().state().account().unwrap().user_id.clone();
+    crate::host::windows::holds(31, account.as_str(), &conv);
+    model.lock().state_mut().close_conversation();
+    bench
+        .app
+        .launches
+        .push(crate::shell::LaunchIntent::CallChat(conv.clone()));
+    crate::ui_tests::support::frames(&mut bench, 3);
+    crate::ui_tests::support::click(&mut bench, crate::i18n::t("phone.call_confirm"));
+    for _ in 0..3 {
+        bench.frame(Vec::new());
+    }
+    assert!(model.lock().state().call().is_some(), "no call");
+    assert_eq!(model.lock().state().active(), Some(&conv));
+    assert_eq!(*asked.lock().unwrap(), 0, "the window came forward");
+    crate::host::windows::dropped(31);
+}

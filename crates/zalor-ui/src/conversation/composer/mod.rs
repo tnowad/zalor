@@ -542,6 +542,22 @@ impl Composer {
         self.drafts.get(conv).map_or("", |d| d.text.as_str())
     }
 
+    /// Lets go of `conv`'s input: another window or surface has written in it since.
+    pub(crate) fn release(&mut self, conv: &ConvId) {
+        self.drafts.remove(conv);
+        self.persist.forget(conv);
+        self.link_seen.remove(conv);
+    }
+
+    /// The chats this box holds input of.
+    pub(crate) fn held(&self) -> Vec<ConvId> {
+        self.drafts.keys().cloned().collect()
+    }
+
+    pub(crate) fn unsaved(&mut self, conv: &ConvId) -> Option<crate::app::composers::Unsaved> {
+        self.persist.unsaved(&self.drafts, conv)
+    }
+
     /// Moves `conv`'s unsent input (text, reply, pictures) into `to`, the composer of the
     /// window that shows the conversation from now on.
     pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
@@ -634,6 +650,11 @@ impl Composer {
     /// Whether the microphone is on.
     pub fn mic_live(&self) -> bool {
         self.voice.is_live()
+    }
+
+    /// Whether a kept recording is being listened to.
+    pub fn preview_playing(&self) -> bool {
+        self.voice.preview_playing()
     }
 
     /// Whether there is a recording (live or kept) in any conversation.

@@ -266,6 +266,33 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_over_that_does_not_happen_keeps_no_chat_in_the_app() {
+        use crate::host::handoff::Want;
+        // Stopped by the question about the recording, which is cancelled.
+        let mut s = recording(1000.0);
+        let model = s.rig.app.model().clone();
+        let lan = ConvId::new("u:lan");
+        s.rig
+            .app
+            .take_up(&mut model.lock(), Want::Chat(lan.clone()));
+        s.settle();
+        assert_eq!(s.rig.app.kept_here, Some((lan, false)), "while asked");
+        s.click(t("common.cancel"));
+        s.settle();
+        assert_eq!(s.rig.app.kept_here, None);
+        // A call that is not wanted after all.
+        let mut s = Screen::with_chat(1000.0);
+        let model = s.rig.app.model().clone();
+        let conv = ConvId::new(CONV);
+        let want = Want::Call { conv, video: false };
+        s.rig.app.take_up(&mut model.lock(), want);
+        s.settle();
+        assert!(s.rig.app.kept_here.is_some());
+        s.click(t("common.cancel"));
+        assert_eq!(s.rig.app.kept_here, None);
+    }
+
+    #[test]
     fn the_camera_check_ends_with_no_window_to_show_it() {
         let cases: [fn(&mut Screen); 3] = [
             |s| {

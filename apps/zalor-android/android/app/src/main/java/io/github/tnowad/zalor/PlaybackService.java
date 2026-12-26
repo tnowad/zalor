@@ -1,6 +1,7 @@
 package io.github.tnowad.zalor;
 
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -56,6 +57,11 @@ public final class PlaybackService extends Service {
 
     @Override
     public void onTaskRemoved(Intent root) {
+        ComponentName started = root == null ? null : root.getComponent();
+        if (!TaskRules.mainWindow(started == null ? null : started.getClassName(),
+                ZalorActivity.class.getName())) {
+            return;
+        }
         VoiceControls controls = VoiceControls.background();
         if (controls != null) {
             controls.end();

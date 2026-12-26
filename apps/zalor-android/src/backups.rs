@@ -12,7 +12,9 @@ use zalo_client::session::SecretBackend;
 use zalor_backend::backup::archive::Dirs;
 use zalor_backend::backup::auto::{App, AutoBackup, Host, Work};
 use zalor_ui::auto_backup::{AutoBackup as _, Request, set_auto_backup};
-use zalor_ui::{AndroidApp, SharedModel, Waker};
+use zalor_ui::{SharedModel, Waker};
+
+use crate::host::Host as Device;
 
 static BACKUPS: OnceLock<AutoBackup> = OnceLock::new();
 /// The newest activity's `BackupFolder`. It works without its activity (which it lets go of
@@ -25,30 +27,28 @@ struct Held {
     folder: Arc<Global<JObject<'static>>>,
 }
 
-/// Takes the new activity's folder.
-#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(crate) fn attach(app: &AndroidApp) {
-    let folder = crate::java::with_shown(
+/// Takes the folder of a new activity, or of a headless start, which cannot choose one.
+pub(crate) fn attach(host: &Device) {
+    let folder = crate::java::with_object(
+        host,
         "backups",
         "io/github/tnowad/zalor/BackupFolder",
         |env, folder| env.new_global_ref(folder),
     );
     if let Some(folder) = folder {
-        // SAFETY: the VM pointer is the process's Java VM.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         *FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Held {
-            vm,
+            vm: host.vm(),
             folder: Arc::new(folder),
         });
     }
 }
 
 /// Starts the scheduled backups, which run while the process does.
-pub(crate) fn install(app: &AndroidApp, model: &SharedModel, waker: &Waker) {
+pub(crate) fn install(host: &Device, model: &SharedModel, waker: &Waker) {
     let dirs = Dirs {
         data: zalo_client::session::data_dir().ok(),
         // Where the accounts' preferences are (notify/mod.rs).
-        config: app.internal_data_path(),
+        config: host.files_dir(),
     };
     // "Move to another device": asks before using a network that may cost money.
     if let Some(data) = dirs.data.clone() {

@@ -2,13 +2,16 @@
 //! Settings tiles (`HomeSurfaces`), and the links that open the app from there or from another
 //! app. What may be shown is `zalor_ui::home_view`'s to say.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{EnvUnowned, jni_sig, jni_str};
 use serde_json::{Value, json};
 use zalor_model::State as Model;
-use zalor_ui::home_view::{self, Ask, Home, HomeChat, Options, PinKind, Request, Tile};
+use zalor_ui::home_view::{
+    self, Ask, Home, HomeChat, Options, PinKind, Request, Tile, Unconfirmed,
+};
 use zalor_ui::i18n::t;
 use zalor_ui::notify_rules;
 use zalor_ui::{LaunchIntent, ShellRequest, link_intent};
@@ -21,6 +24,8 @@ pub(super) struct State {
     account: Option<String>,
     /// The Java object that fills the widgets and the shortcuts.
     java: Option<Java>,
+    /// What Java did not take.
+    unconfirmed: Unconfirmed,
     /// What Java was last given.
     shown: Option<Shown>,
     /// When that was looked at.
@@ -140,20 +145,61 @@ pub(super) fn sync(at_once: bool) {
     }
 }
 
+/// Held while Java is given a state: an older one given again never overtakes a newer.
+static GIVING: Mutex<()> = Mutex::new(());
+
+/// True once Java says no name is left that should be gone (HomeSurfaces.home).
+fn hand_over(data: &str) -> bool {
+    let mut done = false;
+    call_on(hub(|h| h.home.java.clone()), "home", |env, object| {
+        let data = env.new_string(data)?;
+        done = env
+            .call_method(
+                object,
+                jni_str!("home"),
+                jni_sig!("(Ljava/lang/String;)Z"),
+                &[JValue::Object(&data)],
+            )?
+            .z()?;
+        Ok(())
+    });
+    done
+}
+
+/// Waits and gives again while Java has not taken it: nothing else may happen to make it asked.
+fn give_until_done() {
+    loop {
+        let Some((pause, _)) = hub(|h| h.home.unconfirmed.to_give()) else {
+            return;
+        };
+        std::thread::sleep(pause);
+        let _giving = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
+        // Read again: a newer state may have gone meanwhile.
+        if let Some((_, data)) = hub(|h| h.home.unconfirmed.to_give()) {
+            let done = hand_over(&data);
+            hub(|h| h.home.unconfirmed.given(&data, done));
+        }
+    }
+}
+
 /// Hands `home` to Java when it differs from what Java has.
 fn give_home(home: &Home, asked: &[String]) {
     let text = payload(home, asked).to_string();
     let now = Instant::now();
+    let _giving = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
     let send = hub(|h| {
         let before = h.home.shown.as_ref();
-        let newly_hidden: Vec<String> = home_view::newly_hidden(before.map(|b| &b.home), home)
+        // Until Java confirms, every hidden chat is named again.
+        let taken = before.filter(|_| !h.home.unconfirmed.is_pending());
+        let newly_hidden: Vec<String> = home_view::newly_hidden(taken.map(|b| &b.home), home)
             .into_iter()
             .map(str::to_owned)
             .collect();
         let same = before.is_some_and(|b| {
             b.text == text && !(home.connected && now.duration_since(b.at) >= HOME_BEAT)
         });
-        if same && newly_hidden.is_empty() {
+        // While one is pending, the thread that waits gives it again.
+        if same && (newly_hidden.is_empty() || h.home.unconfirmed.is_pending()) {
             return None;
         }
         h.home.shown = Some(Shown {
@@ -169,16 +215,16 @@ fn give_home(home: &Home, asked: &[String]) {
     let mut data = payload(home, asked);
     data["hidden"] = json!(newly_hidden);
     let data = data.to_string();
-    call_on(hub(|h| h.home.java.clone()), "home", |env, object| {
-        let data = env.new_string(&data)?;
-        env.call_method(
-            object,
-            jni_str!("home"),
-            jni_sig!("(Ljava/lang/String;)V"),
-            &[JValue::Object(&data)],
-        )?;
-        Ok(())
-    });
+    let done = hand_over(&data);
+    if hub(|h| h.home.unconfirmed.given(&data, done)) {
+        let spawned = std::thread::Builder::new()
+            .name("zalor-home-again".into())
+            .spawn(give_until_done);
+        if spawned.is_err() {
+            // The next change or the next start gives it again.
+            log::warn!("cannot wait to give the home screen again");
+        }
+    }
 }
 
 /// A picture already on disk, or nothing: the home screen fetches none.

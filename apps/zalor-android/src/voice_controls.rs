@@ -3,7 +3,7 @@
 //! drawn: the buttons then work on the audio itself, and a thread says how far it is and goes on
 //! to the next message. `Earpiece.java` takes the samples from here at the ear.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -63,6 +63,18 @@ fn allowed(on: &Offered) -> bool {
         .is_some_and(|model| on.may_sound(model.lock().state(), now_ms()))
 }
 
+/// The media controls are up, playing or paused not long ago (`VoiceControls.java`).
+static HOLDS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn holds() -> bool {
+    HOLDS.load(Ordering::SeqCst)
+}
+
+/// What plays does so without frames.
+pub(crate) fn is_alone() -> bool {
+    alone().is_some()
+}
+
 fn alone() -> Option<Offered> {
     ALONE.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
@@ -73,7 +85,14 @@ fn in_hand() -> Option<Offered> {
 }
 
 pub(crate) fn install() {
+    let was_playing = AtomicBool::new(false);
     media_hub::hub().set_listener(move || {
+        // Of any kind: the process may be staying to play it.
+        let playing = media_hub::hub().now().is_some_and(|now| now.playing);
+        let was = was_playing.swap(playing, Ordering::SeqCst);
+        if crate::lifecycle::playback_stopped(was, playing) {
+            crate::runtime::view_closed();
+        }
         // Calls have their own controls (CallService, Pip); videos pause with the window.
         let now = media_hub::hub()
             .now()
@@ -268,6 +287,21 @@ extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeBackground<'l
         offered.audio.pause();
     }
     went
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeHolds<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    holds: bool,
+) {
+    if HOLDS.swap(holds, Ordering::SeqCst)
+        && !holds
+        && let Err(e) = zalo_redact::catching(crate::runtime::view_closed)
+    {
+        log::error!("playback: {e:?}");
+    }
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

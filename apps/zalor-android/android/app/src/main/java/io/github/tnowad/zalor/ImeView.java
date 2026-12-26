@@ -10,6 +10,7 @@ import android.text.InputType;
 import android.text.Selection;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.Toast;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.CorrectionInfo;
@@ -43,6 +44,25 @@ final class ImeView extends View {
 
     private static native void nativeKey(int epoch, int key);
 
+    /** Where the keyboard's reports go: the main window's, unless a surface takes them. */
+    interface Sink {
+        void state(int epoch, String text, int start, int end);
+
+        void key(int epoch, int key);
+    }
+
+    Sink sink = new Sink() {
+        @Override
+        public void state(int at, String text, int start, int end) {
+            nativeState(at, text, start, end);
+        }
+
+        @Override
+        public void key(int at, int key) {
+            nativeKey(at, key);
+        }
+    };
+
     private final Editable editable = Editable.Factory.getInstance().newEditable("");
     private final InputMethodManager imm;
     private int epoch;
@@ -69,7 +89,9 @@ final class ImeView extends View {
         boolean ctrl = event.isCtrlPressed() || down && KeyEvent.isModifierKey(keyCode)
                 && (keyCode == KeyEvent.KEYCODE_CTRL_LEFT
                         || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT);
-        nativeModifiers(ctrl, event.isShiftPressed(), event.isAltPressed());
+        if (files != null) {
+            nativeModifiers(ctrl, event.isShiftPressed(), event.isAltPressed());
+        }
         return false;
     }
 
@@ -77,7 +99,7 @@ final class ImeView extends View {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
-        if (!hasWindowFocus) {
+        if (!hasWindowFocus && files != null) {
             nativeModifiers(false, false, false);
         }
     }
@@ -153,7 +175,7 @@ final class ImeView extends View {
         }
         info.initialSelStart = Selection.getSelectionStart(editable);
         info.initialSelEnd = Selection.getSelectionEnd(editable);
-        if (!password) {
+        if (!password && files != null) {
             // Pictures, GIFs and stickers from the keyboard, its clipboard and its screenshot
             // suggestions. The last is what WhatsApp-style sticker keyboards offer.
             info.contentMimeTypes = new String[] {
@@ -235,7 +257,7 @@ final class ImeView extends View {
 
         private void report() {
             updateSelection();
-            nativeState(
+            sink.state(
                     epoch,
                     editable.toString(),
                     Math.max(0, Selection.getSelectionStart(editable)),
@@ -257,7 +279,7 @@ final class ImeView extends View {
         // reported yet, and Enter would send the message without them.
         private void key(int key) {
             report();
-            nativeKey(epoch, key);
+            sink.key(epoch, key);
         }
 
         @Override
@@ -356,7 +378,7 @@ final class ImeView extends View {
 
         @Override
         public boolean commitContent(InputContentInfo content, int flags, Bundle options) {
-            if (stale() || password) {
+            if (stale() || password || files == null) {
                 return false;
             }
             boolean granted = (flags & INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
@@ -390,11 +412,17 @@ final class ImeView extends View {
                 if (clip == null || clip.getItemCount() == 0) {
                     return true;
                 }
-                // A password field takes text only.
-                if (!password && clip.getItemAt(0).getText() == null && files.paste(clip)) {
+                // A password field takes text only. A surface takes text only too: files go
+                // to the main window.
+                if (!password && files != null && clip.getItemAt(0).getText() == null
+                        && files.paste(clip)) {
                     return true;
                 }
                 CharSequence text = clip.getItemAt(0).getText();
+                // A picture or file pasted into a surface has nowhere to go: say so.
+                if (text == null && files == null) {
+                    Toast.makeText(getContext(), R.string.paste_in_app, Toast.LENGTH_LONG).show();
+                }
                 return text == null || changed(super.commitText(text.toString(), 1));
             }
             if (id == android.R.id.selectAll) {

@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use jni::objects::{JObject, JValue};
-use jni::{Env, JavaVM, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
+use jni::{Env, jni_sig, jni_str};
+
+use crate::host::Host;
 use zalor_ui::diagnostics::checks::{Check, CheckId, Probe, Status, set_probe};
 use zalor_ui::diagnostics::crash;
 
@@ -19,11 +20,11 @@ const API_NOTIFICATION_SWITCH: i32 = 24;
 
 /// Keeps the log and crash records in the app's private directory, takes in why the last
 /// process ended, and answers the self-checks. Call after the private directories are set.
-pub(crate) fn install(app: &AndroidApp) {
-    if let Some(files) = app.internal_data_path() {
+pub(crate) fn install(host: &Host) {
+    if let Some(files) = host.files_dir() {
         zalor_ui::diagnostics::install(&files.join(zalo_redact::report::FOLDER));
     }
-    let exit = with_activity(app, last_exit);
+    let exit = host.with_context(last_exit).ok();
     if let Some(Some((reason, at_ms))) = exit {
         let (name, serious) = reason_name(reason);
         crash::system_exit(name, at_ms, serious);
@@ -52,29 +53,6 @@ fn reason_name(reason: i32) -> (&'static str, bool) {
         16 => ("package updated", false),
         _ => ("other", false),
     }
-}
-
-#[expect(
-    unsafe_code,
-    reason = "the Java VM and the activity come as raw pointers"
-)]
-fn with_activity<T>(
-    app: &AndroidApp,
-    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
-) -> Option<T> {
-    // SAFETY: the VM pointer is the process's Java VM.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    vm.attach_current_thread(|env| -> jni::errors::Result<T> {
-        // SAFETY: the activity is a global reference that outlives `android_main`; a
-        // `JObject` does not delete it.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        let done = call(env, &activity);
-        if done.is_err() {
-            env.exception_clear();
-        }
-        done
-    })
-    .ok()
 }
 
 fn sdk(env: &mut Env<'_>) -> jni::errors::Result<i32> {
@@ -201,7 +179,9 @@ struct Phone;
 fn ask_activity<T>(
     call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> Option<T> {
-    with_activity(&crate::runtime::current_app()?, call)
+    Host::Window(crate::runtime::current_app()?)
+        .with_context(call)
+        .ok()
 }
 
 impl Probe for Phone {

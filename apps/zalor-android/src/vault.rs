@@ -6,7 +6,8 @@ use jni::objects::{JByteArray, JObject, JValue};
 use jni::refs::Global;
 use jni::{Env, JavaVM, jni_sig, jni_str};
 use zalo_client::seal::{SealError, Sealer, decode_reply};
-use zalor_ui::AndroidApp;
+
+use crate::host::Host;
 
 struct Keystore {
     vm: JavaVM,
@@ -27,30 +28,20 @@ pub(crate) fn round_trip() -> Option<bool> {
 }
 
 /// Makes the secrets on disk sealed. Call before anything reads them.
-#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
-    // SAFETY: the VM pointer is the process's Java VM.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let vault = vm
-        .attach_current_thread(|env| -> Result<_, jni::errors::Error> {
-            // SAFETY: the activity is a global reference that outlives `android_main`; a
-            // `JObject` does not delete it.
-            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-            let vault = env
-                .call_method(
-                    &activity,
-                    jni_str!("vault"),
-                    jni_sig!(() -> io.github.tnowad.zalor.Vault),
-                    &[],
-                )
-                .and_then(jni::objects::JValueOwned::l)
-                .and_then(|vault| env.new_global_ref(vault));
-            if vault.is_err() {
-                env.exception_clear();
-            }
-            vault
+pub(crate) fn install(host: &Host) -> Result<(), String> {
+    let vault = host
+        .with_context(|env, context| {
+            env.call_method(
+                context,
+                jni_str!("vault"),
+                jni_sig!(() -> io.github.tnowad.zalor.Vault),
+                &[],
+            )
+            .and_then(jni::objects::JValueOwned::l)
+            .and_then(|vault| env.new_global_ref(vault))
         })
         .map_err(|e| e.to_string())?;
+    let vm = host.vm();
     let keystore = Arc::new(Keystore { vm, vault });
     let _ = KEPT.set(keystore.clone());
     zalo_client::seal::install(keystore);

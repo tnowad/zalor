@@ -302,6 +302,8 @@ impl State {
 
     /// Forgets every photo's words: the history on this device was deleted.
     pub fn forget_photo_texts(&mut self) {
+        // The stored history went: copies of what it held are stale too.
+        self.removals.mark += 1;
         let p = &mut self.photo_texts;
         p.entries.clear();
         p.gone.clear();

@@ -43,6 +43,8 @@ final class Shortcuts {
     private static final String RECEIVE = "actions.intent.RECEIVE_MESSAGE";
     /** The call shortcuts, which are PhoneContacts': it takes their names off itself. */
     private static final String CALLS = "call:";
+    /** In the extras of a shortcut that names nobody. */
+    private static final String PLAIN = "plain";
 
     private Shortcuts() {}
 
@@ -92,14 +94,14 @@ final class Shortcuts {
         categories.add(CATEGORY);
         categories.add(capability);
         builder.setCategories(categories);
+        PersistableBundle extras = new PersistableBundle();
         if (group) {
             String parameter = SEND.equals(capability)
                     ? "message.recipient.@type" : "message.sender.@type";
-            PersistableBundle extras = new PersistableBundle();
             extras.putStringArray(capability, new String[] {parameter});
             extras.putStringArray(capability + "/" + parameter, new String[] {"Audience"});
-            builder.setExtras(extras);
         }
+        builder.setExtras(extras);
     }
 
     private static boolean isGroup(JSONObject data, String conv) {
@@ -178,13 +180,12 @@ final class Shortcuts {
         return new LinkedHashSet<>(pinnedIds(context.getSystemService(ShortcutManager.class)));
     }
 
-    private static void update(ShortcutManager manager, List<ShortcutInfo> shortcuts) {
-        if (!shortcuts.isEmpty()) {
-            try {
-                manager.updateShortcuts(shortcuts);
-            } catch (RuntimeException e) {
-                // Rate limited in the background.
-            }
+    /** False if the system refused: it does when asked too often from the background. */
+    private static boolean update(ShortcutManager manager, List<ShortcutInfo> shortcuts) {
+        try {
+            return shortcuts.isEmpty() || manager.updateShortcuts(shortcuts);
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 
@@ -203,41 +204,61 @@ final class Shortcuts {
 
     /**
      * A shortcut the user pinned cannot be removed: it loses the chat's name and picture. With
-     * null, every one.
+     * null, every one. False while one of them still has them.
      */
-    static void unname(Context context, List<String> convs) {
+    static boolean unname(Context context, List<String> convs) {
         if (convs != null && convs.isEmpty()) {
-            return;
+            return true;
         }
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
+        PersistableBundle nobody = new PersistableBundle();
+        nobody.putBoolean(PLAIN, true);
         List<ShortcutInfo> plain = new ArrayList<>();
-        for (String id : pinnedIds(manager)) {
-            if (convs == null || convs.contains(id)) {
-                plain.add(info(context, id, "", null).build());
+        try {
+            for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
+                String id = pinned.getId();
+                PersistableBundle extras = pinned.getExtras();
+                if (pinned.isDeclaredInManifest() || id.startsWith(CALLS)
+                        || extras != null && extras.getBoolean(PLAIN)
+                        || convs != null && !convs.contains(id)) {
+                    continue;
+                }
+                plain.add(info(context, id, "", null).setExtras(nobody).build());
             }
+        } catch (RuntimeException e) {
+            return false;
         }
-        update(manager, plain);
+        return update(manager, plain);
     }
 
     /** Chats that were hidden: the launcher keeps nothing of them. */
-    static void forget(Context context, String[] convs) {
+    static boolean forget(Context context, String[] convs) {
         if (convs.length == 0) {
-            return;
+            return true;
         }
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         List<String> ids = Arrays.asList(convs);
-        HomeSurfaces.cleanUp(() -> unname(context, ids), () -> {
+        return HomeSurfaces.finish(() -> unname(context, ids), () -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 manager.removeLongLivedShortcuts(ids);
             }
-        }, () -> manager.removeDynamicShortcuts(ids));
+            return true;
+        }, () -> {
+            manager.removeDynamicShortcuts(ids);
+            return true;
+        });
     }
 
-    /** Signed out, or locked: no chat's name stays with the launcher. False if a step failed. */
+    /** Signed out, or locked: no chat's name stays with the launcher. False if one may. */
     static boolean clear(Context context) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
-        return HomeSurfaces.cleanUp(() -> unname(context, null), () -> removeKept(manager),
-                manager::removeAllDynamicShortcuts);
+        return HomeSurfaces.finish(() -> unname(context, null), () -> {
+            removeKept(manager);
+            return true;
+        }, () -> {
+            manager.removeAllDynamicShortcuts();
+            return true;
+        });
     }
 
     /** What the system keeps beyond the dynamic list. */

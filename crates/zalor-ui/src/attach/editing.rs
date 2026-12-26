@@ -34,16 +34,30 @@ pub(super) struct Editing {
     target: Target,
     /// Picked photos still to edit.
     queue: VecDeque<PathBuf>,
+    /// Those already read, whose copies are still there.
+    read: Vec<PathBuf>,
     loading: Option<Receiver<Decoded>>,
     dialog: Option<Box<EditorDialog>>,
 }
 
 impl Editing {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn conv(&self) -> &ConvId {
+        &self.conv
+    }
+
+    /// Every picked file it was given.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn files(&self) -> Vec<PathBuf> {
+        self.read.iter().chain(&self.queue).cloned().collect()
+    }
+
     fn open(conv: &ConvId, target: Target, image: RgbaImage) -> Self {
         Self {
             conv: conv.clone(),
             target,
             queue: VecDeque::new(),
+            read: Vec::new(),
             loading: None,
             dialog: Some(Box::new(EditorDialog::new(image))),
         }
@@ -55,6 +69,7 @@ impl Editing {
         let Some(path) = self.queue.pop_front() else {
             return false;
         };
+        self.read.push(path.clone());
         let (tx, rx) = mpsc::channel();
         let read = move || {
             let image = std::fs::read(&path)
@@ -119,6 +134,7 @@ impl AttachUi {
             conv: conv.clone(),
             target: Target::Send,
             queue: VecDeque::from([path]),
+            read: Vec::new(),
             loading: None,
             dialog: None,
         };
@@ -144,6 +160,7 @@ impl AttachUi {
             conv: conv.clone(),
             target: Target::Send,
             queue: edit.into(),
+            read: Vec::new(),
             loading: None,
             dialog: None,
         };

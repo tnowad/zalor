@@ -9,10 +9,14 @@
 
 mod alarms;
 mod backups;
+mod chat_windows;
 mod check;
 mod diagnostics;
 mod gallery;
+mod gate;
 mod guard;
+mod headless;
+mod host;
 mod java;
 mod lifecycle;
 mod live;
@@ -21,7 +25,9 @@ mod notify;
 mod platform;
 mod runtime;
 mod stopped;
+mod surface;
 mod vault;
+mod video_float;
 mod voice_controls;
 
 use lifecycle::{Closed, Next};
@@ -35,13 +41,12 @@ use zalor_ui::{AndroidApp, LaunchOptions, launch_android};
 )]
 #[unsafe(no_mangle)]
 extern "Rust" fn android_main(app: AndroidApp) {
-    static LOGGING: std::sync::Once = std::sync::Once::new();
-    LOGGING.call_once(start_logging);
+    start_logging_once();
     let _watch = EndOnPanic;
     vitals::mark("main");
     match run(app) {
         // The activity is gone and the process goes on.
-        Ok(Next::KeepRunning) => {}
+        Ok(Next::KeepRunning | Next::Wait) => {}
         // Also after a quit: the next start is then a fresh one.
         Ok(Next::EndProcess) => runtime::end(0),
         Err(e) => {
@@ -49,6 +54,12 @@ extern "Rust" fn android_main(app: AndroidApp) {
             runtime::end(1);
         }
     }
+}
+
+/// The logger and the panic and crash hooks, once: the activity or a headless start.
+fn start_logging_once() {
+    static LOGGING: std::sync::Once = std::sync::Once::new();
+    LOGGING.call_once(start_logging);
 }
 
 /// A panic that unwinds out of the window's thread ends the process, as the glue would only
@@ -118,9 +129,10 @@ fn migrate_account_data(files: Option<&std::path::Path>) {
 /// One activity's window over the runtime.
 fn run(app: AndroidApp) -> Result<Next, Box<dyn std::error::Error>> {
     let attached = runtime::attach(&app)?;
+    chat_windows::install(&app);
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
-        prefs: notify::layout_prefs(&app),
+        prefs: notify::layout_prefs(&host::Host::Window(app.clone())),
         ..LaunchOptions::default()
     };
     let result = launch_android(

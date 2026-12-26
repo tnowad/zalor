@@ -109,7 +109,25 @@ pub fn hand_back(voice: HandBack) {
     *HANDED.lock().unwrap_or_else(PoisonError::into_inner) = Some(voice);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread asked for one of the signals above: tests of other windows take
+    /// the signals themselves, so only who asks can be told apart.
+    static TAKEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn taken() -> u32 {
+    TAKEN.get()
+}
+
+fn asked() {
+    #[cfg(test)]
+    TAKEN.set(TAKEN.get() + 1);
+}
+
 pub(crate) fn take_hand_back() -> Option<HandBack> {
+    asked();
     HANDED.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
@@ -126,6 +144,7 @@ pub fn ask_next() {
 }
 
 pub(crate) fn take_next() -> bool {
+    asked();
     NEXT.swap(false, Ordering::SeqCst)
 }
 
@@ -160,6 +179,7 @@ pub fn left_alone() {
 
 /// Whether [`left_alone`] was said since the last call.
 pub(crate) fn take_left() -> bool {
+    asked();
     LEFT.swap(false, Ordering::SeqCst)
 }
 

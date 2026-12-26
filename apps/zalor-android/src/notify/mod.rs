@@ -4,6 +4,7 @@
 //! `messages`, calls (`CallNotify`) in `calls`, the widget and the shortcuts (`HomeSurfaces`) and links in `home`.
 
 mod calls;
+mod heads;
 mod home;
 mod messages;
 
@@ -24,12 +25,15 @@ use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Pictures, StoredPrefs, Watch};
 use zalor_ui::stored;
 use zalor_ui::{
-    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
-    NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest, StorageStatus,
-    UiPrefs, Waker, shell_channel,
+    AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice, NoticeSink,
+    SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest, StorageStatus, UiPrefs,
+    Waker, shell_channel,
 };
 
+use crate::host::Host;
+
 pub(crate) use calls::{in_call, install_call_hook};
+pub(crate) use heads::install as install_chat_heads;
 
 pub(crate) const FILE_NAME: &str = "notify.json";
 
@@ -58,6 +62,8 @@ struct Hub {
     /// What the file holds.
     stored: StoredPrefs,
     board: Board,
+    /// Whose messages the board holds: a bubble is opened for this account only.
+    account: Option<String>,
     network: NetworkGate,
     /// Signed in and locked, as last reported.
     watch: Watch,
@@ -105,29 +111,37 @@ pub(crate) fn active_chat() -> Option<ConvId> {
 const LAYOUT_FILE: &str = "layout.json";
 
 /// The layout of the last run.
-pub(crate) fn layout_prefs(app: &AndroidApp) -> UiPrefs {
-    app.internal_data_path()
+pub(crate) fn layout_prefs(host: &Host) -> UiPrefs {
+    host.files_dir()
         .map(|dir| stored::load::<UiPrefs>(&dir.join(LAYOUT_FILE)).sanitized())
         .unwrap_or_default()
 }
 
 /// Hands the backend the stored "Files" preferences. Call before the cache writer starts, which
 /// applies the history limits among them.
-pub(crate) fn apply_file_prefs(app: &AndroidApp) {
-    if let Some(dir) = app.internal_data_path() {
+pub(crate) fn apply_file_prefs(host: &Host) {
+    if let Some(dir) = host.files_dir() {
         let stored: StoredPrefs = stored::load(&dir.join(FILE_NAME));
         zalor_backend::real::file_prefs::set(&stored.files);
     }
 }
 
+/// Gives the chat views outside the window the settings and the zoom, which they draw nothing
+/// without. A window publishes its own from then on. Call after [`start`].
+pub(crate) fn publish_for_surfaces(host: &Host) {
+    let shared = zalor_ui::host::HostPrefs::shared();
+    shared.publish_zoom(layout_prefs(host).zoom);
+    shared.publish(&hub(|h| h.prefs.clone()));
+}
+
 /// Loads the stored settings and wires the model. Call before the model thread starts.
 pub(crate) fn start(
-    app: &AndroidApp,
+    host: &Host,
     waker: &Waker,
     model: &SharedModel,
 ) -> Result<(Desktop, Box<dyn NoticeSink>), String> {
-    let file = app
-        .internal_data_path()
+    let file = host
+        .files_dir()
         .ok_or("the app has no private directory")?
         .join(FILE_NAME);
     let dir = file.parent().ok_or("the settings have no directory")?;
@@ -158,9 +172,18 @@ pub(crate) fn start(
         .account()
         .map(|a| a.user_id.as_str().to_owned());
     prefs.switch_account(cached.as_deref());
+    // What is picked in a bubble is saved here too, with a window or with none.
+    zalor_ui::host::HostPrefs::shared().on_change(|change| {
+        if let Some(files) = change.files() {
+            zalor_backend::real::file_prefs::set(files);
+        }
+        hub(|h| change.apply(&mut h.prefs));
+        save_if_changed();
+    });
     zalor_ui::app_lock_ui::keep_tries_in(dir);
     zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
+    mobile_notify::set_start_at_boot(stored.start_at_boot);
     mobile_notify::set_show_in_car(!stored.car_off);
     mobile_notify::set_conversation_settings_handler(Box::new(messages::open_settings));
     i18n::set_language(prefs.effective_language());
@@ -196,7 +219,7 @@ pub(crate) fn start(
         // Quitting would also end a call.
         let stay = hub(|h| {
             (mobile_notify::background_delivery() && h.watch.signed_in) || h.calls.in_call()
-        });
+        }) || (crate::chat_windows::opened() && crate::chat_windows::any_open());
         if stay {
             call_java("background", |env, object| {
                 env.call_method(object, jni_str!("background"), jni_sig!("()V"), &[])?;
@@ -231,11 +254,17 @@ struct Hooks {
 impl DesktopHooks for Hooks {
     fn app_prefs(&mut self) -> Option<AppPrefs> {
         // Read every frame: also where the background switch is noticed.
-        if mobile_notify::background_delivery() == hub(|h| h.stored.background_off)
+        let delivery = mobile_notify::background_delivery();
+        let at_boot = mobile_notify::start_at_boot();
+        if delivery == hub(|h| h.stored.background_off)
+            || at_boot != hub(|h| h.stored.start_at_boot)
             || mobile_notify::show_in_car() == hub(|h| h.stored.car_off)
         {
             save_if_changed();
+            // At once: a restart or a boot may come before the next event does.
+            crate::runtime::settings_changed(delivery, at_boot);
         }
+        heads::sync(false);
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         calls::answer_if_ready();
         calls::sync();
@@ -262,6 +291,7 @@ impl DesktopHooks for Hooks {
         // A passcode set just now takes the names off the home screen. Not here: the caller
         // may hold the model's lock. The next `app_prefs` does it.
         hub(|h| h.home.stale());
+        heads::stale();
     }
 
     fn prefs_changed(&mut self, prefs: &UiPrefs) {
@@ -331,6 +361,8 @@ impl NoticeSink for Sink {
         apply_status(status);
         calls::sync();
         home::sync(false);
+        // At once: with the app away nothing else comes back to a batch that was skipped.
+        heads::sync(true);
         messages::pictures_arrived();
         messages::sync_transfers();
     }
@@ -338,11 +370,14 @@ impl NoticeSink for Sink {
     fn account_changed(&mut self) {
         hub(|h| {
             h.board = Board::default();
+            h.account = None;
             h.open = None;
             h.transfers = None;
             h.pictures = Pictures::default();
         });
         messages::cancel_all();
+        heads::reset();
+        crate::chat_windows::account_changed();
     }
 }
 
@@ -636,6 +671,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         zalor_audio::release_microphones();
         // What the home screen shows is seen next.
         home::sync(true);
+        heads::sync(true);
         messages::sync_transfers();
         // The camera check of Settings > Calls, for the same reason.
         if let Some((model, ..)) = model() {

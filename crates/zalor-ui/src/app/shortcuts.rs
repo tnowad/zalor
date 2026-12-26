@@ -320,14 +320,15 @@ pub fn format(ctx: &Context, shortcut: &KeyboardShortcut) -> String {
     }
 }
 
-/// Whether `action` exists where zalor runs: Android has no windows of the app's own to open
-/// and takes its own screenshots.
+/// Whether `action` exists where zalor runs: Android has windows of the app's own on large
+/// screens only, and takes its own screenshots.
 pub fn offered(action: Action, android: bool) -> bool {
     !android
-        || !matches!(
-            action,
-            Action::OpenWindow | Action::Screenshot | Action::ScreenshotHidden
-        )
+        || match action {
+            Action::OpenWindow => crate::host::windows::offered(),
+            Action::Screenshot | Action::ScreenshotHidden => false,
+            _ => true,
+        }
 }
 
 /// The lines of a list of shortcuts for `scope`: the first binding of each action, and Ctrl+1 to

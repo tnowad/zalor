@@ -92,6 +92,16 @@ impl Feed {
         self.lost.load(Ordering::SeqCst)
     }
 
+    pub fn is_playing(&self) -> bool {
+        self.playing()
+    }
+
+    /// Stops the sound at once, from any thread. The player that holds the feed is told the
+    /// next time it is looked at.
+    pub fn hush(&self) {
+        self.lock().playing = false;
+    }
+
     /// The output volume, 0.0..=1.0.
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.volume.load(Ordering::Relaxed))

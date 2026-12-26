@@ -62,6 +62,27 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
+/// The one other exported component is a way into the app's files: only the system's picker may
+/// call it, and it is off until the user turns it on.
+#[test]
+fn the_document_provider_is_off_and_the_systems_alone() {
+    let tag = MANIFEST
+        .split_once("android:name=\".ZalorDocuments\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .expect("the provider")
+        .0;
+    for needed in [
+        r#"android:enabled="false""#,
+        r#"android:exported="true""#,
+        r#"android:grantUriPermissions="true""#,
+        r#"android:permission="android.permission.MANAGE_DOCUMENTS""#,
+    ] {
+        assert!(tag.contains(needed), "{needed}");
+    }
+    // Contacts are reached through the system's screens, which need no permission.
+    assert!(!MANIFEST.contains("_CONTACTS\""));
+}
+
 /// From target 36 a screen of 600 dp and up ignores these: the app may not rely on one.
 #[test]
 fn no_screen_is_locked_to_a_shape() {
@@ -95,8 +116,8 @@ fn the_keyboard_stays_down_at_launch() {
 
 /// Every component the manifest declares, with whether other apps can reach it: the launcher
 /// activity, which also takes shares and Zalo links; the widget's chat picker, which the
-/// launcher starts; the two tiles, which only the system can bind; and the service Telecom
-/// binds, which only the system may.
+/// launcher starts; the two tiles, which only the system can bind; the service Telecom binds,
+/// which only the system may; and the document provider, for the system's file picker.
 #[test]
 fn only_these_components_are_exported() {
     // A checkout on Windows ends the lines with CR LF.
@@ -119,9 +140,15 @@ fn only_these_components_are_exported() {
         [
             ("activity", ".BubbleActivity", false),
             ("activity", ".ChatWidgetConfigure", true),
+            ("activity", ".ChatWindowActivity", false),
+            ("activity", ".HeadTrampolineActivity", false),
             ("activity", ".IncomingCallActivity", false),
+            ("activity", ".PhoneContacts", false),
             ("activity", ".ZalorActivity", true),
+            // For the system's file picker alone (MANAGE_DOCUMENTS, checked below).
+            ("provider", ".ZalorDocuments", true),
             ("provider", "androidx.core.content.FileProvider", false),
+            ("receiver", ".BootReceiver", false),
             ("receiver", ".ChatWidget", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
@@ -184,8 +211,8 @@ fn what_clears_the_home_screen_is_written_at_once() {
     let java =
         include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
     let home = java
-        .split_once("public synchronized void home(String json)")
-        .and_then(|(_, rest)| rest.split_once("private void recent("))
+        .split_once("public synchronized boolean home(String json)")
+        .and_then(|(_, rest)| rest.split_once("private boolean recent("))
         .map(|(inside, _)| inside)
         .expect("HomeSurfaces.home");
     assert!(!home.contains(".apply()"));
@@ -195,6 +222,36 @@ fn what_clears_the_home_screen_is_written_at_once() {
         .expect("the account");
     assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
     assert!(home.find("placed(data)").expect("placed") < owner);
+}
+
+/// An activity or a headless start may be first to make `Notify`: what follows the activities is
+/// registered where it is made, so once in either case, and never taken back.
+#[test]
+fn the_activities_are_followed_whichever_start_comes_first() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java")
+        .replace("\r\n", "\n");
+    assert_eq!(
+        java.matches("registerActivityLifecycleCallbacks(").count(),
+        1
+    );
+    assert!(!java.contains("unregisterActivityLifecycleCallbacks("));
+    let constructor = java
+        .split_once("private Notify(Context context) {")
+        .and_then(|(_, rest)| rest.split_once("\n    }"))
+        .map(|(body, _)| body)
+        .expect("the constructor");
+    assert!(constructor.contains("registerActivityLifecycleCallbacks(this)"));
+    for start in [
+        "static synchronized void attach(Activity activity",
+        "static synchronized void attachWithoutActivity(",
+    ] {
+        let body = java
+            .split_once(start)
+            .and_then(|(_, rest)| rest.split_once("\n    }"))
+            .map(|(body, _)| body)
+            .expect(start);
+        assert!(body.contains("instance = new Notify("), "{start}");
+    }
 }
 
 /// The system refuses to remove a manifest shortcut, also a pinned one ("New message"), and one
@@ -233,4 +290,109 @@ fn the_system_is_told_a_name_only_where_it_may_be_shown() {
         let call = rest.split_once(';').expect("a statement").0;
         assert!(call.contains(r#"named(false) ? name : "Zalo""#), "{told}");
     }
+}
+
+/// The system refuses to change pinned shortcuts too often: a refusal is not taken for done.
+#[test]
+fn a_refused_shortcut_change_is_not_taken_for_done() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Shortcuts.java");
+    assert!(java.contains("return shortcuts.isEmpty() || manager.updateShortcuts(shortcuts);"));
+    assert!(java.contains("static boolean unname("));
+    let home =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    assert!(home.contains("if (done && !account.equals(before))"));
+}
+
+/// Chats are taken off by several clean-ups; one that fails never keeps the others from running.
+#[test]
+fn a_failed_clean_up_step_does_not_stop_the_others() {
+    // A Windows checkout ends the lines with CR LF.
+    let notify = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java")
+        .replace("\r\n", "\n");
+    for method in [
+        "public void gone(String conv) {",
+        "public void emptied(String conv) {",
+        "public void cancelAll() {",
+        "void forgetChats() {",
+        "void forgetConversations() {",
+    ] {
+        let (_, rest) = notify.split_once(method).expect(method);
+        let body = rest.split_once("\n    }\n").expect("the end").0;
+        assert!(body.contains("HomeSurfaces.cleanUp("), "{method}");
+    }
+    for method in ["public void cancelAll() {", "void forgetChats() {"] {
+        let (_, rest) = notify.split_once(method).expect(method);
+        let body = rest.split_once("\n    }\n").expect("the end").0;
+        assert!(body.contains("BubbleActivity::closeAll"), "{method}");
+    }
+    for (method, step) in [
+        (
+            "public void gone(String conv) {",
+            "() -> ChatHeads.remove(conv)",
+        ),
+        ("void forgetChats() {", "ChatHeads::removeAll"),
+    ] {
+        let (_, rest) = notify.split_once(method).expect(method);
+        let body = rest.split_once("\n    }\n").expect("the end").0;
+        assert!(body.contains(step), "{method}");
+    }
+    let documents =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorDocuments.java")
+            .replace("\r\n", "\n");
+    let (_, apply) = documents.split_once("void apply(").expect("apply");
+    let apply = apply.split_once("\n    }\n").expect("the end").0;
+    assert_eq!(apply.matches("HomeSurfaces.cleanUp(").count(), 3);
+}
+
+/// With no activity `HeadlessHost` hands out the `ChatViews`, and the chat heads are attached:
+/// Android may bring a window back by itself, and a message may want a head.
+#[test]
+fn a_headless_start_has_the_chat_windows_and_heads() {
+    let host =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HeadlessHost.java");
+    assert!(host.contains("public ChatViews chatViews()"));
+    let runtime = include_str!("../src/runtime.rs");
+    assert!(runtime.contains("chat_windows::install_without_activity("));
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java")
+        .replace("\r\n", "\n");
+    let body = java
+        .split_once("static synchronized void attachWithoutActivity(")
+        .and_then(|(_, rest)| rest.split_once("\n    }"))
+        .map(|(body, _)| body)
+        .expect("attachWithoutActivity");
+    assert!(body.contains("ChatHeads.attach("));
+}
+
+/// What lives as long as the process keeps no activity, which would stay in memory with it:
+/// `runtime.rs` alone holds the one on screen, and only while it shows.
+#[test]
+fn no_activity_is_kept_for_the_life_of_the_process() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut dirs = vec![src];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).expect("the sources").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).expect("a source file");
+            assert!(
+                !code.contains("new_global_ref(&activity)")
+                    && !code.contains("new_global_ref(activity)"),
+                "{}: keep the application's context, not the activity",
+                path.display()
+            );
+            let holds_app = code.lines().any(|line| {
+                line.trim_start().starts_with("static ") && line.contains("AndroidApp")
+            });
+            assert!(
+                !holds_app || path.ends_with("runtime.rs"),
+                "{}: only runtime.rs keeps the AndroidApp",
+                path.display()
+            );
+        }
+    }
+    let views = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ChatViews.java");
+    assert!(views.contains("super(context.getApplicationContext());"));
 }

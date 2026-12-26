@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use zalor_model::{ConnectionState, ConvId, Conversation, Session, State};
 
@@ -255,6 +256,49 @@ pub fn shortcut_link(link: &str) -> Option<LaunchIntent> {
         "zalor://scan" => LaunchIntent::Home(Action::ScanQr),
         _ => return None,
     })
+}
+
+// ---- giving the phone what it may show ----------------------------------------------------------
+
+/// How long to wait after `refused` refusals in a row.
+fn wait(refused: u32) -> Duration {
+    Duration::from_secs(1 << refused.min(6))
+}
+
+/// What the phone has not confirmed: the system refuses to change pinned shortcuts too often, so
+/// the same is given again until no name is left that should be gone. Nothing of it outlives the
+/// process: a new one gives the whole state again, and the phone looks at what it has.
+#[derive(Debug, Default)]
+pub struct Unconfirmed {
+    data: Option<String>,
+    refused: u32,
+    waiting: bool,
+}
+
+impl Unconfirmed {
+    /// `data` was given and the phone answered `done`. True when whoever asks must start waiting
+    /// to give it again.
+    pub fn given(&mut self, data: &str, done: bool) -> bool {
+        if done {
+            self.data = None;
+            self.refused = 0;
+            return false;
+        }
+        self.data = Some(data.to_owned());
+        self.refused = self.refused.saturating_add(1);
+        !std::mem::replace(&mut self.waiting, true)
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.data.is_some()
+    }
+
+    /// How long to wait and what to give then; `None` ends the waiting.
+    pub fn to_give(&mut self) -> Option<(Duration, String)> {
+        let next = self.data.clone().map(|data| (wait(self.refused), data));
+        self.waiting = next.is_some();
+        next
+    }
 }
 
 // ---- the mute of the Quick Settings tile -------------------------------------------------------

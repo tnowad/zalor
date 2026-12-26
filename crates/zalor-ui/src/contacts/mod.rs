@@ -589,6 +589,11 @@ impl ContactsView {
         self.handle(core, [ContactsAction::Find(phone.trim().to_owned())]);
     }
 
+    /// The number or name being looked up.
+    pub(crate) fn typed_phone(&self) -> &str {
+        &self.phone
+    }
+
     /// Opens the profile dialog of `user`.
     pub fn open_profile(&mut self, user: UserId) {
         self.profile = Some(profile::ProfileDialog::new(user));

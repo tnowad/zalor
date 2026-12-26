@@ -17,8 +17,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "Chat heads over other apps" (ChatHeads.java): off until the user turns it on and
+         allows it in the system's settings. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- An incoming call takes the screen; the user can turn it off (Android 14). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Keeps other apps' windows off the question before a call (Android 12 and later). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Android 16: a running call or a long file transfer as a Live Update. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Reminders' alarms are set again after a restart (ReminderAlarms.java). -->
@@ -186,15 +191,47 @@
             </intent-filter>
         </service>
 
+        <!-- zalor in the system's file picker: the downloads, read only. Exported for the picker,
+             which alone holds MANAGE_DOCUMENTS, and disabled until the setting turns it on. -->
+        <provider
+            android:name=".ZalorDocuments"
+            android:authorities="${applicationId}.documents"
+            android:enabled="false"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <!-- Waits for the phone's contact picker (PhoneContacts.java). -->
+        <activity
+            android:name=".PhoneContacts"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- A chat's bubble (Android 11): only our notifications open it. -->
         <activity
             android:name=".BubbleActivity"
             android:allowEmbedded="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:documentLaunchMode="always"
             android:excludeFromRecents="true"
             android:exported="false"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.Bubble" />
+            android:theme="@style/Theme.Bubble"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- One chat in a window of its own on a large screen: only the app opens it. -->
+        <activity
+            android:name=".ChatWindowActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|grammaticalGender|mcc|mnc|touchscreen|colorMode"
+            android:documentLaunchMode="intoExisting"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Zalor"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- The call screen over the lock screen (CallNotify.java). Its own task, so that it
              brings no chat window along. -->
@@ -208,6 +245,15 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:turnScreenOn="true" />
+
+        <!-- Pickers and other screens for the panel of a chat head: see-through, a task of
+             its own, only zalor starts it. -->
+        <activity
+            android:name=".HeadTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -248,6 +294,13 @@
                 <action android:name="android.telecom.ConnectionService" />
             </intent-filter>
         </service>
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".DeviceCheck"
             android:exported="false" />

@@ -28,6 +28,9 @@ use crate::{modal, theme};
 /// `max_mem = 9`).
 #[derive(Default)]
 pub struct ContactPicker {
+    /// The phone's contacts were asked for.
+    #[cfg(any(target_os = "android", test))]
+    from_phone: bool,
     query: String,
     selected: Vec<UserId>,
 }
@@ -36,6 +39,9 @@ pub enum ContactOutcome {
     Open,
     Cancel,
     Send(Vec<UserId>),
+    /// A contact of the phone instead, typed into the message.
+    #[cfg(any(target_os = "android", test))]
+    FromPhone,
 }
 
 impl ContactPicker {
@@ -56,6 +62,16 @@ impl ContactPicker {
             |ui, this| {
                 ui.add_space(space::M);
                 crate::picker::search_field(ui, &mut this.query, t("common.search_friends"));
+                #[cfg(any(target_os = "android", test))]
+                // The picked contact goes to the app window's box, which a bubble is not.
+                if crate::shell::phone::available()
+                    && !crate::host::on_surface(ui.ctx())
+                    && crate::components::button::Button::text(t("phone.from_contacts"))
+                        .show(ui)
+                        .clicked()
+                {
+                    this.from_phone = true;
+                }
                 let q = this.query.to_lowercase();
                 let scrolled = egui::ScrollArea::vertical()
                     .max_height(360.0)
@@ -97,6 +113,10 @@ impl ContactPicker {
                     .is_some()
             },
         );
+        #[cfg(any(target_os = "android", test))]
+        if std::mem::take(&mut self.from_phone) {
+            return ContactOutcome::FromPhone;
+        }
         if send {
             ContactOutcome::Send(std::mem::take(&mut self.selected))
         } else if closed {

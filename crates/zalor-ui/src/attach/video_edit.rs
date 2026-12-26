@@ -231,6 +231,18 @@ fn sendable(file: &Path) -> Result<PickedVideo, String> {
 }
 
 impl VideoEdit {
+    pub(super) fn conv(&self) -> &ConvId {
+        &self.conv
+    }
+
+    /// The picked videos not yet sent or given up.
+    pub(super) fn files(&self) -> Vec<PathBuf> {
+        std::iter::once(&self.path)
+            .chain(&self.queue)
+            .cloned()
+            .collect()
+    }
+
     /// Edits `videos` one after another for `conv`; there is at least one.
     pub(crate) fn new(conv: &ConvId, videos: Vec<PathBuf>) -> Self {
         let mut queue = VecDeque::from(videos);

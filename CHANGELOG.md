@@ -28,6 +28,16 @@
   message box (Android 14), and a foldable half open keeps a call's picture above the fold.
   Now targets Android 16.
 
+### Android chat heads (not tried on a phone)
+
+- Optional chat heads over other apps (Settings, Notifications, off by default): up to three
+  chats float as small buttons with their unread count; drag them, drop one on the cross to
+  close it, tap to open the chat right there, over the other app, with the keyboard and the file
+  pickers; back, a tap beside it or the screen turning off closes it. None with an app passcode or for hidden chats. While
+  on, notifications do not open as bubbles.
+- A head or bubble shows only what happened to its own files. Picked files that wait for their
+  chat are kept for 30 minutes and 512 MB at most.
+
 ### Android home screen and Quick Settings (not tried on a device)
 
 - A scrollable chat-list widget and a single-chat widget, which say how old they are. Message
@@ -111,6 +121,9 @@
 
 ### Android, more like an Android app (not tried on a real phone)
 
+- zalor connects again by itself after Android ends it, and, if "Start after restart" is turned
+  on, after a reboot. Not after "Disconnect", Quit or a takeover. A notification's Reply, "Mark
+  as read", "Like" and "Mute 1 hour" work when zalor is not running, or say they were not done.
 - Message notifications: "Like" (one-to-one) or "Mute 1 hour" (groups) beside Reply and "Mark
   as read", all four on a watch; "Sound and priority" in a chat's info; channels for reactions
   and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
@@ -118,6 +131,10 @@
   photo's small picture in its notification (none for a disappearing photo, a hidden chat or
   with an app lock). A backup or restore that runs while zalor is in the background shows in the
   same progress notification.
+- A person can be added to the phone's contacts, a phone contact can be put into a message, and
+  a call shortcut can be pinned to the home screen. No contacts permission.
+- Downloaded files can be offered to the system's file picker (Settings > Privacy, off by
+  default).
 - zalor stays connected after it is swiped away, while background delivery is on. The ongoing
   notification has "Disconnect", which stops it until zalor is opened again.
 - A running call goes on when Android destroys zalor's window; its camera is shut until zalor
@@ -133,6 +150,10 @@
   or for a hidden chat.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
+- A playing video goes on in a small window over other apps when you leave, or at the player's
+  picture-in-picture button, with rewind, play or pause, forward and close. Settings > General
+  has "Keep video playing when I leave". It never does for a hidden chat or a disappearing
+  message, closes when the app locks or the message is recalled, and gives way to a call.
 - A voice message goes on when you leave zalor and on the lock screen, under media controls
   (play, pause, seek, speed up to 2x, next, stop) that name no chat or person and go away by
   themselves. With "play voice messages in turn" on, the next one not yet played follows. It

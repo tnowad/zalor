@@ -31,6 +31,7 @@ pub(super) fn arrived(mut notice: MessageNotice, status: &ShellStatus) {
     let (now_ms, minute) = notify_rules::local_now();
     let locked = zalor_ui::app_lock_ui::is_locked();
     let post = hub(|h| {
+        h.account.clone_from(&account);
         let mutes =
             mobile_notify::mutes_with_pending(&h.prefs.mutes, &pending, h.prefs.mutes_synced);
         let mut rules = Rules::from_prefs(&h.prefs);
@@ -57,6 +58,9 @@ pub(super) fn arrived(mut notice: MessageNotice, status: &ShellStatus) {
     if let Some((post, silent)) = post {
         // The words at once; the picture follows.
         show(&post, silent);
+        if !matches!(post.channel, Channel::Reminder | Channel::Reaction) {
+            super::heads::arrived(&post.conv);
+        }
         if let Some(url) = post.lines.last().and_then(|l| l.picture.clone()) {
             want_picture(&url);
         }
@@ -188,7 +192,9 @@ pub(super) fn unsent(count: usize, status: &ShellStatus) {
 }
 
 fn show(post: &Post, silent: bool) {
+    let account = hub(|h| h.account.clone()).unwrap_or_default();
     call_java("show", |env, object| {
+        let account = env.new_string(&account)?;
         let conv = env.new_string(post.conv.as_str())?;
         let title = env.new_string(&post.title)?;
         let senders: Vec<&str> = post.lines.iter().map(|l| l.sender.as_str()).collect();
@@ -230,7 +236,7 @@ fn show(post: &Post, silent: bool) {
             object,
             jni_str!("show"),
             jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z[Ljava/lang/String;)V"
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z[Ljava/lang/String;Ljava/lang/String;)V"
             ),
             &[
                 JValue::Object(&conv),
@@ -249,6 +255,7 @@ fn show(post: &Post, silent: bool) {
                 JValue::Object(&like),
                 JValue::Bool(mobile_notify::show_in_car()),
                 JValue::Object(&pictures),
+                JValue::Object(&account),
             ],
         )?;
         Ok(())
