@@ -519,8 +519,15 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   sharing blocked, a hidden chat, without message previews or with an app lock. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history
-  (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
-  native view: the app's screens draw into one window only).
+  (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles.
+- **Bubbles** (`BubbleActivity`, `ZalorSurfaceView`, `zalor_ui::host`): the chat itself, drawn by
+  the app's screens on a surface of its own, of the account the notification was for; not with an
+  app lock set, nor for a hidden chat. Messages, stickers, pictures, voice messages (playing and
+  recording), videos, files, polls and the rest of the composer work in it; picks made there are
+  saved. What only the main window draws (calls, a new group, reporting or deleting a chat,
+  another chat) opens the app there; a call asks first. Pictures from the keyboard, pasted or
+  dropped do not arrive in a bubble. Where the chat cannot be drawn, or with "simple bubbles"
+  chosen, a small native view shows the newest lines.
 - **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
   (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
   `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,
