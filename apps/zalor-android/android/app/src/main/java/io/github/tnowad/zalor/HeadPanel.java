@@ -19,6 +19,9 @@ interface HeadPanel {
         /** It cannot be shown here: open the chat in the app. */
         void failed();
 
+        /** Whether something is now open inside the chat, which {@link #back} would close. */
+        void backChanged(boolean can);
+
         /** It opened the app itself (the microphone needs an activity). */
         void openedApp();
     }

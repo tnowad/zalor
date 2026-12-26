@@ -56,6 +56,7 @@ final class ChatHeadView extends View {
         words.setTypeface(Typeface.DEFAULT_BOLD);
         words.setColor(0xFFFFFFFF);
         setFocusable(true);
+        setFilterTouchesWhenObscured(true);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 

@@ -18,10 +18,12 @@ import android.util.Log;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -54,7 +56,7 @@ final class HeadWindow {
     static final int CALL = 2;
 
     private static final String TAG = "zalor-heads";
-    /** A chat not drawn by then is taken to be one that cannot be. */
+    /** A chat not drawn by then gets a button that opens it in the app. */
     private static final long DRAWN_WITHIN = 6000;
     /** With less room than this (a small screen on its side, the keyboard up) the row and the
      *  title make way for the chat. */
@@ -76,7 +78,8 @@ final class HeadWindow {
     private final HeadPanel panel = new SurfacePanel();
     /** Where the app's file and clipboard actions go while the panel is in front. */
     private final HeadFiles files;
-    private final Runnable giveUp;
+    private final Runnable offerApp;
+    private Button offer;
     private final BroadcastReceiver system = new BroadcastReceiver() {
         @Override
         public void onReceive(Context from, Intent intent) {
@@ -86,6 +89,9 @@ final class HeadWindow {
     private int aside;
     private boolean added;
     private boolean drawn;
+    private String inAppLabel = "";
+    /** Something is open inside the chat, the call question for one. */
+    private boolean asking;
     private boolean receiving;
     private boolean released;
     private Object back;
@@ -97,12 +103,11 @@ final class HeadWindow {
         context = new ContextThemeWrapper(windowContext, R.style.Theme_Bubble);
         density = context.getResources().getDisplayMetrics().density;
         files = new HeadFiles(windowContext.getApplicationContext());
-        giveUp = () -> {
-            Log.w(TAG, "the chat was not drawn in time");
-            owner.openInApp(conv);
-        };
+        offerApp = () -> offer();
 
         root = new Root(context);
+        // No touch goes to a button or the chat while another window covers that spot.
+        root.setFilterTouchesWhenObscured(true);
         root.setBackgroundColor(0x99000000);
         root.setOnClickListener(v -> owner.collapse());
         root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -200,7 +205,8 @@ final class HeadWindow {
             @Override
             public void shown() {
                 drawn = true;
-                root.removeCallbacks(giveUp);
+                root.removeCallbacks(offerApp);
+                withdraw();
             }
 
             @Override
@@ -215,6 +221,11 @@ final class HeadWindow {
                 if (!released) {
                     owner.openInApp(conv);
                 }
+            }
+
+            @Override
+            public void backChanged(boolean can) {
+                asking = can;
             }
 
             @Override
@@ -259,8 +270,32 @@ final class HeadWindow {
                 name.setText(head.name);
             }
         }
+        inAppLabel = labels[5];
         inApp.setContentDescription(labels[5]);
         close.setContentDescription(labels[6]);
+    }
+
+    /**
+     * The chat is still blank. It may only be slow, so nothing is opened by itself: a button
+     * offers the app, and goes when the chat is drawn.
+     */
+    private void offer() {
+        if (released || drawn || offer != null) {
+            return;
+        }
+        Log.w(TAG, "the chat is not drawn yet");
+        offer = new Button(context);
+        offer.setText(inAppLabel);
+        offer.setOnClickListener(v -> owner.openInApp(conv));
+        body.addView(offer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+    }
+
+    private void withdraw() {
+        if (offer != null) {
+            body.removeView(offer);
+            offer = null;
+        }
     }
 
     /** Stands aside for reason, or with false no longer does. */
@@ -324,7 +359,7 @@ final class HeadWindow {
         }
         added = true;
         if (!drawn) {
-            root.postDelayed(giveUp, DRAWN_WITHIN);
+            root.postDelayed(offerApp, DRAWN_WITHIN);
         }
     }
 
@@ -333,7 +368,7 @@ final class HeadWindow {
             return;
         }
         added = false;
-        root.removeCallbacks(giveUp);
+        root.removeCallbacks(offerApp);
         front(false);
         try {
             windows.removeViewImmediate(root);
@@ -435,6 +470,19 @@ final class HeadWindow {
                 catchBack(false);
             }
             super.onDetachedFromWindow();
+        }
+
+        /**
+         * While something is open in the chat (the question before a call is one), a window
+         * over any part of the panel is enough: it could hide what is being asked.
+         */
+        @Override
+        public boolean onFilterTouchEventForSecurity(MotionEvent event) {
+            if (asking && Build.VERSION.SDK_INT >= 29
+                    && (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0) {
+                return false;
+            }
+            return super.onFilterTouchEventForSecurity(event);
         }
 
         @Override

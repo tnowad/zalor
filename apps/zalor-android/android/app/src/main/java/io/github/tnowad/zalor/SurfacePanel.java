@@ -31,6 +31,11 @@ final class SurfacePanel implements HeadPanel {
                         }
 
                         @Override
+                        public void backChanged(boolean can) {
+                            listener.backChanged(can);
+                        }
+
+                        @Override
                         public void openedApp() {
                             listener.openedApp();
                         }
