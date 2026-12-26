@@ -47,7 +47,13 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
     private boolean front;
     private boolean paused;
     private boolean stopped;
+    /** The light, asked for by a scan; it goes on again when the camera reopens. */
+    private boolean torch;
+    /** Whether the camera now open has a light. Read from Rust's thread. */
+    private volatile boolean flash;
     private CameraDevice device;
+    private CameraCaptureSession streaming;
+    private CaptureRequest.Builder streamRequest;
     private ImageReader reader;
     /** Grows at each open and close, so that late answers of an earlier one are dropped. */
     private int generation;
@@ -115,6 +121,32 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
         }
     }
 
+    boolean hasTorch() {
+        return flash;
+    }
+
+    void torch(boolean on) {
+        handler.post(() -> {
+            torch = on;
+            repeat();
+        });
+    }
+
+    /** Sends the repeating request again, with the light as it should be now. */
+    private void repeat() {
+        if (streaming == null || streamRequest == null) {
+            return;
+        }
+        streamRequest.set(CaptureRequest.FLASH_MODE, torch && flash
+                ? CaptureRequest.FLASH_MODE_TORCH
+                : CaptureRequest.FLASH_MODE_OFF);
+        try {
+            streaming.setRepeatingRequest(streamRequest.build(), null, handler);
+        } catch (CameraAccessException | IllegalStateException e) {
+            fail("the camera stopped: " + e.getMessage());
+        }
+    }
+
     void flip() {
         handler.post(() -> {
             front = !front;
@@ -148,6 +180,8 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
             final int sensor = mounted == null ? 0 : mounted;
             final boolean faces = facing != null
                     && facing == CameraCharacteristics.LENS_FACING_FRONT;
+            flash = Boolean.TRUE.equals(
+                    about.get(CameraCharacteristics.FLASH_INFO_AVAILABLE));
             Size size = size(about);
             reader = ImageReader.newInstance(
                     size.getWidth(), size.getHeight(), ImageFormat.YUV_420_888, 3);
@@ -199,11 +233,9 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
                             if (opening != generation) {
                                 return;
                             }
-                            try {
-                                capture.setRepeatingRequest(request.build(), null, handler);
-                            } catch (CameraAccessException | IllegalStateException e) {
-                                fail("the camera stopped: " + e.getMessage());
-                            }
+                            streaming = capture;
+                            streamRequest = request;
+                            repeat();
                         }
 
                         @Override
@@ -274,6 +306,9 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
 
     private void close() {
         generation++;
+        streaming = null;
+        streamRequest = null;
+        flash = false;
         if (device != null) {
             device.close(); // ends its capture session too
             device = null;

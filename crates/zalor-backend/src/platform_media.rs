@@ -46,6 +46,29 @@ pub(crate) fn audio() -> Option<AudioOpener> {
 pub type CameraOpener =
     fn(frames: Box<dyn FnMut(I420Frame) + Send>, errors: ErrorSink) -> Box<dyn Send>;
 
+/// What reading a code asks of the camera beyond pictures.
+#[derive(Clone, Copy)]
+pub struct ScanControls {
+    /// Whether the next camera opened is the back one, whatever is picked for calls.
+    pub prefer_back: fn(bool),
+    /// Whether the open camera has a light.
+    pub has_torch: fn() -> bool,
+    pub set_torch: fn(bool),
+}
+
+static SCAN: OnceLock<ScanControls> = OnceLock::new();
+
+/// Installs the platform's scan controls; call it once, with the camera.
+pub fn set_scan_controls(controls: ScanControls) {
+    if SCAN.set(controls).is_err() {
+        log::warn!("the platform's scan controls were already set");
+    }
+}
+
+pub(crate) fn scan_controls() -> Option<ScanControls> {
+    SCAN.get().copied()
+}
+
 static CAMERA: OnceLock<CameraOpener> = OnceLock::new();
 
 /// Installs the platform's camera; call it once, before the backend starts.

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use egui::epaint::text::cursor::CCursor;
 use egui::{Context, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
+use std::path::PathBuf;
 use zalor_model::recall::{MAX_PER_DELETE, MAX_PER_RECALL, MAX_SELECTED};
 use zalor_model::{ConvId, Message, State};
 
@@ -668,12 +669,86 @@ pub(crate) fn action_bar(
                         });
                     });
                 }
+                if let Some(platform) = crate::platform::get().filter(|_| !blocked && any) {
+                    system_buttons(ui, platform.as_ref(), state, messages, &m.selected);
+                }
                 if let Some(text) = &notice {
                     crate::components::note::error(ui, text);
                 }
             });
         });
     out
+}
+
+/// What of the selected messages can leave for another app: their words, and the files of
+/// their attachments that are on this phone. Also says how many attachments are not.
+fn outward(
+    state: &State,
+    messages: &[&Message],
+    selected: &[u64],
+) -> (String, Vec<PathBuf>, usize) {
+    let chosen: Vec<&Message> = messages
+        .iter()
+        .copied()
+        .filter(|m| selected.contains(&m.uid))
+        .collect();
+    let words: Vec<String> = match chosen.as_slice() {
+        [one] => one.body.text().map(str::to_owned).into_iter().collect(),
+        many => many
+            .iter()
+            .filter(|m| m.body.text().is_some())
+            .filter_map(|m| line(state, m))
+            .collect(),
+    };
+    let mut files = Vec::new();
+    let mut missing = 0;
+    for m in chosen {
+        let zalor_model::MessageBody::Attachment(a) = &m.body else {
+            continue;
+        };
+        let Some(url) = a.viewer_url() else { continue };
+        match state.downloaded_path(url) {
+            Some(path) => files.push(PathBuf::from(path)),
+            None => missing += 1,
+        }
+    }
+    (words.join("\n"), files, missing)
+}
+
+/// The bar's "Share" to another app and the handle that drags there. Only where sharing is not
+/// blocked; the caller says so.
+fn system_buttons(
+    ui: &mut Ui,
+    platform: &dyn crate::platform::Platform,
+    state: &State,
+    messages: &[&Message],
+    selected: &[u64],
+) {
+    let (text, files, missing) = outward(state, messages, selected);
+    if text.is_empty() && files.is_empty() && missing == 0 {
+        return;
+    }
+    let any = !text.is_empty() || !files.is_empty();
+    ui.horizontal_wrapped(|ui| {
+        let share = Button::secondary(t("platform.share")).enabled(any);
+        if ui.add(share).clicked() {
+            platform.share((!text.is_empty()).then_some(text.as_str()), &files);
+        }
+        if platform.drags_out() {
+            let handle = ui.add(Button::secondary(t("msg.drag_out")).enabled(any));
+            if any && pulled(ui, handle.rect) {
+                platform.drag_out(if files.is_empty() {
+                    Dragged::Text(text.clone())
+                } else {
+                    Dragged::Files(files.clone())
+                });
+            }
+        }
+        if missing > 0 {
+            let n = missing.to_string();
+            crate::components::note::muted(ui, tf("msg.share_missing", &[("n", &n)]));
+        }
+    });
 }
 
 /// Ctrl+C on a text selection when no text field has the keyboard.
@@ -730,6 +805,16 @@ mod tests {
             copied.1
         );
         assert_ne!(copied.2, text.chars().count());
+    }
+
+    #[test]
+    fn what_leaves_is_the_words_and_the_files_at_hand() {
+        let (state, conv, uid) =
+            crate::msg_menu::tests::state_with(zalor_model::MessageBody::Text("see you".into()));
+        let messages: Vec<&Message> = state.messages(&conv).unwrap().iter().collect();
+        let (text, files, missing) = outward(&state, &messages, &[uid]);
+        assert_eq!((text.as_str(), files.len(), missing), ("see you", 0, 0));
+        assert_eq!(outward(&state, &messages, &[]).0, "");
     }
 
     #[test]

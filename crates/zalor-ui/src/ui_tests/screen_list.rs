@@ -26,6 +26,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("hidden chat PIN", "hidden-pin-gate"),
     ("my-docs-delete", "my-docs-delete"),
     ("my documents", "my-docs-picker"),
+    ("qr-camera", "qr-camera"),
     ("qr-scan", "qr-scan"),
     ("row.add_to_group", "row-add-to-group"),
     ("new hidden-chat PIN", "row-hidden-pin"),

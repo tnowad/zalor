@@ -164,6 +164,17 @@ enum How {
     Picked,
     /// The system's file dialog, as files.
     PickedFiles,
+    /// Private copies of what the keyboard or the clipboard put in.
+    Inserted,
+    /// Of those, what goes unchanged, as a file.
+    InsertedFiles,
+}
+
+impl How {
+    /// Whether the files are copies of our own, to be deleted when they are done with.
+    fn private_copies(self) -> bool {
+        !matches!(self, Self::Pasted | Self::Dropped)
+    }
 }
 
 impl Default for AttachUi {
@@ -483,6 +494,9 @@ impl AttachUi {
         if ctx.input(|i| self.paste_keys.pasted(&i.events)) && reaches && copied.is_empty() {
             copied = (self.files_copied)();
         }
+        if in_front {
+            self.take_inserted(core, conv);
+        }
         // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
         let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
         if modal_open {
@@ -595,6 +609,21 @@ impl AttachUi {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
+    }
+
+    /// What the keyboard or the clipboard brought for the chat in view.
+    fn take_inserted(&mut self, core: &ModelCore, conv: &ConvId) {
+        let (files, stale) = crate::platform::take_inserted(time_fmt::now().millis());
+        if !stale.is_empty()
+            && let Some(platform) = crate::platform::get()
+        {
+            platform.discard(&stale);
+        }
+        let (unchanged, pictures): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|f| crate::platform::inserted::goes_as_file(f));
+        self.ask_about(core, conv.clone(), pictures, How::Inserted);
+        self.ask_about(core, conv.clone(), unchanged, How::InsertedFiles);
     }
 
     /// Nothing chosen in a dialog leaves before Send: it waits behind the question.
@@ -723,7 +752,7 @@ impl AttachUi {
             .unwrap_or_default();
         let title = match asked.how {
             How::Dropped => t("attach.drop_title"),
-            How::Pasted => t("attach.paste_title"),
+            How::Pasted | How::Inserted | How::InsertedFiles => t("attach.paste_title"),
             How::Picked => t("attach.pick_title"),
             How::PickedFiles => t("writing.files_title"),
         };
@@ -754,10 +783,10 @@ impl AttachUi {
         match choice {
             Some(crate::components::dialog::Choice::Confirm) => {
                 if let Some(asked) = self.asked.take() {
-                    if matches!(asked.how, How::Picked | How::PickedFiles) {
+                    if asked.how.private_copies() {
                         self.sent.add(&asked.conv, &asked.files);
                     }
-                    if asked.how == How::PickedFiles {
+                    if matches!(asked.how, How::PickedFiles | How::InsertedFiles) {
                         self.send_as_files(core, &asked.conv, asked.files);
                     } else {
                         self.send_paths(core, &asked.conv, asked.files);
@@ -767,7 +796,7 @@ impl AttachUi {
             Some(crate::components::dialog::Choice::Cancel) => {
                 // Copies a phone's picker made are thrown away with the answer.
                 if let Some(asked) = self.asked.take()
-                    && matches!(asked.how, How::Picked | How::PickedFiles)
+                    && asked.how.private_copies()
                 {
                     self.sent.add(&asked.conv, &asked.files);
                 }

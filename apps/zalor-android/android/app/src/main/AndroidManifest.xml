@@ -44,6 +44,10 @@
             <action android:name="android.intent.action.DEFINE" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- "Read aloud" on a message (Speaker.java). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application

@@ -99,6 +99,7 @@ pub(crate) fn items(
     #[cfg(not(target_arch = "wasm32"))]
     platform_items(ui, state.sharing_blocked(conv), m, actions);
     if let Some(text) = text_of(m) {
+        outward_items(ui, state, conv, m, text);
         text_items(ui, state, conv, m, text, selected, actions);
     }
     // Last, so that what was in reach of a short window stays there.
@@ -138,6 +139,52 @@ fn text_items(
         actions.push(LogAction::Remind(m.uid));
         ui.close();
     }
+}
+
+/// "Share" on a message's words and "Add to calendar" on one that names a time to come, where
+/// there is a platform (a phone).
+fn outward_items(ui: &mut egui::Ui, state: &State, conv: &ConvId, m: &Message, text: &str) {
+    let Some(platform) = crate::platform::get() else {
+        return;
+    };
+    // What may not be copied may not be shared either.
+    if !state.sharing_blocked(conv)
+        && crate::components::menu::entry(ui, crate::icons::ARROW_SQUARE_OUT, t("platform.share"))
+            .clicked()
+    {
+        platform.share(Some(text), &[]);
+        ui.close();
+    }
+    if let Some(event) = calendar_event(state, conv, m.uid, text, crate::time_fmt::now())
+        && crate::components::menu::entry(ui, crate::icons::CLOCK, t("tools.to_calendar")).clicked()
+    {
+        platform.add_to_calendar(&event);
+        ui.close();
+    }
+}
+
+/// The event for the time message `uid` names, titled with its words. None for a hidden chat or
+/// a message that disappears.
+fn calendar_event(
+    state: &State,
+    conv: &ConvId,
+    uid: u64,
+    text: &str,
+    now: zalor_model::Timestamp,
+) -> Option<crate::platform::CalendarEvent> {
+    let begin_ms = crate::conversation::date_offer::named_in(state, conv, uid, now)?;
+    let title = text
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(zalor_model::group_tools::TOPIC_MAX_TEXT)
+        .collect();
+    Some(crate::platform::CalendarEvent {
+        title,
+        begin_ms,
+        repeat: None,
+    })
 }
 
 /// "Share" and "Save to gallery" on an attachment, where there is a platform (a phone).
@@ -263,7 +310,7 @@ pub(crate) fn reminder_intent(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -318,6 +365,21 @@ mod tests {
             .unwrap()
             .uid;
         (s, conv, uid)
+    }
+
+    #[test]
+    fn a_time_a_message_names_makes_a_calendar_event() {
+        let words = "Họp 9h ngày mai\nphòng 2";
+        let (s, conv, uid) = state_with(MessageBody::Text(words.into()));
+        let sent = Timestamp::from_millis(1_700_000_000_000);
+        let event = calendar_event(&s, &conv, uid, words, sent).unwrap();
+        assert_eq!(event.title, "Họp 9h ngày mai");
+        assert!(event.begin_ms > sent.millis());
+        // Once the time has passed there is nothing to add.
+        let later = Timestamp::from_millis(event.begin_ms + 1);
+        assert!(calendar_event(&s, &conv, uid, words, later).is_none());
+        let (s, conv, uid) = state_with(MessageBody::Text("hello".into()));
+        assert!(calendar_event(&s, &conv, uid, "hello", sent).is_none());
     }
 
     #[test]

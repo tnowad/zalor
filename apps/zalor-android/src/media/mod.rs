@@ -28,6 +28,11 @@ pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
     platform_media::set_camera(camera::open);
     zalor_audio::devices::set_camera_lister(camera::names);
     zalor_backend::scan_camera::register(camera_permission);
+    platform_media::set_scan_controls(platform_media::ScanControls {
+        prefer_back: camera::prefer_back,
+        has_torch: camera::has_torch,
+        set_torch: camera::set_torch,
+    });
     set_call_controls(CallControls {
         speaker_on: audio::speaker_on,
         set_speaker: audio::set_speaker,

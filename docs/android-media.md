@@ -34,6 +34,8 @@ play their sound through the same output as voice messages.
   - Hanging up, an error or a panic of the call thread drops the audio guard, which restores the
     mode and focus. If the process dies, Android restores them itself.
   - A refused microphone leaves the call running, listen-only, with a message.
+- **Scanning**: the document scanner and "Scan QR code" use the same camera; the code scan asks
+  for the back one and can switch its light on.
 - **Camera**: `CameraFeed.java` (Camera2, about 640x480), permission on first use, rotated
   upright in Rust, closed while the activity is paused. A tap on your own picture switches front
   and back; Settings > Calls picks which one a call starts with. An upright picture is encoded
