@@ -5,33 +5,30 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jni::objects::{JLongArray, JObject, JString, JValue};
 use jni::{Env, jni_sig, jni_str};
-use zalor_ui::{AndroidApp, Answers, DeviceProbe, Part};
+use zalor_ui::{Answers, DeviceProbe, Part};
 
 static PICTURES: AtomicU32 = AtomicU32::new(0);
 
 struct Probe {
-    app: AndroidApp,
     camera: Mutex<Option<Box<dyn Send>>>,
 }
 
-pub(crate) fn install(app: &AndroidApp) {
+pub(crate) fn install() {
     zalor_ui::set_device_probe(Arc::new(Probe {
-        app: app.clone(),
         camera: Mutex::new(None),
     }));
 }
 
 impl Probe {
+    #[expect(
+        clippy::unused_self,
+        reason = "the handle holds no activity of its own"
+    )]
     fn java<T>(
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
     ) -> Option<T> {
-        crate::java::with_object(
-            &self.app,
-            "deviceCheck",
-            "io/github/tnowad/zalor/DeviceCheck",
-            call,
-        )
+        crate::java::with_shown("deviceCheck", "io/github/tnowad/zalor/DeviceCheck", call)
     }
 }
 

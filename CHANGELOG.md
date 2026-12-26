@@ -75,6 +75,10 @@
 
 ### Android, more like an Android app (not tried on a real phone)
 
+- zalor stays connected after it is swiped away, while background delivery is on. The ongoing
+  notification has "Disconnect", which stops it until zalor is opened again.
+- A running call goes on when Android destroys zalor's window; its camera is shut until zalor
+  is open again.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor, under a media notification (play, pause, stop,

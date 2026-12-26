@@ -8,7 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jni::objects::{JObject, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
 
 /// The first API level with `MediaStore`'s `relative_path` and permission-free inserts.
 const API_SCOPED_STORAGE: i32 = 29;
@@ -18,12 +17,13 @@ const API_SCOPED_STORAGE: i32 = 29;
     unsafe_code,
     reason = "the Java VM and the activity come as raw pointers"
 )]
-pub(crate) fn save_png(app: &AndroidApp, png: &[u8]) -> Result<(), String> {
+pub(crate) fn save_png(png: &[u8]) -> Result<(), String> {
+    let app = crate::runtime::current_app().ok_or("no window")?;
     // SAFETY: the VM pointer is the process's Java VM.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     vm.attach_current_thread(|env| -> Result<(), Error> {
-        // SAFETY: the activity is a global reference that outlives `android_main`; a `JObject`
-        // does not delete it.
+        // SAFETY: the activity is a global reference that `app` holds; a `JObject` does not
+        // delete it.
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         let saved = insert(env, &activity, png);
         if saved.is_err() {

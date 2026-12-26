@@ -38,3 +38,12 @@ pub(crate) fn with_object<T>(
     });
     done.ok()
 }
+
+/// [`with_object`] on the activity that shows; `None` while there is none.
+pub(crate) fn with_shown<T>(
+    holder: &str,
+    class: &str,
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    with_object(&crate::runtime::current_app()?, holder, class, call)
+}

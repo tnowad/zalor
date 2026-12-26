@@ -359,9 +359,33 @@ Service type, at target SDK 35:
   ([types](https://developer.android.com/develop/background-work/services/fgs/service-types)).
 
 zalor uses `specialUse`. The service is started only from the foreground (Android 12 refuses
-background starts), takes no wake lock and is not restarted after a reboot. It cannot outlive
-the activity, which owns the connection: swiping zalor away from recents ends delivery. Back on
-the chat list therefore moves the app to the background instead of quitting.
+background starts), takes no wake lock and is not restarted after a reboot. Back on the chat list
+moves the app to the background instead of quitting.
+
+#### The process and the activity
+
+The client, the model, the model thread and the notifier are made once in a process and belong to
+no activity (`apps/zalor-android/src/runtime.rs`, so there is one realtime connection).
+`android_main` runs once for each activity: it attaches a window, and returns when the activity is
+destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
+
+| The activity goes because | The process |
+|---|---|
+| Android destroys it to make another later (memory, "Don't keep activities") | goes on |
+| It is swiped away, signed in, with background delivery on (the default) | goes on |
+| It is swiped away during a call | goes on until the call ends, if it would not otherwise |
+| It is swiped away, signed out or with delivery off | ends |
+| zalor quits | ends |
+| "Disconnect" on the ongoing notification | ends; nothing connects again until zalor is opened |
+| Signed out while there is no activity | ends |
+
+A new activity finds the model as it is. A passcode locks again. A running call's audio goes on;
+its camera is shut until there is an activity. A voice message that played without an activity
+goes on until another one is started. Swiping zalor away ends a playing voice message.
+
+It is not yet started without an activity: after a reboot, or after the system ends the process,
+nothing connects until zalor is opened. winit needs a patch for all this ("egui and winit" in
+[architecture.md](architecture.md)).
 
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden

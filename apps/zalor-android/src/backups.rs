@@ -2,10 +2,11 @@
 //! rest is `zalor_backend::backup::auto`.
 
 use std::io;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
-use jni::{Env, EnvUnowned, jni_sig, jni_str};
+use jni::refs::Global;
+use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalo_client::seal::SealedSecrets;
 use zalo_client::session::SecretBackend;
 use zalor_backend::backup::archive::Dirs;
@@ -14,6 +15,33 @@ use zalor_ui::auto_backup::{AutoBackup as _, Request, set_auto_backup};
 use zalor_ui::{AndroidApp, SharedModel, Waker};
 
 static BACKUPS: OnceLock<AutoBackup> = OnceLock::new();
+/// The newest activity's `BackupFolder`. It works without its activity (which it lets go of
+/// when destroyed), so a backup runs with no window too.
+static FOLDER: Mutex<Option<Held>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct Held {
+    vm: JavaVM,
+    folder: Arc<Global<JObject<'static>>>,
+}
+
+/// Takes the new activity's folder.
+#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+pub(crate) fn attach(app: &AndroidApp) {
+    let folder = crate::java::with_shown(
+        "backups",
+        "io/github/tnowad/zalor/BackupFolder",
+        |env, folder| env.new_global_ref(folder),
+    );
+    if let Some(folder) = folder {
+        // SAFETY: the VM pointer is the process's Java VM.
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        *FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Held {
+            vm,
+            folder: Arc::new(folder),
+        });
+    }
+}
 
 /// Starts the scheduled backups, which run while the process does.
 pub(crate) fn install(app: &AndroidApp, model: &SharedModel, waker: &Waker) {
@@ -24,31 +52,42 @@ pub(crate) fn install(app: &AndroidApp, model: &SharedModel, waker: &Waker) {
     };
     // "Move to another device": asks before using a network that may cost money.
     if let Some(data) = dirs.data.clone() {
-        let folder = Folder(app.clone());
         let transfer = zalor_backend::transfer::Transfer::new(model.clone(), waker.clone(), data)
-            .metered_by(move || folder.unmetered_wifi() == Some(false));
+            .metered_by(move || Folder.unmetered_wifi() == Some(false));
         zalor_ui::move_api::set_mover(Arc::new(transfer));
     }
     let app_hooks = App::of(model.clone(), waker.clone());
-    let backups =
-        BACKUPS.get_or_init(|| AutoBackup::new(dirs, Arc::new(Folder(app.clone())), app_hooks));
+    let backups = BACKUPS.get_or_init(|| AutoBackup::new(dirs, Arc::new(Folder), app_hooks));
     backups.follow();
     set_auto_backup(Arc::new(backups.clone()));
 }
 
-struct Folder(AndroidApp);
+struct Folder;
 
 impl Folder {
+    #[expect(
+        clippy::unused_self,
+        reason = "the handle holds no activity of its own"
+    )]
     fn call<T>(
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
     ) -> io::Result<T> {
-        crate::java::with_object(
-            &self.0,
-            "backups",
-            "io/github/tnowad/zalor/BackupFolder",
-            call,
-        )
+        let held = FOLDER
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        held.and_then(|held| {
+            held.vm
+                .attach_current_thread(|env| {
+                    let done = call(env, held.folder.as_ref());
+                    if done.is_err() {
+                        env.exception_clear();
+                    }
+                    done
+                })
+                .ok()
+        })
         .ok_or_else(|| io::Error::other("the folder cannot be used"))
     }
 

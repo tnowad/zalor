@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jni::objects::{JClass, JObject, JValue};
 use jni::{Env, EnvUnowned, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
 use zalor_ui::i18n::t;
 use zalor_ui::platform::device::{Biometric, Device, set_device};
 use zalor_ui::platform::wake;
@@ -23,18 +22,22 @@ pub(crate) fn forget_states() {
     *states() = None;
 }
 
-pub(crate) fn install(app: &AndroidApp) {
-    set_device(Arc::new(Guard(app.clone())));
+pub(crate) fn install() {
+    set_device(Arc::new(Guard));
 }
 
-struct Guard(AndroidApp);
+struct Guard;
 
 impl Guard {
+    #[expect(
+        clippy::unused_self,
+        reason = "the handle holds no activity of its own"
+    )]
     fn call<T>(
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
     ) -> Option<T> {
-        crate::java::with_object(&self.0, "guard", "io/github/tnowad/zalor/Guard", call)
+        crate::java::with_shown("guard", "io/github/tnowad/zalor/Guard", call)
     }
 
     fn get(&self, method: &'static jni::strings::JNIStr, default: bool) -> bool {

@@ -64,6 +64,7 @@ public class ZalorActivity extends NativeActivity {
         layer.start();
         systemUi = new SystemUi(this);
         systemUi.attach();
+        MediaBridge.attach(this);
         Notify.attach(this, savedInstanceState == null);
     }
 
@@ -97,8 +98,18 @@ public class ZalorActivity extends NativeActivity {
     protected void onDestroy() {
         layer.stop();
         fold.stop();
+        // What outlives this activity lets go of it.
+        backups.detach();
+        Permissions.detach(this);
+        MediaBridge.detach(this);
+        // Before super: it waits there for the Rust side to close the window, which has to
+        // know by then that only the window goes.
+        nativeDestroying(isFinishing());
         super.onDestroy();
     }
+
+    /** apps/zalor-android/src/runtime.rs. */
+    private static native void nativeDestroying(boolean finishing);
 
     /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
     public void windowState(boolean dark) {
