@@ -96,6 +96,14 @@ final class ZalorSurfaceView extends FrameLayout {
         return nativeSimpleBubble();
     }
 
+    /** Has the app open this chat once it shows, if it is still of this account. */
+    static void openInApp(String account, String conv) {
+        System.loadLibrary("zalor_android");
+        nativeOpenInApp(account, conv);
+    }
+
+    private static native void nativeOpenInApp(String account, String conv);
+
     ZalorSurfaceView(Context context, String conv, Listener listener) {
         this(context, null, conv, listener);
     }

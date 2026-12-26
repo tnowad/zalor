@@ -303,7 +303,16 @@ impl UiApp {
 
     /// A call connected: the microphone is its own now; what was recorded is kept.
     pub(crate) fn surface_call(&mut self) {
-        self.conversation.composer_mut().hold_recording();
+        let composer = self.conversation.composer_mut();
+        // Once: holding what is kept already would take back the question about discarding it.
+        if composer.mic_live() {
+            composer.hold_recording();
+        }
+    }
+
+    /// A recording of a surface whose account is gone: thrown away, nothing saved.
+    pub(crate) fn surface_drop_recording(&mut self) {
+        self.conversation.composer_mut().drop_recording();
     }
 
     /// A surface's box goes out of sight or away: its draft is saved, a recording is not kept
@@ -471,6 +480,11 @@ impl UiApp {
         self.conversation.composer()
     }
 
+    #[cfg(test)]
+    pub(crate) fn composer_mut(&mut self) -> &mut Composer {
+        self.conversation.composer_mut()
+    }
+
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
         // What is drawn here reads the open conversation: whether its pictures may be saved,
         // where a card's quick reply goes. While this window draws, that is its chat.
@@ -542,9 +556,8 @@ fn surface_notices(ui: &mut Ui, core: &mut ModelCore) {
         for (text, dismiss) in [info, error].into_iter().zip(&mut dismiss) {
             let Some(text) = text else { continue };
             ui.horizontal(|ui| {
-                let button = crate::components::button::Button::secondary(crate::i18n::t(
-                    "common.dismiss",
-                ));
+                let button =
+                    crate::components::button::Button::secondary(crate::i18n::t("common.dismiss"));
                 *dismiss = button.show(ui).clicked();
                 ui.add(egui::Label::new(text).wrap());
             });

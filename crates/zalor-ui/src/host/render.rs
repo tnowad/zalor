@@ -364,6 +364,7 @@ fn handle(gpu: &mut Gpu, slots: &mut HashMap<u64, Slot>, tx: &Sender<Msg>, msg: 
             if let Some(slot) = slots.get_mut(&id) {
                 slot.painted = None;
                 slot.session.out_of_sight();
+                let_go(gpu, slot);
                 log::info!("surface {id}: detached after {} frames", slot.frames);
             }
             let _ = done.send(());
@@ -446,18 +447,34 @@ fn resize_window(gpu: &Gpu, slot: &mut Slot, geometry: Geometry) {
 
 fn trim_slots(gpu: &Gpu, slots: &mut HashMap<u64, Slot>) {
     for slot in slots.values_mut() {
-        let ctx = slot.session.ctx().clone();
-        crate::media::trim(&ctx);
+        crate::media::trim(slot.session.ctx());
         // A detached one draws nothing that would let the textures go: an empty pass does.
-        if recover::frees_by_hand(slot.painted.is_some(), slot.renderer.is_some())
-            && let (Some(state), Some(renderer)) = (&gpu.state, &mut slot.renderer)
-        {
+        if recover::frees_by_hand(slot.painted.is_some(), slot.renderer.is_some()) {
+            let ctx = slot.session.ctx().clone();
             let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
-            upload(state, renderer, &output.textures_delta);
-            for texture in &output.textures_delta.free {
-                renderer.free_texture(texture);
-            }
+            apply(gpu, slot, &output.textures_delta);
             output.textures_delta.clear();
+            let_go(gpu, slot);
+        }
+    }
+}
+
+/// A surface off the screen holds no emoji sheet, tens of megabytes of it: the next frame
+/// loads it again. No pass is run, which would take the focus and close what is open.
+fn let_go(gpu: &Gpu, slot: &mut Slot) {
+    let ctx = slot.session.ctx().clone();
+    crate::emoji_art::forget(&ctx);
+    let mut delta = ctx.tex_manager().write().take_delta();
+    apply(gpu, slot, &delta);
+    delta.clear();
+}
+
+/// Takes the pictures a pass made and freed to the surface's renderer.
+fn apply(gpu: &Gpu, slot: &mut Slot, textures: &egui::TexturesDelta) {
+    if let (Some(state), Some(renderer)) = (&gpu.state, &mut slot.renderer) {
+        upload(state, renderer, textures);
+        for texture in &textures.free {
+            renderer.free_texture(texture);
         }
     }
 }

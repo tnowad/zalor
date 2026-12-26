@@ -525,7 +525,8 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   app lock set, nor for a hidden chat. Messages, stickers, pictures, voice messages (playing and
   recording), videos, files, polls and the rest of the composer work in it; picks made there are
   saved. What only the main window draws (calls, a new group, reporting or deleting a chat,
-  another chat) opens the app there; a call asks first. A known gap: a bubble takes no pictures or
+  another chat) opens the app there; a call asks first. A collapsed bubble holds no video player and no
+  emoji sheet: a video goes on from its place, paused, and the sheet is loaded again. A known gap: a bubble takes no pictures or
   files from the keyboard, the clipboard or a drag. The keyboard is not offered picture input,
   nothing accepts a drag, and pasting a picture says to do it in the app. Where the chat cannot be drawn, or with "simple bubbles"
   chosen, a small native view shows the newest lines.
