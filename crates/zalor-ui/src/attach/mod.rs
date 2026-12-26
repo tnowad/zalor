@@ -764,6 +764,32 @@ impl AttachUi {
         }
     }
 
+    /// "Send contact": friends as cards, or on Android a phone contact as text.
+    fn contacts_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let Some((conv, picker)) = &mut self.contacts else {
+            return;
+        };
+        match picker.show(ctx, core.state()) {
+            ContactOutcome::Open => {}
+            ContactOutcome::Cancel => self.contacts = None,
+            #[cfg(any(target_os = "android", test))]
+            ContactOutcome::FromPhone => {
+                crate::shell::phone::pick_contact_for(core.state(), conv);
+                self.contacts = None;
+            }
+            ContactOutcome::Send(users) => {
+                let conv = conv.clone();
+                self.contacts = None;
+                for user in users {
+                    let cmd = core
+                        .state_mut()
+                        .send_contact_card(&conv, &user, time_fmt::now());
+                    core.dispatch_all(cmd);
+                }
+            }
+        }
+    }
+
     fn dialogs_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
         if let Some((conv, picker)) = &mut self.docs {
             if let Some(cloud) = picker.wants_history(core.state())
@@ -788,22 +814,7 @@ impl AttachUi {
         self.scanner_ui(ctx, core);
         #[cfg(not(target_arch = "wasm32"))]
         self.video_edit_ui(ctx, core);
-        if let Some((conv, picker)) = &mut self.contacts {
-            match picker.show(ctx, core.state()) {
-                ContactOutcome::Open => {}
-                ContactOutcome::Cancel => self.contacts = None,
-                ContactOutcome::Send(users) => {
-                    let conv = conv.clone();
-                    self.contacts = None;
-                    for user in users {
-                        let cmd = core
-                            .state_mut()
-                            .send_contact_card(&conv, &user, time_fmt::now());
-                        core.dispatch_all(cmd);
-                    }
-                }
-            }
-        }
+        self.contacts_ui(ctx, core);
         if let Some((conv, dialog)) = &mut self.bank {
             match dialog.show(ctx, core.state(), &self.prefs.bank_accounts) {
                 BankOutcome::Open => {}

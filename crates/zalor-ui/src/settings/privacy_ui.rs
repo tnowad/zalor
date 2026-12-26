@@ -120,6 +120,8 @@ pub(crate) fn privacy(
         return;
     }
     crate::e2ee_setup_ui::card(ui, state);
+    #[cfg(any(target_os = "android", test))]
+    crate::shell::phone::screens::documents_setting(ui);
     let settings = state.privacy();
     let editable = settings.loaded() && !settings.busy();
     if let Some(error) = settings.error() {
