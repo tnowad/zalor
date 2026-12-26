@@ -18,7 +18,6 @@ import android.util.Log;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -90,8 +89,6 @@ final class HeadWindow {
     private boolean added;
     private boolean drawn;
     private String inAppLabel = "";
-    /** Something is open inside the chat, the call question for one. */
-    private boolean asking;
     private boolean receiving;
     private boolean released;
     private Object back;
@@ -221,11 +218,6 @@ final class HeadWindow {
                 if (!released) {
                     owner.openInApp(conv);
                 }
-            }
-
-            @Override
-            public void backChanged(boolean can) {
-                asking = can;
             }
 
             @Override
@@ -470,19 +462,6 @@ final class HeadWindow {
                 catchBack(false);
             }
             super.onDetachedFromWindow();
-        }
-
-        /**
-         * While something is open in the chat (the question before a call is one), a window
-         * over any part of the panel is enough: it could hide what is being asked.
-         */
-        @Override
-        public boolean onFilterTouchEventForSecurity(MotionEvent event) {
-            if (asking && Build.VERSION.SDK_INT >= 29
-                    && (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0) {
-                return false;
-            }
-            return super.onFilterTouchEventForSecurity(event);
         }
 
         @Override

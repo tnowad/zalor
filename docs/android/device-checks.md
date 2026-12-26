@@ -172,9 +172,9 @@ Settings, Notifications, "Chat heads over other apps". Use an install from the A
 | H21 | In an opened head: tap the microphone; open the emoji panel and press Back; play a voice message and a video, then close the head | The head closes and zalor opens on that chat to record. Back closes the panel first, then the head. Sound stops with the head. |
 | H22 | Float two or three chats, leave zalor | Each head shows, one under another. |
 | H23 | Open a head, Attach, press Home on the picker; then tap a head | The small heads stay over the picker and the home screen; the tap gives up the picker and opens the chat. Later heads open as usual. |
-| H24 | From an opened head attach several large files, and save a large file to a chosen place | All arrive; no "refused" or "could not save" message. |
+| H24 | From an opened head attach several large files, and save a large file to a chosen place, leaving the head open. Then attach a large file and close the head while it is still copying | With the head open all arrive. Closed early, the picked files are not sent and nothing says so. A head shows no "saved", "failed" or "too large" notice; look for those in zalor. |
 | H25 | Heads for new direct messages on, three heads, the oldest open; have a fourth chat write | The open chat stays; another head goes. |
-| H26 | With a screen-filter or floating-button app over an opened head, tap the panel, then start a call from the chat | Touches on a covered spot do nothing; while the call question is up, a covering window blocks it (Android 10+). |
+| H26 | With a screen-filter or floating-button app over an opened head, tap the panel; then tap call in the head | Touches on a covered spot do nothing. Calling opens zalor, which asks first. |
 
 ## Sending back a report
 
