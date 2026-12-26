@@ -222,3 +222,16 @@ fn the_first_widgets_names_are_deleted() {
         .expect("HomeSurfaces.attach");
     assert!(attach.contains(r#"deleteSharedPreferences("widget")"#));
 }
+
+/// Telecom shows the name on car kits and watches: it gets one only where the ringing
+/// notification would, whether the call rings or already runs.
+#[test]
+fn the_system_is_told_a_name_only_where_it_may_be_shown() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/CallNotify.java");
+    for told in ["CallTelecom.ringing(", "CallTelecom.running("] {
+        let (_, rest) = java.split_once(told).expect(told);
+        let call = rest.split_once(';').expect("a statement").0;
+        assert!(call.contains(r#"named(false) ? name : "Zalo""#), "{told}");
+    }
+}
