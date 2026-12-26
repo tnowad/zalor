@@ -580,11 +580,14 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   is off or the account has a passcode (a sideloaded app also needs Auto's "Unknown sources"; no
   reply without unlocking). Files on the way while zalor is in the background show one progress
   notification with Cancel, naming no file or chat; a backup or restore shows there too, without a
-  size or Cancel. A photo's notification shows as words at
-  once and takes its thumbnail when it has arrived (the fetch and the hosts of the screens, four
-  at a time, without a second sound), through a copy under `cache/shared/out/notify` that goes
-  with the notification and at sign-out. No picture for a photo that disappears, a chat with
-  sharing blocked, a hidden chat, without message previews or with an app lock. A message that is recalled, deleted or disappears leaves the notification,
+  size or Cancel. A notification shows as words at once
+  and takes its pictures when they have arrived (the fetch and the hosts of the screens, twelve
+  at a time, a minute at most, without a second sound): a photo message's thumbnail, through a
+  copy under `cache/shared/out/notify` that goes with the notification and at sign-out, the
+  chat's picture and each sender's, with initials or a group's composite meanwhile or where
+  there is none (`zalor_ui::notify_faces`, `Faces.java`). The conversation's shortcut and bubble
+  use the chat's. No thumbnail of a photo that disappears or of a chat with sharing blocked; no
+  picture at all of a hidden chat, without message previews or with an app lock. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history
   (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles.

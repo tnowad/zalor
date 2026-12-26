@@ -1,6 +1,7 @@
 //! The notifications of messages, and what their buttons report back. Nothing here logs
 //! message text.
 
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -13,6 +14,7 @@ use zalor_ui::i18n;
 use zalor_ui::mobile_notify::{
     self, Channel, ConversationSettings, Post, Transfers, Unsent, Withdrawn,
 };
+use zalor_ui::notify_faces;
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::{MessageNotice, ShellRequest, ShellStatus};
 
@@ -22,11 +24,21 @@ pub(super) fn arrived(mut notice: MessageNotice, status: &ShellStatus) {
     let Some((model, ..)) = model() else {
         return;
     };
-    let (pending, account) = {
+    let app_locks = hub(|h| h.prefs.app_lock.clone());
+    let (pending, account, faces) = {
         let core = model.lock();
         let state = core.state();
         let account = state.account().map(|a| a.user_id.as_str().to_owned());
-        (state.pending_mute_updates().to_vec(), account)
+        // With an app lock no picture: it would stay readable after the lock engages.
+        let app_lock = account
+            .as_deref()
+            .is_none_or(|uid| app_locks.get(uid).is_some());
+        let faces = notify_faces::faces(state, &notice, app_lock);
+        if app_lock {
+            notice.picture = None;
+            notice.avatar_url = None;
+        }
+        (state.pending_mute_updates().to_vec(), account, faces)
     };
     let (now_ms, minute) = notify_rules::local_now();
     let locked = zalor_ui::app_lock_ui::is_locked();
@@ -42,29 +54,47 @@ pub(super) fn arrived(mut notice: MessageNotice, status: &ShellStatus) {
             return None;
         }
         let preview = notify_rules::shows_preview(&h.prefs.notify, notice.group);
-        // With an app lock no picture: it would stay readable after the lock engages.
-        if account
-            .as_deref()
-            .is_none_or(|uid| h.prefs.app_lock.get(uid).is_some())
-        {
-            notice.picture = None;
-        }
         let silent = !h.prefs.notify.sound;
-        Some((
-            h.board.push(notice, preview, locked, Instant::now()),
-            silent,
-        ))
+        let mut post = h.board.push(notice, preview, locked, Instant::now());
+        h.board.set_faces(&mut post, faces);
+        Some((post, silent))
     });
     if let Some((post, silent)) = post {
-        // The words at once; the picture follows.
+        // The words at once; the pictures follow.
         show(&post, silent);
         if !matches!(post.channel, Channel::Reminder | Channel::Reaction) {
             super::heads::arrived(&post.conv);
         }
-        if let Some(url) = post.lines.last().and_then(|l| l.picture.clone()) {
+        for url in wanted_pictures(&post) {
             want_picture(&url);
         }
     }
+}
+
+/// The pictures `post` shows that are not on disk: the newest line's photo and the faces.
+fn wanted_pictures(post: &Post) -> Vec<String> {
+    let photo = post.lines.last().and_then(|l| l.picture.clone());
+    let chat = match &post.face {
+        Some(face) => face.missing(&on_disk),
+        None => post
+            .avatar_url
+            .iter()
+            .filter(|url| notify_faces::cached(url, &on_disk).is_none())
+            .map(|url| notify_faces::thumb(url))
+            .collect(),
+    };
+    let senders = post
+        .lines
+        .iter()
+        .rev()
+        .filter_map(|l| l.sender_face.as_ref())
+        .flat_map(|s| s.avatar.missing(&on_disk));
+    photo.into_iter().chain(chat).chain(senders).collect()
+}
+
+/// The file of the picture at `url` in the picture cache.
+pub(super) fn on_disk(url: &str) -> Option<String> {
+    zalor_backend::real::cached_picture_path(url).and_then(|path| path.to_str().map(str::to_owned))
 }
 
 /// Fetches a thumbnail the way the screens do: the same hosts, the same cache.
@@ -84,12 +114,19 @@ fn want_picture(url: &str) {
     pictures_arrived();
 }
 
-/// Adds the pictures that are here to their notifications, without a sound.
+/// Adds the pictures that are here to their notifications, without a sound. A notification
+/// that was dismissed or read meanwhile is no longer on the board and stays away.
 pub(super) fn pictures_arrived() {
-    let waiting = hub(|h| h.pictures.waiting());
+    let waiting = hub(|h| {
+        h.pictures.expire(Instant::now());
+        h.pictures.waiting()
+    });
     let Some((model, ..)) = model().filter(|_| !waiting.is_empty()) else {
         return;
     };
+    // Each notification is shown once however many of its pictures are here: the system
+    // drops updates that come too fast.
+    let mut again = BTreeMap::new();
     for url in waiting {
         let held = match model.lock().state().media(&url) {
             Some(Media::Pending) => continue,
@@ -106,24 +143,29 @@ pub(super) fn pictures_arrived() {
         });
         let posts = hub(|h| {
             h.pictures.done(&url);
-            let silent = !h.prefs.notify.sound;
-            h.board
-                .with_picture(&url)
-                .into_iter()
-                .map(|post| (post, silent))
-                .collect::<Vec<_>>()
+            h.board.with_picture(&url)
         });
-        // Muted since the words were shown: leave that notification as it is.
-        if zalor_ui::home_view::muted(notify_rules::local_now().0) {
-            continue;
-        }
         let Some(bytes) = bytes.filter(|b| b.len() <= MAX_PICTURE_BYTES) else {
             continue;
         };
-        for (post, silent) in posts {
-            give_picture(&post.conv, &url, &bytes);
-            show(&post, silent);
+        for post in posts {
+            if post
+                .lines
+                .iter()
+                .any(|l| l.picture.as_deref() == Some(url.as_str()))
+            {
+                give_picture(&post.conv, &url, &bytes);
+            }
+            again.insert(post.conv.clone(), post);
         }
+    }
+    // Muted since the words were shown: leave the notifications as they are.
+    if zalor_ui::home_view::muted(notify_rules::local_now().0) {
+        return;
+    }
+    let silent = hub(|h| !h.prefs.notify.sound);
+    for post in again.into_values() {
+        show(&post, silent);
     }
 }
 
@@ -204,13 +246,15 @@ fn show(post: &Post, silent: bool) {
         let times: Vec<i64> = post.lines.iter().map(|l| l.ts_ms).collect();
         let array = JLongArray::new(env, times.len())?;
         array.set_region(env, 0, &times)?;
-        // Only a picture already on disk: a notification fetches nothing.
-        let avatar = post
-            .avatar_url
-            .as_deref()
-            .and_then(zalor_backend::real::cached_picture_path)
-            .and_then(|path| path.to_str().map(str::to_owned))
-            .unwrap_or_default();
+        // What is on disk now; the rest is fetched and shown after.
+        let avatar = match &post.face {
+            Some(face) => face.draw(&on_disk),
+            None => post
+                .avatar_url
+                .as_deref()
+                .and_then(|url| notify_faces::cached(url, &on_disk))
+                .unwrap_or_default(),
+        };
         let avatar = env.new_string(avatar)?;
         let channel = match post.channel {
             Channel::Direct => 0,
@@ -228,6 +272,17 @@ fn show(post: &Post, silent: bool) {
             .collect();
         let pictures: Vec<&str> = pictures.iter().map(String::as_str).collect();
         let pictures = strings(env, &pictures)?;
+        let senders_of = post.lines.iter().map(|l| l.sender_face.as_ref());
+        let faces: Vec<String> = senders_of
+            .clone()
+            .map(|s| s.map_or_else(String::new, |s| s.avatar.draw(&on_disk)))
+            .collect();
+        let faces: Vec<&str> = faces.iter().map(String::as_str).collect();
+        let faces = strings(env, &faces)?;
+        let people: Vec<&str> = senders_of
+            .map(|s| s.map_or("", |s| s.key.as_str()))
+            .collect();
+        let people = strings(env, &people)?;
         // The system takes it down by itself when all of it has disappeared, app or no app.
         let timeout = post.gone_at().map_or(0, |at| {
             at.saturating_sub(notify_rules::local_now().0).max(1)
@@ -236,7 +291,7 @@ fn show(post: &Post, silent: bool) {
             object,
             jni_str!("show"),
             jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z[Ljava/lang/String;Ljava/lang/String;)V"
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)V"
             ),
             &[
                 JValue::Object(&conv),
@@ -255,6 +310,8 @@ fn show(post: &Post, silent: bool) {
                 JValue::Object(&like),
                 JValue::Bool(mobile_notify::show_in_car()),
                 JValue::Object(&pictures),
+                JValue::Object(&faces),
+                JValue::Object(&people),
                 JValue::Object(&account),
             ],
         )?;
@@ -316,11 +373,7 @@ fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
 
 /// "Sound and priority" of a chat: the system's settings for it. Runs with the model locked.
 pub(super) fn open_settings(chat: &ConversationSettings<'_>) {
-    let avatar = chat
-        .avatar_url
-        .and_then(zalor_backend::real::cached_picture_path)
-        .and_then(|path| path.to_str().map(str::to_owned))
-        .unwrap_or_default();
+    let avatar = chat.avatar.draw(&on_disk);
     call_java("conversationSettings", |env, object| {
         let conv = env.new_string(chat.conv.as_str())?;
         let name = env.new_string(chat.name)?;

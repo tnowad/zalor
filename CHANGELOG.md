@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Pictures in Android notifications
+
+- A group's message notification shows each sender's photo and the group's picture (or the
+  composite or initials the chat list shows), not the app's icon and a grey letter. A photo that
+  is not on the device yet is fetched and added without a second sound.
+
 ### Linux tray on old X11 bars (not tried in i3bar or Polybar)
 
 - On an X11 session with no `StatusNotifierItem` host, zalor shows an `XEmbed` tray icon with the

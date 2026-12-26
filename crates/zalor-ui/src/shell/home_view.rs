@@ -34,6 +34,8 @@ pub struct HomeChat {
     /// The last message, only where the user asked for text in widgets.
     pub text: Option<String>,
     pub avatar_url: Option<String>,
+    /// The picture as the chat list draws it.
+    pub face: crate::notify_faces::Avatar,
     pub group: bool,
 }
 
@@ -143,6 +145,7 @@ pub fn home_with(
         time_ms: c.last_activity.millis(),
         text: text.then(|| preview(state, c)).flatten(),
         avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
+        face: crate::notify_faces::Avatar::chat(c),
         group: c.is_group(),
     };
     home.chats = visible
@@ -195,6 +198,7 @@ pub fn pinnable(state: &State, conv: &ConvId, passcode: bool) -> Option<HomeChat
         time_ms: 0,
         text: None,
         avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
+        face: crate::notify_faces::Avatar::chat(c),
         group: c.is_group(),
     })
 }

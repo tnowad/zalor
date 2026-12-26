@@ -48,10 +48,16 @@ final class Shortcuts {
 
     private Shortcuts() {}
 
-    /** A picture from the app's own cache, decoded small; null if it cannot be read. */
+    /**
+     * A picture from the app's own cache, decoded small, or the initials or group composite
+     * Rust asks for (Faces); null if it cannot be read.
+     */
     static Bitmap picture(String path) {
         if (path.isEmpty()) {
             return null;
+        }
+        if (path.indexOf('\t') >= 0) {
+            return Faces.draw(path);
         }
         BitmapFactory.Options size = new BitmapFactory.Options();
         size.inJustDecodeBounds = true;

@@ -386,6 +386,7 @@ mod testing {
             conv_name: format!("Nhóm {conv}"),
             group: conv.starts_with('g'),
             sender_name: "Lan".into(),
+            sender: None,
             preview: text.into(),
             ts: Timestamp(0),
             request: false,

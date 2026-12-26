@@ -65,6 +65,7 @@ fn plain_notice(conv: ConvId, text: String, at: Timestamp) -> MessageNotice {
         conv_name: "zalor".to_owned(),
         group: false,
         sender_name: t("model.reminder").to_owned(),
+        sender: None,
         preview: text,
         ts: at,
         request: false,

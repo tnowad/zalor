@@ -227,13 +227,6 @@ fn give_home(home: &Home, asked: &[String]) {
     }
 }
 
-/// A picture already on disk, or nothing: the home screen fetches none.
-fn picture(url: Option<&str>) -> String {
-    url.and_then(zalor_backend::real::cached_picture_path)
-        .and_then(|path| path.to_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
 fn chat_json(chat: &HomeChat) -> Value {
     json!({
         "conv": chat.conv.as_str(),
@@ -241,7 +234,8 @@ fn chat_json(chat: &HomeChat) -> Value {
         "unread": chat.unread,
         "time": chat.time_ms,
         "text": chat.text.as_deref().unwrap_or_default(),
-        "avatar": picture(chat.avatar_url.as_deref()),
+        // From what is on disk: the home screen fetches nothing.
+        "avatar": chat.face.draw(&super::messages::on_disk),
         "group": chat.group,
     })
 }

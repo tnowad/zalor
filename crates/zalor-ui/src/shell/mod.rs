@@ -17,6 +17,7 @@ pub mod jni_policy;
 pub(crate) mod media_session;
 pub mod mobile_notify;
 pub mod mute;
+pub mod notify_faces;
 pub mod notify_rules;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod phone;
@@ -412,6 +413,8 @@ pub struct MessageNotice {
     pub conv_name: String,
     pub group: bool,
     pub sender_name: String,
+    /// Who wrote or reacted, for their picture.
+    pub sender: Option<zalor_model::UserId>,
     /// One line of text ([`zalor_model::MessageBody::preview_text`]).
     pub preview: String,
     pub ts: Timestamp,
@@ -687,6 +690,7 @@ impl PendingNotice {
             conv_name: conversation.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
             group,
             sender_name,
+            sender: Some(self.sender),
             preview: self.preview,
             ts: self.ts,
             conv: self.conv,

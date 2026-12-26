@@ -15,6 +15,7 @@ use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
 use crate::mute::MuteList;
+use crate::notify_faces::{Avatar, Faces, Sender};
 use crate::notify_rules::NO_CHAT;
 use crate::notify_rules::{Toast, newly_read};
 use crate::shell::{MessageNotice, NoticeKind, ShellStatus};
@@ -79,7 +80,7 @@ pub fn set_show_in_car(on: bool) {
 pub struct ConversationSettings<'a> {
     pub conv: &'a ConvId,
     pub name: &'a str,
-    pub avatar_url: Option<&'a str>,
+    pub avatar: &'a Avatar,
     pub group: bool,
 }
 
@@ -244,6 +245,8 @@ pub struct Line {
     pub likeable: bool,
     /// The thumbnail of the line's photo, where the notification may show it.
     pub picture: Option<String>,
+    /// Who wrote it, where their picture may show.
+    pub sender_face: Option<Sender>,
 }
 
 /// Which notification channel a post belongs to, so that each kind can be set up by itself in
@@ -282,6 +285,9 @@ pub struct Post {
     pub channel: Channel,
     /// The conversation's picture; none where the chat is not named.
     pub avatar_url: Option<String>,
+    /// The conversation's picture as the app draws it, where the chat is named
+    /// ([`Board::set_faces`]); it takes the place of `avatar_url`.
+    pub face: Option<Avatar>,
     /// The chat is named and its text shown: it may get a shortcut and a bubble.
     pub named: bool,
     /// The message "Like" reacts to: the newest line's, where there is one and actions are on.
@@ -395,7 +401,7 @@ impl Board {
         } else {
             Channel::Direct
         };
-        let avatar_url = notice.avatar_url.clone().filter(|_| !hidden);
+        let avatar_url = notice.avatar_url.clone().filter(|_| !hidden && preview);
         let likeable =
             !hidden && matches!(channel, Channel::Direct | Channel::Group | Channel::Mention);
         let (msg, expires_ms) = (notice.msg.clone(), notice.expires_ms);
@@ -433,6 +439,7 @@ impl Board {
             expires_ms,
             likeable,
             picture,
+            sender_face: None,
         });
         while thread.lines.len() > MAX_LINES {
             thread.lines.pop_front();
@@ -452,11 +459,36 @@ impl Board {
             alert,
             channel,
             avatar_url,
+            face: None,
             named: !hidden && !request && !no_chat && preview,
             like: None,
         };
         thread.post = Some(post.clone());
         thread.shown(post)
+    }
+
+    /// Gives the newest line of `post`, and the conversation, their pictures. Only a
+    /// notification that names the chat has any: otherwise, and without `faces` (an app lock),
+    /// every one it held is forgotten.
+    pub fn set_faces(&mut self, post: &mut Post, faces: Option<Faces>) {
+        let Some(thread) = self.threads.get_mut(&post.conv) else {
+            return;
+        };
+        if let Some(faces) = faces.filter(|_| post.named) {
+            post.face = Some(faces.chat);
+            if let Some(line) = thread.lines.back_mut() {
+                line.sender_face = faces.sender;
+            }
+        } else {
+            post.face = None;
+            for line in &mut thread.lines {
+                line.sender_face = None;
+            }
+        }
+        post.lines = thread.lines.iter().cloned().collect();
+        if let Some(kept) = &mut thread.post {
+            kept.face.clone_from(&post.face);
+        }
     }
 
     /// The notifications that show the picture at `url`, to be shown again now that it is
@@ -465,7 +497,14 @@ impl Board {
     pub fn with_picture(&self, url: &str) -> Vec<Post> {
         self.threads
             .values()
-            .filter(|t| t.lines.iter().any(|l| l.picture.as_deref() == Some(url)))
+            .filter(|t| {
+                let chat = t.post.as_ref().and_then(|p| p.face.as_ref());
+                chat.is_some_and(|face| face.uses(url))
+                    || t.lines.iter().any(|l| {
+                        l.picture.as_deref() == Some(url)
+                            || l.sender_face.as_ref().is_some_and(|s| s.avatar.uses(url))
+                    })
+            })
             .filter_map(|t| {
                 let post = t.post.clone()?;
                 Some(t.shown(Post {
@@ -547,8 +586,9 @@ pub fn like(state: &mut State, conv: &ConvId, msg: &MsgId) -> Option<Command> {
 
 // ---- the pictures notifications wait for --------------------------------------------------------
 
-/// How many thumbnails are fetched for notifications at a time.
-const MAX_PICTURES: usize = 4;
+/// How many thumbnails are fetched for notifications at a time: a photo, the faces of the
+/// senders of the lines and of a group's composite.
+const MAX_PICTURES: usize = 12;
 /// A picture that has not arrived by then is not waited for any more.
 const PICTURE_WAIT: Duration = Duration::from_secs(60);
 
@@ -566,6 +606,12 @@ impl Pictures {
             self.0.push((url.to_owned(), now));
         }
         wanted
+    }
+
+    /// Stops waiting for what did not come in time.
+    pub fn expire(&mut self, now: Instant) {
+        self.0
+            .retain(|(_, since)| now.duration_since(*since) < PICTURE_WAIT);
     }
 
     #[must_use]
@@ -767,6 +813,7 @@ mod tests {
             conv_name: "Nhóm".into(),
             group: true,
             sender_name: "Lan".into(),
+            sender: None,
             preview: text.into(),
             ts: Timestamp(1),
             request: false,
