@@ -13,6 +13,7 @@ use crate::idle_lock::MADE_UP_NOW;
 use crate::model::SharedModel;
 use crate::ui_tests::perf_tests::{Bench, big_conv, model_with};
 use crate::ui_tests::support::texts;
+use crate::voice;
 
 const SECRET: &str = "dong tin rieng tu";
 const MIN: i64 = 60_000;
@@ -493,4 +494,146 @@ fn a_window_left_behind_a_surface_does_not_save_its_older_draft() {
     assert!(newest.contains("moi"), "{newest}");
     window.frame(vec![Event::WindowFocused(false)]);
     assert_eq!(saved(&model), newest);
+}
+
+const CLIP: &str = "https://voice.example/clip";
+
+fn voice_message() -> ClientEvent {
+    ClientEvent::MessageReceived {
+        conv: big_conv(),
+        message: IncomingMessage {
+            server_id: MsgId::new("voice1"),
+            local_id: None,
+            sender: UserId::new("u1"),
+            ts: Timestamp(1_800_000_000_500),
+            body: MessageBody::Attachment(zalor_model::Attachment {
+                kind: zalor_model::AttachmentKind::Voice,
+                url: Some(CLIP.into()),
+                ..Default::default()
+            }),
+            reactions: zalor_model::Reactions::default(),
+        },
+    }
+}
+
+/// A surface showing its chat while the chat's voice message plays in it.
+fn playing(model: &SharedModel) -> Surface {
+    says_unlocked();
+    model.lock().apply(voice_message());
+    let mut surface = surface(model, &published(&AppPrefs::default()));
+    surface.settled();
+    voice::play_silence(&surface.ctx, &big_conv(), CLIP);
+    surface.frame(Vec::new(), true);
+    assert!(voice::plays(CLIP), "a frame of its chat stopped it");
+    surface
+}
+
+fn stops(by: impl FnOnce(&SharedModel, &mut Surface)) {
+    let (model, _commands) = model();
+    let mut surface = playing(&model);
+    by(&model, &mut surface);
+    assert!(!voice::plays(CLIP));
+}
+
+#[test]
+fn voice_stops_when_its_surface_leaves_the_screen_or_is_closed() {
+    stops(|_, surface| surface.core.out_of_sight());
+    stops(|model, surface| {
+        let other = SurfaceCore::new(model.clone(), big_conv(), None, surface.prefs.clone());
+        drop(std::mem::replace(&mut surface.core, other));
+    });
+}
+
+#[test]
+fn voice_stops_when_its_chat_may_not_be_shown() {
+    // A lock engaged.
+    stops(|_, surface| {
+        app_lock_ui::cover_from_start(&passcode());
+        surface.frame(Vec::new(), true);
+    });
+    // A lock set, the app still unlocked.
+    stops(|_, surface| {
+        surface.prefs.publish(&AppPrefs {
+            app_lock: std::sync::Arc::new(passcode()),
+            ..AppPrefs::default()
+        });
+        surface.frame(Vec::new(), true);
+    });
+    // Hidden.
+    stops(|model, surface| {
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(vec![big_conv()])));
+        surface.frame(Vec::new(), true);
+    });
+    // Signed out.
+    stops(|model, surface| {
+        model.lock().apply(ClientEvent::LoggedOut { reason: None });
+        surface.frame(Vec::new(), true);
+    });
+}
+
+#[test]
+fn voice_stops_for_a_recall_and_for_a_call() {
+    stops(|model, surface| {
+        model.lock().apply(ClientEvent::MessageRecalled {
+            conv: big_conv(),
+            msg: MsgId::new("voice1"),
+        });
+        surface.frame(Vec::new(), true);
+    });
+    stops(|model, surface| {
+        let commands = model.lock().state_mut().start_call(&big_conv());
+        assert!(model.lock().state().call().is_some(), "{commands:?}");
+        surface.frame(Vec::new(), true);
+    });
+}
+
+#[test]
+fn voice_of_another_chat_goes_on() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    voice::play_silence(&surface.ctx, &ConvId::new("elsewhere"), CLIP);
+    surface.frame(Vec::new(), true);
+    surface.core.out_of_sight();
+    assert!(voice::plays(CLIP));
+}
+
+#[test]
+fn a_surface_frame_leaves_the_window_its_background_audio_signals() {
+    use crate::voice_remote;
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    let mut player = zalor_audio::Player::new(Box::new(zalor_audio::FakeOutput::default()));
+    let pcm = zalor_audio::Pcm {
+        rate: 1000,
+        channels: 1,
+        samples: vec![0.0; 10],
+    };
+    player.load(pcm.clone());
+    // The signals are the process's, and a window of another test running beside this one takes
+    // them too. A surface that takes them does so on every try.
+    for _ in 0..20 {
+        voice_remote::hand_back(voice_remote::HandBack {
+            account: model.lock().state().account().unwrap().user_id.clone(),
+            conv: big_conv(),
+            url: CLIP.into(),
+            pcm: std::sync::Arc::new(pcm.clone()),
+            audio: player.remote().expect("loaded"),
+        });
+        voice_remote::ask_next();
+        voice_remote::left_alone();
+        surface.frame(Vec::new(), true);
+        let back = voice_remote::take_hand_back().is_some();
+        let next = voice_remote::take_next();
+        let left = voice_remote::take_left();
+        if back && next && left {
+            return;
+        }
+    }
+    panic!("the surface took what is the window's");
 }

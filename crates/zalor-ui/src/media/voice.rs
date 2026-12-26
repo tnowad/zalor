@@ -457,6 +457,41 @@ pub(crate) fn stop_if_gone(state: &zalor_model::State, conv: &zalor_model::ConvI
     });
 }
 
+/// Puts a deck on this thread that plays a long silence at `url`, as started from `conv`.
+#[cfg(test)]
+pub(crate) fn play_silence(ctx: &egui::Context, conv: &zalor_model::ConvId, url: &str) {
+    DECK.with(|cell| cell.borrow_mut().take());
+    DECK.with(|cell| {
+        let mut deck = Deck::new(
+            Box::new(zalor_audio::FakeOutput::default()),
+            Box::new(|| {}),
+        );
+        let pcm = Arc::new(Pcm {
+            rate: 1000,
+            channels: 1,
+            samples: vec![0.0; 600_000],
+        });
+        deck.entries.insert(
+            url.to_owned(),
+            Entry::Ready {
+                peaks: Vec::new(),
+                pcm: pcm.clone(),
+            },
+        );
+        set_drawing(ctx, conv);
+        deck.origin = Some(conv.clone());
+        deck.play_or_pause(url, &pcm);
+        assert!(deck.is_playing(url), "the fake output does not play");
+        *cell.borrow_mut() = Some(deck);
+    });
+}
+
+/// Whether this thread's deck is playing `url`.
+#[cfg(test)]
+pub(crate) fn plays(url: &str) -> bool {
+    DECK.with(|cell| cell.borrow().as_ref().is_some_and(|d| d.is_playing(url)))
+}
+
 /// Runs `f` on the UI thread's deck, made on first use.
 pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
     DECK.with(|cell| {

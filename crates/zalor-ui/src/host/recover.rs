@@ -62,3 +62,7 @@ pub(crate) fn after_present(failures: &mut u32, present: Present) -> Next {
 pub(crate) fn frees_by_hand(on_screen: bool, has_textures: bool) -> bool {
     !on_screen && has_textures
 }
+
+#[cfg(test)]
+#[path = "recover_tests.rs"]
+mod tests;
