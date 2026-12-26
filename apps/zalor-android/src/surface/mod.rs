@@ -159,6 +159,19 @@ impl SurfaceSink for View {
         });
     }
 
+    fn titled(&mut self, name: &str) {
+        self.call(|env, view| {
+            let name = env.new_string(name)?;
+            env.call_method(
+                view,
+                jni_str!("titled"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&name)],
+            )?;
+            Ok(())
+        });
+    }
+
     fn backable(&mut self, can: bool) {
         self.call(|env, view| {
             env.call_method(
@@ -206,6 +219,7 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpen<'loca
     view: JObject<'local>,
     conv: JString<'local>,
     account: JString<'local>,
+    window: bool,
 ) -> i64 {
     env.with_env(|env| {
         let conv = conv.try_to_string(env)?;
@@ -218,7 +232,7 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpen<'loca
             vm: env.get_java_vm()?,
             view: env.new_global_ref(&view)?,
         };
-        let id = host::open(&conv, account.as_deref(), Box::new(sink));
+        let id = host::open(&conv, account.as_deref(), window, Box::new(sink));
         Ok::<_, jni::errors::Error>(id.and_then(|id| i64::try_from(id).ok()).unwrap_or(0))
     })
     .resolve::<Quiet>()

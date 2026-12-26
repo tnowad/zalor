@@ -153,8 +153,9 @@ fn holds_recording(view: &mut ConversationView) -> bool {
 impl UiApp {
     /// Whether `conv` may have a window of its own now.
     fn may_pop_out(state: &State, conv: &ConvId) -> bool {
-        // The web and Android have one window.
-        cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+        // The web has one window; Android has more on a large screen only.
+        (cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+            || crate::host::windows::offered())
             && !state.is_hidden(conv)
             && !state.hidden_withheld()
             && state.conversation(conv).is_some()
@@ -162,13 +163,23 @@ impl UiApp {
 
     /// Moves `conv` into a window of its own. A hidden chat stays in the main window, behind
     /// its PIN.
-    pub(super) fn pop_out(&mut self, core: &mut ModelCore, conv: &ConvId) {
+    pub(crate) fn pop_out(&mut self, core: &mut ModelCore, conv: &ConvId) {
         if !Self::may_pop_out(core.state(), conv) {
             return;
         }
         // A recording stays where it is being made: ask about it first.
         if core.state().active() == Some(conv) && self.conversation.composer().has_recording() {
             self.conversation.composer_mut().ask_discard_recording();
+            return;
+        }
+        // Android's is a window of the system's, which draws the chat itself.
+        if crate::host::windows::offered() {
+            if let zalor_model::Session::SignedIn(account) = core.state().session() {
+                crate::host::windows::open(account.user_id.as_str(), conv);
+                if core.state().active() == Some(conv) {
+                    core.state_mut().close_conversation();
+                }
+            }
             return;
         }
         // Its history, as opening it here would ask for it. The main window then keeps what it

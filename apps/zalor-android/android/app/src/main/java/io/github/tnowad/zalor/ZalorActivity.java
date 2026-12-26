@@ -243,6 +243,16 @@ public class ZalorActivity extends NativeActivity {
         return vault;
     }
 
+    /** Called from the Rust thread (apps/zalor-android/src/chat_windows.rs). */
+    public boolean largeScreen() {
+        return getResources().getConfiguration().smallestScreenWidthDp >= 600;
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/chat_windows.rs). */
+    public void openChatWindow(String account, String conv) {
+        runOnUiThread(() -> ChatWindowActivity.open(this, account, conv));
+    }
+
     /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */
     public FileActions files() {
         return files;

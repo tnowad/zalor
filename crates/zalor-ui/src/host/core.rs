@@ -55,7 +55,12 @@ pub enum Shown {
 }
 
 /// The account whose chat may be drawn now.
-pub(super) fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result<String, Blocked> {
+pub(super) fn may_show(
+    state: &State,
+    prefs: &AppPrefs,
+    conv: &ConvId,
+    window: bool,
+) -> Result<String, Blocked> {
     if !app_lock_ui::is_known() {
         return Err(Blocked::NotReady);
     }
@@ -76,7 +81,9 @@ pub(super) fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result
     if state.is_hidden(conv) {
         return Err(Blocked::Hidden);
     }
-    if !prefs.app_lock.is_empty() {
+    // A window of its own follows the lock as the main window does; a bubble, which shows over
+    // other apps, is not offered at all.
+    if !window && !prefs.app_lock.is_empty() {
         return Err(Blocked::LockSet);
     }
     if crate::restored_lock::pending(user) {
@@ -95,6 +102,10 @@ fn next_id() -> SurfaceId {
 }
 
 /// One chat on a surface. The platform gives it input and a `Ui` to draw into.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one surface"
+)]
 pub struct SurfaceCore {
     id: SurfaceId,
     model: SharedModel,
@@ -112,6 +123,10 @@ pub struct SurfaceCore {
     open_app: bool,
     /// The host cannot ask for the microphone: recording is done in the app.
     mic_elsewhere: bool,
+    /// A chat window of the app, not a bubble.
+    window: bool,
+    /// What the window is to be called: the chat's name, or nothing while a passcode is set.
+    title: String,
     /// What Back would close here, as of the last frame.
     top: Option<Layer>,
 }
@@ -143,6 +158,8 @@ impl SurfaceCore {
             prepared: false,
             open_app: false,
             mic_elsewhere: false,
+            window: false,
+            title: String::new(),
             top: None,
         }
     }
@@ -210,6 +227,15 @@ impl SurfaceCore {
                     handoff::put(account, want);
                     self.open_app = true;
                 }
+                // A bubble is named by its notification.
+                let named = core.state().conversation(&self.conv).filter(|_| {
+                    self.window
+                        && self
+                            .given
+                            .as_ref()
+                            .is_some_and(|prefs| prefs.app_lock.is_empty())
+                });
+                self.title = named.map(|c| c.name.clone()).unwrap_or_default();
                 self.top = self.app.surface_top(&ctx, &mut core, &self.conv);
                 let change = self
                     .given
@@ -283,6 +309,18 @@ impl SurfaceCore {
         self.prefs.changed(change);
     }
 
+    /// Makes this a chat window of the app. Call before anything is drawn.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn set_window(&mut self) {
+        self.window = true;
+    }
+
+    /// What the window is to be called, as of the last frame.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
     /// Stops what this surface's chat sounds.
     pub(crate) fn silence(&mut self) {
         crate::voice::pause_from(&self.conv);
@@ -318,7 +356,7 @@ impl SurfaceCore {
 
     fn gate(&self, state: &State) -> Result<(String, u64, std::sync::Arc<AppPrefs>), Blocked> {
         let (revision, prefs) = self.prefs.read().ok_or(Blocked::NotReady)?;
-        let user = may_show(state, &prefs, &self.conv);
+        let user = may_show(state, &prefs, &self.conv, self.window);
         if let Some(had) = &self.account {
             let now = state.account().map(|a| a.user_id.as_str());
             if now != Some(had.as_str()) {

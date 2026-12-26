@@ -52,6 +52,7 @@ mod render;
     )
 )]
 mod session;
+pub(crate) mod windows;
 
 use std::sync::OnceLock;
 
@@ -64,6 +65,7 @@ pub(crate) use render::set_client;
 pub use render::{attach, close, detach, input, open, resize, simple_bubble, trim};
 #[cfg(target_os = "android")]
 pub use session::{Geometry, KeyboardCommand, SurfaceInput, SurfaceSink};
+pub use windows::{ChatWindows, set_chat_windows};
 #[cfg(target_os = "android")]
 pub use winit::platform::android::activity::ndk::native_window::NativeWindow;
 

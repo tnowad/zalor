@@ -528,6 +528,12 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   another chat) opens the app there; a call asks first. Pictures from the keyboard, pasted or
   dropped do not arrive in a bubble. Where the chat cannot be drawn, or with "simple bubbles"
   chosen, a small native view shows the newest lines.
+- **Chat windows** (`ChatWindowActivity`, `chat_windows.rs`), on screens 600 dp wide at the
+  smallest: "Open in new window" in a chat's menu, or Ctrl+Shift+O, opens the chat beside the app
+  in a window that can be resized; several chats can be side by side. A window is given the account
+  and chat ids only. It works with an app lock set and closes when the app locks, on sign-out, an
+  account switch or when its chat is hidden; screen protection is the app's, and with a passcode
+  set the window is not named in recent apps. Hidden chats are not offered.
 - **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
   (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
   `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,

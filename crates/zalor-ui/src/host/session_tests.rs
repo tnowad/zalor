@@ -54,6 +54,10 @@ impl SurfaceSink for Sink {
         self.say(format!("sounding {on}"));
     }
 
+    fn titled(&mut self, name: &str) {
+        self.say(format!("titled {name}"));
+    }
+
     fn open_app(&mut self) {
         self.say("open app".to_owned());
     }

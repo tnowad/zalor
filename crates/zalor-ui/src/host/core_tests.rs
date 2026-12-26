@@ -798,3 +798,75 @@ fn a_surface_loads_the_emoji_sheet_as_the_window_does() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+struct Windows(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::host::ChatWindows for Windows {
+    fn offered(&self) -> bool {
+        true
+    }
+    fn open(&self, account: &str, conv: &str) {
+        self.0.lock().unwrap().push(format!("{account} {conv}"));
+    }
+}
+
+#[test]
+fn a_chat_window_stays_with_a_lock_set_and_closes_when_it_engages() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let settings = AppPrefs {
+        app_lock: std::sync::Arc::new(passcode()),
+        ..AppPrefs::default()
+    };
+    let host = published(&settings);
+    let mut window = surface(&model, &host);
+    window.core.set_window();
+    window.settled();
+    assert_eq!(window.core.blocked(), None, "not offered with a lock set");
+    assert_eq!(window.core.title(), "", "named while a passcode is set");
+    app_lock_ui::cover_from_start(&passcode());
+    assert_eq!(window.core.blocked(), Some(Blocked::Locked));
+    assert!(Blocked::Locked.closes());
+}
+
+#[test]
+fn a_chat_window_is_named_and_never_shows_a_hidden_chat() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut window = surface(&model, &published(&AppPrefs::default()));
+    window.core.set_window();
+    window.settled();
+    assert!(!window.core.title().is_empty());
+    model
+        .lock()
+        .apply(ClientEvent::List(ListEvent::HiddenSet(vec![big_conv()])));
+    assert_eq!(window.core.blocked(), Some(Blocked::Hidden));
+}
+
+#[test]
+fn open_in_new_window_passes_the_ids_and_leaves_the_chat_to_it() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let asked = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+    crate::host::set_chat_windows(Box::new(Windows(asked.clone())));
+    assert!(crate::app::shortcuts::offered(
+        crate::app::shortcuts::Action::OpenWindow,
+        true
+    ));
+    let mut app = crate::app::UiApp::follower(model.clone());
+    let account = model.lock().state().account().unwrap().user_id.clone();
+    {
+        let mut core = model.lock();
+        let commands = core.state_mut().open_conversation(&big_conv());
+        core.dispatch_all(commands);
+        app.pop_out(&mut core, &big_conv());
+        assert_eq!(core.state().active(), None);
+        // A hidden chat stays behind its PIN.
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(vec![big_conv()])));
+        app.pop_out(&mut core, &big_conv());
+    }
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [format!("{} {}", account.as_str(), big_conv().as_str())]
+    );
+}

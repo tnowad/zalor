@@ -28,3 +28,29 @@ fn a_bubble_passes_on_that_memory_is_short() {
     assert!(trim.contains("TRIM_MEMORY_RUNNING_LOW"), "{trim}");
     assert!(trim.contains("chat.trim()"), "{trim}");
 }
+
+const WINDOW: &str =
+    include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ChatWindowActivity.java");
+const MANIFEST: &str = include_str!("../android/app/src/main/AndroidManifest.xml");
+
+/// A chat window is opened by the app only, told ids only, and protected before anything of
+/// the chat is drawn.
+#[test]
+fn a_chat_window_takes_ids_only_and_is_protected_first() {
+    let entry = MANIFEST
+        .split("android:name=\".ChatWindowActivity\"")
+        .nth(1)
+        .and_then(|rest| rest.split("/>").next())
+        .expect("the manifest entry");
+    assert!(entry.contains("android:exported=\"false\""), "{entry}");
+    assert_eq!(WINDOW.matches(".putExtra(").count(), 2);
+    assert!(WINDOW.contains("putExtra(Notify.EXTRA_CONV, conv)"));
+    assert!(WINDOW.contains("putExtra(Notify.EXTRA_ACCOUNT, account)"));
+    let create = WINDOW
+        .split("void onCreate(")
+        .nth(1)
+        .and_then(|rest| rest.split("@Override").next())
+        .expect("onCreate");
+    let protect = create.find("protect()").expect("protected");
+    assert!(protect < create.find("super.onCreate").expect("super"));
+}

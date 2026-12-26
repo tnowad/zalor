@@ -85,6 +85,8 @@ pub trait SurfaceSink: Send {
     fn backable(&mut self, can: bool);
     /// A voice message or video started or stopped playing here: audio focus follows it.
     fn sounding(&mut self, on: bool);
+    /// What the window is to be called; empty for the app's own name.
+    fn titled(&mut self, name: &str);
 }
 
 /// The surface's size, and how many pixels make a point.
@@ -109,6 +111,8 @@ pub(crate) struct Session {
     backable: bool,
     /// What [`SurfaceSink::sounding`] was last told.
     sounding: bool,
+    /// What [`SurfaceSink::titled`] was last told.
+    title: String,
     /// The finger that is also the pointer, and how many are down.
     primary: Option<i32>,
     fingers: u32,
@@ -139,6 +143,7 @@ impl Session {
             focused: false,
             backable: false,
             sounding: false,
+            title: String::new(),
             primary: None,
             fingers: 0,
             started: Instant::now(),
@@ -150,6 +155,11 @@ impl Session {
 
     pub(crate) fn ctx(&self) -> &Context {
         &self.ctx
+    }
+
+    /// A chat window of the app, not a bubble ([`SurfaceCore::set_window`]).
+    pub(crate) fn set_window(&mut self) {
+        self.core.set_window();
     }
 
     pub(crate) fn input(&mut self, input: SurfaceInput) {
@@ -327,6 +337,10 @@ impl Session {
         let on = self.core.sounds();
         if std::mem::replace(&mut self.sounding, on) != on {
             sink.sounding(on);
+        }
+        if self.title != self.core.title() {
+            self.core.title().clone_into(&mut self.title);
+            sink.titled(&self.title);
         }
         let can = self.core.can_go_back();
         if std::mem::replace(&mut self.backable, can) != can {

@@ -279,7 +279,8 @@ pub fn show_menu(
 ) {
     ui.set_min_width(190.0);
     // A hidden chat stays behind its PIN, in the main window.
-    if cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+    if (cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+        || crate::host::windows::offered())
         && !state.is_hidden(conv)
         && menu::entry(ui, icons::ARROW_SQUARE_OUT, t("list.open_window")).clicked()
     {
