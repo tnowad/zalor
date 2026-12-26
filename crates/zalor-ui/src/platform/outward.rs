@@ -8,6 +8,8 @@ use egui::{Rect, Ui};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Dragged {
     File(std::path::PathBuf),
+    /// Several files at once.
+    Files(Vec<std::path::PathBuf>),
     Text(String),
 }
 

@@ -844,6 +844,12 @@ impl UiApp {
         }
     }
 
+    /// Ends a reading aloud: what it reads may not be heard any more.
+    fn stop_reading(&mut self, ctx: &egui::Context) {
+        let hooks = self.desktop.as_mut().map(|d| d.hooks.as_mut());
+        crate::speech_ui::stop(ctx, hooks);
+    }
+
     /// What every screen needs, whichever is drawn.
     fn before_screen(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         let before = self.account.clone();
@@ -854,6 +860,7 @@ impl UiApp {
                 deck.pause();
                 deck.control(zalor_model::media_hub::MediaControl::Stop);
             });
+            self.stop_reading(ctx);
         }
         // The sign-in screens and the lock have it too, not only what comes after them.
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
@@ -920,6 +927,7 @@ impl UiApp {
         }
         if self.lock_gate(ui, &mut core) {
             self.call_tools_locked(ui.ctx(), &mut core);
+            self.stop_reading(ui.ctx());
             self.qr_scan.close_camera();
             // Text read from a picture is not kept behind the lock.
             crate::ocr::clear(ui.ctx());

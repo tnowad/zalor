@@ -288,10 +288,29 @@ done by `FileActions.java`). No storage permission is used.
   signing out drops it.
 - Settings, Data & storage, runs the desktop's jobs (`zalor-backend`, `storage.rs`): usage,
   clearing the cache and downloads, and removing other accounts' data.
-- Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
-  composer; a picture zalor itself copied is read from its own file, until the app's process
-  ends). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
-- A message's menu and the picture viewer say "Share" where the desktop says "Show in folder".
+- Copy goes to the system clipboard, marked sensitive. Paste (the keyboard's button or a hardware
+  Ctrl+V) takes text, and pictures and files: one still picture becomes a chip in the composer,
+  anything else is asked about before it is sent. A picture zalor itself copied is read from its
+  own file, until the app's process ends.
+- Pictures, GIFs and stickers from the keyboard go the same way (`platform/inserted.rs`). A GIF
+  up to 3 MB goes as a GIF, an animated WebP is made into one (up to 640 px and 150 frames), and
+  other moving or oversized pictures go unchanged as files. What waits longer than ten seconds for
+  its chat is dropped.
+- Something dragged over a row of the chat list lights it up, and dropping there ticks that chat
+  in the "Send to..." dialog; elsewhere it is the chat in view. The user still presses Send.
+  Selected messages can be dragged out or shared together (only attachments already downloaded).
+  Nothing is offered where sharing is blocked.
+- A message's menu and the picture viewer say "Share" where the desktop says "Show in folder", and
+  a text message's menu has "Share" too.
+- "Add to calendar", on a reminder and on a message that names a time to come, opens the calendar
+  app's new event filled in (`ACTION_INSERT`, no permission).
+- "Read aloud" uses the phone's text-to-speech (`Speaker.java`), only when asked. It stops at the
+  app lock, when zalor leaves the screen, when a hidden chat it reads from is left and at a change
+  of account.
+- Contacts, the find page: "Scan QR code" reads a code with the back camera (permission at first
+  use, a light button where there is one). Nothing is opened by itself.
+- `OnReceiveContent` (API 31) is not registered: the keyboard, the clipboard and drops have one
+  path of our own, and `ImeView` is not an editor the system inserts into otherwise.
 
 What the app does for the phone:
 
@@ -435,7 +454,7 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   asks before it sends it to Zalo, as on the desktop.
 - **Hardware keyboard and drag and drop.** winit reports no modifiers on Android, so
   `ImeView.onKeyPreIme` does. Files or text dropped from another app open the send picker with the
-  chat in view chosen.
+  chat whose row they were dropped on chosen, or else the chat in view.
 - **Not possible with this winit:** it drops mouse hover, wheel and the secondary button
   (`MotionAction` other than touch), so a mouse clicks and drags like a finger and a long press
   opens menus.

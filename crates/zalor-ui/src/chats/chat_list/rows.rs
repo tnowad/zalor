@@ -431,7 +431,13 @@ pub(super) fn row(
         line1,
         line2,
     } = row_geometry(rect);
-    if selected {
+    // Something dragged in from another app would be meant for this chat: the row says so.
+    #[cfg(not(target_arch = "wasm32"))]
+    let dropping =
+        !state.is_hidden(&conv.id) && crate::platform::drop_target::row(ui, rect, &conv.id);
+    #[cfg(target_arch = "wasm32")]
+    let dropping = false;
+    if selected || dropping {
         painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_selected);
     } else if response.hovered() {
         painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_hover);
