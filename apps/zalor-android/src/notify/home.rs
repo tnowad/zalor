@@ -17,6 +17,8 @@ use super::{Java, call_on, hub, model, with_string};
 
 #[derive(Default)]
 pub(super) struct State {
+    /// Who was signed in at the last call.
+    account: Option<String>,
     /// The Java object that fills the widgets and the shortcuts.
     java: Option<Java>,
     /// What Java was last given.
@@ -60,9 +62,16 @@ pub(super) fn sync(at_once: bool) {
         return;
     };
     let requests = home_view::take_requests();
+    // Another account is looked at without waiting for the next turn.
+    let account = model
+        .lock()
+        .state()
+        .account()
+        .map(|a| a.user_id.as_str().to_owned());
     let now = Instant::now();
     let due = hub(|h| {
         let due = at_once
+            || std::mem::replace(&mut h.home.account, account.clone()) != account
             || !requests.is_empty()
             || h.home
                 .looked
@@ -126,7 +135,7 @@ pub(super) fn sync(at_once: bool) {
         pin_shortcuts: phone["pinShortcuts"].as_bool().unwrap_or(false),
         add_tiles: phone["addTiles"].as_bool().unwrap_or(false),
     });
-    if !home.pending {
+    if home_view::replaces(&home, phone["account"].as_str().unwrap_or_default()) {
         give_home(&home, &placed);
     }
 }

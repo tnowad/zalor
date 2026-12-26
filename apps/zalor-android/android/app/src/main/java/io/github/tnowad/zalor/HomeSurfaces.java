@@ -255,6 +255,8 @@ public final class HomeSurfaces {
         JSONObject state = new JSONObject();
         try {
             state.put("placed", new JSONArray(placed));
+            // Whose chats are on the home screen now.
+            state.put("account", notify.preferences().getString("home_account", ""));
             state.put("messageText", store(context).getBoolean(MESSAGE_TEXT, false));
             state.put("snoozeUntil", snoozeUntil(context));
             AppWidgetManager widgets = AppWidgetManager.getInstance(context);

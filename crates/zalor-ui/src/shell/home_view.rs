@@ -198,6 +198,14 @@ pub fn pinnable(state: &State, conv: &ConvId, passcode: bool) -> Option<HomeChat
     })
 }
 
+/// Whether `home` is to replace what the phone has, which is `shown_account`'s (empty: nobody's).
+/// While the hidden chats are not known the last state stays, but never another account's: the
+/// new one's, which names nothing yet, goes at once.
+#[must_use]
+pub fn replaces(home: &Home, shown_account: &str) -> bool {
+    !home.pending || (home.signed_in && !shown_account.is_empty() && home.account != shown_account)
+}
+
 /// The chats of `now` hidden since `before` was given: their shortcut, notification and bubble
 /// are to go. All of them when nothing was given yet.
 #[must_use]

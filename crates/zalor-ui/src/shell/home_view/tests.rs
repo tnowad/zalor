@@ -75,6 +75,27 @@ fn an_app_passcode_keeps_every_name_in() {
 }
 
 #[test]
+fn another_accounts_names_go_before_the_hidden_chats_are_known() {
+    let mut state = state(vec![chat("a", 3, 1)]);
+    // "me" is signed in, hidden chats not known yet.
+    let pending = home(&state, &MuteList::default(), 0, false);
+    assert!(pending.pending);
+    assert!(!replaces(&pending, "me"), "its own last state stays");
+    assert!(!replaces(&pending, ""), "nothing is there to take down");
+    assert!(replaces(&pending, "someone else"));
+    assert!(pending.chats.is_empty() && pending.recent.is_empty() && pending.placed.is_empty());
+    assert_eq!(pending.total, 0);
+    // A stored session not restored yet is nobody's: it takes nothing down.
+    let restoring = home(&State::default(), &MuteList::default(), 0, false);
+    assert!(!replaces(&restoring, "someone else"));
+    hide(&mut state, &[]);
+    assert!(replaces(
+        &home(&state, &MuteList::default(), 0, false),
+        "me"
+    ));
+}
+
+#[test]
 fn only_chats_hidden_since_the_last_time_are_taken_down() {
     let home = |hidden: &[&str]| Home {
         hidden: hidden.iter().map(|c| ConvId::new(*c)).collect(),
