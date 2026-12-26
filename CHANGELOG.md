@@ -9,6 +9,9 @@
 - Scan a QR code with the camera (Contacts), add a reminder or a message's time to the calendar,
   and have a message read aloud.
 - "Send to..." shows small previews of the pictures.
+- Desktop windows and large screens: the pointer changes over links and text, Meta+/ lists the
+  keyboard shortcuts, a stylus hovers and right-clicks beside a mouse, and a foldable half open
+  keeps a call's picture above the fold. Now targets Android 16.
 
 ### Security
 
