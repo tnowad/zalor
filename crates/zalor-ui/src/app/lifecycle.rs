@@ -108,7 +108,10 @@ impl Lifecycle {
 
     /// Updates what the window system reports. `None` means unknown (for example `minimized` on
     /// Wayland) and keeps the previous value.
-    pub fn observe(&mut self, focused: Option<bool>, minimized: Option<bool>) {
+    ///
+    /// When the window gains the focus, returns the effect that withdraws a request for
+    /// attention: not every X11 window manager clears the urgency hint itself.
+    pub fn observe(&mut self, focused: Option<bool>, minimized: Option<bool>) -> Option<Effect> {
         if let Some(minimized) = minimized {
             self.minimized = minimized;
         }
@@ -123,9 +126,28 @@ impl Lifecycle {
                 self.open = true;
                 self.minimized = false;
             }
+            let gained = focused && self.open && self.observed_focus != Some(true);
             self.observed_focus = Some(focused);
             self.focused = focused && self.open;
+            if gained {
+                return Some(Effect::Window(ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Reset,
+                )));
+            }
         }
+        None
+    }
+
+    /// Something was just notified. A window that is there without the focus (another one has
+    /// it, another workspace, minimized) asks for attention; with none (closed to the tray)
+    /// there is nothing to mark.
+    fn attention(&self) -> Vec<Effect> {
+        if !self.open || self.focused() {
+            return Vec::new();
+        }
+        vec![Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ))]
     }
 
     fn show(&mut self) -> Vec<Effect> {
@@ -204,6 +226,10 @@ impl Lifecycle {
             self.token = Some(token);
             return (Vec::new(), None);
         }
+        // Not the user's doing: a token waiting for its request stays.
+        if request == ShellRequest::Attention {
+            return (self.attention(), None);
+        }
         let outcome = self.handle(request);
         // A token belongs to the request right after it; one that was not used is stale.
         self.token = None;
@@ -228,6 +254,7 @@ impl Lifecycle {
             ShellRequest::OpenConversation(conv) => (self.show(), Some(conv)),
             ShellRequest::Quit => (self.quit(), None),
             ShellRequest::ActivationToken(_)
+            | ShellRequest::Attention
             | ShellRequest::DeclineCall { .. }
             | ShellRequest::MarkRead(_)
             | ShellRequest::Reply { .. }
@@ -476,6 +503,46 @@ mod tests {
 
     fn l_show_effects() -> Vec<Effect> {
         Lifecycle::new(X11).show()
+    }
+
+    #[test]
+    fn a_notice_marks_only_an_open_window_without_the_focus_until_it_gets_it() {
+        let ask = Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
+        let clear = Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Reset,
+        ));
+        for surface in [Surface::Document, X11] {
+            let mut l = Lifecycle::new(surface);
+            assert_eq!(l.observe(Some(true), Some(false)), Some(clear.clone()));
+            // Looked at: nothing to ask for, and nothing new to clear.
+            assert_eq!(l.request(ShellRequest::Attention), (vec![], None));
+            assert_eq!(l.observe(Some(true), None), None);
+            assert_eq!(l.observe(Some(false), None), None);
+            assert_eq!(
+                l.request(ShellRequest::Attention),
+                (vec![ask.clone()], None)
+            );
+            assert_eq!(l.observe(Some(true), None), Some(clear.clone()));
+            // Minimized: the task bar lights up, and the window stays where it is.
+            l.observe(Some(false), Some(true));
+            assert_eq!(
+                l.request(ShellRequest::Attention),
+                (vec![ask.clone()], None)
+            );
+            assert!(!l.visible());
+            // Closed to the tray: not opened again.
+            l.request(ShellRequest::Hide);
+            assert_eq!(l.request(ShellRequest::Attention), (vec![], None));
+            assert!(!l.is_open());
+        }
+        // A notice between a click's token and its request does not lose the token.
+        let mut l = Lifecycle::new(X11);
+        l.request(ShellRequest::ActivationToken("tok".into()));
+        l.request(ShellRequest::Attention);
+        let (effects, _) = l.request(ShellRequest::Show);
+        assert!(effects.contains(&Effect::Activate("tok".into())));
     }
 
     #[test]
