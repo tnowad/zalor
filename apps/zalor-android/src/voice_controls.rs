@@ -63,6 +63,18 @@ fn allowed(on: &Offered) -> bool {
         .is_some_and(|model| on.may_sound(model.lock().state(), now_ms()))
 }
 
+/// The media controls are up, playing or paused not long ago (`VoiceControls.java`).
+static HOLDS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn holds() -> bool {
+    HOLDS.load(Ordering::SeqCst)
+}
+
+/// What plays does so without frames.
+pub(crate) fn is_alone() -> bool {
+    alone().is_some()
+}
+
 fn alone() -> Option<Offered> {
     ALONE.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
@@ -275,6 +287,21 @@ extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeBackground<'l
         offered.audio.pause();
     }
     went
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeHolds<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    holds: bool,
+) {
+    if HOLDS.swap(holds, Ordering::SeqCst)
+        && !holds
+        && let Err(e) = zalo_redact::catching(crate::runtime::view_closed)
+    {
+        log::error!("playback: {e:?}");
+    }
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

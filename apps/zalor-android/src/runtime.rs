@@ -97,7 +97,11 @@ fn held(attached: bool) -> Held {
         && !windows
         && crate::chat_windows::opened()
         && (crate::chat_windows::other_views()
-            || media_hub::hub().now().is_some_and(|now| now.playing));
+            || lifecycle::playback(
+                crate::voice_controls::holds(),
+                crate::voice_controls::is_alone(),
+                media_hub::hub().now().is_some_and(|now| now.playing),
+            ));
     Held {
         revoked: why_stopped().is_some(),
         signed_in: *lock(&SIGNED_IN),
@@ -242,18 +246,44 @@ pub(crate) fn windows_closed() {
     look();
 }
 
+/// How long after nothing was found to hold the process it is looked at again.
+const GRACE: Duration = Duration::from_secs(10);
+
 /// Looks at whether there is still a reason to run, and ends the process if not.
 fn look() {
+    look_once(false);
+}
+
+/// `waited`: this is the second look of [`Next::Wait`].
+fn look_once(waited: bool) {
     let next = loop {
         let attached = lock(&LIFE).attached();
         let held = held(attached);
         // A main window may have closed while Android was being asked.
-        if let Some(next) = lock(&LIFE).changed_if(attached, held) {
+        if let Some(next) = lock(&LIFE).changed_if(attached, held, waited) {
             break next;
         }
     };
-    if next == Next::EndProcess {
-        end_soon();
+    match next {
+        Next::KeepRunning => {}
+        Next::Wait => look_again_later(),
+        Next::EndProcess => end_soon(),
+    }
+}
+
+/// One thread at most: [`Lifecycle`] answers [`Next::Wait`] once until it has been waited for.
+fn look_again_later() {
+    let spawned = std::thread::Builder::new()
+        .name("zalor-runtime-wait".into())
+        .spawn(|| {
+            std::thread::sleep(GRACE);
+            if let Err(e) = zalo_redact::catching(|| look_once(true)) {
+                log::error!("looking again for a reason to run: {e:?}");
+            }
+        });
+    if spawned.is_err() {
+        // Nothing to wait on: the answer as it stands.
+        look_once(true);
     }
 }
 

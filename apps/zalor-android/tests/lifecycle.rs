@@ -4,7 +4,8 @@
 mod lifecycle;
 
 use lifecycle::{
-    Closed, Held, Lifecycle, Next, Stopped, chat_windows, look_again, playback_stopped, stopped,
+    Closed, Held, Lifecycle, Next, Stopped, chat_windows, look_again, playback, playback_stopped,
+    stopped,
 };
 
 const ON: Held = Held {
@@ -68,7 +69,7 @@ fn an_older_window_closing_late_changes_nothing() {
         assert_eq!(life.closed(old, how, SIGNED_OUT), Next::KeepRunning);
     }
     // The new one is still counted as open.
-    assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+    assert_eq!(life.changed(SIGNED_OUT, false), Next::KeepRunning);
     assert_eq!(life.closed(new, Closed::Quit, ON), Next::EndProcess);
 }
 
@@ -80,17 +81,17 @@ fn signing_out_with_no_window_ends_the_process_once() {
         life.closed(window, Closed::Destroyed, ON),
         Next::KeepRunning
     );
-    assert_eq!(life.changed(ON), Next::KeepRunning);
-    assert_eq!(life.changed(SIGNED_OUT), Next::EndProcess);
-    assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+    assert_eq!(life.changed(ON, false), Next::KeepRunning);
+    assert_eq!(life.changed(SIGNED_OUT, false), Next::EndProcess);
+    assert_eq!(life.changed(SIGNED_OUT, false), Next::KeepRunning);
 }
 
 #[test]
 fn signing_out_with_a_window_open_keeps_it() {
     let mut life = Lifecycle::new();
     life.attach();
-    assert_eq!(life.changed(ON), Next::KeepRunning);
-    assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+    assert_eq!(life.changed(ON, false), Next::KeepRunning);
+    assert_eq!(life.changed(SIGNED_OUT, false), Next::KeepRunning);
 }
 
 #[test]
@@ -106,7 +107,7 @@ fn a_revoked_session_ends_everything_once_there_is_no_window() {
     let mut life = Lifecycle::new();
     let window = life.attach();
     // With the window open the user is asked there.
-    assert_eq!(life.changed(revoked), Next::KeepRunning);
+    assert_eq!(life.changed(revoked, false), Next::KeepRunning);
     life.attach();
     assert_eq!(
         life.closed(window, Closed::Destroyed, revoked),
@@ -123,8 +124,8 @@ fn a_session_revoked_with_no_window_ends_the_process_once() {
     let mut life = Lifecycle::new();
     let window = life.attach();
     life.closed(window, Closed::Destroyed, ON);
-    assert_eq!(life.changed(revoked), Next::EndProcess);
-    assert_eq!(life.changed(revoked), Next::KeepRunning);
+    assert_eq!(life.changed(revoked, false), Next::EndProcess);
+    assert_eq!(life.changed(revoked, false), Next::KeepRunning);
 }
 
 #[test]
@@ -149,8 +150,9 @@ fn a_swiped_away_app_that_stayed_for_a_call_ends_with_it() {
         life.closed(window, Closed::Finished, call),
         Next::KeepRunning
     );
-    assert_eq!(life.changed(call), Next::KeepRunning);
-    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+    assert_eq!(life.changed(call, false), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::EndProcess);
 }
 
 #[test]
@@ -160,7 +162,7 @@ fn opening_again_forgets_the_swipe() {
     life.closed(window, Closed::Finished, ON);
     let window = life.attach();
     life.closed(window, Closed::Destroyed, DELIVERY_OFF);
-    assert_eq!(life.changed(DELIVERY_OFF), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::KeepRunning);
 }
 
 #[test]
@@ -183,8 +185,9 @@ fn chat_windows_keep_the_process_until_the_last_one_closes() {
         life.closed(window, Closed::Finished, open),
         Next::KeepRunning
     );
-    assert_eq!(life.changed(open), Next::KeepRunning);
-    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+    assert_eq!(life.changed(open, false), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::EndProcess);
 }
 
 #[test]
@@ -203,8 +206,9 @@ fn the_last_chat_window_closing_cuts_off_no_bubble_or_head() {
         life.closed(main, Closed::Finished, window),
         Next::KeepRunning
     );
-    assert_eq!(life.changed(views), Next::KeepRunning);
-    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+    assert_eq!(life.changed(views, false), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::EndProcess);
     // With no window there to begin with, a swipe stays for neither.
     let mut life = Lifecycle::new();
     let main = life.attach();
@@ -258,10 +262,20 @@ fn what_was_found_with_a_main_window_is_not_applied_once_it_has_closed() {
         life.closed(main, Closed::Finished, windows),
         Next::KeepRunning
     );
-    assert_eq!(life.changed_if(true, stale), None);
+    assert_eq!(life.changed_if(true, stale, false), None);
     // Found again, and nothing was done with the stale answer.
-    assert_eq!(life.changed_if(false, windows), Some(Next::KeepRunning));
-    assert_eq!(life.changed_if(false, DELIVERY_OFF), Some(Next::EndProcess));
+    assert_eq!(
+        life.changed_if(false, windows, false),
+        Some(Next::KeepRunning)
+    );
+    assert_eq!(
+        life.changed_if(false, DELIVERY_OFF, false),
+        Some(Next::Wait)
+    );
+    assert_eq!(
+        life.changed_if(false, DELIVERY_OFF, true),
+        Some(Next::EndProcess)
+    );
 }
 
 #[test]
@@ -273,4 +287,66 @@ fn a_bubble_head_or_sound_ending_is_looked_at_only_when_it_can_matter() {
     assert!(!playback_stopped(true, true));
     assert!(!playback_stopped(false, false));
     assert!(!playback_stopped(false, true));
+}
+
+/// Swiped away while something held it, with nothing doing so now.
+fn left_with_nothing() -> Lifecycle {
+    let call = Held {
+        in_call: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = Lifecycle::new();
+    let main = life.attach();
+    assert_eq!(life.closed(main, Closed::Finished, call), Next::KeepRunning);
+    life
+}
+
+#[test]
+fn nothing_left_ends_the_process_only_after_a_second_look() {
+    let mut life = left_with_nothing();
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    // One wait, however often it is looked at meanwhile.
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::EndProcess);
+}
+
+#[test]
+fn what_starts_during_the_wait_keeps_the_process() {
+    let playing = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = left_with_nothing();
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    assert_eq!(life.changed(playing, true), Next::KeepRunning);
+    // It came and went during the wait: that one's time starts over.
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    assert_eq!(life.changed(playing, false), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::Wait);
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::EndProcess);
+    // A window that opens is not ended under.
+    let mut life = left_with_nothing();
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    life.attach();
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::KeepRunning);
+}
+
+#[test]
+fn the_users_own_ways_to_stop_do_not_wait() {
+    let mut life = left_with_nothing();
+    assert_eq!(life.changed(DELIVERY_OFF, false), Next::Wait);
+    life.disconnect();
+    assert_eq!(life.changed(DELIVERY_OFF, true), Next::KeepRunning);
+    let mut life = left_with_nothing();
+    assert_eq!(life.changed(SIGNED_OUT, false), Next::EndProcess);
+}
+
+#[test]
+fn the_controls_or_the_frames_say_what_is_heard() {
+    assert!(playback(true, true, false));
+    assert!(playback(false, false, true));
+    // With the controls on their own, a word left from before is not kept up.
+    assert!(!playback(false, true, true));
+    assert!(!playback(false, false, false));
 }
