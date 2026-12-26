@@ -614,6 +614,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityResumed(Activity a) {
+        // Only the app's screens are "the app in front". A bubble over another app is not: it
+        // must not mark chats read, answer a call or take a permission question.
+        if (!(a instanceof ZalorActivity)) {
+            return;
+        }
         synchronized (this) {
             activity = a;
             resumed = true;
@@ -626,6 +631,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityPaused(Activity a) {
+        if (!(a instanceof ZalorActivity)) {
+            return;
+        }
         synchronized (this) {
             resumed = false;
         }
@@ -635,9 +643,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     @Override
     public void onActivityDestroyed(Activity a) {
         // The callbacks are the whole application's: a bubble closing must not end them.
-        if (a instanceof ZalorActivity) {
-            a.getApplication().unregisterActivityLifecycleCallbacks(this);
+        if (!(a instanceof ZalorActivity)) {
+            return;
         }
+        a.getApplication().unregisterActivityLifecycleCallbacks(this);
         synchronized (this) {
             if (activity == a) {
                 activity = null;
