@@ -655,7 +655,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityDestroyed(Activity a) {
-        a.getApplication().unregisterActivityLifecycleCallbacks(this);
+        // The callbacks are the whole application's: a bubble closing must not end them.
+        if (a instanceof ZalorActivity) {
+            a.getApplication().unregisterActivityLifecycleCallbacks(this);
+        }
         synchronized (this) {
             if (activity == a) {
                 activity = null;

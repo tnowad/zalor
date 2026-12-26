@@ -26,6 +26,8 @@
 
 ### Fixed
 
+- Android: after a chat's bubble closed, zalor no longer stops noticing when it goes to the
+  background or comes back (not tried on a device).
 - A picture pasted while a voice message is being recorded, or where only admins write, says why
   it was not added. On the web a waiting picture no longer goes into a chat opened later.
 - Messages held while another zalor process has the key store go as soon as it lets go of it,
