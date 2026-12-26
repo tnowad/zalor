@@ -96,30 +96,30 @@ public final class PhoneContacts extends Activity {
     /**
      * Called from Rust. A pinned shortcut cannot be removed: it loses the person's name. So does
      * every one that account keep did not pin (with null, every one), and keep's of these chats.
+     * False while one of those is still named: Rust asks again.
      */
-    public static void unname(Context context, String keep, String[] hidden) {
+    public static boolean unname(Context context, String keep, String[] hidden) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         List<String> which = Arrays.asList(hidden);
         List<ShortcutInfo> plain = new ArrayList<>();
-        for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
-            String id = pinned.getId();
-            PersistableBundle extras = pinned.getExtras();
-            if (!id.startsWith(CALL) || extras != null && extras.getBoolean(PLAIN)) {
-                continue;
+        try {
+            for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
+                String id = pinned.getId();
+                PersistableBundle extras = pinned.getExtras();
+                if (!id.startsWith(CALL) || extras != null && extras.getBoolean(PLAIN)) {
+                    continue;
+                }
+                String conv = id.substring(CALL.length());
+                String account = extras == null ? null : extras.getString(ACCOUNT);
+                if (keep != null && keep.equals(account) && !which.contains(conv)) {
+                    continue;
+                }
+                plain.add(call(context, "", conv, ""));
             }
-            String conv = id.substring(CALL.length());
-            String account = extras == null ? null : extras.getString(ACCOUNT);
-            if (keep != null && keep.equals(account) && !which.contains(conv)) {
-                continue;
-            }
-            plain.add(call(context, "", conv, ""));
-        }
-        if (!plain.isEmpty()) {
-            try {
-                manager.updateShortcuts(plain);
-            } catch (RuntimeException e) {
-                // Rate limited in the background.
-            }
+            return plain.isEmpty() || manager.updateShortcuts(plain);
+        } catch (RuntimeException e) {
+            // The user's storage is locked.
+            return false;
         }
     }
 

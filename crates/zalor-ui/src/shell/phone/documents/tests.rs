@@ -21,7 +21,9 @@ impl Bridge for Told {
     fn documents(&self, on: bool, revoke: Vec<String>) {
         self.0.lock().unwrap().push((on, revoke));
     }
-    fn unname_calls(&self, _: Option<&str>, _: &[String]) {}
+    fn unname_calls(&self, _: Option<&str>, _: &[String]) -> bool {
+        true
+    }
     fn pin_call(&self, _: &str, _: &str, _: &str) -> bool {
         false
     }

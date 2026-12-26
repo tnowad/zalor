@@ -102,17 +102,6 @@ impl Android {
             false
         })
     }
-
-    /// Off the calling thread, which may hold the model.
-    fn later(&self, work: impl FnOnce(&Self) + Send + 'static) {
-        let this = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("zalor-phone".into())
-            .spawn(move || work(&this));
-        if spawned.is_err() {
-            log::warn!("cannot tell the phone");
-        }
-    }
 }
 
 fn strings<'local>(
@@ -146,29 +135,25 @@ impl Bridge for Android {
         });
     }
 
-    fn unname_calls(&self, keep: Option<&str>, hidden: &[String]) {
-        let keep = keep.map(str::to_owned);
-        let hidden = hidden.to_vec();
-        self.later(move |this| {
-            this.with_class(CONTACTS, |env, context, class| {
-                let keep = match &keep {
-                    Some(keep) => JObject::from(env.new_string(keep)?),
-                    None => JObject::null(),
-                };
-                let hidden = strings(env, &hidden)?;
-                env.call_static_method(
-                    class,
-                    jni_str!("unname"),
-                    jni_sig!("(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;)V"),
-                    &[
-                        JValue::Object(context),
-                        JValue::Object(&keep),
-                        JValue::Object(&hidden),
-                    ],
-                )?;
-                Ok(true)
-            });
-        });
+    fn unname_calls(&self, keep: Option<&str>, hidden: &[String]) -> bool {
+        self.with_class(CONTACTS, |env, context, class| {
+            let keep = match keep {
+                Some(keep) => JObject::from(env.new_string(keep)?),
+                None => JObject::null(),
+            };
+            let hidden = strings(env, hidden)?;
+            env.call_static_method(
+                class,
+                jni_str!("unname"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;)Z"),
+                &[
+                    JValue::Object(context),
+                    JValue::Object(&keep),
+                    JValue::Object(&hidden),
+                ],
+            )?
+            .z()
+        })
     }
 
     fn pin_call(&self, account: &str, conv: &str, name: &str) -> bool {

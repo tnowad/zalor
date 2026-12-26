@@ -10,7 +10,8 @@ pub(crate) mod documents;
 pub(crate) mod screens;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use zalor_model::{Command, ConvId, Session, State};
 
@@ -23,7 +24,8 @@ pub(crate) trait Bridge: Send + Sync {
     fn documents(&self, on: bool, revoke: Vec<String>);
     /// Takes the name off pinned call shortcuts: off every one that is not `keep`'s (the account
     /// that pinned it; with `None`, off all), and off `keep`'s chats in `hidden`.
-    fn unname_calls(&self, keep: Option<&str>, hidden: &[String]);
+    /// True only once none of those is left named: the system refuses changes made too often.
+    fn unname_calls(&self, keep: Option<&str>, hidden: &[String]) -> bool;
     /// Asks the launcher to pin a call shortcut of `account`'s. False where it pins none.
     fn pin_call(&self, account: &str, conv: &str, name: &str) -> bool;
     /// Opens the phone's "new contact" screen. False without a contacts app.
@@ -41,7 +43,15 @@ struct Phone {
 /// What the call shortcuts were last told.
 #[derive(Default)]
 struct Names {
-    told: Option<Unname>,
+    /// What must hold.
+    wanted: Option<Unname>,
+    /// The phone said it does.
+    done: bool,
+    /// Refusals in a row, and when to ask next.
+    refused: u32,
+    again_at: Option<Instant>,
+    /// A thread is waiting to ask again.
+    retrying: bool,
     passcode: bool,
     /// Whether the app was in front at the last frame.
     focused: bool,
@@ -105,18 +115,84 @@ fn unnamed(state: &State, passcode: bool) -> Option<Unname> {
     }
 }
 
-fn tell_names(phone: &Phone, state: &State) {
-    let mut names = phone.names.lock().unwrap_or_else(PoisonError::into_inner);
-    let now = unnamed(state, names.passcode);
-    if now.is_some() && now != names.told {
-        names.told.clone_from(&now);
-        match now {
-            Some(Unname::All) => phone.bridge.unname_calls(None, &[]),
-            Some(Unname::Others { account, hidden }) => {
-                let hidden: Vec<String> = hidden.into_iter().collect();
-                phone.bridge.unname_calls(Some(&account), &hidden);
+/// How long to wait after `refused` refusals in a row.
+fn wait(refused: u32) -> Duration {
+    Duration::from_secs(1 << refused.min(6))
+}
+
+impl Names {
+    /// Takes `now_wanted` (`None`: nothing new can be said) and asks the phone, unless it has
+    /// already done it or refused a moment ago. How long to wait after a refusal.
+    ///
+    /// Nothing is remembered across a restart: a new process asks again, and the phone looks at
+    /// its shortcuts themselves, so what an earlier one left undone is done then.
+    fn tell(
+        &mut self,
+        bridge: &dyn Bridge,
+        now_wanted: Option<Unname>,
+        now: Instant,
+    ) -> Option<Duration> {
+        if now_wanted.is_some() && now_wanted != self.wanted {
+            self.wanted = now_wanted;
+            self.look_again();
+        }
+        if self.done || self.again_at.is_some_and(|at| now < at) {
+            return None;
+        }
+        let done = match self.wanted.as_ref()? {
+            Unname::All => bridge.unname_calls(None, &[]),
+            Unname::Others { account, hidden } => {
+                let hidden: Vec<String> = hidden.iter().cloned().collect();
+                bridge.unname_calls(Some(account), &hidden)
             }
-            None => {}
+        };
+        if done {
+            self.done = true;
+            self.refused = 0;
+            self.again_at = None;
+            return None;
+        }
+        self.refused = self.refused.saturating_add(1);
+        self.again_at = Some(now + wait(self.refused));
+        self.again_at.map(|at| at - now)
+    }
+
+    /// The next [`Self::tell`] asks, whatever was done before.
+    fn look_again(&mut self) {
+        self.done = false;
+        self.refused = 0;
+        self.again_at = None;
+    }
+}
+
+fn names(phone: &Phone) -> MutexGuard<'_, Names> {
+    phone.names.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn tell_names(phone: &'static Phone, state: &State) {
+    let mut locked = names(phone);
+    let wanted = unnamed(state, locked.passcode);
+    let refused = locked.tell(phone.bridge.as_ref(), wanted, Instant::now());
+    if refused.is_some() && !locked.retrying {
+        // With no frame and no event nothing else would ask.
+        locked.retrying = std::thread::Builder::new()
+            .name("zalor-unname".into())
+            .spawn(move || ask_until_done(phone))
+            .is_ok();
+    }
+}
+
+fn ask_until_done(phone: &'static Phone) {
+    loop {
+        let pause = names(phone).again_at.map_or(Duration::ZERO, |at| {
+            at.saturating_duration_since(Instant::now())
+        });
+        std::thread::sleep(pause);
+        let mut locked = names(phone);
+        locked.tell(phone.bridge.as_ref(), None, Instant::now());
+        if locked.done {
+            locked.retrying = false;
+            return;
         }
     }
 }
@@ -128,7 +204,13 @@ pub(crate) fn frame(ctx: &egui::Context, state: &mut State, passcode: bool) -> O
         let focused = ctx.input(|i| i.focused);
         let mut names = phone.names.lock().unwrap_or_else(PoisonError::into_inner);
         names.passcode = passcode;
-        if std::mem::replace(&mut names.focused, focused) && !focused {
+        let was = std::mem::replace(&mut names.focused, focused);
+        if was != focused {
+            // In front, the system takes changes again; and a shortcut may have been accepted
+            // by the launcher since.
+            names.look_again();
+        }
+        if was && !focused {
             phone.documents.left();
         }
     }
