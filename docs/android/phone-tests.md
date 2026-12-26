@@ -211,8 +211,10 @@ say that you found it: that is itself a bug.
 
 ## 4. Known gaps (no need to report)
 
-- No push: messages arrive only while zalor's process is running. After a restart of the phone,
-  or if the system or the maker's battery saver ends it, open zalor again.
+- No push: messages arrive only while zalor's process is running. With "Start after restart" off
+  (the default) open zalor after a restart of the phone. If the system ends it, it starts again by
+  itself where Android allows; a maker's battery saver may not, then open zalor. What to check
+  there is in ../android-build.md, "Starting with no window".
 - Signing in as this client may end the same account's desktop or web session.
 - No screen sharing, and "Send folder" does nothing.
 - A bubble takes no pictures or files from the keyboard, the clipboard or a drag.
