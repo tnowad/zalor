@@ -46,6 +46,7 @@ pub fn launch_android(
         wgpu_options: crate::gpu_configuration(options.safe_mode),
         ..Default::default()
     };
+    crate::platform::android_phone::install(&android_app);
     let waker = waker.clone();
     let safe_mode = options.safe_mode;
     eframe::run_native(

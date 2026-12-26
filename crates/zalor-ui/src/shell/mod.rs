@@ -16,6 +16,8 @@ pub(crate) mod media_session;
 pub mod mobile_notify;
 pub mod mute;
 pub mod notify_rules;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod phone;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -41,6 +43,8 @@ pub enum LaunchIntent {
     CreateGroup,
     /// Files to send: a "send to..." conversation picker, then the usual attach path.
     SendFiles(Vec<std::path::PathBuf>),
+    /// A phone's call shortcut (`zalor://call/<chat>`): asked about before anything rings.
+    CallChat(ConvId),
 }
 
 zalo_redact::redacted_debug!(
@@ -50,6 +54,7 @@ zalo_redact::redacted_debug!(
         JoinGroup,
         CreateGroup,
         SendFiles,
+        CallChat,
     }
 );
 
@@ -58,6 +63,11 @@ zalo_redact::redacted_debug!(
 #[must_use]
 pub fn link_intent(text: &str) -> Option<LaunchIntent> {
     use zalor_model::links::{Link, parse_link};
+    if let Some(chat) = text.strip_prefix("zalor://call/") {
+        let id = chat.strip_prefix("u:")?;
+        let plain = !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_digit());
+        return plain.then(|| LaunchIntent::CallChat(ConvId::new(chat)));
+    }
     Some(match parse_link(text)? {
         Link::Group(link) => LaunchIntent::JoinGroup(link),
         // The find page takes a username as it takes a number.
@@ -984,5 +994,27 @@ mod tests {
     fn signed_out_messages_are_not_noticed() {
         let state = State::new();
         assert!(PendingNotice::check(&state, &ConvId::new("g"), &incoming("m1", "lan")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod call_link_tests {
+    use super::*;
+
+    #[test]
+    fn a_call_link_names_a_persons_chat_and_nothing_else() {
+        let call = |text: &str| link_intent(text);
+        assert_eq!(
+            call("zalor://call/u:42"),
+            Some(LaunchIntent::CallChat(ConvId::new("u:42")))
+        );
+        for bad in [
+            "zalor://call/",
+            "zalor://call/g:4",
+            "zalor://call/u:4/x",
+            "zalor://call/u:",
+        ] {
+            assert_eq!(call(bad), None, "{bad}");
+        }
     }
 }

@@ -49,6 +49,12 @@ pub fn set_local_data(data: LocalData) {
     let _ = LOCAL.set(data);
 }
 
+/// What [`set_local_data`] was given, for who else reads the device's files.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn local_data() -> Option<LocalData> {
+    LOCAL.get().copied()
+}
+
 /// The words of an export in one language, for the app and `zalor export`.
 pub struct UiWords(pub Lang);
 

@@ -297,8 +297,9 @@ const SENDS: [&str; 38] = [
 const SENDERS: &[(&str, usize)] = &[
     // Buttons that answer or ring, and the source picker of a shared screen.
     ("app/actions.rs", 3),
-    // "Send to...": the files and the text, after its Send.
-    ("app/desktop.rs", 2),
+    // "Send to...": the files and the text, after its Send. A phone's call shortcut rings after
+    // its question's Call.
+    ("app/desktop.rs", 3),
     // The call buttons, retry, a reaction, "Save to My Documents" and the forward dialog's Send.
     ("app/screens.rs", 10),
     // The picture and video editors' Send.
