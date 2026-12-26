@@ -35,6 +35,7 @@ import androidx.core.content.FileProvider;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -290,13 +291,17 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
      * channel: an index of MESSAGE_CHANNELS. named: the chat is named and its text shown.
      * timeout: milliseconds until all of it has disappeared, or 0. like: the message "Like"
      * reacts to, or empty. car: offer it to Android Auto. pictures: per line, the name of its
-     * photo's thumbnail (see picture), or empty.
+     * photo's thumbnail (see picture), or empty. avatar: the chat's picture, and faces: per
+     * line its sender's (both as Shortcuts.picture reads them), or empty. people: per line the
+     * sender's id, or empty.
      */
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
             long[] times, boolean actions, boolean alert, boolean silent, int channel,
             String avatar, boolean named, long timeout, String like, boolean car,
-            String[] pictures, String account) {
-        Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
+            String[] pictures, String[] faces, String[] people, String account) {
+        Bitmap picture = Shortcuts.picture(avatar);
+        // A sender writes more than one line: drawn once.
+        Map<String, Bitmap> drawn = new HashMap<>();
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
             style = new Notification.MessagingStyle(new Person.Builder().setName(you).build());
@@ -313,11 +318,14 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 Person.Builder sender = new Person.Builder().setName(senders[i]);
                 if (named) {
                     // The same person from one notification to the next.
-                    sender.setKey(group ? conv + "/" + senders[i] : conv);
+                    String who = people[i].isEmpty() ? senders[i] : people[i];
+                    sender.setKey(group ? conv + "/" + who : conv);
                 }
                 // A group's picture is the group's, not the sender's.
-                if (picture != null && !group) {
-                    sender.setIcon(Icon.createWithAdaptiveBitmap(picture));
+                Bitmap face = faces[i].isEmpty() ? (group ? null : picture)
+                        : drawn.computeIfAbsent(faces[i], Shortcuts::picture);
+                if (face != null) {
+                    sender.setIcon(Icon.createWithAdaptiveBitmap(face));
                 }
                 last = sender.build();
                 Notification.MessagingStyle.Message message =

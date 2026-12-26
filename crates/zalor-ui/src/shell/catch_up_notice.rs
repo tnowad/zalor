@@ -83,6 +83,7 @@ pub(crate) fn due(state: &mut State, mutes: &MuteList, now: Timestamp) -> Option
         conv_name: title.clone(),
         group: false,
         sender_name: title,
+        sender: None,
         preview: words(&summary),
         ts: now,
         request: false,

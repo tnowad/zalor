@@ -531,6 +531,7 @@ impl ModelCore {
             } else {
                 tf("model.reminder_in", &[("conv", &conv_name)])
             },
+            sender: None,
             conv_name,
             group,
             preview: format!("{emoji} {title}"),
@@ -560,6 +561,7 @@ impl ModelCore {
             conv_name: name.clone(),
             group: false,
             sender_name: name,
+            sender: None,
             preview: request.message.clone(),
             ts: request.at.unwrap_or_else(crate::time_fmt::now),
             request: true,

@@ -234,7 +234,7 @@ impl InfoPanel {
                     &crate::mobile_notify::ConversationSettings {
                         conv,
                         name: &c.name,
-                        avatar_url: c.avatar_url.as_deref(),
+                        avatar: &crate::notify_faces::Avatar::chat(c),
                         group,
                     },
                 );

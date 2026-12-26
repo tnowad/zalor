@@ -233,6 +233,7 @@ fn the_tile_mute_holds_messages_but_not_reminders() {
         conv_name: String::new(),
         group: false,
         sender_name: String::new(),
+        sender: None,
         preview: String::new(),
         ts: Timestamp::from_millis(0),
         request: false,
