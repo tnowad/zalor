@@ -38,8 +38,12 @@ fn model() -> (SharedModel, Receiver<Command>) {
 }
 
 fn arrive(model: &SharedModel, n: i64) {
+    arrive_at(model, &big_conv(), n);
+}
+
+fn arrive_at(model: &SharedModel, conv: &ConvId, n: i64) {
     model.lock().apply(ClientEvent::MessageReceived {
-        conv: big_conv(),
+        conv: conv.clone(),
         message: IncomingMessage {
             server_id: MsgId::new(format!("new{n}")),
             local_id: None,
@@ -299,4 +303,42 @@ fn use_of_a_surface_puts_the_idle_lock_off() {
     // Too late now.
     assert_nothing(&surface.frame(tap(), true), Blocked::Locked);
     MADE_UP_NOW.set(None);
+}
+
+#[test]
+fn every_surface_and_a_popout_keep_their_own_chat_watched() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let other = {
+        let core = model.lock();
+        let found = core.state().conversations().map(|c| c.id.clone());
+        found.into_iter().find(|c| *c != big_conv()).unwrap()
+    };
+    let host = published(&AppPrefs::default());
+    let mut first = surface(&model, &host);
+    let mut second = surface(&model, &host);
+    second.core = SurfaceCore::new(model.clone(), other.clone(), host.clone());
+    let unread_of = |conv: &ConvId| model.lock().state().conversation(conv).unwrap().unread;
+    let mut n = 10;
+    let mut arrive_in = |conv: &ConvId| {
+        n += 1;
+        arrive_at(&model, conv, n);
+        unread_of(conv)
+    };
+    first.frame(Vec::new(), true);
+    second.frame(Vec::new(), true);
+    // A pop-out pass of the main window, with none of its windows in front.
+    model.lock().set_watched(None);
+    model.lock().set_background(true);
+    assert_eq!(arrive_in(&big_conv()), 0);
+    assert_eq!(arrive_in(&other), 0);
+    let status = model.lock().status();
+    assert!(status.attended());
+    assert_eq!(status.active, Some(other.clone()));
+    drop(second);
+    assert_eq!(arrive_in(&other), 1);
+    assert_eq!(arrive_in(&big_conv()), 0);
+    first.core.out_of_sight();
+    assert_eq!(arrive_in(&big_conv()), 1);
+    assert!(!model.lock().status().attended());
 }

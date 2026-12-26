@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use zalor_model::{ClientEvent, Command, ConvId, MsgId, State, VideoFeed};
+use zalor_model::{ClientEvent, Command, ConvId, MsgId, State, SurfaceId, VideoFeed};
 
 use crate::shell::{CallNotice, MessageNotice, NoticeKind, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
@@ -149,8 +149,8 @@ pub struct ModelCore {
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
-    /// The conversation whose own window has the keyboard.
-    watched: Option<zalor_model::ConvId>,
+    /// The chats looked at beside the main window, the newest report last.
+    watched: Vec<(SurfaceId, zalor_model::ConvId)>,
     /// Messages announced so far, and the chat of the newest.
     arrivals: (u64, Option<zalor_model::ConvId>),
     /// Events applied so far, part of [`Self::revision`].
@@ -229,8 +229,8 @@ impl ModelCore {
     /// What the desktop side (tray, notifier) sees.
     pub fn status(&self) -> ShellStatus {
         let (unread, unread_convs) = self.unread();
-        // A conversation's own window with the keyboard is where the user is.
-        let watched = self.watched.clone().filter(|_| !self.background);
+        // A conversation's own window or surface in front is where the user is.
+        let watched = self.watched.last().map(|(_, conv)| conv.clone());
         ShellStatus {
             signed_in: self.state.account().is_some(),
             unread,
@@ -244,16 +244,30 @@ impl ModelCore {
         }
     }
 
-    /// The UI reports which conversation's own window has the keyboard: what arrives there is
-    /// read.
+    /// The UI reports which pop-out window of the main window has the keyboard: what arrives
+    /// there is read.
     pub fn set_watched(&mut self, conv: Option<zalor_model::ConvId>) {
+        self.set_watched_by(SurfaceId::POPOUTS, conv);
+    }
+
+    /// [`Self::set_watched`] for one window or surface, whatever the others look at.
+    pub fn set_watched_by(&mut self, by: SurfaceId, conv: Option<zalor_model::ConvId>) {
         // Behind the lock nothing is being read, whoever says otherwise.
         let conv = conv.filter(|_| !crate::app_lock_ui::is_locked());
-        if self.watched != conv {
-            self.watched.clone_from(&conv);
-            let commands = self.state.set_watched(conv);
-            self.dispatch_all(commands);
+        let held = self.watched.iter().find(|(s, _)| *s == by).map(|(_, c)| c);
+        if held == conv.as_ref() {
+            return;
         }
+        self.watched.retain(|(s, _)| *s != by);
+        self.watched.extend(conv.clone().map(|c| (by, c)));
+        let commands = self.state.set_watched(by, conv);
+        self.dispatch_all(commands);
+    }
+
+    /// A surface is gone: nothing is looked at or shown there.
+    pub fn forget_surface(&mut self, by: SurfaceId) {
+        self.set_watched_by(by, None);
+        self.state.set_shown_apart(by, Vec::new());
     }
 
     /// The UI reports the window: whether it is shown and whether it has focus. Only while both
@@ -285,7 +299,10 @@ impl ModelCore {
     /// The lock can fall due with no frame drawn: nothing that arrives from then on is read.
     fn attend_to_the_lock(&mut self) {
         if crate::app_lock_ui::is_locked() {
-            self.set_watched(None);
+            for (by, _) in std::mem::take(&mut self.watched) {
+                let commands = self.state.set_watched(by, None);
+                self.dispatch_all(commands);
+            }
             if self.state.is_attended() {
                 let commands = self.state.set_attended(false);
                 self.dispatch_all(commands);
@@ -304,6 +321,7 @@ impl ModelCore {
         self.background = background;
         if background {
             self.went_to_background = true;
+            // Only the main window left: a surface says for itself when it does.
             self.set_watched(None);
             self.set_presence(false, false);
         }
@@ -344,7 +362,7 @@ impl ModelCore {
             self.account_changed = true;
             self.call_notices.clear();
             // Conversation ids repeat across accounts.
-            self.watched = None;
+            self.watched.clear();
             self.arrivals.1 = None;
         }
         let pending = match &event {
@@ -914,7 +932,7 @@ impl SharedModel {
             call_notices: Vec::new(),
             account_changed: false,
             video: options.video.clone(),
-            watched: None,
+            watched: Vec::new(),
             arrivals: (0, None),
             applied: 0,
             unread_cache: std::cell::RefCell::new(None),

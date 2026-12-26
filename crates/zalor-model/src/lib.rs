@@ -116,6 +116,7 @@ pub use message::template;
 pub use message::translate;
 pub use message::urgency;
 pub use state::GALLERY_MAX_ACT;
+pub use state::SurfaceId;
 pub use state::limit_held_media;
 pub use state::{AccountsCommand, Leaving, RememberedAccount};
 

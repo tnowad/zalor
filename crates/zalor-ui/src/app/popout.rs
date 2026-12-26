@@ -12,6 +12,7 @@ use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::*;
+use zalor_model::SurfaceId;
 
 #[derive(Default)]
 pub(crate) struct Popouts {
@@ -265,7 +266,7 @@ impl UiApp {
             .iter()
             .map(|w| w.conv.clone())
             .collect();
-        core.state_mut().set_shown_apart(apart);
+        core.state_mut().set_shown_apart(SurfaceId::POPOUTS, apart);
     }
 
     /// Readies this follower ([`UiApp::follower`]) to draw `account`'s chat on a surface with

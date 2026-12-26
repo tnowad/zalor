@@ -1,7 +1,9 @@
 //! What a surface draws, and when it must draw nothing.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use egui::{Context, Ui};
-use zalor_model::{ConvId, Session, State};
+use zalor_model::{ConvId, Session, State, SurfaceId};
 
 use super::HostPrefs;
 use crate::app::UiApp;
@@ -75,8 +77,15 @@ fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result<String, Bl
     Ok(user.to_owned())
 }
 
+/// A number no other surface of the process has; the pop-outs have 0.
+fn next_id() -> SurfaceId {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    SurfaceId(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 /// One chat on a surface. The platform gives it input and a `Ui` to draw into.
 pub struct SurfaceCore {
+    id: SurfaceId,
     model: SharedModel,
     app: UiApp,
     conv: ConvId,
@@ -91,6 +100,7 @@ pub struct SurfaceCore {
 impl SurfaceCore {
     pub fn new(model: SharedModel, conv: ConvId, prefs: HostPrefs) -> Self {
         Self {
+            id: next_id(),
             app: UiApp::follower(model.clone()),
             model,
             conv,
@@ -126,7 +136,9 @@ impl SurfaceCore {
                     self.account = Some(now.1.clone());
                     self.applied = Some(now);
                 }
-                core.set_watched(in_front.then(|| self.conv.clone()));
+                core.state_mut()
+                    .set_shown_apart(self.id, vec![self.conv.clone()]);
+                core.set_watched_by(self.id, in_front.then(|| self.conv.clone()));
                 self.app.surface_draw(ui, &mut core, &self.conv);
                 // The lock can fall due with nothing else to draw: look again then.
                 if let Some(wait) = app_lock_ui::idle_wait() {
@@ -135,7 +147,7 @@ impl SurfaceCore {
                 Shown::Chat
             }
             Err(why) => {
-                core.set_watched(None);
+                core.forget_surface(self.id);
                 drop(core);
                 egui::CentralPanel::default().show(ui, |_| {});
                 Shown::Blank(why)
@@ -145,7 +157,7 @@ impl SurfaceCore {
 
     /// The surface left the screen: nothing on it is being read.
     pub fn out_of_sight(&mut self) {
-        self.model.lock().set_watched(None);
+        self.model.lock().set_watched_by(self.id, None);
     }
 
     fn gate(&self, state: &State) -> Result<(String, u64, std::sync::Arc<AppPrefs>), Blocked> {
@@ -166,5 +178,11 @@ impl SurfaceCore {
             crate::fonts::install(ctx);
             crate::theme::apply(ctx);
         }
+    }
+}
+
+impl Drop for SurfaceCore {
+    fn drop(&mut self) {
+        self.model.lock().forget_surface(self.id);
     }
 }
