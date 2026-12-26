@@ -45,6 +45,17 @@
             android:targetClass="io.github.tnowad.zalor.ZalorActivity"
             android:targetPackage="io.github.tnowad.zalor" />
     </shortcut>
+    <shortcut
+        android:shortcutId="scan_qr"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_scan_qr">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="zalor://scan"
+            android:targetClass="io.github.tnowad.zalor.ZalorActivity"
+            android:targetPackage="io.github.tnowad.zalor" />
+    </shortcut>
     <share-target android:targetClass="io.github.tnowad.zalor.ZalorActivity">
         <data android:mimeType="*/*" />
         <category android:name="io.github.tnowad.zalor.CHAT" />

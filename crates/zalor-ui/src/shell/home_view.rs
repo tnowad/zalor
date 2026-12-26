@@ -35,6 +35,7 @@ pub struct HomeChat {
     pub avatar_url: Option<String>,
     /// A call shortcut may be offered for it.
     pub callable: bool,
+    pub group: bool,
 }
 
 zalo_redact::redacted_debug!(struct HomeChat { conv, unread });
@@ -144,6 +145,7 @@ pub fn home_with(
         text: text.then(|| preview(state, c)).flatten(),
         avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
         callable: callable(c),
+        group: c.is_group(),
     };
     home.chats = visible
         .iter()
@@ -201,6 +203,7 @@ pub fn pinnable(state: &State, conv: &ConvId, passcode: bool) -> Option<HomeChat
         text: None,
         avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
         callable: callable(c),
+        group: c.is_group(),
     })
 }
 
@@ -232,6 +235,8 @@ pub fn headline(home: &Home) -> String {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Action {
     MyDocuments,
+    /// The page that scans a QR code (Contacts, "find").
+    ScanQr,
     /// Ask whether to call; never calls by itself.
     Call {
         conv: ConvId,
@@ -242,6 +247,7 @@ pub enum Action {
 zalo_redact::redacted_debug!(
     enum Action {
         MyDocuments,
+        ScanQr,
         Call,
     }
 );
@@ -254,6 +260,7 @@ pub fn shortcut_link(link: &str) -> Option<LaunchIntent> {
         // Searching and starting a chat are one box.
         "new" | "search" => return Some(LaunchIntent::NewMessage),
         "documents" => return Some(LaunchIntent::Home(Action::MyDocuments)),
+        "scan" => return Some(LaunchIntent::Home(Action::ScanQr)),
         _ => {}
     }
     let (what, conv) = rest.split_once('/')?;

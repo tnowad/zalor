@@ -202,6 +202,10 @@ fn shortcut_links_only_open_places_and_questions() {
         shortcut_link("zalor://documents"),
         Some(LaunchIntent::Home(Action::MyDocuments))
     );
+    assert_eq!(
+        shortcut_link("zalor://scan"),
+        Some(LaunchIntent::Home(Action::ScanQr))
+    );
     let long = format!("zalor://call/{}", "1".repeat(65));
     for refused in [
         "zalor://call/",

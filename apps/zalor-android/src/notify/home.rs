@@ -188,6 +188,7 @@ fn chat_json(chat: &HomeChat) -> Value {
         "text": chat.text.as_deref().unwrap_or_default(),
         "avatar": picture(chat.avatar_url.as_deref()),
         "callable": chat.callable,
+        "group": chat.group,
     })
 }
 

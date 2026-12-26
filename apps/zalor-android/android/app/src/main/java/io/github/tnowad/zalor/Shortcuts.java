@@ -15,12 +15,13 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PersistableBundle;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,6 +36,13 @@ final class Shortcuts {
     /** The category res/xml/shortcuts.xml takes shares for. */
     private static final String CATEGORY = "io.github.tnowad.zalor.CHAT";
     private static final int PICTURE = 192;
+    /**
+     * What a chat's shortcut says it is used for, which ranks it among the share targets: bound as
+     * androidx's ShortcutInfoCompat does it, a category of the capability's name and, for a
+     * group, its parameter in the extras.
+     */
+    private static final String SEND = "actions.intent.SEND_MESSAGE";
+    private static final String RECEIVE = "actions.intent.RECEIVE_MESSAGE";
     static final String CHAT = "chat";
     /** A call shortcut's id is its kind, a colon and the chat's id. */
     private static final String CALL = "call";
@@ -100,7 +108,7 @@ final class Shortcuts {
                 .setIcon(icon)
                 .setIntent(intent);
         if (chat) {
-            builder.setCategories(Collections.singleton(CATEGORY));
+            bind(builder, SEND, false);
             if (Build.VERSION.SDK_INT >= 29) {
                 Person.Builder person = new Person.Builder().setName(label).setKey(conv);
                 if (picture != null) {
@@ -112,6 +120,31 @@ final class Shortcuts {
             }
         }
         return builder;
+    }
+
+    private static void bind(ShortcutInfo.Builder builder, String capability, boolean group) {
+        Set<String> categories = new HashSet<>();
+        categories.add(CATEGORY);
+        categories.add(capability);
+        builder.setCategories(categories);
+        if (group) {
+            String parameter = SEND.equals(capability)
+                    ? "message.recipient.@type" : "message.sender.@type";
+            PersistableBundle extras = new PersistableBundle();
+            extras.putStringArray(capability, new String[] {parameter});
+            extras.putStringArray(capability + "/" + parameter, new String[] {"Audience"});
+            builder.setExtras(extras);
+        }
+    }
+
+    private static boolean isGroup(JSONObject data, String conv) {
+        for (String list : new String[] {"chats", "recent", "placed"}) {
+            JSONObject chat = HomeSurfaces.chat(data, list, conv);
+            if (chat != null) {
+                return chat.optBoolean("group");
+            }
+        }
+        return false;
     }
 
     /** The chat's picture with a phone or camera on it, inside what a launcher's mask leaves. */
@@ -139,8 +172,11 @@ final class Shortcuts {
     static void push(Context context, String conv, String name, Bitmap picture) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         try {
-            manager.pushDynamicShortcut(info(context, HomeSurfaces.data(context), CHAT, conv,
-                    name, picture).build());
+            JSONObject data = HomeSurfaces.data(context);
+            ShortcutInfo.Builder shortcut = info(context, data, CHAT, conv, name, picture);
+            // It is pushed for a message that arrived.
+            bind(shortcut, RECEIVE, isGroup(data, conv));
+            manager.pushDynamicShortcut(shortcut.build());
         } catch (RuntimeException e) {
             // Rate limited: the notification goes without it.
         }
@@ -154,8 +190,10 @@ final class Shortcuts {
         int room = manager.getMaxShortcutCountPerActivity() - manager.getManifestShortcuts().size();
         for (int i = 0; recent != null && i < recent.length() && i < room; i++) {
             JSONObject chat = recent.optJSONObject(i);
-            list.add(info(context, data, CHAT, chat.optString("conv"), chat.optString("name"),
-                    picture(chat.optString("avatar"))).setRank(i).build());
+            ShortcutInfo.Builder shortcut = info(context, data, CHAT, chat.optString("conv"),
+                    chat.optString("name"), picture(chat.optString("avatar")));
+            bind(shortcut, SEND, chat.optBoolean("group"));
+            list.add(shortcut.setRank(i).build());
         }
         try {
             return manager.setDynamicShortcuts(list);
@@ -222,8 +260,12 @@ final class Shortcuts {
         List<ShortcutInfo> named = new ArrayList<>();
         for (String id : pinnedIds(manager)) {
             if (convOf(id).equals(conv)) {
-                named.add(info(context, data, kindOf(id), conv, chat.optString("name"),
-                        picture(chat.optString("avatar"))).build());
+                ShortcutInfo.Builder shortcut = info(context, data, kindOf(id), conv,
+                        chat.optString("name"), picture(chat.optString("avatar")));
+                if (CHAT.equals(kindOf(id))) {
+                    bind(shortcut, SEND, chat.optBoolean("group"));
+                }
+                named.add(shortcut.build());
             }
         }
         update(manager, named);
