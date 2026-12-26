@@ -75,6 +75,10 @@
 
 ### Android, more like an Android app (not tried on a real phone)
 
+- A person can be added to the phone's contacts, a phone contact can be put into a message, and
+  a call shortcut can be pinned to the home screen. No contacts permission.
+- Downloaded files can be offered to the system's file picker (Settings > Privacy, off by
+  default).
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor, under a media notification (play, pause, stop,

@@ -183,6 +183,8 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/platform/android_a11y.rs` | 3 | TalkBack and mouse input from Android | Input to the window; reads only what is drawn | Follows the views | Ends with the process | Same |
 | `crates/zalor-ui/src/platform/android_window.rs` | 8 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
 | `crates/zalor-ui/src/stickers/maker/mod.rs` | 1 | Reads a picture for a new sticker | Memory | Dialog dropped: the picture is lost | - | Same |
+| `crates/zalor-ui/src/platform/android_phone.rs` | 2 | Takes names off call shortcuts (and its native method for the contact picker) | A contact picked on the phone, to the composer of the chat it was picked for | Names taken off; a pick for another account is dropped | Ends with the process | Same |
+| `crates/zalor-ui/src/shell/phone/documents.rs` | 1 | Reads the device history for the files offered to the system's file picker | `documents/index` in the app's private files | Index removed, grants revoked, provider disabled; a late list is dropped | The list stays for the picker | Same as sign-out |
 | `crates/zalor-ui/src/platform/android_ime.rs` | 3 | Android text input | Text to the focused field | Fields reset with their views | - | Same |
 | `crates/zalor-ui/src/platform/files/mod.rs` | 1 | Save-as dialog | Path to the model | A request for a file the model no longer has does nothing | - | Same |
 | `crates/zalor-ui/src/platform/files/portal.rs` | 1 | Desktop portal calls (open, print, share) | Hands a file to the system | The click already happened | - | - |

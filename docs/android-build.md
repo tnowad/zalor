@@ -420,6 +420,16 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
 - **Home screen** (`Shortcuts.java`, `ChatsWidget.java`, `zalor_ui::home_view`): four recent
   chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app
   last wrote, so they can lag while the app is not running.
+- **Contacts** (`PhoneContacts.java`, `zalor_ui::shell::phone`): no permission, and nothing is
+  written to or read from the phone's contacts except on the system's own screens. A profile has
+  "Add to phone contacts" (the system's editor, filled in) and, for a person's chat without a
+  passcode, a pinned "call" shortcut (`zalor://call/<chat>`), which asks before it rings. "Send
+  contact" can take one contact from the system's picker and type it into the message box.
+- **File picker** (`ZalorDocuments.java`, `shell/phone/documents.rs`). Off until turned on in
+  Settings > Privacy. Downloaded files by date, read only, behind `MANAGE_DOCUMENTS`. Nothing is
+  listed under a passcode or signed out; files of hidden chats, chats that block sharing and
+  disappearing messages are left out. Turning it off, setting a passcode or signing out revokes
+  what was granted. The list is written while the app is drawn (every minute, and on leaving it).
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
   if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
   asks before it sends it to Zalo, as on the desktop.
