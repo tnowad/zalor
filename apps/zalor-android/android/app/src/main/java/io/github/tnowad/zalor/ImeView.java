@@ -10,6 +10,7 @@ import android.text.InputType;
 import android.text.Selection;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.Toast;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.CorrectionInfo;
@@ -418,6 +419,10 @@ final class ImeView extends View {
                     return true;
                 }
                 CharSequence text = clip.getItemAt(0).getText();
+                // A picture or file pasted into a surface has nowhere to go: say so.
+                if (text == null && files == null) {
+                    Toast.makeText(getContext(), R.string.paste_in_app, Toast.LENGTH_LONG).show();
+                }
                 return text == null || changed(super.commitText(text.toString(), 1));
             }
             if (id == android.R.id.selectAll) {
