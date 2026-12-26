@@ -403,6 +403,11 @@ destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
 | Signed out while there is no activity | ends |
 | The session is revoked or the connection taken over, with no activity | ends |
 
+In the last case, or with zalor merely out of sight, one notification (`StoppedNotice.java`) says
+that zalor has disconnected: Zalo is open elsewhere, or a new sign-in is needed. It names no
+account or chat, stays after the process ends, and goes when zalor is opened. Nothing reconnects
+by itself after a takeover.
+
 Quitting, "Disconnect" included, hangs up a running call first and waits, for a bounded time, for
 the signal to leave. The delivery service is asked for as soon as the last run's account is known,
 so that an early swipe finds it.
@@ -439,6 +444,10 @@ for each process.
 12. A scheduled backup runs while zalor is swiped away.
 13. "Disconnect" during a call: the other side sees the call end at once.
 14. Open and swipe away within a second or two, signed in: the notification is there and stays.
+15. Swipe away, then open Zalo Web with the same account: one "zalor has disconnected"
+    notification, which stays; nothing reconnects until it is tapped. The same with zalor only in
+    the background. Sign this device out instead: it asks to sign in again. Signing out in zalor
+    and "Disconnect" post nothing.
 
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden

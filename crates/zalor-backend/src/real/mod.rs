@@ -48,6 +48,8 @@ mod files;
 mod groups;
 mod live;
 mod map;
+/// What [`zalor_model::State::terminated`] says after another session took the connection.
+pub use map::TAKEN_OVER;
 mod outbox;
 pub(crate) use outbox::taking_back;
 mod phrases;

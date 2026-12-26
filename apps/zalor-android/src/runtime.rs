@@ -7,6 +7,7 @@
 //! its activity alive: Java is reached through [`current_app`], empty while no activity shows.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::jboolean;
 use zalor_backend::backend::ClientThread;
 use zalor_backend::cache;
+use zalor_backend::real::TAKEN_OVER;
 use zalor_model::{Command, ConvId, MsgId, VideoFeed};
 use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
@@ -22,10 +24,10 @@ use zalor_ui::{
     NoticeSink, SharedModel, ShellStatus, Waker, event_channel, mobile_notify, set_qr_saver,
 };
 
-use crate::lifecycle::{Closed, Held, Lifecycle, Next};
+use crate::lifecycle::{self, Closed, Held, Lifecycle, Next, Stopped};
 use crate::{
-    alarms, backups, check, diagnostics, gallery, guard, live, media, notify, platform, vault,
-    voice_controls,
+    alarms, backups, check, diagnostics, gallery, guard, live, media, notify, platform, stopped,
+    vault, voice_controls,
 };
 
 struct Runtime {
@@ -59,15 +61,25 @@ pub(crate) fn current_app() -> Option<AndroidApp> {
     lock(&CURRENT).clone()
 }
 
+/// Why messages have stopped, if they have with the account still there.
+///
+/// Never called with the model locked: the model thread lets go before it tells the notifier.
+fn why_stopped() -> Option<Stopped> {
+    let core = MODEL.get()?.lock();
+    let state = core.state();
+    lifecycle::stopped(
+        state.account().is_some(),
+        state.session_expired(),
+        state.terminated().map(|why| why == TAKEN_OVER),
+    )
+}
+
+/// "Disconnect" was pressed: the user knows that messages stop.
+static DISCONNECTED: AtomicBool = AtomicBool::new(false);
+
 fn held() -> Held {
-    // Never called with the model locked: the model thread lets go before it tells the notifier.
-    let revoked = MODEL.get().is_some_and(|model| {
-        let core = model.lock();
-        let state = core.state();
-        state.session_expired() || state.terminated().is_some()
-    });
     Held {
-        revoked,
+        revoked: why_stopped().is_some(),
         signed_in: *lock(&SIGNED_IN),
         delivery: mobile_notify::background_delivery(),
         in_call: notify::in_call(),
@@ -93,6 +105,7 @@ pub(crate) fn attach(app: &AndroidApp) -> Result<Attached, Box<dyn std::error::E
     };
     let desktop = if let Some(runtime) = slot.as_ref() {
         backups::attach(app);
+        stopped::attach(app);
         // Again for this window: the settings, the app lock and a new channel for shell
         // requests. The model thread keeps the notice sink it was started with.
         let (desktop, _) = notify::start(app, &runtime.waker, &runtime.model)?;
@@ -157,6 +170,11 @@ fn cover() {
 /// is on disk by then.
 pub(crate) fn end(status: i32) -> ! {
     let mut slot = lock(&RUNTIME);
+    if !DISCONNECTED.load(Ordering::SeqCst)
+        && let Some(why) = why_stopped()
+    {
+        stopped::say(Some(why), true);
+    }
     if let Some(runtime) = slot.take() {
         notify::stop();
         notify::on_pause(None);
@@ -199,6 +217,8 @@ struct Watched(Box<dyn NoticeSink>);
 impl Watched {
     fn look(status: &ShellStatus) {
         *lock(&SIGNED_IN) = status.signed_in;
+        // Also with the activity still there but out of sight, where nothing else says it.
+        stopped::say(why_stopped(), false);
         let held = held();
         let next = lock(&LIFE).changed(held);
         if next == Next::EndProcess {
@@ -313,6 +333,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     });
     vitals::mark("chat list from cache");
     backups::attach(app);
+    stopped::attach(app);
     backups::install(app, &model, &waker);
     alarms::install(app, &model);
     // A paused app may be ended without another word: save at once.
@@ -356,6 +377,7 @@ extern "system" fn Java_io_github_tnowad_zalor_DeliveryService_nativeDisconnect<
     _env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
+    DISCONNECTED.store(true, Ordering::SeqCst);
     lock(&LIFE).disconnect();
     end_soon();
 }

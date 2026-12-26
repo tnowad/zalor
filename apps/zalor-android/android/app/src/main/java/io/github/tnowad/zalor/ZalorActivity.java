@@ -95,12 +95,14 @@ public class ZalorActivity extends NativeActivity {
         super.onStart();
         layer.show();
         voiceControls.visible(true);
+        StoppedNotice.shown(this, true);
     }
 
     @Override
     protected void onStop() {
         layer.hide();
         voiceControls.visible(false);
+        StoppedNotice.shown(this, false);
         super.onStop();
     }
 
@@ -210,6 +212,11 @@ public class ZalorActivity extends NativeActivity {
     }
 
     private DeviceCheck deviceCheck;
+
+    /** Called from the Rust thread (apps/zalor-android/src/stopped.rs). */
+    public StoppedNotice stoppedNotice() {
+        return new StoppedNotice(this);
+    }
 
     /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
     public Vault vault() {
