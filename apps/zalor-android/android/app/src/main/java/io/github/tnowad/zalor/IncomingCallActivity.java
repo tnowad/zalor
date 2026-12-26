@@ -23,6 +23,7 @@ import android.widget.Button;
 import android.widget.Chronometer;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -46,6 +47,8 @@ public final class IncomingCallActivity extends Activity implements Notify.Scree
     private CallNotify calls;
     private KeyguardManager keyguard;
     private boolean answering;
+    private boolean resumed;
+    private boolean gone;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -87,9 +90,21 @@ public final class IncomingCallActivity extends Activity implements Notify.Scree
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (calls != null) {
             calls.syncCallService();
         }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    /** On screen. Main thread. */
+    boolean visible() {
+        return resumed;
     }
 
     /** A volume key while it rings stops the sound, as on the phone's own call screen. */
@@ -106,6 +121,9 @@ public final class IncomingCallActivity extends Activity implements Notify.Scree
 
     @Override
     protected void onDestroy() {
+        // A question still up goes with the screen, and answers no call.
+        gone = true;
+        Permissions.detach(this);
         main.removeCallbacks(rungOut);
         if (calls != null) {
             calls.screenGone(this);
@@ -180,12 +198,39 @@ public final class IncomingCallActivity extends Activity implements Notify.Scree
         LinearLayout row = row(column);
         button(row, calls.word(call.muted ? CallNotify.UNMUTE : CallNotify.MUTE), PLAIN,
                 v -> Pip.nativeCallButton(Pip.MUTE));
-        button(row, calls.word(call.speaker ? CallNotify.SPEAKER_OFF : CallNotify.SPEAKER_ON),
-                PLAIN, v -> Pip.nativeCallButton(Pip.SPEAKER));
+        MediaBridge media = MediaBridge.made();
+        int routes = media == null ? 0 : media.audioRoutes();
+        if (Integer.bitCount(routes & 0xff) > 2) {
+            // More than a phone's two: a menu.
+            button(row, calls.word(CallNotify.AUDIO_OUTPUT), PLAIN,
+                    v -> routeMenu(v, media, routes));
+        } else {
+            button(row, calls.word(call.speaker ? CallNotify.SPEAKER_OFF : CallNotify.SPEAKER_ON),
+                    PLAIN, v -> Pip.nativeCallButton(Pip.SPEAKER));
+        }
         button(row(column), calls.word(CallNotify.HANG_UP), RED,
                 v -> Pip.nativeCallButton(Pip.HANG_UP));
         button(row(column), calls.word(CallNotify.OPEN_CALL), PLAIN,
                 v -> unlocked(this::openCall));
+    }
+
+    private void routeMenu(View anchor, MediaBridge media, int routes) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        int current = (routes >> 8) - 1;
+        for (int route = 0; route < CallRoute.COUNT; route++) {
+            if (CallRoute.has(routes, route)) {
+                menu.getMenu().add(1, route, route, calls.word(CallNotify.ROUTE_EARPIECE + route))
+                        .setCheckable(true)
+                        .setChecked(route == current);
+            }
+        }
+        menu.getMenu().setGroupCheckable(1, true, true);
+        menu.setOnMenuItemClickListener(item -> {
+            media.pickAudioRoute(item.getItemId());
+            refresh();
+            return true;
+        });
+        menu.show();
     }
 
     /**
@@ -227,6 +272,9 @@ public final class IncomingCallActivity extends Activity implements Notify.Scree
 
     private void accept(int id, boolean camera) {
         answering = false;
+        if (gone) {
+            return;
+        }
         CallNotify.nativeAccept(id, camera);
         // Behind the lock screen or the app lock the call stays here: no chat is opened.
         if (!keyguard.isKeyguardLocked() && !CallNotify.nativeAppLocked()) {

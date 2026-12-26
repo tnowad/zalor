@@ -167,8 +167,9 @@ pub use app_prefs::{
 };
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
 pub use calls::{
-    CallControls, Capture, FullScreenCalls, call_controls, set_call_controls,
-    set_full_screen_calls, set_picture_in_picture,
+    AudioRoute, AudioRoutes, CallControls, Capture, FullScreenCalls, SystemCallHandling,
+    call_controls, set_audio_routes, set_call_controls, set_full_screen_calls,
+    set_picture_in_picture, set_system_call_handling,
 };
 pub use i18n::Lang;
 pub use layout::UiPrefs;

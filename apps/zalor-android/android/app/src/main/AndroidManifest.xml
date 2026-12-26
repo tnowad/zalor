@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- "Use system call handling" (CallTelecom.java): off until the user turns it on. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- An incoming call takes the screen; the user can turn it off (Android 14). -->
@@ -150,6 +153,7 @@
              brings no chat window along. -->
         <activity
             android:name=".IncomingCallActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
@@ -187,7 +191,16 @@
         <service
             android:name=".CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone|camera|shortService" />
+            android:foregroundServiceType="microphone|camera|phoneCall|shortService" />
+        <!-- Telecom's, and only Telecom's: the permission is the system's alone. -->
+        <service
+            android:name=".ZalorConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".DeviceCheck"
             android:exported="false" />

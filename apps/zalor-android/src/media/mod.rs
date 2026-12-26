@@ -8,7 +8,9 @@ mod mic;
 
 use zalor_audio::MicAccess;
 use zalor_backend::platform_media;
-use zalor_ui::{AndroidApp, CallControls, Capture, set_call_controls};
+use zalor_ui::{
+    AndroidApp, AudioRoutes, CallControls, Capture, set_audio_routes, set_call_controls,
+};
 
 /// Opens a camera outside a call, for "Check this device": `frame` is told of each picture.
 /// The camera closes when what is returned is dropped.
@@ -39,6 +41,10 @@ pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
         flip_camera: camera::flip,
         access,
         app_settings,
+    });
+    set_audio_routes(AudioRoutes {
+        list: audio::routes,
+        pick: audio::pick_route,
     });
     Ok(())
 }

@@ -109,6 +109,9 @@
 - Incoming calls take the screen, also over the lock screen, with Answer, Decline, Message and,
   for video, answering without the camera. Answering needs no unlock and shows no chats.
 - A running call has a notification with a timer, mute, loudspeaker and hang up.
+- With a headset, a call has an output menu in place of the loudspeaker button.
+- "Use system call handling" (off by default): headset and car buttons answer and hang up, and a
+  phone call holds the Zalo call.
 - A missed call offers "Call back" and "Message".
 - Picture in picture opens by itself on leaving a call, and not at all while the app is locked
   or for a hidden chat.

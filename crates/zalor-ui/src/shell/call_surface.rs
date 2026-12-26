@@ -133,6 +133,34 @@ pub fn call_back(asked: Instant, now: Instant, ready: Ready) -> CallBack {
     }
 }
 
+/// What the system's hold asks of the call.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Hold or resume it; where it cannot be held, the caller mutes it and says so.
+    Call(bool),
+    /// Take back the mute that stood in for a hold.
+    Unmute,
+    Nothing,
+}
+
+/// The system holds the call (a phone call came) or gives it back. `muted_for_hold` is whether
+/// a mute stands in for the hold; a mute the user chose is left alone.
+pub fn system_hold(on: bool, held: bool, muted: bool, muted_for_hold: &mut bool) -> Hold {
+    if on {
+        if held {
+            Hold::Nothing
+        } else {
+            Hold::Call(true)
+        }
+    } else if std::mem::take(muted_for_hold) && muted {
+        Hold::Unmute
+    } else if held {
+        Hold::Call(false)
+    } else {
+        Hold::Nothing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +264,21 @@ mod tests {
         assert_eq!(call_back(asked, asked, hidden), CallBack::Drop);
         let late = asked + CALL_BACK_WAIT + Duration::from_secs(1);
         assert_eq!(call_back(asked, late, ready), CallBack::Drop);
+    }
+
+    #[test]
+    fn a_system_hold_takes_back_only_what_it_did() {
+        let mut ours = false;
+        assert_eq!(system_hold(true, false, false, &mut ours), Hold::Call(true));
+        assert_eq!(system_hold(true, true, false, &mut ours), Hold::Nothing);
+        assert_eq!(
+            system_hold(false, true, false, &mut ours),
+            Hold::Call(false)
+        );
+        // The user's own mute stays.
+        assert_eq!(system_hold(false, false, true, &mut ours), Hold::Nothing);
+        ours = true;
+        assert_eq!(system_hold(false, false, true, &mut ours), Hold::Unmute);
+        assert!(!ours);
     }
 }

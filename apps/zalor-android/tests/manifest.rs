@@ -93,8 +93,9 @@ fn the_keyboard_stays_down_at_launch() {
     assert!(call.contains("SOFT_INPUT_ADJUST_RESIZE"));
 }
 
-/// Every component the manifest declares, with whether other apps can reach it: only the
-/// launcher activity, which also takes shares and Zalo links.
+/// Every component the manifest declares, with whether other apps can reach it: the launcher
+/// activity, which also takes shares and Zalo links, and the service Telecom binds, which only
+/// the system may (its permission is the system's alone).
 #[test]
 fn only_the_activity_is_exported() {
     // A checkout on Windows ends the lines with CR LF.
@@ -126,8 +127,15 @@ fn only_the_activity_is_exported() {
             ("service", ".CallService", false),
             ("service", ".DeliveryService", false),
             ("service", ".PlaybackService", false),
+            ("service", ".ZalorConnectionService", true),
         ]
     );
+    let telecom = manifest
+        .split_once("android:name=\".ZalorConnectionService\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map(|(tag, _)| tag)
+        .expect("the connection service");
+    assert!(telecom.contains("android.permission.BIND_TELECOM_CONNECTION_SERVICE"));
     // What a service falls back to when it has nothing to hold (Services.java).
     assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
 }
