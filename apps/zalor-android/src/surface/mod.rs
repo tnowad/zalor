@@ -147,6 +147,18 @@ impl SurfaceSink for View {
         self.plain(jni_str!("openApp"));
     }
 
+    fn sounding(&mut self, on: bool) {
+        self.call(|env, view| {
+            env.call_method(
+                view,
+                jni_str!("sounding"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(on)],
+            )?;
+            Ok(())
+        });
+    }
+
     fn backable(&mut self, can: bool) {
         self.call(|env, view| {
             env.call_method(
@@ -309,6 +321,26 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeFocus<'loc
     focused: bool,
 ) {
     host::input(handle(id), SurfaceInput::Focus(focused));
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeMicElsewhere<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+) {
+    host::input(handle(id), SurfaceInput::MicElsewhere);
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeSilence<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+) {
+    host::input(handle(id), SurfaceInput::Silence);
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

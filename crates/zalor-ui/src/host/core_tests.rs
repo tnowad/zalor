@@ -728,3 +728,46 @@ fn back_closes_what_is_open_in_the_chat_and_never_the_chat() {
         "the window's chat was touched"
     );
 }
+
+#[test]
+fn where_the_microphone_cannot_be_asked_for_recording_opens_the_app() {
+    use crate::host::handoff;
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    surface.core.set_mic_elsewhere();
+    surface.frame(Vec::new(), true);
+    assert!(crate::host::mic_elsewhere(&surface.ctx));
+    crate::host::ask_for_mic(&surface.ctx);
+    surface.frame(Vec::new(), true);
+    assert!(surface.core.take_open_app());
+    let account = model.lock().state().account().unwrap().user_id.clone();
+    let want = handoff::take(account.as_str());
+    assert!(want == Some(handoff::Want::Chat(big_conv())));
+}
+
+#[test]
+fn a_video_of_a_surface_goes_when_the_surface_may_not_show_its_chat() {
+    use crate::video_viewer;
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    let open = |surface: &Surface| {
+        let mut core = model.lock();
+        let before = core.state_mut().swap_active(Some(big_conv()));
+        let ctx = surface.ctx.clone();
+        let command = video_viewer::open(&ctx, core.state_mut(), "https://v.example/a", "a.mp4");
+        core.state_mut().swap_active(before);
+        drop(command);
+    };
+    open(&surface);
+    surface.frame(Vec::new(), true);
+    assert!(video_viewer::of(&big_conv()));
+    model
+        .lock()
+        .apply(ClientEvent::List(ListEvent::HiddenSet(vec![big_conv()])));
+    surface.frame(Vec::new(), true);
+    assert!(!video_viewer::of(&big_conv()));
+}

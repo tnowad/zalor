@@ -124,6 +124,39 @@ pub(crate) fn is_open() -> bool {
     VIEWER.with(|v| v.borrow().session.as_ref().is_some_and(|s| !s.mini))
 }
 
+/// Whether the video open on this thread is one of `conv`: a surface draws only its own.
+pub(crate) fn of(conv: &ConvId) -> bool {
+    VIEWER.with(|v| {
+        let v = v.borrow();
+        v.session
+            .as_ref()
+            .is_some_and(|s| s.conv.as_ref() == Some(conv))
+    })
+}
+
+/// Whether that video is playing.
+pub(crate) fn sounds(conv: &ConvId) -> bool {
+    of(conv)
+        && VIEWER.with(|v| {
+            let v = v.borrow();
+            let player = v.session.as_ref().and_then(|s| s.player.as_ref());
+            player.is_some_and(VideoPlayer::is_playing)
+        })
+}
+
+/// Pauses the video of `conv`, which may no longer be seen or heard.
+pub(crate) fn pause_from(conv: &ConvId) {
+    if of(conv) {
+        pause();
+    }
+}
+
+/// Closes the video of `conv`: its surface goes.
+pub(crate) fn close_from(state: &mut State, conv: &ConvId) -> Option<Command> {
+    // With no window of its own there is nothing to tell the context.
+    of(conv).then(|| close(&Context::default(), state))?
+}
+
 /// Whether the video plays in the corner of the window.
 #[cfg(test)]
 pub(crate) fn is_mini() -> bool {

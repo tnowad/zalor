@@ -301,6 +301,11 @@ impl UiApp {
         core.report_composer(conv, by, unsaved, recording);
     }
 
+    /// A call connected: the microphone is its own now; what was recorded is kept.
+    pub(crate) fn surface_call(&mut self) {
+        self.conversation.composer_mut().hold_recording();
+    }
+
     /// A surface's box goes out of sight or away: its draft is saved, a recording is not kept
     /// running where nobody sees it.
     pub(crate) fn surface_rest(&mut self, core: &mut ModelCore, by: SurfaceId, conv: &ConvId) {
@@ -352,7 +357,7 @@ impl UiApp {
         self.popout_body(ui, core, conv);
         self.report_composer(core, by, conv);
         let before = core.state().active().cloned();
-        self.surface_dialogs(&ctx, core);
+        self.surface_dialogs(&ctx, core, conv);
         if core.state().active() != before.as_ref() {
             self.stay_on(core, conv, before);
         }
@@ -389,7 +394,7 @@ impl UiApp {
 
     /// What the chat opens over itself and the main window's screens would draw: on a surface
     /// there are none, so it is drawn here.
-    fn surface_dialogs(&mut self, ctx: &Context, core: &mut ModelCore) {
+    fn surface_dialogs(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
         self.tools.show(ctx, core);
         self.todo.dialogs(ctx, core);
         self.translate_ui.show(ctx, core, &mut self.app_prefs);
@@ -427,6 +432,10 @@ impl UiApp {
         }
         if let Some(other) = self.contacts.dialog(ctx, core) {
             self.surface_want = Some(Want::Chat(other));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::video_viewer::of(conv) {
+            self.show_video(ctx, core);
         }
         self.tidy_sent(ctx, core);
     }
@@ -471,6 +480,9 @@ impl UiApp {
         }
         crate::modal::restore_focus(ui.ctx());
         if surface {
+            if crate::host::take_mic_asked(ui.ctx()) {
+                self.surface_want = Some(Want::Chat(conv.clone()));
+            }
             self.stay_on(core, conv, before);
         } else if core.state().active() == Some(conv) {
             // An action above may have opened another chat in the main window: that one stays.

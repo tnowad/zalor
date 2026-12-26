@@ -907,6 +907,12 @@ impl UiApp {
         let downloads = Some(&self.app_prefs.files);
         let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), downloads);
         core.dispatch_all(commands);
+        self.show_video(ctx, core);
+    }
+
+    /// The open video, if any.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn show_video(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         match crate::video_viewer::show(ctx, core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
             Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {

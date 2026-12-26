@@ -914,12 +914,6 @@ impl UiApp {
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
                         }
-                        // The player is the main window's: there is none on a surface.
-                        ConversationAction::Log(LogAction::PlayVideo { .. })
-                            if crate::host::on_surface(ui.ctx()) =>
-                        {
-                            None
-                        }
                         ConversationAction::Log(LogAction::PlayVideo { url, name }) => {
                             // On the web there is no in-app video player; hand the video to the
                             // browser (a new tab), the same as "open file".

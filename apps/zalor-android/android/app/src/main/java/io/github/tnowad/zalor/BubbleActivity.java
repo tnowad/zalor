@@ -235,11 +235,13 @@ public final class BubbleActivity extends Activity {
                 getWindow().getDecorView().postDelayed(giveUp, DRAWN_WITHIN);
             }
             front(hasWindowFocus());
+            MediaBridge.inFront(this);
         }
     }
 
     @Override
     protected void onPause() {
+        MediaBridge.gone(this);
         if (chat != null) {
             getWindow().getDecorView().removeCallbacks(giveUp);
             front(false);
