@@ -91,6 +91,10 @@
   photo's small picture in its notification (none for a disappearing photo, a hidden chat or
   with an app lock). A backup or restore that runs while zalor is in the background shows in the
   same progress notification.
+- zalor stays connected after it is swiped away, while background delivery is on. The ongoing
+  notification has "Disconnect", which stops it until zalor is opened again.
+- A running call goes on when Android destroys zalor's window; its camera is shut until zalor
+  is open again.
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor and on the lock screen, under media controls

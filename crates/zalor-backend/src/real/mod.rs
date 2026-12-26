@@ -341,6 +341,8 @@ struct Runner<P: Platform> {
     temp_key: Option<String>,
     /// The signed-in account's call task ([`call::CallDriver`]).
     calls: Option<UnboundedSender<call::CallInput>>,
+    /// That task, waited for on the way out so that a hang-up leaves.
+    call_task: Option<tokio::task::JoinHandle<()>>,
     /// Where the pictures of video calls go.
     video: zalor_model::VideoFeed,
 }

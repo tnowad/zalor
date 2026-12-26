@@ -30,7 +30,7 @@ pub(crate) fn install(app: &AndroidApp, model: &SharedModel) {
     let spawned = std::thread::Builder::new()
         .name("zalor-alarms".into())
         .spawn(move || {
-            if let Err(e) = run(&app, &rx) {
+            if let Err(e) = run(app, &rx) {
                 log::warn!("reminders are not handed to the system: {e}");
             }
         });
@@ -44,7 +44,7 @@ pub(crate) fn install(app: &AndroidApp, model: &SharedModel) {
 }
 
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-fn run(app: &AndroidApp, rx: &mpsc::Receiver<(Vec<Alarm>, bool)>) -> jni::errors::Result<()> {
+fn run(app: AndroidApp, rx: &mpsc::Receiver<(Vec<Alarm>, bool)>) -> jni::errors::Result<()> {
     // SAFETY: the VM pointer is the process's Java VM.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let alarms = vm.attach_current_thread(|env| {
@@ -57,6 +57,8 @@ fn run(app: &AndroidApp, rx: &mpsc::Receiver<(Vec<Alarm>, bool)>) -> jni::errors
         }
         created
     })?;
+    // This thread lives as long as the process: it must not keep the activity alive.
+    drop(app);
     let (mut last, mut off) = (None, false);
     loop {
         ask(&vm, alarms.as_ref());

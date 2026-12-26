@@ -363,15 +363,63 @@ Service type, at target SDK 35:
   ([types](https://developer.android.com/develop/background-work/services/fgs/service-types)).
 
 zalor uses `specialUse`. The service is started only from the foreground (Android 12 refuses
-background starts), takes no wake lock and is not restarted after a reboot. It cannot outlive
-the activity, which owns the connection: swiping zalor away from recents ends delivery. Back on
-the chat list therefore moves the app to the background instead of quitting.
+background starts), takes no wake lock and is not restarted after a reboot. Back on the chat list
+moves the app to the background instead of quitting.
 
-The process ends with the activity, however that is destroyed: `ZalorActivity.onDestroy` stops
-the client, writes the chat cache and exits (`ending.rs`), and the next start is a fresh
-process. It cannot stay: winit ignores the destroy, and the glue's `onDestroy` would block the
-main thread until `android_main` returns. That also ends a running call, and delivery when the
-system destroys the activity on its own.
+#### The process and the activity
+
+The client, the model, the model thread and the notifier are made once in a process and belong to
+no activity (`apps/zalor-android/src/runtime.rs`, so there is one realtime connection).
+`android_main` runs once for each activity: it attaches a window, and returns when the activity is
+destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
+
+| The activity goes because | The process |
+|---|---|
+| Android destroys it to make another later (memory, "Don't keep activities") | goes on |
+| It is swiped away, signed in, with background delivery on (the default) | goes on |
+| It is swiped away during a call | goes on until the call ends, if it would not otherwise |
+| It is swiped away, signed out or with delivery off | ends |
+| zalor quits | ends |
+| "Disconnect" on the ongoing notification | ends; nothing connects again until zalor is opened |
+| Signed out while there is no activity | ends |
+| The session is revoked or the connection taken over, with no activity | ends |
+
+Quitting, "Disconnect" included, hangs up a running call first and waits, for a bounded time, for
+the signal to leave. The delivery service is asked for as soon as the last run's account is known,
+so that an early swipe finds it.
+
+A new activity finds the model as it is. A passcode locks again. A running call's audio goes on;
+its camera is shut until there is an activity. A voice message that played without an activity
+goes on until another one is started. Swiping zalor away ends a playing voice message.
+
+It is not yet started without an activity: after a reboot, or after the system ends the process,
+nothing connects until zalor is opened. winit needs a patch for all this ("egui and winit" in
+[architecture.md](architecture.md)).
+
+To confirm on a phone (none of this has run on one). `adb shell pidof io.github.tnowad.zalor`
+tells whether the process is there, and `adb logcat -s zalor` says "zalor Android starting" once
+for each process.
+
+1. Signed in, swipe zalor away: the ongoing notification stays and a new message notifies; opening
+   again shows the chat list at once, in the same process.
+2. "Don't keep activities" on: leave and return 20 times; then swipe away and reopen quickly 20
+   times. No crash, no "not responding", no black window, one process.
+3. With a passcode, swipe away: a new message's notification has no words; opening asks for it.
+4. "Disconnect", once swiped away and once with zalor in front: the window and notification go,
+   there is no process, no message notifies for some minutes; opening connects again.
+5. Delivery off, swipe away: no process.
+6. A video call, "Don't keep activities" on, Home and back: sound goes on both ways throughout,
+   the picture returns. Then swipe away during a call: it goes on, and hanging up works.
+7. A playing voice message, "Don't keep activities" on, Home: it goes on and its buttons work.
+   Back in zalor, another voice message stops the first. Swiping away stops it.
+8. After a swipe, tap a message's notification, and a zalo.me link: each opens in zalor.
+9. After reopening: attach a file, share one into zalor, save the QR code, lock-screen setting.
+10. Swipe away, then sign this device out from another one: the notification and process go.
+11. After ten swipes and reopens, `adb shell dumpsys meminfo io.github.tnowad.zalor` lists one
+    activity.
+12. A scheduled backup runs while zalor is swiped away.
+13. "Disconnect" during a call: the other side sees the call end at once.
+14. Open and swipe away within a second or two, signed in: the notification is there and stays.
 
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden

@@ -28,7 +28,7 @@ pub(crate) fn install(app: &AndroidApp) {
         let (name, serious) = reason_name(reason);
         crash::system_exit(name, at_ms, serious);
     }
-    set_probe(Arc::new(Phone(app.clone())));
+    set_probe(Arc::new(Phone));
 }
 
 /// The fixed words for `ApplicationExitInfo.REASON_*`, and whether to tell the user. Ending
@@ -195,11 +195,18 @@ fn battery(env: &mut Env<'_>, activity: &JObject<'_>) -> jni::errors::Result<Sta
     Ok(if exempt { Status::Ok } else { Status::Limited })
 }
 
-struct Phone(AndroidApp);
+struct Phone;
+
+/// Asks the activity that shows.
+fn ask_activity<T>(
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    with_activity(&crate::runtime::current_app()?, call)
+}
 
 impl Probe for Phone {
     fn system(&self) -> String {
-        let sdk = with_activity(&self.0, |env, _| sdk(env));
+        let sdk = ask_activity(|env, _| sdk(env));
         format!(
             "android {} API {}",
             std::env::consts::ARCH,
@@ -209,7 +216,7 @@ impl Probe for Phone {
 
     fn checks(&self) -> Vec<Check> {
         let ask = |id, call: fn(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<Status>| {
-            Check::new(id, with_activity(&self.0, call).unwrap_or(Status::Unknown))
+            Check::new(id, ask_activity(call).unwrap_or(Status::Unknown))
         };
         let keystore = if KEYSTORE.load(Ordering::Relaxed) {
             Status::Ok

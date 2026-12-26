@@ -168,13 +168,19 @@ pub(crate) fn start(
     let (sender, requests) = shell_channel(waker);
     // Reply and "mark as read" must work with no frame being drawn.
     sender.attach_model(model.clone());
-    let link = hub(|h| {
+    let (link, open) = hub(|h| {
         h.file = file;
         h.prefs = prefs;
         h.stored = stored;
         h.model = Some((model.clone(), sender.clone(), waker.clone()));
-        h.home.link.take()
+        // A notification tapped between two activities; before the first it waits for the
+        // sign-in.
+        let open = h.open.take_if(|_| h.watch.signed_in);
+        (h.home.link.take(), open)
     });
+    if let Some(conv) = open {
+        sender.send(ShellRequest::OpenConversation(conv));
+    }
     // The window keeps it until someone is signed in.
     if let Some(link) = link {
         sender.send(ShellRequest::Launch(link));
@@ -493,7 +499,9 @@ pub(crate) fn system_language_changed() {
     }
 }
 
-/// The channel names and button labels, in the app's language.
+/// The channel names and button labels, in the app's language. With the account already known
+/// from the last run, also asks for the delivery service at once: a swipe away before the first
+/// batch of events would otherwise find the process without it.
 fn publish_labels() {
     let labels = [
         t("notify.channel_messages"),
@@ -534,6 +542,13 @@ fn publish_labels() {
         )?;
         Ok(())
     });
+    let signed_in = model().is_some_and(|(model, ..)| {
+        let core = model.lock();
+        core.state().account().is_some() && !core.state().session_expired()
+    });
+    if signed_in && mobile_notify::background_delivery() {
+        set_service(true);
+    }
 }
 
 fn set_service(wanted: bool) {
@@ -671,8 +686,11 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeOpen<'local>(
             }
             sender
         });
-        if let Some(sender) = now {
-            sender.send(ShellRequest::OpenConversation(conv));
+        // With its activity gone the sender says so: kept for the next one (`start`).
+        if let Some(sender) = now
+            && !sender.send(ShellRequest::OpenConversation(conv.clone()))
+        {
+            hub(|h| h.open = Some(conv));
         }
     });
 }

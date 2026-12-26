@@ -137,6 +137,10 @@ final class VoiceControls {
                 return;
             }
             if (session == null) {
+                // A destroyed activity's message still playing alone gives way to this one.
+                if (background != null && background != this) {
+                    background.end();
+                }
                 start();
             }
             boolean turned = isPlaying != playing;

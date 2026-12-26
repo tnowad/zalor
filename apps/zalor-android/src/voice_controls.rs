@@ -7,14 +7,17 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use jni::objects::{JClass, JShortArray, JValue};
-use jni::{EnvUnowned, jni_sig, jni_str};
+use jni::objects::{JClass, JObject, JShortArray, JValue};
+use jni::refs::Global;
+use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_audio::{Remote, Tap};
 use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
 use zalor_model::{Media, MsgId};
-use zalor_ui::{AndroidApp, HandBack, Offered, SharedModel};
+use zalor_ui::{HandBack, Offered, SharedModel};
 
-static APP: OnceLock<AndroidApp> = OnceLock::new();
+/// `VoiceControls.java`, kept from its own call: what plays alone is told to the instance that
+/// has the notification, which may be of an activity that is gone.
+static ALONE_CLASS: OnceLock<(JavaVM, Global<JClass<'static>>)> = OnceLock::new();
 static MODEL: OnceLock<SharedModel> = OnceLock::new();
 /// What plays without frames.
 static ALONE: Mutex<Option<Offered>> = Mutex::new(None);
@@ -69,9 +72,7 @@ fn in_hand() -> Option<Offered> {
     alone().or_else(zalor_ui::offered)
 }
 
-pub(crate) fn install(app: &AndroidApp) {
-    let _ = APP.set(app.clone());
-    let app = app.clone();
+pub(crate) fn install() {
     media_hub::hub().set_listener(move || {
         // Calls have their own controls (CallService, CallPip); videos pause with the window.
         let now = media_hub::hub()
@@ -79,47 +80,79 @@ pub(crate) fn install(app: &AndroidApp) {
             .filter(|n| n.kind == MediaKind::Voice);
         // Not from the model: it may be locked by the frame that publishes.
         let has_next = zalor_ui::offered().is_some_and(|o| o.has_next);
-        tell(&app, now.as_ref(), has_next);
+        tell(now.as_ref(), has_next);
     });
 }
 
-fn controls(
-    app: &AndroidApp,
-    call: impl FnOnce(&mut jni::Env<'_>, &jni::objects::JObject<'_>) -> jni::errors::Result<()>,
-) {
-    let _ = crate::java::with_object(
-        app,
+/// Tells the showing activity's controls.
+fn tell(now: Option<&NowPlaying>, has_next: bool) {
+    let _ = crate::java::with_shown(
         "voiceControls",
         "io/github/tnowad/zalor/VoiceControls",
-        call,
+        |env, controls| update(env, controls, now, has_next),
     );
 }
 
-fn tell(app: &AndroidApp, now: Option<&NowPlaying>, has_next: bool) {
-    controls(app, |env, controls| {
-        // The title is the app's own words, never a name.
-        let title = env.new_string(now.map_or("", |n| n.title.as_str()))?;
-        let ms = |ms: u64| i64::try_from(ms).unwrap_or(0);
-        env.call_method(
-            controls,
-            jni_str!("update"),
-            jni_sig!("(Ljava/lang/String;JJJZZ)V"),
-            &[
-                JValue::Object(&title),
-                JValue::Long(now.map_or(0, |n| n.id.cast_signed())),
-                JValue::Long(now.map_or(0, |n| ms(n.length_ms))),
-                JValue::Long(now.map_or(0, |n| ms(n.position_ms))),
-                JValue::Bool(now.is_some_and(|n| n.playing)),
-                JValue::Bool(has_next),
-            ],
-        )?;
-        Ok(())
+/// Calls the controls whose notification is up, with or without an activity.
+fn alone_controls(call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<()>) {
+    let Some((vm, class)) = ALONE_CLASS.get() else {
+        return;
+    };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let done = env
+            .call_static_method(
+                class,
+                jni_str!("background"),
+                jni_sig!(() -> io.github.tnowad.zalor.VoiceControls),
+                &[],
+            )
+            .and_then(jni::JValueOwned::l)
+            .and_then(|controls| {
+                if controls.is_null() {
+                    Ok(())
+                } else {
+                    call(env, &controls)
+                }
+            });
+        if done.is_err() {
+            env.exception_clear();
+        }
+        done
     });
 }
 
+fn tell_alone(now: Option<&NowPlaying>, has_next: bool) {
+    alone_controls(|env, controls| update(env, controls, now, has_next));
+}
+
+fn update(
+    env: &mut Env<'_>,
+    controls: &JObject<'_>,
+    now: Option<&NowPlaying>,
+    has_next: bool,
+) -> jni::errors::Result<()> {
+    // The title is the app's own words, never a name.
+    let title = env.new_string(now.map_or("", |n| n.title.as_str()))?;
+    let ms = |ms: u64| i64::try_from(ms).unwrap_or(0);
+    env.call_method(
+        controls,
+        jni_str!("update"),
+        jni_sig!("(Ljava/lang/String;JJJZZ)V"),
+        &[
+            JValue::Object(&title),
+            JValue::Long(now.map_or(0, |n| n.id.cast_signed())),
+            JValue::Long(now.map_or(0, |n| ms(n.length_ms))),
+            JValue::Long(now.map_or(0, |n| ms(n.position_ms))),
+            JValue::Bool(now.is_some_and(|n| n.playing)),
+            JValue::Bool(has_next),
+        ],
+    )?;
+    Ok(())
+}
+
 /// The next message is on its way: the phone stays awake for it.
-fn tell_loading(app: &AndroidApp) {
-    controls(app, |env, controls| {
+fn tell_loading() {
+    alone_controls(|env, controls| {
         env.call_method(controls, jni_str!("loading"), jni_sig!("()V"), &[])?;
         Ok(())
     });
@@ -203,10 +236,17 @@ fn watch_again(skip: bool) {
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_VoiceControls_nativeBackground<'local>(
-    _env: EnvUnowned<'local>,
-    _class: JClass<'local>,
+    mut env: EnvUnowned<'local>,
+    class: JClass<'local>,
     on: bool,
 ) -> bool {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        if ALONE_CLASS.get().is_none() {
+            let _ = ALONE_CLASS.set((env.get_java_vm()?, env.new_global_ref(&class)?));
+        }
+        Ok(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
     WATCH.fetch_add(1, Ordering::SeqCst);
     if !on {
         let was = ALONE.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -287,11 +327,11 @@ fn current(mine: u64) -> bool {
 /// Tells the notification how far the message is, until it ends, has been paused for a moment
 /// or the frames are back.
 fn watch(mine: u64, skip: bool) {
-    let (Some(app), Some(model)) = (APP.get(), MODEL.get()) else {
+    let Some(model) = MODEL.get() else {
         return;
     };
     if skip {
-        advance(app, model, mine, false);
+        advance(model, mine, false);
     }
     let mut heard = Instant::now();
     let mut was_playing = alone().is_some_and(|on| on.audio.is_playing());
@@ -306,7 +346,7 @@ fn watch(mine: u64, skip: bool) {
         // A recall, a hidden chat, signing out: it ends.
         if !allowed(&on) {
             on.audio.stop();
-            tell(app, None, false);
+            tell_alone(None, false);
             return;
         }
         if crate::notify::in_call() {
@@ -315,13 +355,13 @@ fn watch(mine: u64, skip: bool) {
         let mut playing = on.audio.is_playing();
         // A message at its end is back at its start and stopped.
         if was_playing && !playing && on.audio.position_ms() == 0 {
-            if on.in_sequence && !crate::notify::in_call() && advance(app, model, mine, true) {
+            if on.in_sequence && !crate::notify::in_call() && advance(model, mine, true) {
                 was_playing = true;
                 heard = Instant::now();
                 continue;
             }
             if current(mine) {
-                tell(app, None, false);
+                tell_alone(None, false);
             }
             return;
         }
@@ -332,8 +372,7 @@ fn watch(mine: u64, skip: bool) {
             heard = Instant::now();
         }
         on.has_next = on.next(model.lock().state(), now_ms(), false).is_some();
-        tell(
-            app,
+        tell_alone(
             Some(&now_playing(&on, playing, on.audio.position_ms())),
             on.has_next,
         );
@@ -381,7 +420,7 @@ fn fetch(model: &SharedModel, mine: u64, url: &str) -> Option<Arc<[u8]>> {
 
 /// Goes on with the voice message after the one in hand. With `unheard`, the first one that was
 /// not played yet.
-fn advance(app: &AndroidApp, model: &SharedModel, mine: u64, unheard: bool) -> bool {
+fn advance(model: &SharedModel, mine: u64, unheard: bool) -> bool {
     let Some(on) = alone() else {
         return false;
     };
@@ -389,7 +428,7 @@ fn advance(app: &AndroidApp, model: &SharedModel, mine: u64, unheard: bool) -> b
     let Some((message, url)) = next else {
         return false;
     };
-    tell_loading(app);
+    tell_loading();
     let Some(bytes) = fetch(model, mine, &url) else {
         return false;
     };
@@ -430,6 +469,6 @@ fn advance(app: &AndroidApp, model: &SharedModel, mine: u64, unheard: bool) -> b
         *slot = Some(next.clone());
     }
     next.audio.play();
-    tell(app, Some(&now_playing(&next, true, 0)), next.has_next);
+    tell_alone(Some(&now_playing(&next, true, 0)), next.has_next);
     true
 }
