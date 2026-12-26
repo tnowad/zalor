@@ -278,6 +278,13 @@ impl SystemToaster {
 }
 
 impl Toaster for SystemToaster {
+    /// Sway and i3 light up the workspace, task bars the entry, with or without a notification
+    /// server.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn attention(&mut self) {
+        self.shell.send(zalor_ui::ShellRequest::Attention);
+    }
+
     fn ring(&mut self, tone: Option<Tone>) {
         if let Some(ringer) = &mut self.ringer {
             ringer.set(tone);

@@ -55,6 +55,10 @@ pub struct ShowOptions {
 pub trait Toaster: Send + 'static {
     fn show(&mut self, toast: &Toast, options: ShowOptions);
 
+    /// Something was notified: ask for the user's attention on the window too, once for a
+    /// batch of toasts.
+    fn attention(&mut self) {}
+
     /// Plays a notification sound, once for a batch of toasts, unless the server plays it.
     fn sound(&mut self, _sound: SoundChoice) {}
 
@@ -309,6 +313,9 @@ fn deliver(
             };
         }
         toaster.show(toast, options);
+    }
+    if !toasts.is_empty() {
+        toaster.attention();
     }
 }
 
@@ -776,9 +783,14 @@ mod tests {
         shown: Arc<Mutex<usize>>,
         sounds: Arc<Mutex<usize>>,
         calls: Arc<Mutex<usize>>,
+        attention: Arc<Mutex<usize>>,
     }
 
     impl Toaster for Counter {
+        fn attention(&mut self) {
+            *self.attention.lock().unwrap() += 1;
+        }
+
         fn show(&mut self, _toast: &Toast, _options: ShowOptions) {
             *self.shown.lock().unwrap() += 1;
         }
@@ -815,6 +827,9 @@ mod tests {
         wait_for(|| *counter.shown.lock().unwrap() == 1);
         assert_eq!(*counter.shown.lock().unwrap(), 1);
         assert_eq!(*counter.sounds.lock().unwrap(), 1);
+        // The muted one asked for nothing; the other for attention, once.
+        wait_for(|| *counter.attention.lock().unwrap() == 1);
+        assert_eq!(*counter.attention.lock().unwrap(), 1);
 
         // Sound off: a toast without one.
         settings.update(|s| s.notify_sound = false);

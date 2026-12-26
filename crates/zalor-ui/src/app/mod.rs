@@ -788,7 +788,9 @@ impl UiApp {
                 viewport.close_requested(),
             )
         });
-        self.lifecycle.observe(Some(focused), minimized);
+        if let Some(effect) = self.lifecycle.observe(Some(focused), minimized) {
+            self.apply_effects(ui.ctx(), vec![effect]);
+        }
         if close_requested {
             let desktop = &mut self.desktop;
             let effects = self

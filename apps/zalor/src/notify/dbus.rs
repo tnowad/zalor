@@ -13,7 +13,9 @@
 //!   focus on Wayland (notify-rust does not expose it).
 //! - [`Badge`]: the unread count on the launcher icon through the
 //!   `com.canonical.Unity.LauncherEntry` signal, which KDE Plasma's task manager and Dash to
-//!   Dock show as a badge.
+//!   Dock show as a badge. A signal is heard only by who listens at that moment, so the count is
+//!   sent again when a consumer takes the name `com.canonical.Unity` (a dock or Plasma that
+//!   started or restarted after zalor).
 //!
 //! On platforms without D-Bus everything here compiles to nothing.
 
@@ -419,15 +421,26 @@ mod imp {
         Ok(())
     }
 
+    /// The name a launcher that shows badges owns (Plasma, Dash to Dock, Plank): libunity's
+    /// senders wait for it too.
+    const CONSUMER: &str = "com.canonical.Unity";
+
+    enum BadgeMsg {
+        Count(u32),
+        /// A consumer took [`CONSUMER`]; it knows no count yet.
+        Appeared,
+    }
+
     /// The launcher icon's unread badge. Sending happens on a thread of its own.
     pub struct Badge {
-        tx: Sender<u32>,
+        tx: Sender<BadgeMsg>,
     }
 
     impl Badge {
         pub fn spawn(desktop_entry: &str) -> Option<Self> {
             let uri = launcher_uri(desktop_entry);
-            let (tx, rx) = mpsc::channel::<u32>();
+            let (tx, rx) = mpsc::channel();
+            let watcher = tx.clone();
             thread::Builder::new()
                 .name("zalor-badge".into())
                 .spawn(move || {
@@ -438,32 +451,73 @@ mod imp {
                             return;
                         }
                     };
-                    while let Ok(mut count) = rx.recv() {
-                        // Only the latest count matters.
-                        while let Ok(newer) = rx.try_recv() {
-                            count = newer;
-                        }
-                        let mut props: HashMap<&str, Value<'_>> = HashMap::new();
-                        props.insert("count", Value::from(i64::from(count)));
-                        props.insert("count-visible", Value::from(count > 0));
-                        if let Err(e) = conn.emit_signal(
-                            None::<&str>,
-                            "/com/canonical/unity/launcherentry/zalor",
-                            "com.canonical.Unity.LauncherEntry",
-                            "Update",
-                            &(uri.as_str(), props),
-                        ) {
-                            log::debug!("cannot update the launcher badge: {e}");
-                        }
+                    if let Err(e) = watch_consumer(&conn, watcher) {
+                        log::debug!("the badge is not sent again to a restarted launcher: {e}");
                     }
+                    badge_loop(&conn, &uri, &rx);
                 })
                 .ok()?;
             Some(Self { tx })
         }
 
         pub fn set(&self, count: u32) {
-            let _ = self.tx.send(count);
+            let _ = self.tx.send(BadgeMsg::Count(count));
         }
+    }
+
+    fn badge_loop(conn: &Connection, uri: &str, rx: &mpsc::Receiver<BadgeMsg>) {
+        // Nothing to say again before the first count.
+        let mut count = None;
+        while let Ok(first) = rx.recv() {
+            // Only the latest count matters.
+            for msg in std::iter::once(first).chain(rx.try_iter()) {
+                if let BadgeMsg::Count(newer) = msg {
+                    count = Some(newer);
+                }
+            }
+            let Some(count) = count else {
+                continue;
+            };
+            let mut props: HashMap<&str, Value<'_>> = HashMap::new();
+            props.insert("count", Value::from(i64::from(count)));
+            props.insert("count-visible", Value::from(count > 0));
+            if let Err(e) = conn.emit_signal(
+                None::<&str>,
+                "/com/canonical/unity/launcherentry/zalor",
+                "com.canonical.Unity.LauncherEntry",
+                "Update",
+                &(uri, props),
+            ) {
+                log::debug!("cannot update the launcher badge: {e}");
+            }
+        }
+    }
+
+    /// Tells the badge thread each time [`CONSUMER`] gets an owner, on its own thread. Listening
+    /// has begun when this returns.
+    fn watch_consumer(conn: &Connection, tx: Sender<BadgeMsg>) -> zbus::Result<()> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender("org.freedesktop.DBus")?
+            .interface("org.freedesktop.DBus")?
+            .member("NameOwnerChanged")?
+            .arg(0, CONSUMER)?
+            .build();
+        let signals = zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)?;
+        thread::Builder::new()
+            .name("zalor-badge-watch".into())
+            .spawn(move || {
+                for message in signals.map_while(Result::ok) {
+                    let owned = message
+                        .body()
+                        .deserialize::<(String, String, String)>()
+                        .is_ok_and(|(_, _, new)| !new.is_empty());
+                    if owned && tx.send(BadgeMsg::Appeared).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(())
     }
 
     #[cfg(test)]
@@ -472,6 +526,45 @@ mod imp {
         use std::time::Duration;
 
         use super::*;
+
+        /// A dock that starts, or restarts, after the count was sent still gets it.
+        #[test]
+        #[ignore = "needs a private session bus: dbus-run-session"]
+        fn a_launcher_that_appears_is_told_the_count() {
+            assert!(
+                std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+                "refusing to run on a session bus that is not private"
+            );
+            let dock = Connection::session().unwrap();
+            let rule = zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .interface("com.canonical.Unity.LauncherEntry")
+                .unwrap()
+                .build();
+            let signals =
+                zbus::blocking::MessageIterator::for_match_rule(rule, &dock, None).unwrap();
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                for message in signals {
+                    let body = message.unwrap().body();
+                    let (_, props): (String, HashMap<String, zbus::zvariant::OwnedValue>) =
+                        body.deserialize().unwrap();
+                    let _ = tx.send(i64::try_from(&props["count"]).unwrap());
+                }
+            });
+            let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            let badge = Badge::spawn("zalor.test").unwrap();
+            badge.set(3);
+            assert_eq!(next(), 3);
+            for _ in 0..2 {
+                dock.request_name(CONSUMER).unwrap();
+                assert_eq!(next(), 3);
+                dock.release_name(CONSUMER).unwrap();
+            }
+            // Leaving is no reason to send.
+            assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        }
 
         /// Whoever can reach the session bus must not be able to make zalor send a message by
         /// faking a reply typed into a notification.

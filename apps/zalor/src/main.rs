@@ -198,6 +198,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     logging::init();
+    // Started by the autostart entry that goes with the user unit, in a session where the unit
+    // starts zalor: nothing to do.
+    if std::env::args().any(|a| a == autostart::AUTOSTART_FLAG) && autostart::left_to_unit() {
+        log::info!("started at login by the systemd user unit; leaving it to that");
+        return ExitCode::SUCCESS;
+    }
     // What the desktop does for the length of a call (awake, other players paused).
     zalor_backend::call_media::set_hook(|pause_others| {
         Box::new(media::CallMedia::start(pause_others))

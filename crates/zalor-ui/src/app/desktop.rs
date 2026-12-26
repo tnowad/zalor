@@ -201,7 +201,7 @@ impl UiApp {
                     viewport.close_requested(),
                 )
             });
-            self.lifecycle.observe(focused, minimized);
+            effects.extend(self.lifecycle.observe(focused, minimized));
             if close_requested {
                 let desktop = &mut self.desktop;
                 effects.extend(

@@ -269,7 +269,17 @@ field (`inline-reply`, KDE Plasma) whose text is sent through the normal send pa
 server's own sound (`sound`; otherwise zalor plays its chime). The body is escaped when the server
 renders markup. A conversation read in zalor or on another device closes its notification, and the
 launcher icon shows the unread count through `com.canonical.Unity.LauncherEntry` (KDE Plasma, Dash
-to Dock). Code: `apps/zalor/src/notify/`, `apps/zalor/src/notify/dbus.rs`.
+to Dock). The count is sent when it changes, and again when a launcher takes the name
+`com.canonical.Unity`, so one started or restarted later shows it too.
+
+A message that is notified (after mutes, do not disturb and the rest) also marks the window as
+wanting attention, unless it has the focus: the X11 urgency hint, or `xdg-activation` on Wayland.
+Sway and i3 light up the workspace, task bars the entry. It is cleared when the window gets the
+focus. A window closed to the tray has nothing to mark, and calls do not mark it. What the
+compositor does with the request is its own choice: sway marks the window urgent (its
+`focus_on_window_activation` default), GNOME Shell says the window is ready.
+
+Code: `apps/zalor/src/notify/`, `apps/zalor/src/notify/dbus.rs`.
 
 ### Muting a conversation
 
@@ -364,7 +374,13 @@ systemd), it writes and enables the user unit `$XDG_CONFIG_HOME/systemd/user/zal
 (`Type=notify`, restarted on a crash or a hang, stopped with the session; see
 [linux.md](linux.md)). Otherwise (`OpenRC`, runit, s6, dinit, window-manager sessions without that
 target, or `systemctl` failing) it writes `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`.
-Only one of the two exists at a time, and a `zalor.service` the user wrote is never touched.
+
+With the unit, the XDG entry is written too, for a later login into a session that never starts the
+target (the same account using Plasma one day and bare sway the next). It does not start zalor
+twice: it has `X-systemd-skip=true`, so systemd's autostart generator leaves it alone, and it runs
+`zalor-desktop --autostart`, which exits at once if the unit is enabled and the target is up.
+A `zalor.service` the user wrote is never touched. A bare window manager reads the XDG entry only
+if its configuration says so: see [linux.md](linux.md#sway-i3-and-other-bare-window-managers).
 From an AppImage the entry names the `.AppImage` file (`$APPIMAGE`), not its temporary mount;
 macOS writes the LaunchAgent `~/Library/LaunchAgents/io.github.tnowad.Zalor.plist`; Windows sets
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\zalor` with `reg.exe`. Start minimised adds

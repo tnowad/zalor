@@ -56,7 +56,8 @@ A second signal exits immediately with status 128 + the signal number.
 "Start zalor when I log in" writes `~/.config/systemd/user/zalor.service` and enables it when
 `systemctl --user is-active graphical-session.target` succeeds. That is true on GNOME, KDE Plasma
 and other sessions that start through systemd, and false on most bare window-manager sessions, which
-then get the XDG entry instead. The unit:
+then get the XDG entry alone. With the unit the entry is written as well, as a fallback that stands
+aside when the unit starts ([settings.md](settings.md#start-at-login)). The unit:
 
 - is `Type=notify`: it is active once zalor is up. While it runs, `systemctl --user status zalor`
   shows `Online`, `Connecting`, `Connection lost; reconnecting` or `Signed out`.
@@ -74,6 +75,33 @@ and the setting leaves it alone. To write your own unit, keep `Type=notify` (or 
 Logs: `journalctl --user -u zalor`, and `-p warning` for warnings and errors only. When zalor
 starts from the XDG entry on a systemd desktop, its unit is named after the desktop file instead
 (`app-io.github.tnowad.Zalor@autostart.service` or an `app-…scope`).
+
+## Sway, i3 and other bare window managers
+
+These do not read `~/.config/autostart` themselves, and most do not start
+`graphical-session.target`. "Start zalor when I log in" then writes files that nothing reads until
+the session does one of the following. zalor does not edit a window manager's configuration.
+
+- Run the XDG entries with [`dex`](https://github.com/jceb/dex) (keep the setting on). In
+  `~/.config/sway/config`:
+
+  ```
+  exec dex --autostart --environment sway
+  ```
+
+  i3's default configuration already has `exec --no-startup-id dex --autostart --environment i3`,
+  which works once `dex` is installed.
+- Or start zalor from the configuration (turn the setting off):
+
+  ```
+  exec zalor-desktop --minimized
+  ```
+
+- Or have the session start `graphical-session.target` (for example with uwsm, or sway-systemd),
+  then switch the setting off and on so the unit is written.
+
+A tray icon needs a bar with a StatusNotifierItem tray; `--minimized` leaves the window open
+without one.
 
 ## Without systemd
 
