@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
@@ -78,6 +79,9 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
     private int scrolled = -1;
     private int hovered = HOST;
     private int mouseButton;
+    /** The gesture on the screen is a mouse's, or a stylus with its button held. */
+    private boolean clicking;
+    private int pointerIcon = PointerIcon.TYPE_ARROW;
 
     InputLayer(Activity activity, ImeView ime, FileActions files) {
         this.activity = activity;
@@ -229,6 +233,14 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
         }
     }
 
+    /** UI thread: the shape the mouse's pointer takes over what zalor draws. */
+    void pointerIcon(int icon) {
+        pointerIcon = icon;
+        if (layer != null) {
+            layer.setPointerIcon(PointerIcon.getSystemIcon(activity, icon));
+        }
+    }
+
     /** The layer while it is there; null otherwise. */
     View view() {
         return layer;
@@ -339,6 +351,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
             }
             // Files and text dropped from another app arrive at the window on top.
             setOnDragListener((view, event) -> files.drag(event));
+            setPointerIcon(PointerIcon.getSystemIcon(context, pointerIcon));
         }
 
         @Override
@@ -364,7 +377,11 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             measureOffset();
-            if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                clicking = event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+                        || stylusButton(event);
+            }
+            if (clicking) {
                 mouseTouch(event);
             } else {
                 touch(event);
@@ -384,7 +401,10 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
 
         @Override
         public boolean dispatchHoverEvent(MotionEvent event) {
-            if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+            int tool = event.getToolType(0);
+            // A stylus held over the screen hovers as a mouse does.
+            if (tool == MotionEvent.TOOL_TYPE_MOUSE || tool == MotionEvent.TOOL_TYPE_STYLUS
+                    && !accessibility.isTouchExplorationEnabled()) {
                 pointer(event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT
                         ? MOUSE_GONE : MOUSE_MOVE, event, 0, 0, 0, 0);
                 return true;
@@ -418,11 +438,17 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 modifiers);
     }
 
+    private static boolean stylusButton(MotionEvent event) {
+        return event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+                && (event.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0;
+    }
+
     private void mouseTouch(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 int buttons = event.getButtonState();
-                mouseButton = (buttons & MotionEvent.BUTTON_SECONDARY) != 0 ? 1
+                mouseButton = (buttons & (MotionEvent.BUTTON_SECONDARY
+                        | MotionEvent.BUTTON_STYLUS_PRIMARY)) != 0 ? 1
                         : (buttons & MotionEvent.BUTTON_TERTIARY) != 0 ? 2 : 0;
                 pointer(MOUSE_DOWN, event, 0, mouseButton, 0, 0);
                 break;
@@ -448,7 +474,11 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
-                pointer(TOUCH_UP, event, index, event.getPointerId(index), 0, 0);
+                // Android marks a palm it took for a finger (13 up): no click for it.
+                boolean palm = Build.VERSION.SDK_INT >= 33
+                        && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
+                pointer(palm ? TOUCH_CANCEL : TOUCH_UP,
+                        event, index, event.getPointerId(index), 0, 0);
                 break;
             case MotionEvent.ACTION_MOVE:
             case MotionEvent.ACTION_CANCEL:

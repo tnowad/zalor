@@ -371,7 +371,7 @@ own websocket. `DeliveryService` is a foreground service that does nothing but k
 there, with a low-importance ongoing notification. It runs while signed in and can be turned off
 (Settings, Notifications, "Keep receiving messages in the background").
 
-Service type, at target SDK 35:
+Service type, at target SDK 36:
 
 - `dataSync` is limited to 6 hours in 24 in the background, then `onTimeout`
   ([timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)).
@@ -530,7 +530,19 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
 - **Hardware keyboard and drag and drop.** winit reports no modifiers on Android, so
   `ImeView.onKeyPreIme` does. Files or text dropped from another app open the send picker with the
   chat whose row they were dropped on chosen, or else the chat in view.
-- **Not possible with this winit:** it drops mouse hover, wheel and the secondary button
-  (`MotionAction` other than touch), so a mouse clicks and drags like a finger and a long press
-  opens menus.
+- **Mouse, trackpad and stylus** (`InputLayer.java`). winit drops mouse hover, the wheel and
+  the other buttons, so while a mouse or trackpad (or a screen reader) is there they arrive at
+  the layer window instead. It also shapes the pointer (hand over a link, bar over text, arrows
+  at the column's edge). Through the layer a stylus hovers, its barrel button right-clicks and a
+  palm Android cancelled clicks nothing. Without the layer a stylus is a finger: no hover, no
+  button, no handwriting into the message box, since winit does not say which tool touched.
+- **Desktop windows and multi-window.** The activity resizes freely down to 320 x 360 dp and a
+  desktop window opens at 960 x 720 dp. It is not recreated for it (`configChanges`), and the
+  layout follows the window's width. The caption bar is inside the system bar insets, its
+  buttons follow the app's light or dark. The system's shortcut helper (Meta+/) lists the same
+  keys as Ctrl+/ (`KeyboardHelp.java`, `desktop_mode.rs`). Enter sends from a hardware keyboard
+  unless that setting is off.
+- **Foldables** (`Fold.java`). A fold from top to bottom is where the two panes meet. Held half
+  open with the fold across, or with a hinge there, a call keeps its pictures above the fold and
+  its buttons below.
 

@@ -7,12 +7,17 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Where a hinge or fold runs from top to bottom through the window, so that the two panes meet
- * there. The phone's own library tells (androidx.window.extensions, where its maker ships it);
+ * Where a hinge or fold runs through the window: from top to bottom, so that the two panes meet
+ * there, or across it with the phone half open on a table, so that a call's picture stays above
+ * it. The phone's own library tells (androidx.window.extensions, where its maker ships it);
  * it is reached by reflection, so zalor carries nothing for it and does without it elsewhere.
  */
 final class Fold {
-    private static native void nativeFold(int left);
+    private static native void nativeFold(int left, int top, int bottom);
+
+    // FoldingFeature's constants.
+    private static final int TYPE_HINGE = 2;
+    private static final int STATE_HALF_OPENED = 2;
 
     private Object component;
     private Consumer<Object> listener;
@@ -59,17 +64,28 @@ final class Fold {
 
     private static void report(Object info) {
         int left = -1;
+        int top = -1;
+        int bottom = -1;
         try {
             Object features = method(info, "getDisplayFeatures").invoke(info);
             for (Object feature : (List<?>) features) {
                 Rect at = (Rect) method(feature, "getBounds").invoke(feature);
                 if (at.height() > at.width()) {
                     left = at.left;
+                } else if (splits(feature)) {
+                    top = at.top;
+                    bottom = at.bottom;
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             return;
         }
-        nativeFold(left);
+        nativeFold(left, top, bottom);
+    }
+
+    /** Held half open, or a hinge with a gap: flat and seamless, it is one screen. */
+    private static boolean splits(Object feature) throws ReflectiveOperationException {
+        return (int) method(feature, "getState").invoke(feature) == STATE_HALF_OPENED
+                || (int) method(feature, "getType").invoke(feature) == TYPE_HINGE;
     }
 }

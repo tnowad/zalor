@@ -85,6 +85,34 @@ pub(crate) fn set_fold(ctx: &Context, at: Option<f32>) {
     ctx.request_repaint();
 }
 
+fn table_id() -> egui::Id {
+    egui::Id::unique("zalor-table")
+}
+
+/// Where a fold across a phone held half open on a table starts and ends, in points from the top.
+pub(crate) fn table(ctx: &Context) -> Option<(f32, f32)> {
+    ctx.data(|d| d.get_temp(table_id()))
+}
+
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only a phone folds")
+)]
+pub(crate) fn set_table(ctx: &Context, at: Option<(f32, f32)>) {
+    if table(ctx) == at {
+        return;
+    }
+    ctx.data_mut(|d| {
+        if let Some(at) = at {
+            d.insert_temp(table_id(), at);
+        } else {
+            d.remove::<(f32, f32)>(table_id());
+        }
+    });
+    ctx.request_repaint();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutMode {
     Narrow,
