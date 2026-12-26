@@ -140,8 +140,8 @@ fn only_these_components_are_exported() {
         [
             ("activity", ".BubbleActivity", false),
             ("activity", ".ChatWidgetConfigure", true),
-            ("activity", ".HeadTrampolineActivity", false),
             ("activity", ".ChatWindowActivity", false),
+            ("activity", ".HeadTrampolineActivity", false),
             ("activity", ".IncomingCallActivity", false),
             ("activity", ".PhoneContacts", false),
             ("activity", ".ZalorActivity", true),

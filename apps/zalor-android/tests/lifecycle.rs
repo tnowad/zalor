@@ -11,6 +11,7 @@ const ON: Held = Held {
     in_call: false,
     revoked: false,
     windows: false,
+    views: false,
 };
 const DELIVERY_OFF: Held = Held {
     delivery: false,

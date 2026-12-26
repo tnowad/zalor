@@ -123,6 +123,7 @@ pub(crate) fn set_surface_chat(ctx: &egui::Context, conv: &zalor_model::ConvId) 
 }
 
 /// The chat of the surface drawing, for a notice it causes; `None` in the app's window.
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn surface_chat(ctx: &egui::Context) -> Option<zalor_model::ConvId> {
     ctx.data(|d| d.get_temp(surface_chat_id()))
 }
