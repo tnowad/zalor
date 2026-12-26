@@ -176,25 +176,16 @@ public final class HomeSurfaces {
         SharedPreferences preferences = notify.preferences();
         String before = preferences.getString("home_account", "");
         SharedPreferences.Editor editor = store(context).edit();
-        if (!account.equals(before)) {
-            preferences.edit().putString("home_account", account).apply();
-            // Another account, or none: the last one's chats stay nowhere.
-            if (!before.isEmpty()) {
-                notify.cancelAll();
-                Shortcuts.clear(context);
-                shortcuts = null;
-                for (String key : store(context).getAll().keySet()) {
-                    if (key.startsWith(WIDGET_CHAT) || key.startsWith(WIDGET_ACCOUNT)) {
-                        editor.remove(key);
-                    }
+        // Another account, or none: the last one's chats stay nowhere.
+        boolean left = !before.isEmpty() && !account.equals(before);
+        if (left) {
+            for (String key : store(context).getAll().keySet()) {
+                if (key.startsWith(WIDGET_CHAT) || key.startsWith(WIDGET_ACCOUNT)) {
+                    editor.remove(key);
                 }
             }
         }
         String[] hidden = strings(data.optJSONArray("hidden"));
-        for (String conv : hidden) {
-            notify.gone(conv);
-        }
-        Shortcuts.forget(context, hidden);
         if (!data.optBoolean("signedIn")) {
             editor.remove(SNOOZE_UNTIL).remove(SNOOZE_STEP).remove(MESSAGE_TEXT);
         }
@@ -203,11 +194,26 @@ public final class HomeSurfaces {
         if (data.optBoolean("connected") || updatedAt(context) == 0) {
             editor.putLong(AT, System.currentTimeMillis());
         }
-        editor.apply();
+        // commit, not apply: the process may exit right after this, and a write still queued
+        // would leave the names on the next drawing. Never on the main thread: Rust calls.
+        editor.commit();
+        if (left) {
+            notify.cancelAll();
+            Shortcuts.clear(context);
+            shortcuts = null;
+        }
+        for (String conv : hidden) {
+            notify.gone(conv);
+        }
+        Shortcuts.forget(context, hidden);
         ChatsWidget.update(context);
         ChatWidget.update(context);
         recent(data);
         placed(data);
+        // Last: until the old account's things are gone, the next call takes them down again.
+        if (!account.equals(before)) {
+            preferences.edit().putString("home_account", account).commit();
+        }
     }
 
     private void recent(JSONObject data) {
@@ -269,7 +275,7 @@ public final class HomeSurfaces {
             switch (request.getString("what")) {
                 case "messageText":
                     store(context).edit()
-                            .putBoolean(MESSAGE_TEXT, request.getBoolean("on")).apply();
+                            .putBoolean(MESSAGE_TEXT, request.getBoolean("on")).commit();
                     break;
                 case "unmute":
                     setSnooze(context, HomeRules.MUTE_OFF, 0);
