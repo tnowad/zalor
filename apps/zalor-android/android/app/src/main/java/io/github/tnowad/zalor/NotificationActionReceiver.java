@@ -15,7 +15,7 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
         if (notify == null) {
             // The process that posted it is gone, and the connection with it.
             NotificationManager manager = context.getSystemService(NotificationManager.class);
-            manager.cancelAll();
+            StoppedNotice.cancelOthers(manager);
             if (Notify.ACTION_REPLY.equals(intent.getAction())) {
                 // The typed reply was not sent: say so.
                 Notify.replyLost(context, manager);
