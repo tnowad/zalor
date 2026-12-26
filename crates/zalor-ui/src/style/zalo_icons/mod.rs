@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use egui::{
     Color32, ColorImage, Context, FontData, FontDefinitions, FontTweak, Id, Rect, TextureHandle,
@@ -16,6 +16,7 @@ use egui::{
 };
 use image::RgbaImage;
 use skrifa::MetadataProvider as _;
+use zalor_model::reaction_burst::BurstArt;
 use zalor_model::zalo_icons as names;
 
 /// The font name of the extracted icons in [`FontDefinitions`].
@@ -33,6 +34,7 @@ pub struct IconSet {
     font: Vec<u8>,
     chars: HashSet<char>,
     files: HashMap<&'static str, RgbaImage>,
+    burst: Option<Arc<BurstArt>>,
 }
 
 impl IconSet {
@@ -57,7 +59,15 @@ impl IconSet {
                 Some((kind, decode(&png)?))
             })
             .collect();
-        Some(Self { font, chars, files })
+        let burst = read(&dir.join(names::BURST))
+            .and_then(|bytes| BurstArt::parse(&bytes))
+            .map(Arc::new);
+        Some(Self {
+            font,
+            chars,
+            files,
+            burst,
+        })
     }
 }
 
@@ -128,6 +138,14 @@ pub fn add_font(ctx: &Context, fonts: &mut FontDefinitions) {
 /// Whether the set has the glyph `c`: for the pictures zalor otherwise draws as shapes.
 pub fn has(ctx: &Context, c: char) -> bool {
     of(ctx).is_some_and(|set| set.chars.contains(&c))
+}
+
+/// The reaction burst of `ctx`'s set, else zalor's own.
+pub fn burst(ctx: &Context) -> Arc<BurstArt> {
+    static STOCK: LazyLock<Arc<BurstArt>> = LazyLock::new(|| Arc::new(BurstArt::stock()));
+    of(ctx)
+        .and_then(|set| set.burst.clone())
+        .unwrap_or_else(|| STOCK.clone())
 }
 
 /// Draws the coloured picture of a file of extension `ext` (or of a folder) over `rect`, as a

@@ -39,6 +39,7 @@ use zalor_ui::{AndroidApp, LaunchOptions, launch_android};
 #[unsafe(no_mangle)]
 extern "Rust" fn android_main(app: AndroidApp) {
     start_logging_once();
+    let _watch = EndOnPanic;
     vitals::mark("main");
     match run(app) {
         // The activity is gone and the process goes on.
@@ -56,6 +57,19 @@ extern "Rust" fn android_main(app: AndroidApp) {
 fn start_logging_once() {
     static LOGGING: std::sync::Once = std::sync::Once::new();
     LOGGING.call_once(start_logging);
+}
+
+/// A panic that unwinds out of the window's thread ends the process, as the glue would only
+/// finish the activity and leave what the thread held to the next one. The status keeps the
+/// crash report.
+struct EndOnPanic;
+
+impl Drop for EndOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            runtime::end(1);
+        }
+    }
 }
 
 fn start_logging() {

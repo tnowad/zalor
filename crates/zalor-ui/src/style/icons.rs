@@ -6,6 +6,7 @@
 //! icons here and to `ALL` (test-only); a test checks that the font has every one.
 
 pub const DOTS_SIX_VERTICAL: &str = "\u{EAE2}";
+pub const HEART: &str = "\u{E2A8}";
 pub const CHAT_CIRCLE: &str = "\u{E168}";
 pub const CHAT_CIRCLE_DOTS: &str = "\u{E16C}";
 pub const CHAT_CIRCLE_TEXT: &str = "\u{E16E}";
@@ -120,6 +121,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("PHONE_X", PHONE_X),
     ("VIDEO_CAMERA", VIDEO_CAMERA),
     ("SIDEBAR_SIMPLE", SIDEBAR_SIMPLE),
+    ("HEART", HEART),
     ("PUSH_PIN", PUSH_PIN),
     ("BELL", BELL),
     ("BELL_SLASH", BELL_SLASH),

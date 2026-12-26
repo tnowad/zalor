@@ -73,7 +73,7 @@ impl State {
             } => {
                 let ids = found.iter().map(|p| p.user_id.clone()).collect();
                 for p in found {
-                    self.profiles.insert(p.user_id.clone(), p);
+                    self.put_profile(p, true);
                 }
                 self.invites.lookup = Some(PhoneLookup {
                     asked,

@@ -72,7 +72,7 @@ pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
 pub use history_log::HistoryOp;
 pub use history_query::HistoryTarget;
-pub use media::attach::{PickedPhoto, PickedVideo};
+pub use media::attach::{PickedPhoto, PickedVideo, local_voice_id, local_voice_url};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
 pub use photo_text::{LocalPhoto, MAX_GONE, MAX_PHOTOS, PhotoGone, PhotoText};
@@ -253,6 +253,7 @@ pub struct State {
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
+    pub(crate) reaction_bursts: crate::reactions::ReactionBursts,
     qr_generation: u64,
     /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
     pub(crate) keeps_save_marks: bool,

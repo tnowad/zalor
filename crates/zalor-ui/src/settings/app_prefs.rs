@@ -245,7 +245,7 @@ pub struct AppPrefs {
     pub app_lock: Arc<zalor_model::app_lock::LockStore>,
     /// Where files are saved, auto-download and the extensions that open without asking.
     pub files: zalor_model::storage::FilePrefs,
-    /// The react button's default icon (empty: a like).
+    /// The react button's default icon (empty: a heart).
     pub quick_reaction: String,
     /// The recently used and favourite emoji.
     pub emoji: Arc<crate::emoji_picker::KeptEmoji>,

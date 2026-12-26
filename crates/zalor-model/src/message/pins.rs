@@ -8,7 +8,26 @@ use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::state::State;
 
+/// The prefix of the ids of pins that are not messages ([`topic_pin_id`]).
+const TOPIC_PIN: &str = "topic:";
+
+/// The id of a pinned poll or note (`kind` is Zalo's topic type, `topic` its board id). It
+/// takes the place of a message id, which these do not have.
+pub fn topic_pin_id(kind: i64, topic: &str, poll: Option<i64>) -> MsgId {
+    let poll = poll.map(|p| p.to_string()).unwrap_or_default();
+    MsgId::new(format!("{TOPIC_PIN}{kind}:{topic}:{poll}"))
+}
+
+/// The topic type and (for a poll) the poll id of a pin that is not a message; `None` for a
+/// pinned message.
+pub fn topic_pin(msg: &MsgId) -> Option<(i64, Option<i64>)> {
+    let mut parts = msg.as_str().strip_prefix(TOPIC_PIN)?.split(':');
+    let kind = parts.next()?.parse().ok()?;
+    Some((kind, parts.nth(1).and_then(|p| p.parse().ok())))
+}
+
 /// A pinned message, as the pin list describes it. The message itself may not be loaded.
+/// Pinned polls and notes are listed too, under a [`topic_pin_id`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct PinnedMessage {
     /// The message's server id.
@@ -24,9 +43,25 @@ pub struct PinnedMessage {
     pub pinned_at: Timestamp,
     /// Who pinned it, when known.
     pub pinned_by: Option<UserId>,
+    /// The picture of a pinned photo, GIF or video, when the pin carries one.
+    pub picture: Option<PinPicture>,
 }
 
 zalo_redact::redacted_debug!(struct PinnedMessage { msg, sender, ts, pinned_at, pinned_by });
+
+/// The addresses of a pinned message's picture.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PinPicture {
+    /// The small picture.
+    pub thumb: String,
+    /// What the picture viewer opens: the largest picture the pin names. `None` for a video,
+    /// whose pin only has its poster.
+    pub full: Option<String>,
+}
+
+zalo_redact::redacted_debug!(
+    struct PinPicture {}
+);
 
 /// The pinned messages of one conversation, newest pin first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

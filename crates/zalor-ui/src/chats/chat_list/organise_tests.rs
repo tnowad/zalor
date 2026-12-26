@@ -304,7 +304,10 @@ fn archived_snoozed_and_hidden_chats_are_in_no_count() {
         let mutes = crate::mute::MuteList::default();
         let (tray, top) = crate::app::counted_unread(state, &mutes, 0);
         let home = crate::home_view::home(state, &mutes, 0, false);
-        assert_eq!(top.len(), home.unread.len());
+        assert_eq!(
+            top.len(),
+            home.chats.iter().filter(|c| c.unread > 0).count()
+        );
         (state.total_unread(), tray, home.total)
     };
     let mut core = rig.model.lock();

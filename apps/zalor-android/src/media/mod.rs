@@ -4,10 +4,11 @@
 mod audio;
 mod bridge;
 mod camera;
+mod mic;
 
 use zalor_audio::MicAccess;
 use zalor_backend::platform_media;
-use zalor_ui::{CallControls, Capture, set_call_controls};
+use zalor_ui::{AudioRoutes, CallControls, Capture, set_audio_routes, set_call_controls};
 
 use crate::host::Host;
 
@@ -24,16 +25,26 @@ pub(crate) fn watch_camera(mut frame: impl FnMut() + Send + 'static) -> Box<dyn 
 pub(crate) fn install(host: &Host) -> Result<(), String> {
     bridge::init(host).map_err(|e| e.to_string())?;
     zalor_audio::set_mic_gate(mic_gate);
+    zalor_audio::set_mic_opener(mic::open);
     platform_media::set_audio(audio::open);
     platform_media::set_camera(camera::open);
     zalor_audio::devices::set_camera_lister(camera::names);
     zalor_backend::scan_camera::register(camera_permission);
+    platform_media::set_scan_controls(platform_media::ScanControls {
+        prefer_back: camera::prefer_back,
+        has_torch: camera::has_torch,
+        set_torch: camera::set_torch,
+    });
     set_call_controls(CallControls {
         speaker_on: audio::speaker_on,
         set_speaker: audio::set_speaker,
         flip_camera: camera::flip,
         access,
         app_settings,
+    });
+    set_audio_routes(AudioRoutes {
+        list: audio::routes,
+        pick: audio::pick_route,
     });
     Ok(())
 }

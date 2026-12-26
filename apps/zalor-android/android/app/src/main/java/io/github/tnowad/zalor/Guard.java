@@ -95,6 +95,11 @@ public final class Guard {
         if (set) {
             // An open bubble would go on showing the chat without the passcode.
             BubbleActivity.closeAll();
+            // And no chat's name stays in a notification or in the system's settings for them.
+            Notify notify = Notify.get();
+            if (notify != null) {
+                notify.forgetChats();
+            }
         }
     }
 

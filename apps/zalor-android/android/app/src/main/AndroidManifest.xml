@@ -12,8 +12,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- "Use system call handling" (CallTelecom.java): off until the user turns it on. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- An incoming call takes the screen; the user can turn it off (Android 14). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Android 16: a running call or a long file transfer as a Live Update. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Reminders' alarms are set again after a restart (ReminderAlarms.java). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -38,6 +45,10 @@
             <action android:name="android.intent.action.DEFINE" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- "Read aloud" on a message (Speaker.java). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
@@ -49,6 +60,11 @@
         android:label="zalor"
         android:localeConfig="@xml/locales"
         android:theme="@style/Theme.Zalor">
+        <!-- Android Auto reads and answers message notifications (Notify.java). -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- Tells where a hinge is, on the phones that have one (Fold.java). -->
         <uses-library
             android:name="androidx.window.extensions"
@@ -62,12 +78,16 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="zalor_android" />
-            <!-- The smallest freeform or split window the screens are laid out for. -->
+            <!-- The smallest freeform or split window the screens are laid out for, and the
+                 size a desktop window opens at: wide enough for the list beside a chat. -->
             <layout
+                android:defaultHeight="720dp"
+                android:defaultWidth="960dp"
+                android:gravity="center"
                 android:minHeight="360dp"
                 android:minWidth="320dp" />
             <intent-filter>
@@ -119,6 +139,53 @@
                 android:resource="@xml/widget_info" />
         </receiver>
 
+        <!-- The chat list's rows before Android 12; only the system may bind it. -->
+        <service
+            android:name=".ChatsWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <receiver
+            android:name=".ChatWidget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_chat_info" />
+        </receiver>
+        <!-- Started by the launcher, which is another app, hence exported. -->
+        <activity
+            android:name=".ChatWidgetConfigure"
+            android:exported="true"
+            android:theme="@style/Theme.Pick">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Quick Settings: only the system, which holds the permission, may bind them. -->
+        <service
+            android:name=".MuteTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_mute"
+            android:label="@string/tile_mute"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".StatusTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notify"
+            android:label="zalor"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- A chat's bubble (Android 11): only our notifications open it. -->
         <activity
             android:name=".BubbleActivity"
@@ -128,6 +195,19 @@
             android:exported="false"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Bubble" />
+
+        <!-- The call screen over the lock screen (CallNotify.java). Its own task, so that it
+             brings no chat window along. -->
+        <activity
+            android:name=".IncomingCallActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:turnScreenOn="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -158,7 +238,16 @@
         <service
             android:name=".CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone|camera|shortService" />
+            android:foregroundServiceType="microphone|camera|phoneCall|shortService" />
+        <!-- Telecom's, and only Telecom's: the permission is the system's alone. -->
+        <service
+            android:name=".ZalorConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".BootReceiver"
             android:exported="false">

@@ -216,6 +216,7 @@ pub(super) fn pin_for(conv: &ConvId, msg: &MsgId, epoch: i64) -> Option<PinnedMe
         ts: m.ts,
         pinned_at: Timestamp(epoch),
         pinned_by: Some(UserId::new(ME)),
+        picture: None,
     })
 }
 

@@ -7,6 +7,7 @@
 //! model thread hands them to a [`crate::NoticeSink`], so they never wait for a frame.
 
 pub(crate) mod activation;
+pub mod call_surface;
 pub(crate) mod catch_up_notice;
 pub(crate) mod extra_notices;
 pub mod home_view;
@@ -39,6 +40,8 @@ pub enum LaunchIntent {
     JoinGroup(String),
     /// `zalo://creategroup`: the new-group dialog.
     CreateGroup,
+    /// A shortcut on a phone's home screen ([`home_view::shortcut_link`]).
+    Home(home_view::Action),
     /// Files to send: a "send to..." conversation picker, then the usual attach path.
     SendFiles(Vec<std::path::PathBuf>),
 }
@@ -49,6 +52,7 @@ zalo_redact::redacted_debug!(
         FindPhone,
         JoinGroup,
         CreateGroup,
+        Home,
         SendFiles,
     }
 );
@@ -415,6 +419,9 @@ pub struct MessageNotice {
     pub msg: Option<MsgId>,
     /// When that message disappears, in milliseconds.
     pub expires_ms: Option<i64>,
+    /// The thumbnail of a photo the notification may show (a URL): none for a photo that
+    /// disappears, of a chat where sharing is blocked, or of a hidden chat.
+    pub picture: Option<String>,
 }
 
 zalo_redact::redacted_debug!(struct MessageNotice { conv, group, ts, request, mention, everyone, reminder, private });
@@ -653,7 +660,12 @@ impl PendingNotice {
                 let ttl = state.message_ttl(m);
                 (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
             });
+        let picture = expires_ms
+            .is_none()
+            .then(|| notice_picture(state, &self.conv, &self.msg))
+            .flatten();
         let notice = MessageNotice {
+            picture,
             msg: Some(self.msg.clone()),
             expires_ms,
             conv_name: conversation.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
@@ -704,10 +716,31 @@ impl MessageNotice {
             self.sender_name = String::new();
             self.preview = String::new();
             self.avatar_url = None;
+            self.picture = None;
             self.private = true;
         }
         self
     }
+}
+
+/// The thumbnail of the photo `msg`, when a notification may show it: only a thumbnail (the
+/// photo itself may be large), and not where copying it is not wanted.
+fn notice_picture(state: &State, conv: &ConvId, msg: &MsgId) -> Option<String> {
+    use zalor_model::{AttachmentKind, MessageBody};
+    if state.is_hidden(conv) || state.sharing_blocked(conv) {
+        return None;
+    }
+    let message = state.messages(conv)?.by_server_id(msg)?;
+    let MessageBody::Attachment(photo) = &message.body else {
+        return None;
+    };
+    matches!(
+        photo.kind,
+        AttachmentKind::Image { .. } | AttachmentKind::Gif { .. }
+    )
+    .then(|| photo.thumb_url.clone())
+    .flatten()
+    .filter(|url| !url.is_empty())
 }
 
 /// What a `chat.todo` line says in a notification: who did what to which task. `state` is from
@@ -847,6 +880,38 @@ mod tests {
         assert!(PendingNotice::check(&state, &conv, &message).is_none());
         // Our own messages (sent from another device) are not notified.
         assert!(PendingNotice::check(&state, &conv, &incoming("m2", "me")).is_none());
+    }
+
+    #[test]
+    fn only_a_lasting_photo_has_a_picture() {
+        use zalor_model::{Attachment, AttachmentKind};
+        let photo = |id: &str, kind| {
+            let mut message = incoming(id, "lan");
+            message.body = MessageBody::Attachment(Attachment {
+                kind,
+                url: Some("https://p.zdn.vn/full.jpg".into()),
+                thumb_url: Some("https://p.zdn.vn/thumb.jpg".into()),
+                ..Attachment::default()
+            });
+            message
+        };
+        let mut state = state();
+        let conv = ConvId::new("g");
+        let image = AttachmentKind::Image {
+            width: 1,
+            height: 1,
+        };
+        for (message, expected) in [
+            (photo("m1", image), Some("https://p.zdn.vn/thumb.jpg")),
+            (photo("m2", AttachmentKind::File), None),
+        ] {
+            let pending = PendingNotice::check(&state, &conv, &message).unwrap();
+            state.apply(ClientEvent::MessageReceived {
+                conv: conv.clone(),
+                message,
+            });
+            assert_eq!(pending.finish(&state).picture.as_deref(), expected);
+        }
     }
 
     #[test]

@@ -168,10 +168,46 @@ reactions that arrive in realtime (or through 610/611) are shown.
   - Allowed: text, doodle, gif, file, photo, video, photo group, link and contact.
   - Not allowed: failed, local-only or E2EE-pending messages.
 
+### 1.5 Animation when a reaction is added [seen]
+
+**Zalo PC** (26.x bundle: `compact-app-pc.6e40982504e66f1664fe.{js,css}`; JS offsets are bytes).
+
+- Lottie animation `heart-emoji-3` (module `7wbK`, offset 3381107): 100x100, 24 fps, 18 frames
+  (0.75 s), 21 image layers of one 64x53 asset, which `_fireReactEffect` (near offset 23070500)
+  replaces with the reacted icon. Each copy starts at (47.75, 56) with scale 0, grows to 7..32 %
+  at frame 6, is gone by frame 15, fades from frame 11; linear time, curved paths.
+- Placed by `.message-reaction-container>.react-effect`: 100x100, centred on the react button,
+  its bottom 25 px above the container's.
+- Plays for own and incoming reactions (`ADD_REACTION_MESSAGES` on the event bus, module `r7Y6`
+  near offset 19192000), only while the row is observed (on screen), at most two layers per
+  message. Loaded history (`LOAD_REACTIONS`) does not play. No setting or reduced-motion check.
+- Palette: hovering an icon scales it 1 -> 1.3 over 0.1 s (`hover-reaction-icon`). No open
+  animation in the legacy palette; `zoom-reaction-icon` belongs to `reaction_v2`, off by
+  default.
+- By inference from `updateReaction` (near offset 18595000): removing a reaction can replay the
+  previous icon's burst.
+
+**Android** (26.12.01, jadx names).
+
+- Own react button (`ChatRow.java:2961`, `p6c.z1`): `AnimReactionCounterView` shows a 45 dp
+  counter 75 dp above the button (in 100 ms, per tap 300 ms: size 1 -> 1.15 -> 1, firework 0 ->
+  1.55 with alpha 0 -> 1 -> 0; out after 600 ms in 200 ms), the row's reaction bar shrinks
+  meanwhile (`ff4.java`), and one copy of the icon floats up off the screen (`ChatView.cb`,
+  `AnimChat.c`, particle type 0 of `t67.java`).
+- Reaction picked from a menu (`nog.java:1076`) or somebody else's arriving (`n94.java:1839`,
+  event `l8l`, consumed in `oa4.java`): `ChatView.Eb` -> `AnimChat.p` throws 30 copies from the
+  bubble's middle (`u20.java`, particle type 7 of `t67.java`: 3 % of the screen width, speed
+  x0.85 per 16 ms step, fading after 25..34 steps, over by 68). Only for a row on screen, about
+  six at once. The account's own reactions from another device do not explode. For others, a
+  live event always does; a batch of fetched ones only for a new icon of that user (`j9l.i`).
+- No setting or reduced-motion check found (not searched exhaustively).
+
 ## 2. Pinned messages ("pin topics")
 
 A pinned message is a board **topic** of type 2 (`MSG_TOPIC`) [seen]. The other topic types are
-text/note 0, link 1, poll 3 and reminder 4; these are not shown as pinned messages.
+text/note 0, link 1, poll 3 and reminder 4. PC's pin board shows every type; zalor shows
+messages, polls, notes and links, not reminders. A poll's `params` carry `pollId`. Error 265
+("up to date") to `board/pin/list` with `boardVersion` 0 is an empty board.
 
 ### 2.1 Topic `params` (`getTopicDataFromMessage`) [seen]
 
@@ -305,13 +341,17 @@ Notes on these calls:
 
 - **Banner** (`PIN_TOPIC_BANNER`). It sits under the chat header and shows the first (newest)
   topic.
+  - A photo, doodle, video or link pin shows an 18 px picture from `params.thumb` before its
+    text.
   - Message topics use a blue "message" icon.
   - The banner shows the sender's name (`senderUid` → name, else `senderName`) and the topic
     title.
   - It can be expanded into the full list.
 - **Clicking a pin** jumps to the message, looked up by `global_msg_id` then `client_msg_id`.
   PC logs separately whether the message was loaded (`JT_PIN_MSG`) or not
-  (`JT_PIN_MSG_NOT_AT_LOCAL`).
+  (`JT_PIN_MSG_NOT_AT_LOCAL`). A message that cannot be found is shown in a dialog built from
+  `params`, with `thumb` as its picture (`getViewNoticeMsgDataFromPinMsg`). A photo pin's
+  `params` carry no other URL.
 - **Row menu**: put on top (reorder), copy, edit, unpin.
 - **Message context menu**: "Pin message" / "Unpin".
 - **Chat notice**: pinning and unpinning add an info line to the chat ("X pinned a message").
@@ -347,7 +387,27 @@ Notes on these calls:
 
 - `zalor-ui/src/reactions.rs`: the react button (click and hover palette, with ×), the chip
   (three icons and the total), and the "who reacted" dialog (tabs, rows, counts).
+- **Default quick reaction: a heart, on purpose.** PC's built-in default is a like (§1.4).
+  zalor follows the phone app: before the account reacts, the button shows an outline heart,
+  and a click sends `/-heart` (rType 5). A default the user picked in the extended picker
+  replaces it. The server override (`reaction_setting.default_reaction`) is not read.
 - `message_log/` uses them, and its context menu has the palette and Pin/Unpin.
+
+**Animation** (§1.5). The model records each reaction added while the app runs
+(`ReactionBurst`); `zalor-ui/src/reaction_burst.rs` plays it for messages on screen, with PC's
+burst under a mouse and Android's explosion or counter under a finger. Timing and paths are in
+`zalor_model::reaction_burst`. `zalor icons extract` converts PC's animation from the user's own
+client into `reaction-burst.json`; without it, and on Android, zalor draws its own burst. The
+counter and its dots are zalor's own drawing. Differences from the official apps:
+
+- Nothing on removal, and nothing under "reduce motion" or light mode.
+- Nothing for a reaction first drawn over a second after it arrived (hidden window, Android in
+  the background). A visible window without focus animates. In a browser a hidden tab applies
+  its events only on return, so those may still animate.
+- Android's own-reaction-from-another-device rule is followed only under a finger.
+- One counting bubble at a time; its flash is 12 dots, not Zalo's picture.
+- Distances of Android's particles are taken from its screen-relative formulas, in points; its
+  random numbers are not reproduced.
 
 ### 3.2 Pins
 
@@ -381,6 +441,8 @@ Notes on these calls:
 - Clicking a pin jumps to the message (`MessageLog::jump_to` scrolls to it and highlights it for
   2 s).
 - If the message is not loaded, a dialog shows the pin's own copy instead.
+- A pinned photo, GIF or video shows `thumb` in the banner row and in that dialog; a tap there
+  opens a photo in the picture viewer, at a larger URL when the pin names one, else at `thumb`.
 
 ## 4. Live test checklist
 

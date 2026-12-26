@@ -19,8 +19,7 @@ use std::sync::Arc;
 use image::DynamicImage;
 use zalo_client::Transport;
 use zalo_client::api::upload::{
-    CHUNK_SIZE, CancelToken, Dest, SendVideo, UploadData, UploadJob, UploadKind, Uploaded,
-    VIDEO_MAX_BYTES,
+    CancelToken, Dest, SendVideo, UploadData, UploadJob, UploadKind, Uploaded, VIDEO_MAX_BYTES,
 };
 use zalo_e2ee::outgoing::Forward;
 use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
@@ -30,6 +29,7 @@ use super::{
     Live, Outcome, cleaned_source, client_id, dest, file_len, msg_id_of, progress, report,
     send_one_file,
 };
+use crate::real::outbox::failure_log::{self, Stage};
 
 /// The poster's longest side in pixels.
 const POSTER_MAX_SIDE: u32 = 640;
@@ -118,6 +118,10 @@ pub(super) async fn send_one<T: Transport + 'static>(
         }
     };
     // Cleaned before either way out: encrypted or not, it goes without those details.
+    let traces = &live.outbox.traces;
+    let mime = failure_log::mime(&[], &item.source.name());
+    traces.about(item.local_id.0, mime, item.size);
+    traces.stage(item.local_id.0, Stage::Read);
     let plain = cleaned_source(&item.source).await?;
     let name = item.source.name();
     if super::super::e2ee::attach::encrypted(live, &dest) {
@@ -142,6 +146,7 @@ pub(super) async fn send_one<T: Transport + 'static>(
     super::super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
     live.attachments.commit(item.local_id, cancel)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Send);
     let send = SendVideo {
         dest,
         video_url,
@@ -193,6 +198,7 @@ async fn send_encrypted<T: Transport + 'static>(
     )
     .await?;
     live.attachments.commit(item.local_id, cancel)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Send);
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
         conv: conv.clone(),
         local_id: item.local_id,
@@ -231,9 +237,10 @@ async fn upload_video<T: Transport + 'static>(
         file_name: name.to_owned(),
         client_id: client_id(item.local_id),
         data,
-        chunk_size: CHUNK_SIZE,
+        chunk_size: live.chunk_size().await,
     };
     super::super::e2ee::attach::reachable(live, dest)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Upload);
     let uploaded = zalo_client::api::upload::upload(
         &live.api,
         &live.codec,
@@ -265,9 +272,10 @@ async fn upload_poster<T: Transport + 'static>(
         // A fresh id: the video's own client id waits for its `file_done`.
         client_id: client_id(item.local_id).saturating_add(1),
         data: jpeg.into(),
-        chunk_size: CHUNK_SIZE,
+        chunk_size: live.chunk_size().await,
     };
     super::super::e2ee::attach::reachable(live, dest)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Upload);
     let uploaded = zalo_client::api::upload::upload(
         &live.api,
         &live.codec,

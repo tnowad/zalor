@@ -221,6 +221,17 @@ public final class MediaBridge {
         }
     }
 
+    /** Whether the open camera has a light. */
+    public synchronized boolean hasTorch() {
+        return camera != null && camera.hasTorch();
+    }
+
+    public synchronized void setTorch(boolean on) {
+        if (camera != null) {
+            camera.torch(on);
+        }
+    }
+
     /** Which cameras there are: 1 front, 2 back, 3 both. */
     public synchronized int cameraFacings() {
         Activity activity = shown();
@@ -238,5 +249,21 @@ public final class MediaBridge {
         if (call != null) {
             call.setSpeaker(on);
         }
+    }
+
+    /** The route menu: the route in use and those there are (CallRoute.pack); 0: no audio. */
+    public synchronized int audioRoutes() {
+        return call == null ? 0 : call.routes();
+    }
+
+    public synchronized void pickAudioRoute(int route) {
+        if (call != null) {
+            call.pick(route);
+        }
+    }
+
+    /** The one bridge, for the call screen; null before the first activity made it. */
+    static synchronized MediaBridge made() {
+        return made;
     }
 }

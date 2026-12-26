@@ -28,9 +28,16 @@ pub struct PickedVideo {
     pub duration_ms: u32,
 }
 
+const LOCAL_VOICE: &str = "zalor-local:voice/";
+
 /// The media key of a pending voice message's own audio (never fetched from the network).
 pub fn local_voice_url(local_id: LocalId) -> String {
-    format!("zalor-local:voice/{local_id}")
+    format!("{LOCAL_VOICE}{local_id}")
+}
+
+/// The message a [`local_voice_url`] stands for; `None` for any other URL.
+pub fn local_voice_id(url: &str) -> Option<LocalId> {
+    url.strip_prefix(LOCAL_VOICE)?.parse().ok().map(LocalId)
 }
 
 impl State {
@@ -38,6 +45,11 @@ impl State {
     pub fn uploads(&self, conv: &ConvId) -> impl Iterator<Item = &Upload> {
         let conv = conv.clone();
         self.uploads.values().filter(move |u| u.conv == conv)
+    }
+
+    /// Every upload in flight, whatever its chat (a phone's progress notification).
+    pub fn all_uploads(&self) -> impl Iterator<Item = &Upload> {
+        self.uploads.values()
     }
 
     /// The bank list, once loaded ([`AttachCommand::LoadBanks`]).
@@ -328,7 +340,37 @@ impl State {
                 thumb_url,
                 full_url,
             } => self.photo_uploaded(&conv, local_id, url, thumb_url, full_url),
+            AttachEvent::Uploaded {
+                conv,
+                local_id,
+                url,
+            } => self.file_uploaded(&conv, local_id, url),
         }
+    }
+
+    /// Gives the optimistic file or voice row of `local_id` its server URL. A recording's
+    /// audio is kept under that URL too, so that it still plays without a download.
+    fn file_uploaded(&mut self, conv: &ConvId, local_id: LocalId, url: String) {
+        if url.is_empty() {
+            return;
+        }
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_local(local_id) else {
+            return;
+        };
+        let mut old = None;
+        window.update(uid, |m| {
+            if let MessageBody::Attachment(a) = &mut m.body {
+                old = a.url.replace(url.clone());
+            }
+        });
+        if let Some(audio) = old.and_then(|old| self.media.get(&old).cloned()) {
+            self.media.insert(url, audio);
+        }
+        // The echo may have settled the row before this.
+        self.log_message(conv, uid);
     }
 
     /// Gives the optimistic photo row of `local_id` its pictures.
@@ -564,6 +606,44 @@ mod tests {
         assert_eq!(a.viewer_url(), Some("https://cdn/org"));
         assert_eq!(a.full_url, None, "same as `url`: no second picture");
         assert_eq!(s.uploads(&conv).count(), 0);
+    }
+
+    #[test]
+    fn an_uploaded_recording_takes_the_server_url_still_plays_and_is_stored_with_it() {
+        let (mut s, conv) = signed_in();
+        s.keep_history();
+        let mp3: Arc<[u8]> = Arc::from(vec![9u8; 100]);
+        let Some(Command::Attach(AttachCommand::SendVoice { item, .. })) =
+            s.send_voice(&conv, mp3.clone(), 4200, Timestamp(10))
+        else {
+            panic!("no command");
+        };
+        assert_eq!(
+            local_voice_id(&local_voice_url(item.local_id)),
+            Some(item.local_id)
+        );
+        assert_eq!(local_voice_id("https://cdn/a.mp3"), None);
+        let url = "https://cdn/v.mp3";
+        s.apply(ClientEvent::Attach(AttachEvent::Uploaded {
+            conv: conv.clone(),
+            local_id: item.local_id,
+            url: url.into(),
+        }));
+        assert_eq!(attachment(&s, &conv).url.as_deref(), Some(url));
+        assert!(matches!(s.media(url), Some(crate::state::Media::Loaded(a)) if *a == mp3));
+        s.take_history_ops();
+        s.apply(ClientEvent::SendAcked {
+            conv: conv.clone(),
+            local_id: item.local_id,
+            server_id: MsgId::new("m1"),
+            ts: Timestamp(11),
+        });
+        let stored = s.take_history_ops().into_iter().any(|op| {
+            matches!(op, crate::state::HistoryOp::Put { message, .. }
+                if matches!(&message.body, MessageBody::Attachment(a)
+                    if a.url.as_deref() == Some(url)))
+        });
+        assert!(stored, "the cache has the server URL");
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::screen_list::sources;
 const MENUS: &[(&str, usize, &str)] = &[
     ("account/catalog_ui.rs", 1, "the_menu_of_a_catalog_fits"),
     ("attach/editor.rs", 1, "the_menus_of_the_photo_editor_fit"),
+    ("calls/call_bar.rs", 1, "the_output_menu_of_a_call_fits"),
     ("calls/video_view.rs", 2, "the_menus_of_the_video_view_fit"),
     (
         "calls/video_view/stage.rs",
@@ -647,6 +648,7 @@ fn the_menus_of_the_pins_fit() {
             ts: zalor_model::Timestamp(1_700_000_000_000),
             pinned_at: zalor_model::Timestamp(0),
             pinned_by: None,
+            picture: None,
         }],
     }];
     let menus = menus_fit("pins", 1, || app_with(&events, |_| {}));

@@ -45,7 +45,7 @@ chunk is replayed once after 30 s. A send that fails stays in the queue as under
 | `SendFile` | after the file upload and `file_done` | POST `/api/{message,group}/asyncfile/msg` | `fileId,checksum,checksumSha,extension,totalSize,fileName,clientId,fType,fileCount,fdata,toid/grid,fileUrl,zsource,jcp,ttl[,imei]` | S | bundle | |
 | `SendVideo` | after both video uploads | POST `/api/{message,group}/forward` | `toId,imei` or `grid,visibility`; then `ttl,msgType 5,clientId,msgInfo` | S | bundle | |
 | `SendContactCard` | "Send contact" | POST `/api/{message,group}/forward` | as `SendVideo`, `msgType` 6 | S | bundle | |
-| `SendVoice` | a recorded voice message | POST `/api/message/voicemp3`, `/api/group/sendmp3` | `toid/grid,clientId` (both text); field `fileContent` | S (query) | bundle | PC has the function but no recorder calls it, so the least certain send |
+| `SendVoice` | after the recording's file upload and `file_done` | POST `/api/{message,group}/forward` | `toId,imei` or `grid,visibility`; then `ttl,zsource,msgType 3,clientId,msgInfo` | S | bundle | replaces PC's unused `voicemp3` (HTTP 404); whether MP3 is taken as voice is open |
 | `GetQr` | contact card | POST `/api/friend/mget-qr` (Friend) | `fids` | S | bundle | |
 | `SendBankCard` | "Send bank account" | POST `/api/transfer/card` (ZinstantMsg) | `binBank,numAccBank,nameAccBank,cliMsgId,tsMsg,destUid,destType` | S | bundle | |
 | bank list | the bank card dialog | GET `/api/transfer/conf` | none | S | bundle | |

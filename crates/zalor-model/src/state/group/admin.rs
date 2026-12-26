@@ -154,7 +154,7 @@ impl State {
                 profiles,
             } => {
                 for p in profiles {
-                    self.profiles.entry(p.user_id.clone()).or_insert(p);
+                    self.put_profile(p, false);
                 }
                 let info = self.group_admin.entry(&conv);
                 info.description = description;
@@ -193,7 +193,7 @@ impl State {
                 profiles,
             } => {
                 for p in profiles {
-                    self.profiles.entry(p.user_id.clone()).or_insert(p);
+                    self.put_profile(p, false);
                 }
                 let fresh: Vec<UserId> = users
                     .into_iter()

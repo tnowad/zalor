@@ -403,6 +403,18 @@ fn add_to_calendar(core: &ModelCore, conv: &ConvId, id: &str, now: Timestamp) {
     let Some(r) = board.and_then(|b| b.reminder(id)) else {
         return;
     };
+    // A phone's calendar is asked to add it, and shows it before saving.
+    if let Some(platform) = crate::platform::get() {
+        let rule = r.repeat.rule();
+        platform.add_to_calendar(&crate::platform::CalendarEvent {
+            title: r.title.clone(),
+            begin_ms: r.start.millis(),
+            repeat: rule
+                .strip_prefix("RRULE:")
+                .map(|rule| rule.trim_end_matches(';').to_owned()),
+        });
+        return;
+    }
     let ics = r.to_ics(time::utc_offset_s(), now);
     if let Err(e) = crate::files::open_calendar_file(&ics) {
         log::warn!("could not write the calendar file: {e}");

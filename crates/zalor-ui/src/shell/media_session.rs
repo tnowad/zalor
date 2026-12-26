@@ -77,9 +77,10 @@ impl MediaSession {
         let now = now_playing(ctx, state, locked);
         #[cfg(any(target_os = "android", test))]
         let now = check_clip(connected, locked).or(now);
-        hub.publish(now);
+        // Offered first: who is told of the change looks at what is offered.
         #[cfg(any(target_os = "android", test))]
         offer_voice(ctx, state, locked);
+        hub.publish(now);
         commands
     }
 }
@@ -96,6 +97,8 @@ fn offer_voice(ctx: &Context, state: &State, locked: bool) {
             conv: zalor_model::ConvId::new(""),
             message: None,
             url: String::new(),
+            has_next: false,
+            in_sequence: false,
         }));
         return;
     }
@@ -110,7 +113,7 @@ fn offer_voice(ctx: &Context, state: &State, locked: bool) {
             }
             _ => None,
         })?;
-        Some(crate::voice_remote::Offered {
+        let mut offered = crate::voice_remote::Offered {
             audio,
             id,
             locked,
@@ -119,7 +122,12 @@ fn offer_voice(ctx: &Context, state: &State, locked: bool) {
             conv: conv.clone(),
             message,
             url: url.to_owned(),
-        })
+            has_next: false,
+            in_sequence: crate::chat_prefs::get(ctx).play_voices_in_sequence,
+        };
+        let now_ms = crate::time_fmt::now().0;
+        offered.has_next = offered.next(state, now_ms, false).is_some();
+        Some(offered)
     });
     crate::voice_remote::offer(now);
 }

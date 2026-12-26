@@ -329,6 +329,8 @@ const SENDERS: &[(&str, usize)] = &[
     ("messages/card_actions.rs", 1),
     // The reply typed in a notification.
     ("shell/mod.rs", 1),
+    // "Like" pressed on a notification: the notification goes, so it cannot be pressed twice.
+    ("shell/mobile_notify.rs", 1),
     // Asks for a verification code; nothing to another person.
     ("account/password_ui.rs", 1),
 ];

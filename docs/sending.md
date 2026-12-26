@@ -56,6 +56,7 @@ have been seen.
 | "Save to My Documents" | a copy to your own My Documents | the menu entry | delete |
 | Failed message: retry; queue: send, send held | what was already composed | the message is on screen | recall |
 | Reply in a notification | the typed reply | the field and its button | recall |
+| "Like" on an Android message notification | a thumbs-up on the newest message | the button, after unlocking a locked phone (Android 12) | take it back |
 | Friend request: send, accept; group invitation: accept | the request or answer | dialog or card | cancel, unfriend, leave |
 | Call, video call, call back, ring again | a ring | the button | hang up |
 | Share screen | the picture of the screen | choice of screen | stop sharing |

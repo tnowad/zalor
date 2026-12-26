@@ -69,7 +69,13 @@ pub fn on_day(
 
 fn pinned(ui: &mut Ui, state: &State, conv: &ConvId) {
     let p = theme::palette(ui);
-    let messages = state.pins(conv).map_or(&[][..], |b| b.items());
+    // Pinned notes are listed from the tools' own board below.
+    let messages: Vec<_> = state
+        .pins(conv)
+        .map_or(&[][..], |b| b.items())
+        .iter()
+        .filter(|m| zalor_model::topic_pin(&m.msg).is_none_or(|(_, poll)| poll.is_some()))
+        .collect();
     let notes = state
         .group_tools()
         .board(conv)

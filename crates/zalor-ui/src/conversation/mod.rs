@@ -24,6 +24,7 @@ use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
 use crate::composer::{Composer, ComposerOutput};
 use crate::forward_dialog::{ForwardDialog, ForwardRequest};
+use crate::group_tools::cards::PollAction;
 use crate::input_mode;
 use crate::member_dialog::AddMemberDialog;
 use crate::message_log::{LogAction, MessageLog};
@@ -714,7 +715,7 @@ impl ConversationView {
                 .inner;
             for action in pin_actions {
                 match action {
-                    PinAction::Open(msg) => self.open_pin(state, conv, &msg),
+                    PinAction::Open(msg) => self.open_pin(state, conv, &msg, &mut actions),
                     PinAction::Unpin(msg) => actions.push(ConversationAction::Unpin(msg)),
                     PinAction::ToTop(msg) => actions.push(ConversationAction::PinToTop(msg)),
                 }
@@ -962,8 +963,25 @@ impl ConversationView {
     }
 
     /// Goes to a pinned message: scrolls to it, loading it from this device first when needed;
-    /// else shows the pin's copy.
-    fn open_pin(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
+    /// else shows the pin's copy. A pinned poll opens its details, a note shows its text.
+    fn open_pin(
+        &mut self,
+        state: &State,
+        conv: &ConvId,
+        msg: &MsgId,
+        actions: &mut Vec<ConversationAction>,
+    ) {
+        if let Some((_, poll)) = zalor_model::topic_pin(msg) {
+            let Some(poll) = poll else {
+                return self.show_pin_copy(state, conv, msg);
+            };
+            let loaded = state.group_tools().board(conv).and_then(|b| b.poll(poll));
+            let load = loaded.is_none().then_some(PollAction::Load);
+            for action in load.into_iter().chain([PollAction::Details]) {
+                actions.push(ConversationAction::Log(LogAction::Poll { poll, action }));
+            }
+            return;
+        }
         match state.messages(conv).and_then(|w| w.by_server_id(msg)) {
             Some(m) => self.log.jump_to(m.uid),
             None => self.history_jump.find_message(conv, msg),

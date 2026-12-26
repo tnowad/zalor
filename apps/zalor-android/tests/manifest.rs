@@ -1,6 +1,8 @@
 //! What the manifest and its resources must keep saying, checked without an Android SDK.
 
 const MANIFEST: &str = include_str!("../android/app/src/main/AndroidManifest.xml");
+const ACTIVITY: &str =
+    include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorActivity.java");
 const RULES: &str = include_str!("../android/app/src/main/res/xml/data_extraction_rules.xml");
 
 #[test]
@@ -60,10 +62,43 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
-/// Every component the manifest declares, with whether other apps can reach it: only the
-/// launcher activity, which also takes shares and Zalo links.
+/// From target 36 a screen of 600 dp and up ignores these: the app may not rely on one.
 #[test]
-fn only_the_activity_is_exported() {
+fn no_screen_is_locked_to_a_shape() {
+    for limit in [
+        "screenOrientation",
+        "resizeableActivity=\"false\"",
+        "minAspectRatio",
+        "maxAspectRatio",
+        "PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY",
+    ] {
+        assert!(!MANIFEST.contains(limit), "{limit}");
+    }
+}
+
+/// NativeActivity.onCreate replaces the manifest's soft input mode, so the activity sets it again
+/// afterwards; without the hidden state the keyboard opens at launch.
+#[test]
+fn the_keyboard_stays_down_at_launch() {
+    let created = ACTIVITY
+        .split_once("super.onCreate(savedInstanceState);")
+        .expect("onCreate")
+        .1;
+    let call = created
+        .split_once("getWindow().setSoftInputMode(")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .expect("setSoftInputMode after super.onCreate")
+        .0;
+    assert!(call.contains("SOFT_INPUT_STATE_HIDDEN"));
+    assert!(call.contains("SOFT_INPUT_ADJUST_RESIZE"));
+}
+
+/// Every component the manifest declares, with whether other apps can reach it: the launcher
+/// activity, which also takes shares and Zalo links; the widget's chat picker, which the
+/// launcher starts; the two tiles, which only the system can bind; and the service Telecom
+/// binds, which only the system may.
+#[test]
+fn only_these_components_are_exported() {
     // A checkout on Windows ends the lines with CR LF.
     let manifest = MANIFEST.replace("\r\n", "\n");
     let mut components = Vec::new();
@@ -83,18 +118,112 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            ("activity", ".ChatWidgetConfigure", true),
+            ("activity", ".IncomingCallActivity", false),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".BootReceiver", false),
+            ("receiver", ".ChatWidget", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
             ("receiver", ".NotificationActionReceiver", false),
             ("receiver", ".ReminderAlarms", false),
             ("service", ".CallService", false),
+            ("service", ".ChatsWidgetService", false),
             ("service", ".DeliveryService", false),
+            ("service", ".MuteTile", true),
             ("service", ".PlaybackService", false),
+            ("service", ".StatusTile", true),
+            ("service", ".ZalorConnectionService", true),
         ]
     );
+    let telecom = manifest
+        .split_once("android:name=\".ZalorConnectionService\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map(|(tag, _)| tag)
+        .expect("the connection service");
+    assert!(telecom.contains("android.permission.BIND_TELECOM_CONNECTION_SERVICE"));
     // What a service falls back to when it has nothing to hold (Services.java).
     assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
+}
+
+/// The glue's `onDestroy` waits for the Rust side to close the window: it has to know before
+/// that only the window goes (src/runtime.rs).
+#[test]
+fn the_rust_side_hears_of_the_destroy_before_the_glue_runs() {
+    let body = ACTIVITY
+        .split_once("protected void onDestroy() {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(body, _)| body)
+        .expect("onDestroy");
+    let ours = body.find("nativeDestroying(").expect("nativeDestroying()");
+    assert!(ours < body.find("super.onDestroy();").expect("super"));
+}
+
+#[test]
+fn what_the_system_binds_is_guarded_by_its_permission() {
+    let manifest = MANIFEST.replace("\r\n", "\n");
+    for (name, permission) in [
+        (".MuteTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".StatusTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".ChatsWidgetService", "BIND_REMOTEVIEWS"),
+    ] {
+        let element = manifest
+            .split("<service\n")
+            .find(|e| e.contains(&format!("android:name=\"{name}\"")))
+            .expect(name);
+        let tag = element.split_once('>').expect("an element").0;
+        let guarded = format!("android:permission=\"android.permission.{permission}\"");
+        assert!(tag.contains(&guarded), "{name}");
+    }
+}
+
+/// The process may exit as soon as a sign-out is handled: what takes names off the home screen
+/// is on disk before that, and whose they were is noted only once they are gone.
+#[test]
+fn what_clears_the_home_screen_is_written_at_once() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let home = java
+        .split_once("public synchronized void home(String json)")
+        .and_then(|(_, rest)| rest.split_once("private void recent("))
+        .map(|(inside, _)| inside)
+        .expect("HomeSurfaces.home");
+    assert!(!home.contains(".apply()"));
+    let data = home.find("editor.commit()").expect("the data");
+    let owner = home
+        .find(r#"putString("home_account""#)
+        .expect("the account");
+    assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
+    assert!(home.find("placed(data)").expect("placed") < owner);
+}
+
+/// An activity or a headless start may be first to make `Notify`: what follows the activities is
+/// registered where it is made, so once in either case, and never taken back.
+#[test]
+fn the_activities_are_followed_whichever_start_comes_first() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java")
+        .replace("\r\n", "\n");
+    assert_eq!(
+        java.matches("registerActivityLifecycleCallbacks(").count(),
+        1
+    );
+    assert!(!java.contains("unregisterActivityLifecycleCallbacks("));
+    let constructor = java
+        .split_once("private Notify(Context context) {")
+        .and_then(|(_, rest)| rest.split_once("\n    }"))
+        .map(|(body, _)| body)
+        .expect("the constructor");
+    assert!(constructor.contains("registerActivityLifecycleCallbacks(this)"));
+    for start in [
+        "static synchronized void attach(Activity activity",
+        "static synchronized void attachWithoutActivity(",
+    ] {
+        let body = java
+            .split_once(start)
+            .and_then(|(_, rest)| rest.split_once("\n    }"))
+            .map(|(body, _)| body)
+            .expect(start);
+        assert!(body.contains("instance = new Notify("), "{start}");
+    }
 }

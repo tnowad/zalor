@@ -202,6 +202,44 @@ fn lock_screen_row(ui: &mut Ui) {
     }
 }
 
+/// Shown only while the phone does not let an incoming call take the whole screen.
+fn full_screen_calls(ui: &mut Ui) {
+    let Some(calls) = crate::calls::full_screen_calls() else {
+        return;
+    };
+    if (calls.allowed)() {
+        return;
+    }
+    crate::components::note::error(ui, t("settings.full_screen_calls_off"));
+    if Button::secondary(t("call.open_settings"))
+        .show(ui)
+        .clicked()
+    {
+        (calls.open_settings)();
+    }
+}
+
+/// A phone's own call handling, where it has one.
+fn system_calls(ui: &mut Ui) {
+    let Some(handling) = crate::calls::system_call_handling() else {
+        return;
+    };
+    let Some(mut on) = (handling.enabled)() else {
+        return;
+    };
+    let was = on;
+    switch::setting(
+        ui,
+        &mut on,
+        t("settings.system_calls"),
+        Some(t("settings.system_calls_hint")),
+        true,
+    );
+    if on != was {
+        (handling.set)(on);
+    }
+}
+
 /// The first card of the Notifications page.
 fn notification_switches(
     ui: &mut Ui,
@@ -284,6 +322,8 @@ fn notification_switches(
         Some(t("settings.notify_calls_hint")),
         true,
     );
+    full_screen_calls(ui);
+    system_calls(ui);
     ui.separator();
     switch::setting(
         ui,
@@ -304,6 +344,7 @@ fn notification_switches(
     );
     if cfg!(target_os = "android") {
         background_delivery_switch(ui);
+        car_switch(ui);
     }
 }
 
@@ -330,6 +371,19 @@ fn background_delivery_switch(ui: &mut Ui) {
     crate::battery_ui::show(ui, on);
 }
 
+/// Android only: whether message notifications are offered to Android Auto.
+fn car_switch(ui: &mut Ui) {
+    let mut on = crate::mobile_notify::show_in_car();
+    switch::setting(
+        ui,
+        &mut on,
+        t("settings.notify_car"),
+        Some(t("settings.notify_car_hint")),
+        true,
+    );
+    crate::mobile_notify::set_show_in_car(on);
+}
+
 pub(crate) fn notifications(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -339,6 +393,9 @@ pub(crate) fn notifications(
     card(ui, t("settings.notifications"), |ui| {
         notification_switches(ui, prefs, state, page);
     });
+    if crate::home_view::options().is_some() {
+        card(ui, t("home.section"), crate::home_view::settings_rows);
+    }
     card(ui, t("settings.muted"), |ui| {
         let now = crate::time_fmt::now().millis();
         let muted: Vec<(String, i64)> = prefs
@@ -453,19 +510,12 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
         Scope::Viewer,
     ] {
         let mut rows: Vec<(String, String)> = Vec::new();
-        let mut seen = Vec::new();
-        for binding in crate::keymap::live(&ctx)
-            .iter()
-            .filter(|b| b.scope == scope)
-        {
+        let android = cfg!(target_os = "android");
+        for binding in shortcuts::listed(&crate::keymap::live(&ctx), scope, android) {
             let action = binding.action;
-            if seen.contains(&action) {
-                continue;
-            }
-            seen.push(action);
             // Ctrl+1 to Ctrl+9 are one line.
             let (label, keys) = match action {
-                Action::GoTo(1) => (
+                Action::GoTo(_) => (
                     t("shortcuts.go_to").to_owned(),
                     format!(
                         "{} - {}",
@@ -473,7 +523,6 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
                         shortcuts::keys_text(&ctx, Action::GoTo(9))
                     ),
                 ),
-                Action::GoTo(_) => continue,
                 other => (
                     shortcuts::label(other).to_owned(),
                     shortcuts::keys_text(&ctx, other),
@@ -508,7 +557,9 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
 
 pub(crate) fn shortcuts_page(ui: &mut Ui, prefs: &mut AppPrefs, page: &mut SettingsState) {
     page.keys.show(ui, prefs);
-    screenshot_card(ui, prefs, &mut page.shortcut_taken);
+    if crate::qr_scan::SCREEN {
+        screenshot_card(ui, prefs, &mut page.shortcut_taken);
+    }
     card(ui, t("settings.shortcuts"), |ui| {
         shortcut_list(ui);
         note(ui, t("settings.shortcuts_note"));
