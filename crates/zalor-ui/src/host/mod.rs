@@ -37,6 +37,8 @@
 
 mod core;
 mod prefs;
+#[cfg(any(target_os = "android", test))]
+mod recover;
 #[cfg(target_os = "android")]
 mod render;
 #[cfg(any(target_os = "android", test))]
