@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
 use zalor_ui::outward::{Dragged, TextAction};
 use zalor_ui::platform::system_config::{self, SystemConfig};
 use zalor_ui::platform::{
@@ -27,8 +26,8 @@ fn picks() -> std::sync::MutexGuard<'static, Option<HashMap<i32, Sender<Vec<Path
 }
 
 /// Makes the app's file, share, link and clipboard actions go to Android.
-pub(crate) fn install(app: &AndroidApp) {
-    let platform = PLATFORM.get_or_init(|| Arc::new(Android(app.clone())));
+pub(crate) fn install() {
+    let platform = PLATFORM.get_or_init(|| Arc::new(Android));
     set_platform(platform.clone());
     // The backend opens downloaded files itself.
     zalor_backend::real::set_file_opener(|path| {
@@ -92,22 +91,30 @@ pub(crate) fn watch_power() {
     });
 }
 
-struct Android(AndroidApp);
+/// Holds no activity: each call goes to the one that shows, or nowhere.
+struct Android;
 
 impl Android {
     /// Runs `call` with the activity's `FileActions`. A failure is logged without its details,
     /// which may quote a path or a link.
     #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+    #[expect(
+        clippy::unused_self,
+        reason = "the handle holds no activity of its own"
+    )]
     fn with_files(
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<(), jni::errors::Error>,
     ) {
+        let Some(app) = crate::runtime::current_app() else {
+            return;
+        };
         // SAFETY: the VM pointer is the process's Java VM.
-        let vm = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
             // SAFETY: the activity is a global reference that outlives `android_main`; a
             // `JObject` does not delete it.
-            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
             let done = env
                 .call_method(
                     &activity,

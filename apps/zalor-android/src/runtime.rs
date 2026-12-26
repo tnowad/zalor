@@ -246,7 +246,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
         log::error!("audio and camera are unavailable: {e}");
     }
 
-    platform::install(app);
+    platform::install();
     voice_controls::install(app);
     check::install();
     guard::install();
