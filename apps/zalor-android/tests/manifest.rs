@@ -60,6 +60,27 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
+/// The one other exported component is a way into the app's files: only the system's picker may
+/// call it, and it is off until the user turns it on.
+#[test]
+fn the_document_provider_is_off_and_the_systems_alone() {
+    let tag = MANIFEST
+        .split_once("android:name=\".ZalorDocuments\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .expect("the provider")
+        .0;
+    for needed in [
+        r#"android:enabled="false""#,
+        r#"android:exported="true""#,
+        r#"android:grantUriPermissions="true""#,
+        r#"android:permission="android.permission.MANAGE_DOCUMENTS""#,
+    ] {
+        assert!(tag.contains(needed), "{needed}");
+    }
+    // Contacts are reached through the system's screens, which need no permission.
+    assert!(!MANIFEST.contains("_CONTACTS\""));
+}
+
 /// Every component the manifest declares, with whether other apps can reach it: only the
 /// launcher activity, which also takes shares and Zalo links.
 #[test]
@@ -83,7 +104,10 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            ("activity", ".PhoneContacts", false),
             ("activity", ".ZalorActivity", true),
+            // For the system's file picker alone (MANAGE_DOCUMENTS, checked below).
+            ("provider", ".ZalorDocuments", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
