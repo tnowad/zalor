@@ -87,6 +87,8 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.notify_calls", Page::Notifications),
     ("settings.notify_lock_screen", Page::Notifications),
     ("settings.system_calls", Page::Notifications),
+    ("settings.chat_heads", Page::Notifications),
+    ("settings.chat_heads_direct", Page::Notifications),
     ("settings.dnd", Page::Notifications),
     ("settings.follow_system_dnd", Page::Notifications),
     ("settings.background_delivery", Page::Notifications),

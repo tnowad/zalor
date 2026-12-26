@@ -69,6 +69,7 @@ pub use settings::app_prefs;
 pub use settings::desktop_prefs;
 pub use settings::screenshot_keys;
 pub use shell::call_surface;
+pub use shell::chat_heads;
 pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
