@@ -464,6 +464,7 @@ Socket (binary, little-endian; int=4, short=2, long=8 bytes (`vl20`); header f=3
   `FLAG_SECURE` and the app lock per window, hidden chats never offered, and the windows closed
   on lock, sign-out or account switch. Ctrl+Shift+O and the menu entry then come back.
 - A desktop window's title stays "zalor": a chat's name there would also show in the recent apps.
-- Stylus without the input layer: hover, barrel button, palm flags and handwriting into the
-  message box (`startStylusHandwriting`, Android 13) need winit to pass the tool type and button
-  state on, and the text field's place to reach `ImeView`.
+- Stylus: handwriting needs the field to have the focus already, and does not start through the
+  input layer (mouse or screen reader attached). Handwriting's editing gestures (strike out to
+  delete and the like) are not declared: the view would have to tell the keyboard where the
+  text is drawn.

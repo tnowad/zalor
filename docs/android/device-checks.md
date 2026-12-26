@@ -118,7 +118,8 @@ two fingers.
 | D4 | Right-click a message and a chat; wheel and two-finger scroll; Ctrl+wheel | The menus open; scrolling follows; the app zooms. |
 | D5 | With a hardware keyboard press Meta+/ | The system lists zalor's shortcuts by group, with no "new window" or screenshot entry. |
 | D6 | Ctrl+K, Ctrl+Tab, Ctrl+/, Enter and Shift+Enter in the message box | Palette, next chat, the list, send, new line. |
-| D7 | Stylus: tap and write-scroll with no mouse attached; then with a mouse attached hover and press the barrel button | A finger's behaviour; then hover effects and the menu. |
+| D7 | Stylus, no mouse attached: tap, drag a list, hover over a link, tap a message with the barrel button held, rest the palm while tapping | As a finger; the hover effect shows; the message's menu opens; the palm clicks nothing. |
+| D7b | Android 14+, Gboard: tap the message box, then write on it with the stylus; do the same in a password field | The handwriting turns into text in the box; a tap still places the cursor; nothing in the password field. |
 | D8 | Move the window to an external screen and back | Text and controls keep a readable size. |
 | D9 | On a foldable, hold it half open with the fold across during a video call | Pictures above the fold, buttons below; flat again, the usual layout. |
 
