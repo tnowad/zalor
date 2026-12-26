@@ -537,10 +537,10 @@ impl UiApp {
         // The small window shows the pictures: they are decoded, whatever came before.
         core.video().set_unseen(false);
         let Some(call) = core.state().call().cloned() else {
-            // The call ended and the window is about to go: chats never float over other apps.
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
-                .show(ui, |_| {});
+            // A floating video, or a call that ended and whose window is about to go: chats
+            // never float over other apps.
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::video_viewer::float::draw_floating(ui, core.state());
             return;
         };
         self.video.sync(ui.ctx(), Some(&call), core.video());

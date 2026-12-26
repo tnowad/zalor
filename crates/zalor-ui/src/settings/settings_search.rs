@@ -26,6 +26,7 @@ pub(crate) const ENTRIES: &[(&str, Page)] = &[
     ("settings.zoom", Page::General),
     ("settings.calls_media", Page::General),
     ("settings.pause_media_calls", Page::General),
+    ("settings.keep_video_playing", Page::General),
     ("settings.stickers", Page::General),
     ("look.title", Page::General),
     ("look.accent", Page::General),
@@ -221,6 +222,7 @@ fn drawn_on(key: &str, os: &str) -> bool {
         | "sec_search.previews" => os == "linux",
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
+        | "settings.keep_video_playing"
         | "settings.notify_car"
         | "home.section"
         | "home.message_text"

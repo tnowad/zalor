@@ -102,6 +102,10 @@ pub use diagnostics::device_check::{Answers, DeviceProbe, Part, set_device_probe
 use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
 #[cfg(not(target_arch = "wasm32"))]
 use media::video_viewer;
+#[cfg(not(target_arch = "wasm32"))]
+pub use media::video_viewer::float::{
+    Float, VideoButton, VideoHost, VideoShown, install_video_host, video_button, video_hidden,
+};
 #[cfg(any(target_os = "android", test))]
 use media::voice_remote;
 #[cfg(target_os = "android")]

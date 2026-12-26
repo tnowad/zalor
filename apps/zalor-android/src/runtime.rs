@@ -27,7 +27,7 @@ use zalor_ui::{
 use crate::lifecycle::{self, Closed, Held, Lifecycle, Next, Stopped};
 use crate::{
     alarms, backups, check, diagnostics, gallery, guard, live, media, notify, platform, stopped,
-    vault, voice_controls,
+    vault, video_float, voice_controls,
 };
 
 struct Runtime {
@@ -293,6 +293,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
 
     platform::install();
     voice_controls::install();
+    video_float::install();
     check::install();
     guard::install();
     if !live::DEMO {

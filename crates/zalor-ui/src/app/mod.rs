@@ -97,6 +97,7 @@ zalo_redact::redacted_debug!(
 #[cfg(not(target_arch = "wasm32"))]
 fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
     crate::video_viewer::pause();
+    crate::video_viewer::float::withdraw();
     let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
     core.dispatch_all(commands);
 }
@@ -859,6 +860,15 @@ impl UiApp {
     fn before_screen(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         let before = self.account.clone();
         self.follow_account(ctx, core);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(command) = crate::video_viewer::float::frame(
+            ctx,
+            core.state_mut(),
+            self.lock.is_locked(),
+            crate::calls::picture_in_picture(),
+        ) {
+            core.dispatch(command);
+        }
         // A voice message of the account that left does not play on.
         if before.is_some() && before != self.account {
             crate::voice::with_deck(ctx, |deck| {
@@ -898,10 +908,13 @@ impl UiApp {
                 if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
                     let command = core.state_mut().open_file(&url, &name);
                     core.dispatch_all(command);
+                    // Ours does not float beside the other program's.
+                    crate::video_viewer::pause();
                 }
             }
             None => {}
         }
+        crate::video_viewer::float::publish(ctx, core.state(), self.lock.is_locked());
     }
 
     /// What was picked for sending: what is still being looked into or asked about, then the

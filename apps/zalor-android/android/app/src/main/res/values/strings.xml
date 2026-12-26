@@ -24,6 +24,11 @@
     <string name="playback_speed">Speed %1$s</string>
     <string name="call_headset_gone_earpiece">Headset disconnected. The call is on the phone\'s earpiece.</string>
     <string name="call_headset_gone_speaker">Headset disconnected. The call is on the loudspeaker.</string>
+    <string name="video_play">Play</string>
+    <string name="video_pause">Pause</string>
+    <string name="video_back">Back</string>
+    <string name="video_forward">Forward</string>
+    <string name="video_close">Close</string>
     <string name="widget_chat_description">One zalor chat</string>
     <string name="shortcut_search">Search</string>
     <string name="shortcut_documents">My Documents</string>

@@ -50,6 +50,7 @@ zalo_redact::redacted_debug!(
 
 /// How far the arrow keys seek.
 const SKIP_MS: u64 = 5_000;
+pub(crate) mod float;
 mod mini;
 
 /// How much each volume key press changes the volume.
@@ -87,6 +88,8 @@ struct Session {
     artist: String,
     /// Touch: what the finger's gesture is doing.
     touch: Gesture,
+    /// Where the picture was last drawn in the window, for the phone's picture in picture.
+    shown_at: Option<Rect>,
 }
 
 /// The state of the touch gestures; all idle with a mouse.
@@ -169,6 +172,7 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             conv: state.active().cloned(),
             artist: String::new(),
             touch: Gesture::default(),
+            shown_at: None,
         });
     });
     state.request_video(url)
@@ -657,6 +661,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     centre + vec2(0.0, drag),
                     fit(texture.size_vec2(), lay.area.size()),
                 );
+                s.shown_at = Some(rect);
                 egui::Image::new(texture).paint_at(ui, rect);
                 // A finger's taps are the backdrop's.
                 if !touch {
@@ -766,7 +771,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         overlay::SHADE,
                     );
                 }
-                let buttons = 3.0 * (size + 8.0) + 16.0;
+                let buttons = 4.0 * (size + 8.0) + 16.0;
                 ui.painter()
                     .with_clip_rect(Rect::from_min_max(
                         screen.min,
@@ -793,6 +798,11 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     && next_button(icons::CARET_DOWN, t("video.mini"), "video-mini")
                 {
                     minimise(ctx, &mut s);
+                }
+                if float::offered(state, &s)
+                    && next_button(icons::PICTURE_IN_PICTURE, t("video.pip"), "video-pip")
+                {
+                    float::enter();
                 }
                 // Block sharing: no hand-over to another program, which could save it.
                 if !state.active().is_some_and(|c| state.sharing_blocked(c))
