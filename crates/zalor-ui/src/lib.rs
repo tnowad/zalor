@@ -22,6 +22,7 @@ pub mod diagnostics;
 pub mod export_ui;
 mod gallery;
 mod groups;
+pub mod host;
 pub mod i18n;
 mod leaving;
 mod locale_fmt;

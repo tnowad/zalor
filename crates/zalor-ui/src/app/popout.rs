@@ -268,6 +268,38 @@ impl UiApp {
         core.state_mut().set_shown_apart(apart);
     }
 
+    /// Readies this follower ([`UiApp::follower`]) to draw `account`'s chat on a surface with
+    /// these settings, before anything of it is drawn.
+    pub(crate) fn surface_prefs(&mut self, ctx: &Context, account: &str, prefs: AppPrefs) {
+        self.account = Some(account.to_owned());
+        self.attach.set_account(Some(account));
+        self.mutes_known = (*prefs.mutes).clone();
+        self.app_prefs = prefs;
+        self.apply_app_prefs(ctx);
+    }
+
+    /// One frame of `conv` on a surface. The caller has checked that it may be shown.
+    pub(crate) fn surface_draw(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+        let ctx = ui.ctx().clone();
+        crate::mute::publish(&ctx, &self.app_prefs.mutes);
+        crate::mute::publish_exceptions(
+            &ctx,
+            &self.app_prefs.mute_exceptions,
+            self.app_prefs.notify.muted_mentions,
+        );
+        crate::media::set_hold_foreign(&ctx, !self.app_prefs.pictures_from_anywhere);
+        self.push_chat_prefs(&ctx);
+        let commands = core.state_mut().load_apart(conv);
+        core.dispatch_all(commands);
+        self.popout_body(ui, core, conv);
+        let fetches = crate::media::after_frame(&ctx, core.state_mut());
+        core.dispatch_all(fetches);
+        let fetches = crate::voice::after_frame(&ctx, core.state_mut());
+        core.dispatch_all(fetches);
+        let fetches = crate::sticker_view::after_frame(&ctx, core.state_mut());
+        core.dispatch_all(fetches);
+    }
+
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
         // What is drawn here reads the open conversation: whether its pictures may be saved,
         // where a card's quick reply goes. While this window draws, that is its chat.

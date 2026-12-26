@@ -1,0 +1,170 @@
+//! What a surface draws, and when it must draw nothing.
+
+use egui::{Context, Ui};
+use zalor_model::{ConvId, Session, State};
+
+use super::HostPrefs;
+use crate::app::UiApp;
+use crate::app_lock_ui;
+use crate::app_prefs::AppPrefs;
+use crate::model::SharedModel;
+
+/// Why a surface shows nothing of its chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    /// No settings yet, or nothing has said whether the app is locked.
+    NotReady,
+    /// Nobody is signed in yet, or the accounts are being switched.
+    NoAccount,
+    /// The account the surface was showing is not the one signed in any more.
+    AccountGone,
+    /// The app is locked.
+    Locked,
+    /// Which chats are hidden is not known yet.
+    Withheld,
+    Hidden,
+    /// A restored backup's question about the app lock is not answered yet.
+    RestoredLock,
+    /// The chat is not in the list (yet).
+    NoChat,
+}
+
+impl Blocked {
+    /// Whether the surface should go away, rather than wait for this to pass.
+    pub fn closes(self) -> bool {
+        matches!(self, Self::Locked | Self::Hidden | Self::AccountGone)
+    }
+}
+
+/// What the frame just drawn holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Chat,
+    /// Nothing of the account.
+    Blank(Blocked),
+}
+
+/// The account whose chat may be drawn now.
+fn may_show(state: &State, prefs: &AppPrefs, conv: &ConvId) -> Result<String, Blocked> {
+    if !app_lock_ui::is_known() {
+        return Err(Blocked::NotReady);
+    }
+    if app_lock_ui::is_locked() {
+        return Err(Blocked::Locked);
+    }
+    let Session::SignedIn(account) = state.session() else {
+        return Err(Blocked::NoAccount);
+    };
+    if state.switching_accounts() {
+        return Err(Blocked::NoAccount);
+    }
+    let user = account.user_id.as_str();
+    // Before anything says whether this chat is one of them.
+    if state.hidden_withheld() {
+        return Err(Blocked::Withheld);
+    }
+    if state.is_hidden(conv) {
+        return Err(Blocked::Hidden);
+    }
+    if prefs.app_lock.get(user).is_none() && crate::restored_lock::pending(user) {
+        return Err(Blocked::RestoredLock);
+    }
+    if state.conversation(conv).is_none() {
+        return Err(Blocked::NoChat);
+    }
+    Ok(user.to_owned())
+}
+
+/// One chat on a surface. The platform gives it input and a `Ui` to draw into.
+pub struct SurfaceCore {
+    model: SharedModel,
+    app: UiApp,
+    conv: ConvId,
+    prefs: HostPrefs,
+    /// The revision of the settings in effect, and whose view of them.
+    applied: Option<(u64, String)>,
+    /// Whose chat this is, once shown.
+    account: Option<String>,
+    prepared: bool,
+}
+
+impl SurfaceCore {
+    pub fn new(model: SharedModel, conv: ConvId, prefs: HostPrefs) -> Self {
+        Self {
+            app: UiApp::follower(model.clone()),
+            model,
+            conv,
+            prefs,
+            applied: None,
+            account: None,
+            prepared: false,
+        }
+    }
+
+    pub fn conv(&self) -> &ConvId {
+        &self.conv
+    }
+
+    /// Draws one frame. `in_front`: the surface is on the screen and has the user's attention,
+    /// so what it shows is read.
+    pub fn frame(&mut self, ui: &mut Ui, in_front: bool) -> Shown {
+        let ctx = ui.ctx().clone();
+        self.prepare(&ctx);
+        // Before the lock is asked: use within the time puts it off, later use does not.
+        if ui.input(|i| i.events.iter().any(crate::idle_lock::by_a_person)) {
+            app_lock_ui::used();
+        }
+        let model = self.model.clone();
+        let mut core = model.lock();
+        match self.gate(core.state()) {
+            Ok((user, revision, prefs)) => {
+                let now = (revision, user);
+                if self.applied.as_ref() != Some(&now) {
+                    let mut own = (*prefs).clone();
+                    own.switch_account(Some(&now.1));
+                    self.app.surface_prefs(&ctx, &now.1, own);
+                    self.account = Some(now.1.clone());
+                    self.applied = Some(now);
+                }
+                core.set_watched(in_front.then(|| self.conv.clone()));
+                self.app.surface_draw(ui, &mut core, &self.conv);
+                // The lock can fall due with nothing else to draw: look again then.
+                if let Some(wait) = app_lock_ui::idle_wait() {
+                    ctx.request_repaint_after(wait);
+                }
+                Shown::Chat
+            }
+            Err(why) => {
+                core.set_watched(None);
+                drop(core);
+                egui::CentralPanel::default().show(ui, |_| {});
+                Shown::Blank(why)
+            }
+        }
+    }
+
+    /// The surface left the screen: nothing on it is being read.
+    pub fn out_of_sight(&mut self) {
+        self.model.lock().set_watched(None);
+    }
+
+    fn gate(&self, state: &State) -> Result<(String, u64, std::sync::Arc<AppPrefs>), Blocked> {
+        let (revision, prefs) = self.prefs.read().ok_or(Blocked::NotReady)?;
+        let user = may_show(state, &prefs, &self.conv);
+        if let Some(had) = &self.account {
+            let now = state.account().map(|a| a.user_id.as_str());
+            if now != Some(had.as_str()) {
+                return Err(Blocked::AccountGone);
+            }
+        }
+        user.map(|user| (user, revision, prefs))
+    }
+
+    /// The fonts and the theme's colours, before the first pass.
+    fn prepare(&mut self, ctx: &Context) {
+        if !std::mem::replace(&mut self.prepared, true) {
+            crate::fonts::install(ctx);
+            crate::theme::apply(ctx);
+        }
+    }
+}

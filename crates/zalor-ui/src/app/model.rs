@@ -247,6 +247,8 @@ impl ModelCore {
     /// The UI reports which conversation's own window has the keyboard: what arrives there is
     /// read.
     pub fn set_watched(&mut self, conv: Option<zalor_model::ConvId>) {
+        // Behind the lock nothing is being read, whoever says otherwise.
+        let conv = conv.filter(|_| !crate::app_lock_ui::is_locked());
         if self.watched != conv {
             self.watched.clone_from(&conv);
             let commands = self.state.set_watched(conv);

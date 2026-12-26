@@ -364,8 +364,29 @@ impl UiApp {
         )
     }
 
-    #[expect(clippy::too_many_lines, reason = "one field per screen")]
     pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
+        let lock = crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+        Self::build(model, surface, window, lock)
+    }
+
+    /// A UI for one chat on a surface beside the main window ([`crate::host`]): it has no lock
+    /// screen and cannot change whether the app is locked.
+    pub(crate) fn follower(model: SharedModel) -> Self {
+        let window = WindowSpec {
+            title: "zalor".to_owned(),
+            app_id: "zalor".to_owned(),
+        };
+        let lock = crate::app_lock_ui::AppLock::follower();
+        Self::build(model, Surface::Document, window, lock)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one field per screen")]
+    fn build(
+        model: SharedModel,
+        surface: Surface,
+        window: WindowSpec,
+        lock: crate::app_lock_ui::AppLock,
+    ) -> Self {
         Self {
             model,
             login: LoginScreen::default(),
@@ -415,7 +436,7 @@ impl UiApp {
             export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
-            lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
+            lock,
             pending_accept: None,
             hidden_gate: crate::hidden_chats::PinGate::default(),
             info_open: true,
@@ -529,6 +550,7 @@ impl UiApp {
         // A stored passcode locks the window from the first frame.
         self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
         crate::restored_lock::note_all(&prefs.app_lock);
+        crate::host::HostPrefs::shared().publish(&prefs);
         self.app_prefs = prefs;
         self
     }
@@ -740,6 +762,7 @@ impl UiApp {
             }
         }
         if self.prefs_live {
+            crate::host::HostPrefs::shared().publish(&self.app_prefs);
             self.apply_app_prefs(ctx);
         }
     }

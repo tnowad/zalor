@@ -244,6 +244,28 @@ impl State {
         commands
     }
 
+    /// What a surface beside the main window needs of `conv`: its history, without opening it
+    /// there, so that nothing counts as read and the main window stays as it is. Nothing for a
+    /// hidden chat.
+    pub fn load_apart(&mut self, conv: &ConvId) -> Vec<Command> {
+        if self.is_hidden(conv) || !self.conversations.contains_key(conv) {
+            return Vec::new();
+        }
+        let mut commands: Vec<Command> = self.read_back_trimmed(conv).into_iter().collect();
+        let window = self.windows.entry(conv.clone()).or_default();
+        if !window.requested {
+            window.requested = true;
+            window.loading_older = true;
+            commands.push(Command::LoadHistory {
+                conv: conv.clone(),
+                before: None,
+                limit: HISTORY_PAGE,
+            });
+        }
+        commands.extend(self.request_pins(conv));
+        commands
+    }
+
     pub fn close_conversation(&mut self) {
         self.active = None;
         self.unread_marks.clear();
