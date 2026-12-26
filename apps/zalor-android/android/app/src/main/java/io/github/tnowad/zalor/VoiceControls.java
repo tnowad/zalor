@@ -48,6 +48,8 @@ final class VoiceControls {
     static final int ID_PLAYBACK = 20;
     private static final String CHANNEL = "playback";
     private static final long PAUSED_MS = 10 * 60 * 1000;
+    /** A paused message keeps zalor running for this long, as a player's controls do. */
+    private static final long HOLDS_PAUSED_MS = 5 * 60 * 1000;
     /** Between one message and the next nothing plays for a moment. */
     private static final long ENDED_MS = 3000;
     /** As long as the next message may take to arrive, and a little. */
@@ -59,6 +61,9 @@ final class VoiceControls {
     private static native boolean nativeBackground(boolean on);
 
     private static native boolean nativeInCall();
+
+    /** Whether this is a reason for the process to go on (voice_controls.rs). */
+    private static native void nativeHolds(boolean holds);
 
     /** The one that has a notification up, for {@link PlaybackService}. */
     private static VoiceControls background;
@@ -81,6 +86,7 @@ final class VoiceControls {
     private BroadcastReceiver noisy;
     private PowerManager.WakeLock awake;
     private final Runnable giveUp = this::end;
+    private final Runnable pausedLong = () -> nativeHolds(false);
     private final Runnable ended = this::release;
 
     VoiceControls(Context context) {
@@ -223,6 +229,10 @@ final class VoiceControls {
     /** Play or pause: the focus, and how long it may stay paused. */
     private void turned() {
         main.removeCallbacks(giveUp);
+        main.removeCallbacks(pausedLong);
+        if (background == this) {
+            holding();
+        }
         if (playing) {
             rules.cancel();
             // A call of zalor's own holds the focus itself; a message under it leaves it be.
@@ -247,7 +257,17 @@ final class VoiceControls {
             background = null;
             return;
         }
+        main.removeCallbacks(pausedLong);
+        holding();
         listenForNoise();
+    }
+
+    /** The notification is up: playing, it holds; paused, it does for a while yet. */
+    private void holding() {
+        nativeHolds(true);
+        if (!playing) {
+            main.postDelayed(pausedLong, HOLDS_PAUSED_MS);
+        }
     }
 
     /**
@@ -495,9 +515,11 @@ final class VoiceControls {
             context.unregisterReceiver(noisy);
             noisy = null;
         }
+        main.removeCallbacks(pausedLong);
         if (background == this) {
             background = null;
             PlaybackService.stop();
+            nativeHolds(false);
         }
         playing = false;
         hasNext = false;

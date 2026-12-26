@@ -97,7 +97,11 @@ fn held(attached: bool) -> Held {
         && !windows
         && crate::chat_windows::opened()
         && (crate::chat_windows::other_views()
-            || media_hub::hub().now().is_some_and(|now| now.playing));
+            || lifecycle::playback(
+                crate::voice_controls::holds(),
+                crate::voice_controls::is_alone(),
+                media_hub::hub().now().is_some_and(|now| now.playing),
+            ));
     Held {
         revoked: why_stopped().is_some(),
         signed_in: *lock(&SIGNED_IN),
@@ -239,10 +243,66 @@ fn exit_now(status: i32) -> ! {
 
 /// The last chat window closed: with no main window either, there may be nothing to stay for.
 pub(crate) fn windows_closed() {
+    look();
+}
+
+/// How long after nothing was found to hold the process it is looked at again.
+const GRACE: Duration = Duration::from_secs(10);
+
+/// Looks at whether there is still a reason to run, and ends the process if not.
+fn look() {
+    look_once(false);
+}
+
+/// `waited`: this is the second look of [`Next::Wait`].
+fn look_once(waited: bool) {
+    let next = loop {
+        let attached = lock(&LIFE).attached();
+        let held = held(attached);
+        // A main window may have closed while Android was being asked.
+        if let Some(next) = lock(&LIFE).changed_if(attached, held, waited) {
+            break next;
+        }
+    };
+    match next {
+        Next::KeepRunning => {}
+        Next::Wait => look_again_later(),
+        Next::EndProcess => end_soon(),
+    }
+}
+
+/// One thread at most: [`Lifecycle`] answers [`Next::Wait`] once until it has been waited for.
+fn look_again_later() {
+    let spawned = std::thread::Builder::new()
+        .name("zalor-runtime-wait".into())
+        .spawn(|| {
+            std::thread::sleep(GRACE);
+            if let Err(e) = zalo_redact::catching(|| look_once(true)) {
+                log::error!("looking again for a reason to run: {e:?}");
+            }
+        });
+    if spawned.is_err() {
+        // Nothing to wait on: the answer as it stands.
+        look_once(true);
+    }
+}
+
+/// A bubble or the last chat head closed, or playback stopped: the process may have stayed for
+/// it. From a thread of its own, as the caller may hold what a look locks.
+pub(crate) fn view_closed() {
     let attached = lock(&LIFE).attached();
-    let held = held(attached);
-    if lock(&LIFE).changed(held) == Next::EndProcess {
-        end_soon();
+    if !lifecycle::look_again(attached, crate::chat_windows::opened()) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("zalor-runtime-look".into())
+        .spawn(|| {
+            if let Err(e) = zalo_redact::catching(look) {
+                log::error!("looking for a reason to run: {e:?}");
+            }
+        });
+    if spawned.is_err() {
+        log::warn!("no thread to look for a reason to run");
     }
 }
 
@@ -265,12 +325,7 @@ impl Watched {
         *lock(&SIGNED_IN) = status.signed_in;
         // Also with the activity still there but out of sight, where nothing else says it.
         stopped::say(why_stopped(), false);
-        let attached = lock(&LIFE).attached();
-        let held = held(attached);
-        let next = lock(&LIFE).changed(held);
-        if next == Next::EndProcess {
-            end_soon();
-        }
+        look();
     }
 }
 

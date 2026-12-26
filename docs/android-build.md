@@ -403,6 +403,11 @@ destroyed. What happens then (`src/lifecycle.rs`, tested on the build machine):
 | Signed out while there is no activity | ends |
 | The session is revoked or the connection taken over, with no activity | ends |
 
+Where zalor stayed for something (a call, a chat window, and after one a bubble, a chat head or
+playback) and that ends later, it looks again after 10 seconds and ends only if nothing holds it
+still. A voice message paused with its media controls up counts as playback for 5 minutes. The
+rows above that are the user's own acts are immediate.
+
 In the last case, or with zalor merely out of sight, one notification (`StoppedNotice.java`) says
 that zalor has disconnected: Zalo is open elsewhere, or a new sign-in is needed. It names no
 account or chat, stays after the process ends, and goes when zalor is opened. Nothing reconnects

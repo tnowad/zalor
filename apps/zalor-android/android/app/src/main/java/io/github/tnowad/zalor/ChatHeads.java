@@ -333,7 +333,11 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
         if (passcode || !enabled) {
             heads.clear();
         }
+        boolean had = wanted;
         wanted = replaces && !heads.isEmpty();
+        if (had && !wanted) {
+            BubbleActivity.viewClosed();
+        }
         if (!replaces || heads.isEmpty() || appInFront) {
             release();
         }

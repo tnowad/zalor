@@ -44,7 +44,7 @@ extern "Rust" fn android_main(app: AndroidApp) {
     vitals::mark("main");
     match run(app) {
         // The activity is gone and the process goes on.
-        Ok(Next::KeepRunning) => {}
+        Ok(Next::KeepRunning | Next::Wait) => {}
         // Also after a quit: the next start is then a fresh one.
         Ok(Next::EndProcess) => runtime::end(0),
         Err(e) => {

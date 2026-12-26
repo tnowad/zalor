@@ -38,6 +38,17 @@ pub fn chat_windows(attached: bool, opened: bool, kept: bool, ask: impl FnOnce()
     if attached || !opened { kept } else { ask() }
 }
 
+/// Whether something shown or heard without a main window closing is a reason to look again
+/// at whether to go on: only after a chat window can the process be staying for it.
+pub fn look_again(attached: bool, opened: bool) -> bool {
+    !attached && opened
+}
+
+/// Whether playback has just stopped.
+pub fn playback_stopped(was: bool, playing: bool) -> bool {
+    was && !playing
+}
+
 /// Why messages stopped arriving while the account is still there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stopped {
@@ -75,7 +86,17 @@ pub enum Closed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
     KeepRunning,
+    /// Nothing holds the process: look once more after a moment, as what should may be only
+    /// just starting (a bubble, the next voice message, the window). Never the answer to a
+    /// window closing, which is the user's own act.
+    Wait,
     EndProcess,
+}
+
+/// Whether something is to be heard: the media controls say so (playing, or paused not long
+/// ago), or frames play it. With the controls on their own, nobody else's word is kept up.
+pub fn playback(controls_hold: bool, alone: bool, playing: bool) -> bool {
+    controls_hold || (!alone && playing)
 }
 
 #[expect(clippy::struct_excessive_bools, reason = "five facts, not one state")]
@@ -91,6 +112,10 @@ pub struct Lifecycle {
     windowed: bool,
     signed_in: bool,
     ending: bool,
+    /// A second look is due.
+    waiting: bool,
+    /// Something held the process since that wait began: it starts over.
+    held_again: bool,
 }
 
 impl Lifecycle {
@@ -102,6 +127,8 @@ impl Lifecycle {
             windowed: false,
             signed_in: false,
             ending: false,
+            waiting: false,
+            held_again: false,
         }
     }
 
@@ -152,8 +179,13 @@ impl Lifecycle {
     }
 
     /// Something happened in the model. With no window, signing out or a revoked session ends
-    /// everything, and so does the end of what a swiped-away app stayed for. `EndProcess` is answered once.
-    pub fn changed(&mut self, held: Held) -> Next {
+    /// everything at once. The end of what a swiped-away app stayed for does so only if the
+    /// same is found a moment later: `Wait` is answered once, and the look after the wait is
+    /// told as `waited`. `EndProcess` is answered once.
+    pub fn changed(&mut self, held: Held, waited: bool) -> Next {
+        if waited {
+            self.waiting = false;
+        }
         let signed_out = self.signed_in && !held.signed_in;
         self.signed_in = held.signed_in;
         if self.attached || self.ending {
@@ -161,11 +193,31 @@ impl Lifecycle {
         }
         self.windowed |= held.windows;
         let stays = held.outlives_a_swipe() || (self.windowed && held.views);
-        if signed_out || held.revoked || (self.finished && !stays) {
+        if signed_out || held.revoked {
             self.ending = true;
             return Next::EndProcess;
         }
-        Next::KeepRunning
+        if !self.finished || stays {
+            self.held_again |= self.waiting;
+            return Next::KeepRunning;
+        }
+        if waited && !self.held_again {
+            self.ending = true;
+            return Next::EndProcess;
+        }
+        if self.waiting {
+            return Next::KeepRunning;
+        }
+        self.waiting = true;
+        self.held_again = false;
+        Next::Wait
+    }
+
+    /// [`Lifecycle::changed`] with what `held` was found to be while a main window was
+    /// `attached` or not. `None`, and nothing done, where that is no longer so: what is asked
+    /// depends on it, so it has to be found again.
+    pub fn changed_if(&mut self, attached: bool, held: Held, waited: bool) -> Option<Next> {
+        (self.attached == attached).then(|| self.changed(held, waited))
     }
 
     /// The user pressed "Disconnect": whatever closes from now on ends the process.
