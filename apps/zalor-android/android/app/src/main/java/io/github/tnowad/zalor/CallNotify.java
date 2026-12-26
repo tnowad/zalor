@@ -525,6 +525,8 @@ public final class CallNotify implements CallTelecom.Calls {
         return intent.getBooleanExtra(EXTRA_VIDEO, false);
     }
 
+    /** Only for CallStyle, so never under Android 12. */
+    @android.annotation.TargetApi(31)
     private Person person(String name, String avatar) {
         Person.Builder person = new Person.Builder().setName(name).setImportant(true);
         Bitmap picture = Shortcuts.picture(avatar);
