@@ -127,6 +127,12 @@ saying why. A refusal leaves the app working and is not asked again unprompted.
 | Per-chat windows already exist on desktop: own view, attach state and caret, swapped into the one `UiApp` | `app/popout.rs:163-305` |
 | Android is excluded from them | `app/popout.rs:152-157` |
 | `conversation_pane` is a `UiApp` method | `app/screens.rs:658` |
+| Building a `UiApp` writes the process-wide lock flag: `with_surface` makes an `AppLock` from an empty store, which publishes "unlocked" | `app/mod.rs` (`with_surface`), `account/app_lock_ui.rs` (`AppLock::new`, `publish`). Unconfirmed on a phone |
+| A new `UiApp` has default `AppPrefs`: no passcode, no mutes, theme "System" | `app/mod.rs` (`with_surface`, `with_app_prefs`); the stored ones are in the notifier's hub, `apps/zalor-android/src/notify.rs`. Unconfirmed on a phone |
+| Each main window pass sets `watched` to none and replaces `shown_apart` | `app/popout.rs` (`show_popouts`, at its end). Unconfirmed on a phone |
+| Account clean-up in `UiApp` acts on process globals (shares, handed-out copies, voice) | `app/mod.rs` (`follow_account`). Unconfirmed on a phone |
+| The idle lock hears the input of the main context only | `app/actions.rs` (`follow_idle`), `account/idle_lock.rs` (`listen`). Unconfirmed on a phone |
+| File pickers and permission prompts run through `ZalorActivity` | `ZalorActivity.java`, `FileActions.java`, `Permissions.java`. Unconfirmed on a phone |
 
 Process lifetime **[infer]**: `android-activity` starts a new `android_main` thread for each activity
 instance and `onDestroy` waits for it to stop, while winit ignores `Destroy`. If the system destroys
@@ -151,6 +157,12 @@ Sharing one `UiApp` across both contexts is not an option: textures and widget m
 
 ### Design of A
 
+**First requirement.** The app lock, hidden chats, mutes and theme reach a surface before its first
+frame, and are followed afterwards. A surface that does not know them yet draws nothing of a chat.
+This has tests of its own (WP3a) and nothing else in phase 3 merges before they pass. It comes from
+the facts above **[code]**; unconfirmed on a phone. The S1/S2 spike code (`SPIKE.md` on
+`spike/android-surface-host`, not yet run on a phone) does not meet it.
+
 ```
                  runtime (process singleton)
         client thread - SharedModel (Mutex) - ModelThread - Notifier
@@ -171,17 +183,28 @@ Sharing one `UiApp` across both contexts is not an option: textures and widget m
 - **Java side.** `ZalorSurfaceView` (one class) reports surface created/changed/destroyed, touch,
   keys, focus, insets and density. It returns an `InputConnection` built from `ImeView`'s editable,
   and is its own `AccessibilityNodeProvider` from `A11yTree`. No `InputLayer` panel is needed, since
-  the view receives events itself. `ImeView`/`A11yTree` statics become per-surface handles.
+  the view receives events itself. `ImeView` and `InputLayer` need only a replaceable sink in place
+  of their static natives to serve a second view **[code]**; unconfirmed on a phone (S2).
 - **Rust side.** One `unsafe` call (`create_surface_unsafe` from the `ANativeWindow`), in one module
-  with `#[expect(unsafe_code)]` like the others in `zalor-android`.
+  with `#[expect(unsafe_code)]`. The host's logic is not `cfg(android)`, so that the lock, hidden
+  chat and attention rules are tested on the desktop.
 - **Waking.** `Waker` holds a list of subscribers, not one context.
-- **Attention.** Each surface reports its focused chat. The model takes the set of watched chats, so
-  read receipts and notification suppression are right with main, bubble and a second window open.
-  `set_shown_apart` keeps a surfaced chat's history from being trimmed.
+- **What a surface may show.** The runtime owns `AppPrefs` and the lock state. A secondary `UiApp`
+  reads the lock and never writes it. No chat is drawn while locked, while it is hidden, while the
+  hidden list is unknown (`hidden_withheld`), or before the prefs arrived. Theme, accent, zoom, mutes
+  and chat preferences are applied before the first pass. Use of a surface resets the idle lock's
+  timer.
+- **Attention.** One entry per surface, the main window's per-chat windows included; the model takes
+  the union for read receipts, notification suppression and history trimming. No pass replaces the
+  whole set.
 - **One composer per chat.** A chat open in a surface is "popped out": opening it in the main window
   raises the surface, as desktop does. A recording stays where it started.
 - **Who owns app-wide duties.** Only the main `UiApp` saves preferences and handles shell requests.
-  When there is no main window, the runtime does the few that matter (notices, calls).
+  Account clean-up on process globals runs once, in the runtime, and closes every surface. When
+  there is no main window, the runtime does the few duties that matter (notices, calls).
+- **Pickers and prompts.** A surface cannot use `ZalorActivity`: it may be gone or behind. The
+  bubble's own activity starts pickers and permission prompts, an overlay uses a transparent
+  activity, and the result returns to the surface that asked.
 - **Lock.** The host draws the existing lock screen or closes the surface; it never draws chat under
   a lock. `FLAG_SECURE` follows the same setting on every window.
 - **Memory.** A second wgpu device, font atlas and texture cache. The host is created on first use
@@ -208,6 +231,10 @@ notification while the process is alive but the activity is not).
 - **Versions [doc]:** `specialUse` may start from `BOOT_COMPLETED` (not on Android 15's barred list);
   `dataSync` is limited to 6 h a day and is unsuitable. Android 14+ asks Play for a justification of
   `specialUse`; irrelevant outside Play.
+- **Lock and preferences:** the runtime holds `AppPrefs` and the lock flag, so that a surface has
+  them with no main window ("First requirement", section 1). Today the flag is written by whichever
+  `AppLock` was made or changed last **[code]**; unconfirmed on a phone.
+- **Account changes:** the runtime does the process-wide clean-up once.
 - **Vault [code/infer]:** its key needs no user authentication, so the runtime can start on a locked
   phone after first unlock. Nothing runs before first unlock.
 - **Settings:** "Stay connected" (exists as delivery), "Start after restart" (default off),
@@ -225,7 +252,10 @@ notification while the process is alive but the activity is not).
 - **Design:** `BubbleActivity` hosts `ZalorSurfaceView`: history, media, stickers, reactions, voice
   record and play, composer, emoji/sticker panel, header with "open in zalor" and call buttons. Back
   closes panels first, then collapses. Full-screen media viewer opens inside the bubble. Pickers and
-  permission prompts are started from the bubble activity and their results returned to the host.
+  permission prompts are started from the bubble activity and their results returned to the host;
+  `FileActions` and `Permissions` are bound to `ZalorActivity` today **[code]** (unconfirmed on a
+  phone), and until they are not, attach, record and save are hidden in the bubble.
+  Nothing of the chat is drawn before the lock, hidden list, mutes and theme are known.
   Also offer "Open as bubble" inside the app (posts the conversation notification with
   `setAutoExpandBubble`, only on a user action).
 - **Zalo [zalo]:** `ZaloBubbleActivity` hosts its real chat view; refuses with a passcode.
@@ -247,8 +277,8 @@ notification while the process is alive but the activity is not).
   its layout must work at bubble size. Below 30: notification, or chat head.
 - **Permissions:** POST_NOTIFICATIONS. No new ones.
 - **Settings:** "Bubbles" on (the system still decides).
-- **Failures:** host fails to start -> current text view; passcode set -> close; chat left or
-  hidden -> close; process restarted with an old bubble -> runtime starts, loading state.
+- **Failures:** host fails to start -> current text view; passcode set or app locked -> close;
+  chat left or hidden, or the hidden list unknown -> close; process restarted with an old bubble -> runtime starts, loading state.
 - **Tests:** demo backend; rotation, collapse/expand keeps draft, IME, TalkBack, lock. New numbered
   items in `device-checks.md`.
 - Files: `BubbleActivity.java`, `ZalorSurfaceView.java`, `apps/zalor-android/src/surface/`,
@@ -613,10 +643,21 @@ and `shortService` stays the give-up path only. WP1c winit fork patch and pin.
 | 2d input and data | `FileActions.java`, `Outward.java`, `ImeView.java`, `CameraFeed.java`, `gallery.rs`, their `zalor-ui` screens |
 | 2e audio | `PlaybackService.java`, `VoiceControls.java`, `voice_controls.rs`. Playback runs under its own service started by the user's action, never leaning on `DeliveryService` |
 
-**Phase 3: host and bubbles.** On its own branch. WP3a UI core (`zalor-ui/src/host/`, `app/popout.rs`, `app/wiring.rs`,
-`app/model.rs`, platform globals). WP3b Android side (`apps/zalor-android/src/surface/`,
-`ZalorSurfaceView.java`, per-surface `ImeView`/`A11yTree`: coordinate with 2d, which must be merged
-first). WP3c `BubbleActivity.java`. 3a before 3b and 3c.
+**Phase 3: host and bubbles.** On its own branch, started from `main`, not from the spike. The order
+below comes from reading the code while writing the S1/S2 spike; unconfirmed on a phone. The spike's
+`SPIKE.md` ("Phase 3 handoff") says which of its code to keep.
+
+| Step | WP | What | Files |
+| --- | --- | --- | --- |
+| 1 | 3a | **What a surface may show** ("First requirement"): runtime-owned prefs and lock, a secondary `UiApp` that cannot write the lock, the gates, the idle timer. With tests: no text in a first frame under a passcode; building a second `UiApp` leaves the lock as it was; hidden and withheld draw nothing; theme and mutes right from the first frame | `app/mod.rs`, `account/app_lock_ui.rs`, `account/idle_lock.rs`, `app/popout.rs`, `zalor-ui/src/host/` |
+| 2 | 3a | Watched and shown-apart chats per surface | `zalor-model` `state.rs`, `state/conversations.rs`, `state/trim.rs`; `app/model.rs`, `app/popout.rs`, `app/desktop.rs`, `app/actions.rs` |
+| 3 | 3a | Account clean-up once; per-window part in each `UiApp` | `app/mod.rs`, `app/accounts.rs`, the runtime |
+| 4 | 3a | One composer per chat; the host's frame and viewports; `Waker` subscribers | `app/popout.rs`, `app/wiring.rs`, `zalor-ui/src/host/` |
+| 5 | 3b | Surface view, render thread, input, IME, TalkBack, `FLAG_SECURE` | `apps/zalor-android/src/surface/`, `ZalorSurfaceView.java`, `ImeView.java`, `InputLayer.java` (coordinate with 2d, merged first) |
+| 6 | 3b | Pickers and permission prompts without `ZalorActivity`, results per surface | `FileActions.java`, `Permissions.java`, `apps/zalor-android/src/platform.rs`, `zalor-ui/src/platform/mod.rs` (coordinate with 2d) |
+| 7 | 3c | `BubbleActivity` hosts the surface; the text view stays as fallback | `BubbleActivity.java`; `Notify.java` changes go to the notifications WP |
+
+Steps 1 to 4 before 5 to 7, and step 1 before all.
 
 **Phase 4: floating.** On its own branch, on top of phase 3's. WP4a chat heads (`ChatHead*.java`,
 `heads.rs`, `HeadTrampolineActivity.java`: the transparent activity for pickers and for starting
