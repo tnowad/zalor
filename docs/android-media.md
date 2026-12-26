@@ -58,8 +58,9 @@ the app is locked, is "Zalo" with no picture, "Message" or "Call back". Not trie
 
 - **Ringing.** A notification on a loud channel (`calls_quiet` while zalor's sounds are off),
   with a full-screen intent to `IncomingCallActivity`, and the system's call style from
-  Android 12. The screen is plain views over the lock screen; with a passcode or a locked phone
-  it names nobody. It has Answer, Decline, for a video call "Answer without camera", and
+  Android 12. The screen is plain views over the lock screen. A locked phone names the caller
+  only with "Show on the lock screen" on and no passcode; with a passcode the screen never
+  does. A volume key on the screen stops the ringtone. It has Answer, Decline, for a video call "Answer without camera", and
   "Message", which declines and opens the chat.
 - **Answering** needs no unlock, of the phone or of zalor, and opens no chat behind either lock:
   the call then stays on the call screen (mute, loudspeaker, hang up, timer). On an unlocked
