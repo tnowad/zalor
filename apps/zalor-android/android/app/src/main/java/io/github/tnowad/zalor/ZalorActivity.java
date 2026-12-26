@@ -64,7 +64,12 @@ public class ZalorActivity extends NativeActivity {
         layer.start();
         systemUi = new SystemUi(this);
         systemUi.attach();
+        Pip.attach(this);
         Notify.attach(this, savedInstanceState == null);
+        // After attach: "Call back" of a missed call started the app.
+        if (savedInstanceState == null) {
+            CallNotify.opened(getIntent());
+        }
     }
 
     @Override
@@ -216,7 +221,7 @@ public class ZalorActivity extends NativeActivity {
         super.onUserLeaveHint();
         // A permission question is no leaving; the pickers say so themselves (FileActions).
         if (!Permissions.asking()) {
-            CallPip.enter(this);
+            Pip.leaving(this);
         }
     }
 
@@ -224,13 +229,13 @@ public class ZalorActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        CallPip.nativePictureInPicture(isInPictureInPictureMode());
+        Pip.nativePictureInPicture(isInPictureInPictureMode());
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean on, Configuration configuration) {
         super.onPictureInPictureModeChanged(on, configuration);
-        CallPip.nativePictureInPicture(on);
+        Pip.nativePictureInPicture(on);
         report(configuration);
     }
 
@@ -238,6 +243,7 @@ public class ZalorActivity extends NativeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         Notify.open(intent);
+        CallNotify.opened(intent);
         files.receive(intent);
         link(intent);
     }
