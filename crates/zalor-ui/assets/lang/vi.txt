@@ -2721,9 +2721,9 @@ settings.notify_car = Hiện tin nhắn trên ô tô
 settings.notify_car_hint = Android Auto đọc tin nhắn mới và nhận câu trả lời bằng giọng nói. Không hoạt động khi có khóa ứng dụng.
 notify.mute_hour = Tắt 1 giờ
 notify.like = Thích
-notify.channel_transfers = Truyền tệp
-notify.sending = Đang gửi tệp: {n}
-notify.downloading = Đang tải tệp: {n}
+notify.channel_transfers = Truyền file
+notify.sending = Đang gửi file: {n}
+notify.downloading = Đang tải file: {n}
 notify.cancel = Hủy
 
 # Tiện ích ngoài màn hình chính
