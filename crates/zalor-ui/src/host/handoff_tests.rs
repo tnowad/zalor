@@ -43,6 +43,9 @@ fn another_core_s_window_does_not_take_a_wish() {
     let (asked, _asked_commands) = model_with(3);
     let (other, _other_commands) = model_with(3);
     let account = asked.lock().state().account().unwrap().user_id.clone();
+    asked.lock().apply(zalor_model::ClientEvent::List(
+        zalor_model::ListEvent::HiddenSet(Vec::new()),
+    ));
     let mut wrong = Bench::new(other, egui::vec2(1280.0, 800.0));
     let mut right = Bench::new(asked.clone(), egui::vec2(1280.0, 800.0));
     asked.lock().wishes.put(account.as_str(), Want::NewGroup);

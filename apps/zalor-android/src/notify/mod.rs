@@ -208,7 +208,7 @@ pub(crate) fn start(
         // Quitting would also end a call.
         let stay = hub(|h| {
             (mobile_notify::background_delivery() && h.watch.signed_in) || h.calls.in_call()
-        });
+        }) || crate::chat_windows::any_open();
         if stay {
             call_java("background", |env, object| {
                 env.call_method(object, jni_str!("background"), jni_sig!("()V"), &[])?;
@@ -361,6 +361,7 @@ impl NoticeSink for Sink {
         });
         messages::cancel_all();
         heads::reset();
+        crate::chat_windows::account_changed();
     }
 }
 

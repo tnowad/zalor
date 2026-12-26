@@ -28,7 +28,7 @@ import java.util.List;
  * field. It opens only for chats whose text the notification may show, and never while an app
  * lock is set. Not exported.
  */
-public final class BubbleActivity extends Activity {
+public class BubbleActivity extends Activity {
     private static final List<BubbleActivity> OPEN = new ArrayList<>();
 
     private static final String TAG = "zalor-bubble";
@@ -53,6 +53,13 @@ public final class BubbleActivity extends Activity {
     private ScrollView scroll;
     /** The user's own replies, which the notification does not hold. */
     private final StringBuilder sent = new StringBuilder();
+
+    /** Whether any chat has a bubble open. */
+    static boolean anyOpen() {
+        synchronized (OPEN) {
+            return !OPEN.isEmpty();
+        }
+    }
 
     static boolean isOpen(String conv) {
         synchronized (OPEN) {
@@ -97,10 +104,20 @@ public final class BubbleActivity extends Activity {
         super.onCreate(savedInstanceState);
         conv = getIntent().getStringExtra(Notify.EXTRA_CONV);
         account = getIntent().getStringExtra(Notify.EXTRA_ACCOUNT);
-        Notify notify = Notify.get();
-        if (conv == null || account == null || Guard.locks(this)) {
-            finish();
+        if (conv == null || account == null || !admit()) {
+            gone();
             return;
+        }
+        if (!chat()) {
+            noChat();
+        }
+    }
+
+    /** Whether this may be shown, and by this activity; counts it as open. */
+    boolean admit() {
+        Notify notify = Notify.get();
+        if (Guard.locks(this)) {
+            return false;
         }
         if (notify == null || notify.shown(conv) == null) {
             // The process that knew the chat is gone: the app opens it.
@@ -108,20 +125,35 @@ public final class BubbleActivity extends Activity {
             ZalorSurfaceView.openInApp(account, conv);
             startActivity(new Intent(this, ZalorActivity.class).addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
-            finish();
-            return;
+            return false;
         }
         if (!mine(notify.shown(conv))) {
-            finish();
-            return;
+            return false;
         }
         setTitle(notify.shown(conv).title);
         synchronized (OPEN) {
             OPEN.add(this);
         }
-        if (!chat()) {
-            plain();
-        }
+        return true;
+    }
+
+    /** A chat window rather than a bubble. */
+    boolean window() {
+        return false;
+    }
+
+    /** The chat cannot be drawn: a bubble shows the newest lines instead. */
+    void noChat() {
+        plain();
+    }
+
+    /** What the chat is called now; a bubble is named by its notification. */
+    void titled(String name) {
+    }
+
+    /** The chat may not be shown, or not any more. */
+    void gone() {
+        finish();
     }
 
     /** A notification of this chat, of the account the bubble was made for. */
@@ -132,10 +164,11 @@ public final class BubbleActivity extends Activity {
     /** The chat itself; false when the plain view is to be shown instead. */
     private boolean chat() {
         try {
-            if (ZalorSurfaceView.simpleBubbleChosen()) {
+            if (!window() && ZalorSurfaceView.simpleBubbleChosen()) {
                 return false;
             }
-            ZalorSurfaceView view = new ZalorSurfaceView(this, account, conv, new ZalorSurfaceView.Listener() {
+            ZalorSurfaceView view = new ZalorSurfaceView(
+                    this, account, conv, window(), new ZalorSurfaceView.Listener() {
                 @Override
                 public void shown() {
                     Log.i(TAG, "the chat is drawn");
@@ -150,7 +183,12 @@ public final class BubbleActivity extends Activity {
 
                 @Override
                 public void closed() {
-                    finish();
+                    gone();
+                }
+
+                @Override
+                public void titled(String name) {
+                    BubbleActivity.this.titled(name);
                 }
 
                 @Override
@@ -213,7 +251,7 @@ public final class BubbleActivity extends Activity {
             return;
         }
         dropChat();
-        plain();
+        noChat();
     }
 
     private void dropChat() {

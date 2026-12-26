@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -45,10 +46,14 @@ final class ZalorSurfaceView extends FrameLayout {
         /** Whether {@link ZalorSurfaceView#back} now has something to close. */
         default void backChanged(boolean can) {
         }
+
+        /** What a window of this chat is to be called; empty for the app's own name. */
+        default void titled(String name) {
+        }
     }
 
     private static native long nativeOpen(
-            ZalorSurfaceView view, String conv, String account);
+            ZalorSurfaceView view, String conv, String account, boolean window);
 
     private static native boolean nativeSimpleBubble();
 
@@ -115,12 +120,27 @@ final class ZalorSurfaceView extends FrameLayout {
 
     private static native void nativeOpenInApp(String account, String conv);
 
+    private static native void nativeFontScale(float fontScale);
+
+    /** The main window may be gone, which otherwise says what the system's font size is. */
+    @Override
+    protected void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        nativeFontScale(configuration.fontScale);
+    }
+
     ZalorSurfaceView(Context context, String conv, Listener listener) {
         this(context, null, conv, listener);
     }
 
     /** {@code account}: whose chat it is, refused if another is signed in; null: the one now. */
     ZalorSurfaceView(Context context, String account, String conv, Listener listener) {
+        this(context, account, conv, false, listener);
+    }
+
+    /** `window`: a chat window of the app rather than a bubble or a head over other apps. */
+    ZalorSurfaceView(
+            Context context, String account, String conv, boolean window, Listener listener) {
         super(context);
         this.listener = listener;
         System.loadLibrary("zalor_android");
@@ -161,7 +181,7 @@ final class ZalorSurfaceView extends FrameLayout {
         addView(ime, new ViewGroup.LayoutParams(1, 1));
         addView(screen, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        handle = nativeOpen(this, conv, account);
+        handle = nativeOpen(this, conv, account, window);
         if (handle != 0 && !(context instanceof Activity)) {
             nativeMicElsewhere(handle);
         }
@@ -239,6 +259,10 @@ final class ZalorSurfaceView extends FrameLayout {
         return true;
     }
 
+    public void titled(String name) {
+        post(() -> listener.titled(name));
+    }
+
     public void backable(boolean can) {
         post(() -> {
             canBack = can;
@@ -298,6 +322,7 @@ final class ZalorSurfaceView extends FrameLayout {
                 return;
             }
             attached = true;
+            nativeFontScale(getResources().getConfiguration().fontScale);
             nativeAttach(handle, holder.getSurface(), width, height, density);
             reader.start();
         }

@@ -223,6 +223,16 @@
             android:theme="@style/Theme.Bubble"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- One chat in a window of its own on a large screen: only the app opens it. -->
+        <activity
+            android:name=".ChatWindowActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|grammaticalGender|mcc|mnc|touchscreen|colorMode"
+            android:documentLaunchMode="intoExisting"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Zalor"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- The call screen over the lock screen (CallNotify.java). Its own task, so that it
              brings no chat window along. -->
         <activity

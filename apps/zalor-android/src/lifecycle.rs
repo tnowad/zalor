@@ -15,12 +15,17 @@ pub struct Held {
     /// The server ended the session, or the connection was taken over: the account is still
     /// shown, but nothing more arrives until the user acts in the window.
     pub revoked: bool,
+    /// Chats have windows of their own on screen or in recents.
+    pub windows: bool,
+    /// A bubble is open or there are chat heads. A swipe does not stay for these; a process
+    /// that stayed for a chat window does not end under them when the window closes.
+    pub views: bool,
 }
 
 impl Held {
     /// Whether the user swiping zalor away leaves it running.
     fn outlives_a_swipe(self) -> bool {
-        !self.revoked && (self.in_call || (self.delivery && self.signed_in))
+        !self.revoked && (self.windows || self.in_call || (self.delivery && self.signed_in))
     }
 }
 
@@ -64,7 +69,7 @@ pub enum Next {
     EndProcess,
 }
 
-#[expect(clippy::struct_excessive_bools, reason = "four facts, not one state")]
+#[expect(clippy::struct_excessive_bools, reason = "five facts, not one state")]
 #[derive(Debug, Default)]
 pub struct Lifecycle {
     /// The number of the newest window. A new activity can attach before the one before it is
@@ -73,6 +78,8 @@ pub struct Lifecycle {
     attached: bool,
     /// The last window was finished, not only destroyed.
     finished: bool,
+    /// A chat window has kept the process since then.
+    windowed: bool,
     signed_in: bool,
     ending: bool,
 }
@@ -83,6 +90,7 @@ impl Lifecycle {
             newest: 0,
             attached: false,
             finished: false,
+            windowed: false,
             signed_in: false,
             ending: false,
         }
@@ -93,6 +101,7 @@ impl Lifecycle {
         self.newest += 1;
         self.attached = true;
         self.finished = false;
+        self.windowed = false;
         self.newest
     }
 
@@ -116,6 +125,7 @@ impl Lifecycle {
             Closed::Destroyed => Next::KeepRunning,
             Closed::Finished => {
                 self.finished = true;
+                self.windowed = held.windows;
                 if held.outlives_a_swipe() {
                     Next::KeepRunning
                 } else {
@@ -135,7 +145,9 @@ impl Lifecycle {
         if self.attached || self.ending {
             return Next::KeepRunning;
         }
-        if signed_out || held.revoked || (self.finished && !held.outlives_a_swipe()) {
+        self.windowed |= held.windows;
+        let stays = held.outlives_a_swipe() || (self.windowed && held.views);
+        if signed_out || held.revoked || (self.finished && !stays) {
             self.ending = true;
             return Next::EndProcess;
         }

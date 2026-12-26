@@ -9,6 +9,7 @@
 
 mod alarms;
 mod backups;
+mod chat_windows;
 mod check;
 mod diagnostics;
 mod gallery;
@@ -120,6 +121,7 @@ fn migrate_account_data(files: Option<&std::path::Path>) {
 /// One activity's window over the runtime.
 fn run(app: AndroidApp) -> Result<Next, Box<dyn std::error::Error>> {
     let attached = runtime::attach(&app)?;
+    chat_windows::install(&app);
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
         prefs: notify::layout_prefs(&app),

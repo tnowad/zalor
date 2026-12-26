@@ -48,4 +48,5 @@
     <string name="shortcut_scan_qr">Quét mã QR</string>
     <string name="head_copy_too_slow">Sao chép quá lâu. Một số tệp có thể bị thiếu.</string>
     <string name="paste_in_app">Để gửi ảnh hoặc tệp, hãy dán trong ứng dụng zalor.</string>
+    <string name="chat_windows_full">Tối đa 4 cuộc trò chuyện có cửa sổ riêng. Hãy đóng bớt một cửa sổ.</string>
 </resources>

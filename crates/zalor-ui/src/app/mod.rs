@@ -274,6 +274,8 @@ pub struct UiApp {
     asking_call: Option<(ConvId, bool)>,
     /// Keeps other apps' windows off while the call question is drawn.
     overlays: handoff::OverlayGuard,
+    /// The chat handed to the app by a chat view, and whether it has been on screen.
+    kept_here: Option<(ConvId, bool)>,
     /// What this app's surface wants of the main window.
     surface_want: Option<crate::host::handoff::Want>,
     /// The box of the sign-out question: the imported messages go too.
@@ -476,6 +478,7 @@ impl UiApp {
             asking_logout: false,
             asking_call: None,
             overlays: handoff::OverlayGuard::default(),
+            kept_here: None,
             surface_want: None,
             logout_imported: false,
             open_gate: crate::storage_ui::OpenGate::default(),
@@ -549,6 +552,7 @@ impl UiApp {
         self.prefs = prefs.sanitized();
         self.reported_prefs = self.prefs;
         self.info_open = self.prefs.info_open;
+        crate::host::HostPrefs::shared().publish_zoom(self.prefs.zoom);
         self
     }
 

@@ -153,8 +153,9 @@ fn holds_recording(view: &mut ConversationView) -> bool {
 impl UiApp {
     /// Whether `conv` may have a window of its own now.
     fn may_pop_out(state: &State, conv: &ConvId) -> bool {
-        // The web and Android have one window.
-        cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+        // The web has one window; Android has more on a large screen only.
+        (cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+            || crate::host::windows::offered())
             && !state.is_hidden(conv)
             && !state.hidden_withheld()
             && state.conversation(conv).is_some()
@@ -162,13 +163,23 @@ impl UiApp {
 
     /// Moves `conv` into a window of its own. A hidden chat stays in the main window, behind
     /// its PIN.
-    pub(super) fn pop_out(&mut self, core: &mut ModelCore, conv: &ConvId) {
+    pub(crate) fn pop_out(&mut self, core: &mut ModelCore, conv: &ConvId) {
         if !Self::may_pop_out(core.state(), conv) {
             return;
         }
         // A recording stays where it is being made: ask about it first.
         if core.state().active() == Some(conv) && self.conversation.composer().has_recording() {
             self.conversation.composer_mut().ask_discard_recording();
+            return;
+        }
+        // Android's is a window of the system's, which draws the chat itself.
+        if crate::host::windows::offered() {
+            if let zalor_model::Session::SignedIn(account) = core.state().session() {
+                let opened = crate::host::windows::open(account.user_id.as_str(), conv);
+                if opened && core.state().active() == Some(conv) {
+                    core.state_mut().close_conversation();
+                }
+            }
             return;
         }
         // Its history, as opening it here would ask for it. The main window then keeps what it
@@ -183,7 +194,28 @@ impl UiApp {
 
     /// A conversation with a window of its own that was opened in the main one (the list, a
     /// notification, the palette): its window comes forward instead.
-    pub(super) fn keep_popouts_apart(&mut self, core: &mut ModelCore) {
+    pub(crate) fn keep_popouts_apart(&mut self, core: &mut ModelCore) {
+        // A chat handed to the app stays in it until the user leaves it there, so that
+        // whatever it was handed for, a question or a sync, is done where it was asked.
+        if let Some((conv, arrived)) = &mut self.kept_here {
+            if core.state().active() == Some(conv) {
+                *arrived = true;
+            } else if *arrived {
+                self.kept_here = None;
+            }
+        }
+        // A chat window of Android's: the same, it has the chat's one message box.
+        if let Some(conv) = core.state().active().cloned()
+            && self
+                .kept_here
+                .as_ref()
+                .is_none_or(|(kept, _)| *kept != conv)
+            && let zalor_model::Session::SignedIn(account) = core.state().session()
+            && crate::host::windows::has(account.user_id.as_str(), &conv)
+            && crate::host::windows::open(account.user_id.as_str(), &conv)
+        {
+            core.state_mut().close_conversation();
+        }
         if let Some(conv) = core.state().active().cloned()
             && self.popouts.has(&conv)
         {

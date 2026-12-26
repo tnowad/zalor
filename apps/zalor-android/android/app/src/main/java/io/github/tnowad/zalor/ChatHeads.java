@@ -74,6 +74,13 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
     private static boolean inFront;
     /** That screen is the app itself. */
     private static boolean appInFront;
+    /** There are heads, shown or waiting for the app to be left. */
+    private static volatile boolean wanted;
+
+    /** From any thread. */
+    static boolean any() {
+        return wanted;
+    }
 
     private static native void nativeAttach(ChatHeads heads);
     private static native void nativeDismissed(String conv);
@@ -326,6 +333,7 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
         if (passcode || !enabled) {
             heads.clear();
         }
+        wanted = replaces && !heads.isEmpty();
         if (!replaces || heads.isEmpty() || appInFront) {
             release();
         }

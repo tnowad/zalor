@@ -86,6 +86,8 @@ fn held() -> Held {
         signed_in: *lock(&SIGNED_IN),
         delivery: mobile_notify::background_delivery(),
         in_call: notify::in_call(),
+        windows: crate::chat_windows::any_open(),
+        views: crate::chat_windows::other_views(),
     }
 }
 
@@ -190,6 +192,7 @@ pub(crate) fn end(status: i32) -> ! {
     {
         stopped::say(Some(why), true);
     }
+    crate::chat_windows::close_all();
     if let Some(runtime) = slot.take() {
         notify::stop();
         notify::on_pause(None);
@@ -213,6 +216,14 @@ fn exit_now(status: i32) -> ! {
         safe fn _exit(status: i32) -> !;
     }
     _exit(status)
+}
+
+/// The last chat window closed: with no main window either, there may be nothing to stay for.
+pub(crate) fn windows_closed() {
+    let held = held();
+    if lock(&LIFE).changed(held) == Next::EndProcess {
+        end_soon();
+    }
 }
 
 /// Ends the process from a thread of its own: the caller is one that [`end`] waits for.

@@ -85,6 +85,8 @@ pub trait SurfaceSink: Send {
     fn backable(&mut self, can: bool);
     /// A voice message or video started or stopped playing here: audio focus follows it.
     fn sounding(&mut self, on: bool);
+    /// What the window is to be called; empty for the app's own name.
+    fn titled(&mut self, name: &str);
 }
 
 /// The surface's size, and how many pixels make a point.
@@ -109,6 +111,8 @@ pub(crate) struct Session {
     backable: bool,
     /// What [`SurfaceSink::sounding`] was last told.
     sounding: bool,
+    /// What [`SurfaceSink::titled`] was last told.
+    title: String,
     /// The finger that is also the pointer, and how many are down.
     primary: Option<i32>,
     fingers: u32,
@@ -139,6 +143,7 @@ impl Session {
             focused: false,
             backable: false,
             sounding: false,
+            title: String::new(),
             primary: None,
             fingers: 0,
             started: Instant::now(),
@@ -150,6 +155,11 @@ impl Session {
 
     pub(crate) fn ctx(&self) -> &Context {
         &self.ctx
+    }
+
+    /// A chat window of the app, not a bubble ([`SurfaceCore::set_window`]).
+    pub(crate) fn set_window(&mut self) {
+        self.core.set_window();
     }
 
     pub(crate) fn input(&mut self, input: SurfaceInput) {
@@ -296,6 +306,10 @@ impl Session {
             self.events.extend(self.a11y.ask(id, ask, &text, ppp));
         }
         self.ime.before_frame(&mut self.events);
+        let system = crate::platform::system_config::current();
+        #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
+        let width_dp = geometry.width as f32 / geometry.density;
+        crate::platform::system_config::zoom_surface(&self.ctx, system, self.core.zoom(), width_dp);
         let zoomed = geometry.density * self.ctx.zoom_factor();
         #[expect(clippy::cast_precision_loss, reason = "a screen's pixels")]
         let size = egui::vec2(geometry.width as f32, geometry.height as f32) / zoomed;
@@ -312,7 +326,6 @@ impl Session {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(geometry.density);
-        let system = crate::platform::system_config::current();
         if let Some(system) = system {
             crate::platform::system_config::follow_theme(system, &mut input);
         }
@@ -320,13 +333,14 @@ impl Session {
         let mut output = self
             .ctx
             .run_ui(input, |ui| shown = self.core.frame(ui, self.focused));
-        if let Some(system) = system {
-            crate::platform::system_config::follow_font_scale(&self.ctx, system);
-        }
         self.drew_chat = shown == Shown::Chat;
         let on = self.core.sounds();
         if std::mem::replace(&mut self.sounding, on) != on {
             sink.sounding(on);
+        }
+        if self.title != self.core.title() {
+            self.core.title().clone_into(&mut self.title);
+            sink.titled(&self.title);
         }
         let can = self.core.can_go_back();
         if std::mem::replace(&mut self.backable, can) != can {

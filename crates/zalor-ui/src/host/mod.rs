@@ -52,6 +52,7 @@ mod render;
     )
 )]
 mod session;
+pub(crate) mod windows;
 
 use std::sync::OnceLock;
 
@@ -65,6 +66,7 @@ pub(crate) use render::set_client;
 pub use render::{attach, close, detach, input, open, resize, simple_bubble, trim};
 #[cfg(target_os = "android")]
 pub use session::{Geometry, KeyboardCommand, SurfaceInput, SurfaceSink};
+pub use windows::{ChatWindows, set_chat_windows};
 #[cfg(target_os = "android")]
 pub use winit::platform::android::activity::ndk::native_window::NativeWindow;
 
@@ -109,6 +111,20 @@ fn mic_id() -> egui::Id {
 
 pub(crate) fn mark_surface(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(on_surface_id(), true));
+}
+
+fn surface_chat_id() -> egui::Id {
+    egui::Id::unique("zalor-surface-chat")
+}
+
+/// Which chat the surface of `ctx` draws.
+pub(crate) fn set_surface_chat(ctx: &egui::Context, conv: &zalor_model::ConvId) {
+    ctx.data_mut(|d| d.insert_temp(surface_chat_id(), conv.clone()));
+}
+
+/// The chat of the surface drawing, for a notice it causes; `None` in the app's window.
+pub(crate) fn surface_chat(ctx: &egui::Context) -> Option<zalor_model::ConvId> {
+    ctx.data(|d| d.get_temp(surface_chat_id()))
 }
 
 pub(crate) fn on_surface(ctx: &egui::Context) -> bool {

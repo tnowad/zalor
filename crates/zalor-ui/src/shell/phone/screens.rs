@@ -6,10 +6,11 @@ use zalor_model::{State, UserId};
 
 use crate::components::button::Button;
 use crate::i18n::t;
-use crate::platform::{Incoming, Notice, deliver};
+use crate::platform::Notice;
 
-fn no_app() {
-    deliver(Incoming::Notice(Notice::NoApp));
+/// Said where it was asked: in a bubble, head or chat window, in that one too.
+fn no_app(ctx: &egui::Context) {
+    crate::platform::deliver_notice(crate::host::surface_chat(ctx), Notice::NoApp);
 }
 
 /// On the profile of someone else: save them to the phone, pin a shortcut to call them.
@@ -26,7 +27,7 @@ pub(crate) fn profile_buttons(
     if Button::secondary(t("phone.add_contact")).show(ui).clicked()
         && !this.bridge.add_contact(name, phone.unwrap_or_default())
     {
-        no_app();
+        no_app(ui.ctx());
     }
     let passcode = this.documents.blocked();
     if let Some(conv) = state.direct_conversation(user)
@@ -38,7 +39,7 @@ pub(crate) fn profile_buttons(
             .bridge
             .pin_call(account.user_id.as_str(), conv.as_str(), name)
     {
-        no_app();
+        no_app(ui.ctx());
     }
 }
 

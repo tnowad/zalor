@@ -10,6 +10,7 @@ const ON: Held = Held {
     delivery: true,
     in_call: false,
     revoked: false,
+    windows: false,
 };
 const DELIVERY_OFF: Held = Held {
     delivery: false,
@@ -165,4 +166,44 @@ fn after_disconnect_whatever_closes_ends_the_process() {
     let window = life.attach();
     life.disconnect();
     assert_eq!(life.closed(window, Closed::Destroyed, ON), Next::EndProcess);
+}
+
+#[test]
+fn chat_windows_keep_the_process_until_the_last_one_closes() {
+    let open = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    assert_eq!(
+        life.closed(window, Closed::Finished, open),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed(open), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+}
+
+#[test]
+fn the_last_chat_window_closing_cuts_off_no_bubble_or_head() {
+    let window = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    let views = Held {
+        views: true,
+        ..DELIVERY_OFF
+    };
+    let mut life = Lifecycle::new();
+    let main = life.attach();
+    assert_eq!(
+        life.closed(main, Closed::Finished, window),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed(views), Next::KeepRunning);
+    assert_eq!(life.changed(DELIVERY_OFF), Next::EndProcess);
+    // With no window there to begin with, a swipe stays for neither.
+    let mut life = Lifecycle::new();
+    let main = life.attach();
+    assert_eq!(life.closed(main, Closed::Finished, views), Next::EndProcess);
 }

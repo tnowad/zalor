@@ -532,6 +532,16 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   files from the keyboard, the clipboard or a drag. The keyboard is not offered picture input,
   nothing accepts a drag, and pasting a picture says to do it in the app. Where the chat cannot be drawn, or with "simple bubbles"
   chosen, a small native view shows the newest lines.
+- **Chat windows** (`ChatWindowActivity`, `chat_windows.rs`), on screens 600 dp wide at the
+  smallest: "Open in new window" in a chat's menu, or Ctrl+Shift+O, opens the chat beside the app
+  in a window that can be resized; several chats can be side by side. A chat with a window has its
+  message box there only: opening it in the app brings the window forward. A window is given the account
+  and chat ids only. Up to four
+  chats have windows at once. Closing the app's own window leaves them, and the process, until the
+  last one closes (a passcode locks them then, as with no window at all). A chat handed to the app,
+  for a call or a sync, stays in it until it is left there. It works with an app lock set and closes when the app locks, on sign-out, an
+  account switch or when its chat is hidden; screen protection is the app's, and with a passcode
+  set the window is not named in recent apps. Hidden chats are not offered.
 - **Home screen** (`HomeSurfaces.java`, `zalor_ui::home_view`): a chat-list widget
   (`ChatsWidget.java`), a single-chat widget with its picker (`ChatWidget.java`,
   `ChatWidgetConfigure.java`), four recent chats as dynamic shortcuts and direct share targets,

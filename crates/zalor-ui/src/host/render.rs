@@ -30,6 +30,7 @@ enum Msg {
         id: u64,
         conv: ConvId,
         account: Option<String>,
+        window: bool,
         sink: Box<dyn SurfaceSink>,
     },
     Attach(u64, NativeWindow, Geometry),
@@ -100,7 +101,13 @@ pub fn simple_bubble() -> bool {
 }
 
 /// A surface for `conv`, or nothing: then something else is to be shown.
-pub fn open(conv: &str, account: Option<&str>, sink: Box<dyn SurfaceSink>) -> Option<u64> {
+/// `window`: a chat window of the app, which a set app lock does not forbid.
+pub fn open(
+    conv: &str,
+    account: Option<&str>,
+    window: bool,
+    sink: Box<dyn SurfaceSink>,
+) -> Option<u64> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let Some((model, _)) = client() else {
         log::info!("surface: not offered, no client in this process");
@@ -112,7 +119,7 @@ pub fn open(conv: &str, account: Option<&str>, sink: Box<dyn SurfaceSink>) -> Op
         return None;
     };
     let conv = ConvId::new(conv);
-    let refused = match super::core::may_show(model.lock().state(), &settings, &conv) {
+    let refused = match super::core::may_show(model.lock().state(), &settings, &conv, window) {
         Ok(user) => account
             .is_some_and(|wanted| wanted != user)
             .then_some(super::Blocked::AccountGone),
@@ -123,10 +130,14 @@ pub fn open(conv: &str, account: Option<&str>, sink: Box<dyn SurfaceSink>) -> Op
         return None;
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if let Some(account) = account.filter(|_| window) {
+        super::windows::holds(id, account, &conv);
+    }
     let msg = Msg::Open {
         id,
         conv,
         account: account.map(str::to_owned),
+        window,
         sink,
     };
     sender()?.send(msg).ok()?;
@@ -156,6 +167,7 @@ pub fn input(id: u64, input: SurfaceInput) {
 }
 
 pub fn close(id: u64) {
+    super::windows::dropped(id);
     send(Msg::Close(id));
 }
 
@@ -319,12 +331,16 @@ fn handle(gpu: &mut Gpu, slots: &mut HashMap<u64, Slot>, tx: &Sender<Msg>, msg: 
             id,
             conv,
             account,
+            window,
             sink,
         } => {
             let Some((model, _)) = client() else {
                 return;
             };
-            let session = Session::new(model, conv, account, HostPrefs::shared());
+            let mut session = Session::new(model, conv, account, HostPrefs::shared());
+            if window {
+                session.set_window();
+            }
             let repaint = tx.clone();
             session.ctx().set_request_repaint_callback(move |info| {
                 let _ = repaint.send(Msg::Repaint(id, info.delay));

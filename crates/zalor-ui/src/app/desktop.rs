@@ -418,6 +418,7 @@ impl UiApp {
             .show(ctx, core.state(), &mut self.overlays.asked)
         {
             self.section = Section::Messages;
+            self.kept_here = Some((conv.clone(), false));
             self.leave(
                 core,
                 Leave::chat(conv.clone(), None, Some(Section::Messages)),

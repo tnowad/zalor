@@ -1,5 +1,6 @@
 //! The settings as surfaces see them.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock, PoisonError, RwLock};
 
 use super::SurfaceChange;
@@ -13,6 +14,8 @@ static SHARED: LazyLock<HostPrefs> = LazyLock::new(HostPrefs::default);
 pub struct HostPrefs {
     held: Arc<RwLock<Option<Published>>>,
     owner: Arc<OnceLock<Owner>>,
+    /// The user's UI zoom, as the bits of an `f32`; 0 before it is known.
+    zoom: Arc<AtomicU32>,
 }
 
 /// Saves a surface's change.
@@ -42,6 +45,19 @@ impl HostPrefs {
         });
         drop(slot);
         super::poke();
+    }
+
+    /// The user's UI zoom, which the app's window keeps.
+    pub fn publish_zoom(&self, zoom: f32) {
+        if self.zoom.swap(zoom.to_bits(), Ordering::Relaxed) != zoom.to_bits() {
+            super::poke();
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn zoom(&self) -> f32 {
+        let zoom = f32::from_bits(self.zoom.load(Ordering::Relaxed));
+        if zoom > 0.0 { zoom } else { 1.0 }
     }
 
     /// Who saves what surfaces change: the one owner of the preferences, which keeps it with no
