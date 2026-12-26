@@ -40,6 +40,11 @@ impl State {
         self.uploads.values().filter(move |u| u.conv == conv)
     }
 
+    /// Every upload in flight, whatever its chat (a phone's progress notification).
+    pub fn all_uploads(&self) -> impl Iterator<Item = &Upload> {
+        self.uploads.values()
+    }
+
     /// The bank list, once loaded ([`AttachCommand::LoadBanks`]).
     pub fn banks(&self) -> &[crate::attach::Bank] {
         &self.banks

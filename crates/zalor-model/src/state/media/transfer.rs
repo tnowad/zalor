@@ -33,6 +33,13 @@ impl State {
         self.cancelled.contains(url)
     }
 
+    /// The files being downloaded, each with how far it has got once known.
+    pub fn file_downloads(&self) -> impl Iterator<Item = (&str, Option<Transfer>)> {
+        self.downloads
+            .iter()
+            .map(|url| (url.as_str(), self.transfers.get(url).copied()))
+    }
+
     /// Cancels the file download or video fetch of `url`. `None` when it is not running (a
     /// picture or voice message in flight is not cancellable: the PC offers no cancel for them).
     pub fn cancel_download(&mut self, url: &str) -> Option<Command> {

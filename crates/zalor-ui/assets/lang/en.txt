@@ -2681,10 +2681,20 @@ applock.prompt_title = Unlock zalor
 applock.prompt_enable = Confirm to turn on unlocking
 applock.prompt_passcode = Use passcode
 settings.notify_lock_screen = Show on the lock screen
-settings.notify_lock_screen_hint = With app lock on, message notifications are never shown on the lock screen.
+settings.notify_lock_screen_hint = With app lock on, message notifications are never shown on the lock screen. Off: messages make a sound but are not listed there.
 notify.channel_groups = Group messages
 notify.channel_mentions = Mentions
-notify.channel_other = Reminders, reactions and requests
+notify.channel_other = Requests and other notices
+notify.channel_reactions = Reactions
+info.sound_priority = Sound and priority
+settings.notify_car = Show messages in the car
+settings.notify_car_hint = Android Auto reads new messages aloud and takes spoken replies. Never with an app lock.
+notify.mute_hour = Mute 1 hour
+notify.like = Like
+notify.channel_transfers = File transfers
+notify.sending = Sending files: {n}
+notify.downloading = Downloading files: {n}
+notify.cancel = Cancel
 
 # The home-screen widget
 home.signed_out = Signed out

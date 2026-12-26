@@ -2681,10 +2681,20 @@ applock.prompt_title = Mở khóa zalor
 applock.prompt_enable = Xác nhận để bật mở khóa
 applock.prompt_passcode = Dùng mã khóa
 settings.notify_lock_screen = Hiện trên màn hình khóa
-settings.notify_lock_screen_hint = Khi bật khóa ứng dụng, thông báo tin nhắn không bao giờ hiện trên màn hình khóa.
+settings.notify_lock_screen_hint = Khi bật khóa ứng dụng, thông báo tin nhắn không bao giờ hiện trên màn hình khóa. Khi tắt mục này, tin nhắn vẫn báo âm nhưng không liệt kê ở đó.
 notify.channel_groups = Tin nhắn nhóm
 notify.channel_mentions = Được nhắc đến
-notify.channel_other = Nhắc hẹn, cảm xúc và lời mời
+notify.channel_other = Lời mời kết bạn và thông báo khác
+notify.channel_reactions = Cảm xúc
+info.sound_priority = Âm báo và ưu tiên
+settings.notify_car = Hiện tin nhắn trên ô tô
+settings.notify_car_hint = Android Auto đọc tin nhắn mới và nhận câu trả lời bằng giọng nói. Không hoạt động khi có khóa ứng dụng.
+notify.mute_hour = Tắt 1 giờ
+notify.like = Thích
+notify.channel_transfers = Truyền tệp
+notify.sending = Đang gửi tệp: {n}
+notify.downloading = Đang tải tệp: {n}
+notify.cancel = Hủy
 
 # Tiện ích ngoài màn hình chính
 home.signed_out = Đã đăng xuất
