@@ -11,6 +11,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
+# SPIKE: this branch is always the fake backend, so it can never take over a session.
+default = ["demo"]
 # The scripted fake backend instead of the live one: no account, no traffic.
 demo = []
 

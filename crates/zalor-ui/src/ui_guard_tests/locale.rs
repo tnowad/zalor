@@ -19,6 +19,9 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("diagnostics/mod.rs", 1),
     ("export_ui/dialog.rs", 2),
     ("settings/settings_ui.rs", 1),
+    // SPIKE: the developer readout of the surface host.
+    ("host/mod.rs", 1),
+    ("host/meter.rs", 2),
 ];
 
 fn own_formats(code: &str) -> usize {

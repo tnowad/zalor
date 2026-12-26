@@ -165,6 +165,8 @@ impl eframe::App for AndroidShell {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         vitals::mark("first frame");
         vitals::frame();
+        // SPIKE: the main window's side of the frame figures.
+        crate::host::meter::MAIN.frame(None);
         // The root `Ui` covers the whole window whatever the insets say, so the app is drawn in
         // a child of the part nothing covers, over a plain background for the rest.
         let safe = ui.ctx().content_rect();

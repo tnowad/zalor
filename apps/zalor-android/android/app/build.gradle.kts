@@ -12,6 +12,8 @@ android {
 
     defaultConfig {
         applicationId = "io.github.tnowad.zalor"
+        // SPIKE: installs beside zalor.
+        applicationIdSuffix = ".spike.surface"
         minSdk = 26
         // 36 needs a look at the large-screen rules first (orientation and size limits ignored).
         targetSdk = 35

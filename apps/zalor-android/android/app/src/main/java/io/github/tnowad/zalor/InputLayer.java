@@ -60,6 +60,26 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
     private static native void nativePointer(
             int kind, float x, float y, int id, float dx, float dy, int modifiers);
 
+    /** SPIKE: a view of its own (the surface host) instead of a window over the activity. */
+    interface Sink {
+        void reader(boolean on);
+
+        void ask(int id, int ask, String text);
+    }
+
+    private Sink sink = new Sink() {
+        @Override
+        public void reader(boolean on) {
+            nativeReader(on);
+        }
+
+        @Override
+        public void ask(int id, int ask, String text) {
+            nativeAsk(id, ask, text);
+        }
+    };
+    private boolean embedded;
+
     private final Activity activity;
     private final ImeView ime;
     private final FileActions files;
@@ -67,7 +87,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
     private final InputManager inputs;
     private final A11yTree tree = new A11yTree();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private Layer layer;
+    private View layer;
     private boolean touchable;
     private boolean started;
     /** The layer's window relative to the activity's, in pixels. */
@@ -85,6 +105,19 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
         this.files = files;
         accessibility = activity.getSystemService(AccessibilityManager.class);
         inputs = activity.getSystemService(InputManager.class);
+    }
+
+    /** SPIKE: offers the tree as `view`'s virtual views. */
+    static InputLayer embedded(Activity activity, ImeView ime, Sink sink, View view) {
+        InputLayer at = new InputLayer(activity, ime, null);
+        at.sink = sink;
+        at.embedded = true;
+        at.layer = view;
+        return at;
+    }
+
+    AccessibilityNodeProvider provider() {
+        return new Provider();
     }
 
     void start() {
@@ -113,7 +146,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
             changed();
         }
         // Rust sends the whole tree again when the reader is reported anew.
-        nativeReader(false);
+        sink.reader(false);
     }
 
     void show() {
@@ -163,10 +196,13 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
             return;
         }
         boolean reader = accessibility.isEnabled();
-        boolean mouse = mouse();
-        nativeReader(reader);
+        boolean mouse = !embedded && mouse();
+        sink.reader(reader);
         if (!reader) {
             tree.clear();
+        }
+        if (embedded) {
+            return;
         }
         boolean wantsTouch = accessibility.isTouchExplorationEnabled() || mouse;
         if (!reader && !mouse) {
@@ -219,7 +255,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
     }
 
     private void remove() {
-        if (layer != null) {
+        if (layer != null && !embedded) {
             try {
                 activity.getWindowManager().removeViewImmediate(layer);
             } catch (RuntimeException e) {
@@ -247,7 +283,8 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 }
                 scrolled = -1;
             }
-            if (layer == null) {
+            // SPIKE: a late tree for a surface that is gone.
+            if (layer == null || layer.getParent() == null) {
                 return;
             }
             if (accessibilityFocus != HOST && tree.get(accessibilityFocus) == null) {
@@ -304,7 +341,8 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
 
     private void send(int id, int type) {
         A11yTree.Node node = tree.get(id);
-        if (layer == null || !accessibility.isEnabled() || node == null) {
+        if (layer == null || layer.getParent() == null || !accessibility.isEnabled()
+                || node == null) {
             return;
         }
         AccessibilityEvent event = new AccessibilityEventCompat(type).event;
@@ -393,19 +431,24 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 return super.dispatchHoverEvent(event);
             }
             measureOffset();
-            int id = event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT ? HOST
-                    : tree.hit((int) event.getX() + offsetX, (int) event.getY() + offsetY);
-            if (id != hovered) {
-                if (id != HOST) {
-                    send(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
-                }
-                if (hovered != HOST) {
-                    send(hovered, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
-                }
-                hovered = id;
-            }
-            return true;
+            return explore(event);
         }
+    }
+
+    /** The finger of a screen reader's user over the virtual views. */
+    boolean explore(MotionEvent event) {
+        int id = event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT ? HOST
+                : tree.hit((int) event.getX() + offsetX, (int) event.getY() + offsetY);
+        if (id != hovered) {
+            if (id != HOST) {
+                send(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+            }
+            if (hovered != HOST) {
+                send(hovered, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+            }
+            hovered = id;
+        }
+        return true;
     }
 
     private void pointer(
@@ -495,7 +538,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                 info.addChild(layer, child);
             }
             int[] window = new int[2];
-            activity.getWindow().getDecorView().getLocationOnScreen(window);
+            (embedded ? layer : activity.getWindow().getDecorView()).getLocationOnScreen(window);
             Rect bounds = new Rect(node.left, node.top, node.right, node.bottom);
             Rect inParent = new Rect(bounds);
             A11yTree.Node parent = tree.get(node.parent);
@@ -599,7 +642,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                     }
                     return true;
                 case AccessibilityNodeInfo.ACTION_CLICK:
-                    nativeAsk(id, ASK_CLICK, "");
+                    sink.ask(id, ASK_CLICK, "");
                     send(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
                     // A field already focused only needs its keyboard back.
                     if (node.role == A11yTree.ROLE_EDIT && tree.focus() == id) {
@@ -607,23 +650,23 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                     }
                     return true;
                 case AccessibilityNodeInfo.ACTION_LONG_CLICK:
-                    nativeAsk(id, ASK_LONG_CLICK, "");
+                    sink.ask(id, ASK_LONG_CLICK, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_FOCUS:
-                    nativeAsk(id, ASK_FOCUS, "");
+                    sink.ask(id, ASK_FOCUS, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:
                     scrolled = id;
-                    nativeAsk(id, ASK_SCROLL_FORWARD, "");
+                    sink.ask(id, ASK_SCROLL_FORWARD, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD:
                     scrolled = id;
-                    nativeAsk(id, ASK_SCROLL_BACK, "");
+                    sink.ask(id, ASK_SCROLL_BACK, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_SET_TEXT:
                     CharSequence words = arguments == null ? null : arguments.getCharSequence(
                             AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE);
-                    nativeAsk(id, ASK_SET_TEXT, words == null ? "" : words.toString());
+                    sink.ask(id, ASK_SET_TEXT, words == null ? "" : words.toString());
                     return true;
                 case AccessibilityNodeInfo.ACTION_SET_SELECTION:
                     if (tree.focus() != id || arguments == null) {
@@ -638,7 +681,7 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                     return step(node, arguments, false);
                 default:
                     if (action == android.R.id.accessibilityActionShowOnScreen) {
-                        nativeAsk(id, ASK_SHOW, "");
+                        sink.ask(id, ASK_SHOW, "");
                         return true;
                     }
                     return false;

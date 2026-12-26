@@ -25,6 +25,8 @@ public class ZalorActivity extends NativeActivity {
     private Guard guard;
     private InputLayer layer;
     private SystemUi systemUi;
+    /** SPIKE: the buttons that open the second surface. */
+    private final Spike spike = new Spike(this);
     private final Fold fold = new Fold();
     /** Made with the activity: the Rust thread may ask for it before the first frame. */
     private VoiceControls voiceControls;
@@ -83,12 +85,14 @@ public class ZalorActivity extends NativeActivity {
     protected void onStart() {
         super.onStart();
         layer.show();
+        spike.show();
         voiceControls.visible(true);
     }
 
     @Override
     protected void onStop() {
         layer.hide();
+        spike.hide();
         voiceControls.visible(false);
         super.onStop();
     }

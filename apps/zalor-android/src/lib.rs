@@ -175,6 +175,8 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     voice_controls::watch_model(model.clone());
+    // SPIKE: the second surface draws the same model.
+    zalor_ui::set_host_model(model.clone(), waker.clone());
     notify::apply_file_prefs(&app);
     // The last run's chat list, before the first frame and any network call.
     let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {

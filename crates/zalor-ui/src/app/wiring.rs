@@ -17,7 +17,11 @@ use zalor_model::{ClientEvent, Command};
 /// window (see [`crate::launch`]), so this works while the window is closed to the tray. Before
 /// the UI starts, waking is a no-op; the first pass picks up whatever is queued.
 #[derive(Clone, Default)]
-pub struct Waker(Arc<OnceLock<egui::Context>>);
+pub struct Waker(
+    Arc<OnceLock<egui::Context>>,
+    // SPIKE: the contexts of the surface hosts.
+    Arc<std::sync::Mutex<Vec<(u64, egui::Context)>>>,
+);
 
 impl Waker {
     pub fn new() -> Self {
@@ -25,11 +29,34 @@ impl Waker {
     }
 
     pub fn wake(&self) {
+        for (_, ctx) in self.1.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            ctx.request_repaint();
+        }
         if let Some(ctx) = self.0.get() {
             // The root, not whichever viewport the calling thread happens to see as current: the
             // root's pass handles shell requests and declares the window.
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
+    }
+
+    /// SPIKE: also wake `ctx` until [`Self::unsubscribe`].
+    #[cfg(target_os = "android")]
+    pub(crate) fn subscribe(&self, ctx: &egui::Context) -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((id, ctx.clone()));
+        id
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn unsubscribe(&self, id: u64) {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(of, _)| *of != id);
     }
 
     pub(crate) fn attach(&self, ctx: &egui::Context) {
@@ -42,7 +69,7 @@ impl std::fmt::Debug for Waker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Waker")
             .field("attached", &self.0.get().is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

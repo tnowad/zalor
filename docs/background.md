@@ -155,6 +155,7 @@ the row, or update it, after thinking through the three columns.
 
 | File | Jobs | What | Writes or announces | Sign-out | Quit | Change of account |
 |---|---|---|---|---|---|---|
+| `crates/zalor-ui/src/host/mod.rs` | 12 | SPIKE, not for merging: the render thread of a second surface and the calls of its view | Model intents as a chat window makes them | Draws what the model holds | Joined when its surface goes | Follows the model |
 | `crates/zalor-ui/src/app/model.rs` | 2 | The model thread and reminders | Events to the model, reminder notifications | The model forgets the account; reminders are rescheduled from it | Ends with the process | Same |
 | `crates/zalor-ui/src/calls/call_devices_ui.rs` | 1 | Lists and tests call devices | Nothing of an account | Ends with the view | - | - |
 | `crates/zalor-ui/src/settings/move_ui.rs` | 2 | Looks for the code in a camera picture; the save dialog | Nothing | The result is dropped with the card | Ends with the process | Card closed |

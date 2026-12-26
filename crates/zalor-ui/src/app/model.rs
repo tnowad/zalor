@@ -244,6 +244,12 @@ impl ModelCore {
         }
     }
 
+    /// SPIKE: what [`Self::set_watched`] was last told.
+    #[cfg(target_os = "android")]
+    pub(crate) fn watched(&self) -> Option<&zalor_model::ConvId> {
+        self.watched.as_ref()
+    }
+
     /// The UI reports which conversation's own window has the keyboard: what arrives there is
     /// read.
     pub fn set_watched(&mut self, conv: Option<zalor_model::ConvId>) {

@@ -83,6 +83,9 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            // SPIKE: the second render surface.
+            ("activity", ".SpikeBubbleActivity", false),
+            ("activity", ".SpikeHostActivity", false),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
             ("receiver", ".ChatsWidget", false),

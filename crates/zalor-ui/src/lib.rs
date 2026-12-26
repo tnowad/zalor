@@ -22,6 +22,8 @@ pub mod diagnostics;
 pub mod export_ui;
 mod gallery;
 mod groups;
+#[cfg(target_os = "android")]
+mod host;
 pub mod i18n;
 mod leaving;
 mod locale_fmt;
@@ -56,6 +58,8 @@ pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use emoji_picker::KeptEmoji;
 pub use gallery::GalleryPrefs;
+#[cfg(target_os = "android")]
+pub use host::set_host_model;
 pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;

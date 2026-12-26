@@ -43,6 +43,25 @@ final class ImeView extends View {
 
     private static native void nativeKey(int epoch, int key);
 
+    /** SPIKE: where the keyboard's reports go; the main window's by default. */
+    interface Sink {
+        void state(int epoch, String text, int start, int end);
+
+        void key(int epoch, int key);
+    }
+
+    Sink sink = new Sink() {
+        @Override
+        public void state(int at, String text, int start, int end) {
+            nativeState(at, text, start, end);
+        }
+
+        @Override
+        public void key(int at, int key) {
+            nativeKey(at, key);
+        }
+    };
+
     private final Editable editable = Editable.Factory.getInstance().newEditable("");
     private final InputMethodManager imm;
     private int epoch;
@@ -219,7 +238,7 @@ final class ImeView extends View {
 
         private void report() {
             updateSelection();
-            nativeState(
+            sink.state(
                     epoch,
                     editable.toString(),
                     Math.max(0, Selection.getSelectionStart(editable)),
@@ -241,7 +260,7 @@ final class ImeView extends View {
         // reported yet, and Enter would send the message without them.
         private void key(int key) {
             report();
-            nativeKey(epoch, key);
+            sink.key(epoch, key);
         }
 
         @Override
@@ -340,7 +359,7 @@ final class ImeView extends View {
 
         @Override
         public boolean commitContent(InputContentInfo content, int flags, Bundle options) {
-            if (stale() || password) {
+            if (stale() || password || files == null) {
                 return false;
             }
             boolean granted = (flags & INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
@@ -375,7 +394,8 @@ final class ImeView extends View {
                     return true;
                 }
                 Uri uri = clip.getItemAt(0).getUri();
-                if (uri != null && clip.getDescription().hasMimeType("image/*")) {
+                if (files != null && uri != null
+                        && clip.getDescription().hasMimeType("image/*")) {
                     files.pasteClipboardImage(uri);
                     return true;
                 }

@@ -268,6 +268,27 @@ impl UiApp {
         core.state_mut().set_shown_apart(apart);
     }
 
+    /// SPIKE: asks for the history of `conv` as opening it would, without changing what the
+    /// main window shows.
+    #[cfg(target_os = "android")]
+    #[expect(clippy::unused_self, reason = "beside host_frame")]
+    pub(crate) fn host_open(&mut self, core: &mut ModelCore, conv: &ConvId) {
+        let before = core.state().active().cloned();
+        let commands = core.state_mut().open_conversation(conv);
+        core.dispatch_all(commands);
+        core.state_mut().swap_active(before);
+    }
+
+    /// SPIKE: one frame of the surface host, the same body as a chat in a window of its own.
+    #[cfg(target_os = "android")]
+    pub(crate) fn host_frame(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+        self.before_screen(ui.ctx(), core);
+        self.popout_body(ui, core, conv);
+        if let Some(action) = crate::image_viewer::show(ui.ctx(), core.state()) {
+            self.viewer_action(action, core);
+        }
+    }
+
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
         // What is drawn here reads the open conversation: whether its pictures may be saved,
         // where a card's quick reply goes. While this window draws, that is its chat.

@@ -46,7 +46,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="zalor"
+        android:label="zalor spike surface"
         android:localeConfig="@xml/locales"
         android:theme="@style/Theme.Zalor">
         <!-- Tells where a hinge is, on the phones that have one (Fold.java). -->
@@ -128,6 +128,21 @@
             android:exported="false"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Bubble" />
+
+        <!-- SPIKE: the second render surface, over the app or in a bubble. -->
+        <activity
+            android:name=".SpikeHostActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+        <activity
+            android:name=".SpikeBubbleActivity"
+            android:allowEmbedded="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
