@@ -66,6 +66,18 @@ impl UiApp {
         }
     }
 
+    /// The call shortcut's question was answered "Call": a surface's waiting one is not asked
+    /// right after it.
+    pub(crate) fn shortcut_confirmed(&mut self) {
+        self.asking_call = None;
+    }
+
+    /// Whether a surface's call question is waiting.
+    #[cfg(test)]
+    pub(crate) fn asks_call(&self) -> bool {
+        self.asking_call.is_some()
+    }
+
     pub(crate) fn take_up(&mut self, core: &mut ModelCore, want: Want) {
         let chat = |conv| Leave::chat(conv, None, Some(Section::Messages));
         match want {

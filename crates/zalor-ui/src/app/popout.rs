@@ -305,7 +305,21 @@ impl UiApp {
     pub(crate) fn surface_call(&mut self) {
         let composer = self.conversation.composer_mut();
         // Once: holding what is kept already would take back the question about discarding it.
-        if composer.mic_live() {
+        if composer.mic_live() || composer.preview_playing() {
+            composer.hold_recording();
+        }
+    }
+
+    /// Whether a surface's kept recording is being listened to.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn surface_previews(&mut self) -> bool {
+        self.conversation.composer_mut().preview_playing()
+    }
+
+    /// The surface may no longer be heard: the preview stops, the recording is kept.
+    pub(crate) fn surface_hush_preview(&mut self) {
+        let composer = self.conversation.composer_mut();
+        if composer.preview_playing() {
             composer.hold_recording();
         }
     }

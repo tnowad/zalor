@@ -1,8 +1,10 @@
 package io.github.tnowad.zalor;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -84,6 +86,15 @@ final class ZalorSurfaceView extends FrameLayout {
     private boolean canBack;
     /** Held while a voice message or video plays here. */
     private AudioFocusRequest focus;
+    /** Headphones pulled out: the speaker does not take over. Listened for with the focus. */
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (handle != 0) {
+                nativeSilence(handle);
+            }
+        }
+    };
     private final Screen screen;
     private final ImeView ime;
     private final InputLayer reader;
@@ -181,7 +192,8 @@ final class ZalorSurfaceView extends FrameLayout {
     }
 
     private void takeSound() {
-        if (focus != null) {
+        // Posted by a frame: the view may have left the screen since.
+        if (focus != null || !attached) {
             return;
         }
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -195,6 +207,12 @@ final class ZalorSurfaceView extends FrameLayout {
                     }
                 })
                 .build();
+        IntentFilter unplugged = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getContext().registerReceiver(noisy, unplugged, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            getContext().registerReceiver(noisy, unplugged);
+        }
         AudioManager audio = getContext().getSystemService(AudioManager.class);
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
                 && handle != 0) {
@@ -207,6 +225,7 @@ final class ZalorSurfaceView extends FrameLayout {
         if (focus == null) {
             return;
         }
+        getContext().unregisterReceiver(noisy);
         getContext().getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
         focus = null;
     }

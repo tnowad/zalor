@@ -709,6 +709,25 @@ fn asked_for_a_call_the_window_asks_before_ringing() {
 }
 
 #[test]
+fn a_confirmed_call_shortcut_leaves_no_second_call_question() {
+    use crate::host::handoff::Want;
+    says_unlocked();
+    let (model, commands) = model();
+    let mut window = crate::app::UiApp::follower(model.clone());
+    window.take_up(
+        &mut model.lock(),
+        Want::Call {
+            conv: big_conv(),
+            video: false,
+        },
+    );
+    assert!(window.asks_call());
+    window.shortcut_confirmed();
+    assert!(!window.asks_call());
+    drop(commands);
+}
+
+#[test]
 fn back_closes_what_is_open_in_the_chat_and_never_the_chat() {
     says_unlocked();
     let (model, _commands) = model();
@@ -890,6 +909,40 @@ fn back_asks_about_a_kept_recording_while_a_call_runs() {
     }
     let asked = crate::i18n::t("voice_rec.discard_title");
     assert!(shown.iter().any(|t| t == asked), "{shown:?}");
+}
+
+#[test]
+fn a_preview_of_a_kept_recording_is_sound_and_can_be_silenced() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    assert!(!surface.core.sounds());
+    let composer = surface.core.app().composer_mut();
+    composer.click_record_for_test(&big_conv());
+    composer.play_preview_for_test();
+    assert!(surface.core.sounds());
+    surface.core.silence();
+    assert!(!surface.core.sounds());
+    assert!(
+        surface.core.app().composer_mut().has_recording(),
+        "the recording is kept"
+    );
+}
+
+#[test]
+fn a_call_stops_the_preview_of_a_kept_recording() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    let composer = surface.core.app().composer_mut();
+    composer.click_record_for_test(&big_conv());
+    composer.play_preview_for_test();
+    assert!(composer.preview_playing());
+    model.lock().state_mut().start_call(&big_conv());
+    surface.frame(Vec::new(), true);
+    assert!(!surface.core.app().composer_mut().preview_playing());
 }
 
 #[test]

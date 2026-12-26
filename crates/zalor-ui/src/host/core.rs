@@ -287,18 +287,19 @@ impl SurfaceCore {
     /// Stops what this surface's chat sounds.
     pub(crate) fn silence(&mut self) {
         crate::voice::pause_from(&self.conv);
+        self.app.surface_hush_preview();
         #[cfg(not(target_arch = "wasm32"))]
         crate::video_viewer::pause_from(&self.conv);
     }
 
-    /// Whether a voice message or video of this chat is playing here.
+    /// Whether a voice message, a video or a recording's preview of this chat is playing here.
     #[cfg(any(target_os = "android", test))]
-    pub(crate) fn sounds(&self) -> bool {
+    pub(crate) fn sounds(&mut self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         let video = crate::video_viewer::sounds(&self.conv);
         #[cfg(target_arch = "wasm32")]
         let video = false;
-        video || crate::voice::sounds(&self.conv)
+        video || crate::voice::sounds(&self.conv) || self.app.surface_previews()
     }
 
     /// Says the host cannot ask for the microphone.
