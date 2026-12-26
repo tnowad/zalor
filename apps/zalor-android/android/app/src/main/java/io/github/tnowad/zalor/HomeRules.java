@@ -13,6 +13,22 @@ final class HomeRules {
 
     private HomeRules() {}
 
+    /**
+     * Runs every step: one that fails does not keep the later ones from taking names away.
+     * False if any failed.
+     */
+    static boolean each(Runnable... steps) {
+        boolean all = true;
+        for (Runnable step : steps) {
+            try {
+                step.run();
+            } catch (RuntimeException e) {
+                all = false;
+            }
+        }
+        return all;
+    }
+
     /** A time in the future is a clock set back: nothing is known about the age then either. */
     static boolean stale(long now, long at) {
         return now - at >= STALE_MS || now < at;

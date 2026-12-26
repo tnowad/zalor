@@ -21,6 +21,12 @@ public final class HomeRulesTest {
         check(HomeRules.muteUntil(HomeRules.MUTE_HOUR, now, now + 9) == now + HomeRules.HOUR_MS,
                 "an hour");
         check(HomeRules.muteUntil(HomeRules.MUTE_MORNING, now, now + 9) == now + 9, "until 8");
+        StringBuilder ran = new StringBuilder();
+        check(!HomeRules.each(() -> ran.append('a'), () -> {
+            throw new IllegalArgumentException();
+        }, () -> ran.append('c')), "a failure is told");
+        check(ran.toString().equals("ac"), "the later steps still run");
+        check(HomeRules.each(() -> ran.append('d')), "all ran");
         System.out.println("HomeRulesTest: ok");
     }
 

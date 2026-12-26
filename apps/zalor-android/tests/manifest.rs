@@ -196,3 +196,16 @@ fn what_clears_the_home_screen_is_written_at_once() {
     assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
     assert!(home.find("placed(data)").expect("placed") < owner);
 }
+
+/// The system refuses to remove a manifest shortcut, also a pinned one ("New message"), and one
+/// refusal would keep every chat in the call.
+#[test]
+fn a_sign_out_removes_no_manifest_shortcut() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Shortcuts.java");
+    let kept = java
+        .split_once("private static void removeKept(")
+        .map(|(_, rest)| rest)
+        .expect("Shortcuts.removeKept");
+    let skip = kept.find("!shortcut.isDeclaredInManifest()").expect("skip");
+    assert!(skip < kept.find("removeLongLivedShortcuts(ids)").expect("remove"));
+}
