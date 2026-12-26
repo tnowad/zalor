@@ -38,6 +38,9 @@ struct Runtime {
     cache_saver: Option<cache::CacheSaver>,
 }
 
+/// How long winding up may take.
+const END_LIMIT: Duration = Duration::from_secs(10);
+
 static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
 /// Locked for a moment only, and before `CURRENT`.
 static LIFE: Mutex<Lifecycle> = Mutex::new(Lifecycle::new());
@@ -169,6 +172,18 @@ fn cover() {
 /// binder, ours in Java) may still be using, which aborts on some phones. Everything zalor writes
 /// is on disk by then.
 pub(crate) fn end(status: i32) -> ! {
+    // The activity's destroy may be waiting on the main thread: winding up is given a limit,
+    // short of the 20 seconds after which the system calls a waiting service unresponsive.
+    let watched = std::thread::Builder::new()
+        .name("zalor-runtime-limit".into())
+        .spawn(|| {
+            std::thread::sleep(END_LIMIT);
+            log::error!("winding up took too long");
+            exit_now(1);
+        });
+    if watched.is_err() {
+        log::warn!("winding up has no limit");
+    }
     let mut slot = lock(&RUNTIME);
     if !DISCONNECTED.load(Ordering::SeqCst)
         && let Some(why) = why_stopped()

@@ -117,3 +117,16 @@ fn only_the_activity_is_exported() {
     // What a service falls back to when it has nothing to hold (Services.java).
     assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
 }
+
+/// The glue's `onDestroy` waits for the Rust side to close the window: it has to know before
+/// that only the window goes (src/runtime.rs).
+#[test]
+fn the_rust_side_hears_of_the_destroy_before_the_glue_runs() {
+    let body = ACTIVITY
+        .split_once("protected void onDestroy() {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(body, _)| body)
+        .expect("onDestroy");
+    let ours = body.find("nativeDestroying(").expect("nativeDestroying()");
+    assert!(ours < body.find("super.onDestroy();").expect("super"));
+}
