@@ -439,6 +439,10 @@ impl Toolbar<'_> {
                 ComposerAction::ScanDocument,
             ),
         ] {
+            // Android has no folder to pick.
+            if cfg!(target_os = "android") && action == ComposerAction::SendFolder {
+                continue;
+            }
             if crate::components::menu::entry(ui, icon, label).clicked() {
                 self.actions.push(action);
             }

@@ -1,6 +1,7 @@
 package io.github.tnowad.zalor;
 
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -30,6 +31,10 @@ final class ZalorSurfaceView extends FrameLayout {
 
         /** It cannot be drawn: show something else. */
         void failed();
+
+        /** The app's own window was opened for something asked here. */
+        default void openedApp() {
+        }
     }
 
     private static native long nativeOpen(
@@ -282,5 +287,13 @@ final class ZalorSurfaceView extends FrameLayout {
 
     public void failed() {
         post(listener::failed);
+    }
+
+    public void openApp() {
+        post(() -> {
+            getContext().startActivity(new Intent(getContext(), ZalorActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            listener.openedApp();
+        });
     }
 }

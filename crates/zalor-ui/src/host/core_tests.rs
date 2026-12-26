@@ -603,39 +603,17 @@ fn voice_of_another_chat_goes_on() {
 
 #[test]
 fn a_surface_frame_leaves_the_window_its_background_audio_signals() {
-    use crate::voice_remote;
     says_unlocked();
     let (model, _commands) = model();
     let mut surface = surface(&model, &published(&AppPrefs::default()));
     surface.settled();
-    let mut player = zalor_audio::Player::new(Box::new(zalor_audio::FakeOutput::default()));
-    let pcm = zalor_audio::Pcm {
-        rate: 1000,
-        channels: 1,
-        samples: vec![0.0; 10],
-    };
-    player.load(pcm.clone());
-    // The signals are the process's, and a window of another test running beside this one takes
-    // them too. A surface that takes them does so on every try.
-    for _ in 0..20 {
-        voice_remote::hand_back(voice_remote::HandBack {
-            account: model.lock().state().account().unwrap().user_id.clone(),
-            conv: big_conv(),
-            url: CLIP.into(),
-            pcm: std::sync::Arc::new(pcm.clone()),
-            audio: player.remote().expect("loaded"),
-        });
-        voice_remote::ask_next();
-        voice_remote::left_alone();
+    voice::play_silence(&surface.ctx, &big_conv(), CLIP);
+    let before = crate::voice_remote::taken();
+    for _ in 0..3 {
         surface.frame(Vec::new(), true);
-        let back = voice_remote::take_hand_back().is_some();
-        let next = voice_remote::take_next();
-        let left = voice_remote::take_left();
-        if back && next && left {
-            return;
-        }
     }
-    panic!("the surface took what is the window's");
+    assert_eq!(crate::voice_remote::taken(), before);
+    voice::forget();
 }
 
 #[test]
@@ -671,4 +649,61 @@ fn what_is_picked_in_a_surface_reaches_the_owner_of_the_settings() {
     let stored = crate::mobile_notify::StoredPrefs::from_prefs(&owner, false);
     assert_eq!(stored.to_prefs().quick_reaction, "/-heart");
     assert!(stored.to_prefs().sticker_suggest);
+}
+
+fn contacts(action: crate::contacts::ContactsAction) -> crate::conversation::ConversationAction {
+    crate::conversation::ConversationAction::Contacts(action)
+}
+
+#[test]
+fn what_only_the_main_window_draws_is_handed_to_it() {
+    use crate::app::needs_window;
+    use crate::contacts::ContactsAction;
+    use crate::conversation::ConversationAction;
+    let conv = big_conv();
+    for action in [
+        ConversationAction::Call,
+        ConversationAction::VideoCall,
+        ConversationAction::NewGroup,
+        ConversationAction::SyncFromPhone,
+        contacts(ContactsAction::Report(conv.clone())),
+        contacts(ContactsAction::DeleteChat(conv.clone())),
+        contacts(ContactsAction::Open(conv.clone())),
+    ] {
+        assert!(needs_window(&action, &conv).is_some());
+    }
+    let user = UserId::new("u1");
+    for action in [
+        ConversationAction::Typing,
+        contacts(ContactsAction::Profile(user.clone())),
+        contacts(ContactsAction::Unblock(user)),
+    ] {
+        assert!(needs_window(&action, &conv).is_none());
+    }
+}
+
+#[test]
+fn asked_for_a_call_the_window_asks_before_ringing() {
+    use crate::contacts::ContactsAction;
+    use crate::host::handoff::Want;
+    says_unlocked();
+    let (model, commands) = model();
+    let mut window = crate::app::UiApp::follower(model.clone());
+    window.take_up(
+        &mut model.lock(),
+        Want::Call {
+            conv: big_conv(),
+            video: false,
+        },
+    );
+    assert_eq!(model.lock().state().active(), Some(&big_conv()));
+    assert!(model.lock().state().call().is_none(), "rang by itself");
+    // Something drawn by the list's own dialogs.
+    window.take_up(
+        &mut model.lock(),
+        Want::Contacts(ContactsAction::DeleteChat(big_conv())),
+    );
+    window.take_up(&mut model.lock(), Want::NewGroup);
+    assert!(model.lock().state().call().is_none());
+    drop(commands);
 }

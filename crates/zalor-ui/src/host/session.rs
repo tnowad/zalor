@@ -73,6 +73,8 @@ pub trait SurfaceSink: Send {
     fn close(&mut self, why: Blocked);
     /// It cannot be drawn: show something else instead.
     fn failed(&mut self);
+    /// Something asked here is done by the app's own window: open it.
+    fn open_app(&mut self);
 }
 
 /// The surface's size, and how many pixels make a point.
@@ -297,6 +299,9 @@ impl Session {
             crate::platform::system_config::follow_font_scale(&self.ctx, system);
         }
         self.drew_chat = shown == Shown::Chat;
+        if self.core.take_open_app() {
+            sink.open_app();
+        }
         if let Shown::Blank(why) = shown
             && why.closes()
         {

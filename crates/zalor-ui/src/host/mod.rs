@@ -37,6 +37,7 @@
 
 mod changes;
 mod core;
+pub(crate) mod handoff;
 mod prefs;
 #[cfg(any(target_os = "android", test))]
 mod recover;

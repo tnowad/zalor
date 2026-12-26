@@ -142,6 +142,10 @@ impl SurfaceSink for View {
     fn failed(&mut self) {
         self.plain(jni_str!("failed"));
     }
+
+    fn open_app(&mut self) {
+        self.plain(jni_str!("openApp"));
+    }
 }
 
 #[expect(

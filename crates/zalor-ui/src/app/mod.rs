@@ -132,6 +132,9 @@ impl WindowSpec {
 }
 
 mod back;
+mod handoff;
+#[cfg(test)]
+pub(crate) use handoff::{call_question, needs_window};
 mod leave;
 mod link_ask;
 mod popout;
@@ -263,6 +266,10 @@ pub struct UiApp {
     expired_logout: bool,
     /// Log out was asked for while messages wait to be sent.
     asking_logout: bool,
+    /// A surface asked for a call in this chat (video or not).
+    asking_call: Option<(ConvId, bool)>,
+    /// What this app's surface wants of the main window.
+    surface_want: Option<crate::host::handoff::Want>,
     /// The box of the sign-out question: the imported messages go too.
     logout_imported: bool,
     lifecycle: Lifecycle,
@@ -459,6 +466,8 @@ impl UiApp {
             desktop_info: crate::desktop_prefs::DesktopInfo::default(),
             expired_logout: false,
             asking_logout: false,
+            asking_call: None,
+            surface_want: None,
             logout_imported: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
@@ -964,6 +973,7 @@ impl UiApp {
             }
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            self.asking_call = None;
             #[cfg(not(target_arch = "wasm32"))]
             self.export.lock();
             // The desktop keeps showing what was last published: say it again, without names.
@@ -1026,6 +1036,7 @@ impl UiApp {
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
+            self.run_handoff(ui.ctx(), &mut core);
         }
         self.drive_gallery(ui.ctx(), &mut core);
         self.tidy_sent(ui.ctx(), &mut core);

@@ -6,7 +6,7 @@ use egui::{Context, Ui};
 use zalor_model::{ConvId, Session, State, SurfaceId};
 
 use super::HostPrefs;
-use super::SurfaceChange;
+use super::{SurfaceChange, handoff};
 use crate::app::UiApp;
 use crate::app_lock_ui;
 use crate::app_prefs::AppPrefs;
@@ -108,6 +108,8 @@ pub struct SurfaceCore {
     /// Whose chat this is, once shown.
     account: Option<String>,
     prepared: bool,
+    /// Something was left for the main window: the host is to open the app.
+    open_app: bool,
 }
 
 impl SurfaceCore {
@@ -135,6 +137,7 @@ impl SurfaceCore {
             given: None,
             account,
             prepared: false,
+            open_app: false,
         }
     }
 
@@ -191,6 +194,12 @@ impl SurfaceCore {
                 }
                 self.app
                     .surface_draw(ui, &mut core, self.id, &self.conv, in_front);
+                if let Some(want) = self.app.take_surface_want()
+                    && let Some(account) = &self.account
+                {
+                    handoff::put(account, want);
+                    self.open_app = true;
+                }
                 let change = self
                     .given
                     .as_deref()
@@ -226,6 +235,12 @@ impl SurfaceCore {
     #[cfg(test)]
     pub(crate) fn app(&mut self) -> &mut UiApp {
         &mut self.app
+    }
+
+    /// Whether the app is to be opened for something asked here, once.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn take_open_app(&mut self) -> bool {
+        std::mem::take(&mut self.open_app)
     }
 
     /// A setting changed in this surface: the others see it, and the owner saves it.
