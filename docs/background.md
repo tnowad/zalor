@@ -86,7 +86,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-backend/src/real/files/media.rs` | 3 | Picture cache reads and writes | Shared picture cache | `Fence::write` | Aborted | Shared cache, removed at sign-out |
 | `crates/zalor-backend/src/real/files/mod.rs` | 5 | File save and open | User's folder, `media/<uid>/` | `Fence::write`, tracked and fenced | Partial files swept at start | Per sign-in |
 | `crates/zalor-backend/src/real/files/tasks.rs` | 2 | The registry of cancellable downloads | - | `fenced` | Aborted | - |
-| `crates/zalor-backend/src/real/composer/emoji.rs` | 1 | Emoji sheet, public; tried again until the whole one is there | Shared cache, event | Not of an account | Runtime ends | Not of an account |
+| `crates/zalor-backend/src/real/composer/emoji.rs` | 1 | Emoji sheet, public; tried again with backoff until the full one is there | Shared cache, event | Not of an account | Runtime ends | Not of an account |
 | `crates/zalor-backend/src/real/todo/mod.rs` | 6 | To-do board and setting | `todo/`, session, events | `Fence::write`; session not saved after `zalor logout` | Runtime ends | Per sign-in |
 | `crates/zalor-backend/src/real/stores/draft_store.rs` | 1 | Draft file writes | `drafts/` | Writer closed and waited for | Last write may be lost | Per uid |
 | `crates/zalor-backend/src/real/stores/versions_live.rs` | 2 | List versions writes | `settings-cache/` | Writer closed and waited for | Last write may be lost | Per uid |
@@ -189,6 +189,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/host/render.rs` | 1 | The render thread of chat surfaces (Android bubbles); waits until there is something to draw | Frames; a surface in front marks its chat read | Surfaces close, drawing nothing | Ends with the process | Draws only surfaces on screen |
 | `crates/zalor-ui/src/platform/android_a11y.rs` | 3 | TalkBack and mouse input from Android | Input to the window; reads only what is drawn | Follows the views | Ends with the process | Same |
 | `crates/zalor-ui/src/platform/android_window.rs` | 8 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
+| `crates/zalor-ui/src/stickers/emoji_art/mod.rs` | 1 | Decodes the emoji sheet for one context | A texture in that context | Not of an account | Ends with the process | Not of an account |
 | `crates/zalor-ui/src/stickers/maker/mod.rs` | 1 | Reads a picture for a new sticker | Memory | Dialog dropped: the picture is lost | - | Same |
 | `crates/zalor-ui/src/platform/desktop_mode.rs` | 1 | The system's keyboard shortcut helper asks for the list of keys | Action names and keys | Not of an account | - | - |
 | `crates/zalor-ui/src/platform/android_ime.rs` | 3 | Android text input | Text to the focused field | Fields reset with their views | - | Same |
@@ -204,7 +205,6 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalo-realtime/src/client.rs` | 1 | The connection driver | Events; queue cursors under the fence | `shutdown` | Same | New client per sign-in |
 | `crates/zalor-ui/src/ocr/mod.rs` | 2 | Asking once which engine there is; reading the words of one picture | The engine found, or words, to the view that asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
-| `crates/zalor-ui/src/stickers/emoji_art/mod.rs` | 1 | A window or chat view decodes the emoji sheet | Memory only | Not of an account | Ends with the process | Not of an account |
 | `crates/zalor-ocr/src/engine.rs` | 1 | Text recognition by the system's engine, with a time limit | Words of one picture, to who asked | The job is dropped with its view; a late answer goes nowhere | Ends with the process | Same |
 | `crates/zalor-ocr/src/tesseract.rs` | 2 | Feeds and reads the `tesseract` program | Same | Cancelled: the program is killed | Ends with the process | Same |
 | `crates/zalor-audio/src/remote.rs` | 1 | Carries a voice message on while no frame is drawn | Sound | Ends when the playback stops | Ends with the process | Same |
