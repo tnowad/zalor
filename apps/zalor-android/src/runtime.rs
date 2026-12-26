@@ -304,6 +304,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     platform::watch_power();
     zalor_ui::export_ui::set_local_data(zalor_backend::real::local_data());
     notify::install_call_hook();
+    notify::install_chat_heads();
     if !live::DEMO {
         // Before anything reads a secret. Without it the files stay plain in the app's own
         // directory, and sealed ones ask for a new sign-in.

@@ -153,6 +153,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             activity.getApplication().registerActivityLifecycleCallbacks(instance);
         }
         instance.activity = activity;
+        ChatHeads.attach(activity);
         // Before nativeAttach, which may answer with calls into all three.
         instance.calls.attach();
         instance.home.attach();
@@ -360,7 +361,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             Shortcuts.push(context, conv, title, picture);
             builder.setShortcutId(conv);
             builder.setLocusId(new LocusId(conv));
-            builder.setBubbleMetadata(bubble(conv, title, picture));
+            // With chat heads on there are no bubbles: one chat is never both.
+            if (!ChatHeads.replacesBubbles(context)) {
+                builder.setBubbleMetadata(bubble(conv, title, picture));
+            }
         }
         if (actions) {
             addActions(builder, conv, group, like, car && !Guard.locks(context));
@@ -611,6 +615,25 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build();
     }
 
+    /** Chat heads take over: the notifications that are up keep their words, not their bubble. */
+    void dropBubbles() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        BubbleActivity.closeAll();
+        for (StatusBarNotification shown : manager.getActiveNotifications()) {
+            Notification notification = shown.getNotification();
+            if (notification.getBubbleMetadata() == null) {
+                continue;
+            }
+            manager.notify(shown.getTag(), shown.getId(),
+                    Notification.Builder.recoverBuilder(context, notification)
+                            .setBubbleMetadata(null)
+                            .setOnlyAlertOnce(true)
+                            .build());
+        }
+    }
+
     /** What the notification of a chat shows now, for its bubble. */
     static final class Shown {
         final String title;
@@ -665,6 +688,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** A chat that was hidden: nothing of it stays with the system. */
     public void gone(String conv) {
+        ChatHeads.remove(conv);
         emptied(conv);
         forgetConversation(conv);
         // A missed call and whatever else names it.
@@ -687,6 +711,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
      * notifications are the tagged ones (ChatTags).
      */
     void forgetChats() {
+        ChatHeads.removeAll();
         lines.clear();
         forgetConversations();
         for (StatusBarNotification shown : manager.getActiveNotifications()) {
@@ -932,6 +957,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 resumed = true;
             }
         }
+        ChatHeads.inFront(true);
         if (app) {
             nativeForeground(true);
         }
@@ -944,10 +970,15 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityPaused(Activity a) {
+        boolean left;
         synchronized (this) {
-            if (visible == a) {
+            left = visible == a;
+            if (left) {
                 visible = null;
             }
+        }
+        if (left) {
+            ChatHeads.inFront(false);
         }
         if (!(a instanceof ZalorActivity)) {
             return;

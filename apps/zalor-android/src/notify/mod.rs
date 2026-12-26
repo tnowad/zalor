@@ -4,6 +4,7 @@
 //! `messages`, calls (`CallNotify`) in `calls`, the widget and the shortcuts (`HomeSurfaces`) and links in `home`.
 
 mod calls;
+mod heads;
 mod home;
 mod messages;
 
@@ -30,6 +31,7 @@ use zalor_ui::{
 };
 
 pub(crate) use calls::{in_call, install_call_hook};
+pub(crate) use heads::install as install_chat_heads;
 
 pub(crate) const FILE_NAME: &str = "notify.json";
 
@@ -236,6 +238,7 @@ impl DesktopHooks for Hooks {
         {
             save_if_changed();
         }
+        heads::sync(false);
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         calls::answer_if_ready();
         calls::sync();
@@ -262,6 +265,7 @@ impl DesktopHooks for Hooks {
         // A passcode set just now takes the names off the home screen. Not here: the caller
         // may hold the model's lock. The next `app_prefs` does it.
         hub(|h| h.home.stale());
+        heads::stale();
     }
 
     fn prefs_changed(&mut self, prefs: &UiPrefs) {
@@ -331,6 +335,8 @@ impl NoticeSink for Sink {
         apply_status(status);
         calls::sync();
         home::sync(false);
+        // At once: with the app away nothing else comes back to a batch that was skipped.
+        heads::sync(true);
         messages::pictures_arrived();
         messages::sync_transfers();
     }
@@ -343,6 +349,7 @@ impl NoticeSink for Sink {
             h.pictures = Pictures::default();
         });
         messages::cancel_all();
+        heads::reset();
     }
 }
 
@@ -636,6 +643,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         zalor_audio::release_microphones();
         // What the home screen shows is seen next.
         home::sync(true);
+        heads::sync(true);
         messages::sync_transfers();
         // The camera check of Settings > Calls, for the same reason.
         if let Some((model, ..)) = model() {

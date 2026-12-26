@@ -61,6 +61,7 @@ public final class DeliveryService extends Service {
     private void disconnect(Notify notify) {
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+        ChatHeads.removeAll();
         if (notify == null) {
             return; // a new process: nothing is connected
         }
