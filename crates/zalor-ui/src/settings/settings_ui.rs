@@ -202,6 +202,23 @@ fn lock_screen_row(ui: &mut Ui) {
     }
 }
 
+/// Shown only while the phone does not let an incoming call take the whole screen.
+fn full_screen_calls(ui: &mut Ui) {
+    let Some(calls) = crate::calls::full_screen_calls() else {
+        return;
+    };
+    if (calls.allowed)() {
+        return;
+    }
+    crate::components::note::error(ui, t("settings.full_screen_calls_off"));
+    if Button::secondary(t("call.open_settings"))
+        .show(ui)
+        .clicked()
+    {
+        (calls.open_settings)();
+    }
+}
+
 /// The first card of the Notifications page.
 fn notification_switches(
     ui: &mut Ui,
@@ -284,6 +301,7 @@ fn notification_switches(
         Some(t("settings.notify_calls_hint")),
         true,
     );
+    full_screen_calls(ui);
     ui.separator();
     switch::setting(
         ui,

@@ -7,6 +7,7 @@
 //! model thread hands them to a [`crate::NoticeSink`], so they never wait for a frame.
 
 pub(crate) mod activation;
+pub mod call_surface;
 pub(crate) mod catch_up_notice;
 pub(crate) mod extra_notices;
 pub mod home_view;
