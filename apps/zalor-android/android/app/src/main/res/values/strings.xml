@@ -48,4 +48,5 @@
     <string name="home_mute_hour">1 hour</string>
     <string name="home_mute_until">Until {t}</string>
     <string name="shortcut_scan_qr">Scan QR</string>
+    <string name="paste_in_app">To send a picture or file, paste it in the zalor app.</string>
 </resources>

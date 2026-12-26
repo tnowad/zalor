@@ -90,6 +90,10 @@ struct Session {
     touch: Gesture,
     /// Where the picture was last drawn in the window, for the phone's picture in picture.
     shown_at: Option<Rect>,
+    /// The chat's messages had the video: once they no longer do, it goes.
+    in_chat: bool,
+    /// Where a player that was given up stood, for the next one.
+    resume_ms: Option<u64>,
 }
 
 /// The state of the touch gestures; all idle with a mouse.
@@ -125,6 +129,91 @@ pub(crate) fn use_output(make: impl Fn() -> Box<dyn Output> + 'static) {
 /// Whether the video overlay is open over the app (not playing in its corner).
 pub(crate) fn is_open() -> bool {
     VIEWER.with(|v| v.borrow().session.as_ref().is_some_and(|s| !s.mini))
+}
+
+/// Whether the video open on this thread is one of `conv`: a surface draws only its own.
+pub(crate) fn of(conv: &ConvId) -> bool {
+    VIEWER.with(|v| {
+        let v = v.borrow();
+        v.session
+            .as_ref()
+            .is_some_and(|s| s.conv.as_ref() == Some(conv))
+    })
+}
+
+/// Whether that video is playing.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn sounds(conv: &ConvId) -> bool {
+    of(conv)
+        && VIEWER.with(|v| {
+            let v = v.borrow();
+            let player = v.session.as_ref().and_then(|s| s.player.as_ref());
+            player.is_some_and(VideoPlayer::is_playing)
+        })
+}
+
+/// Pauses the video of `conv`, which may no longer be seen or heard.
+pub(crate) fn pause_from(conv: &ConvId) {
+    if of(conv) {
+        pause();
+    }
+}
+
+/// Gives up the player of the video of `conv`, whose surface is off the screen: its decoder,
+/// sound and picture. The file and the place in it are kept, and the next frame makes a new
+/// player there, paused.
+pub(crate) fn release_from(conv: &ConvId) {
+    if !of(conv) {
+        return;
+    }
+    VIEWER.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(s) = v.session.as_mut() else {
+            return;
+        };
+        if let Some(player) = s.player.take() {
+            s.resume_ms = Some(player.position_ms());
+            s.held = true;
+        }
+        s.opening = None;
+        s.texture = None;
+        s.shown_generation = 0;
+    });
+}
+
+/// Whether the messages of `conv` hold the video at `url`; `None` while they are not known.
+fn holds(state: &State, conv: &ConvId, url: &str) -> Option<bool> {
+    let window = state.messages(conv)?;
+    Some(window.iter().any(|m| {
+        matches!(&m.body, zalor_model::MessageBody::Attachment(a)
+            if a.url.as_deref() == Some(url) || a.full_url.as_deref() == Some(url))
+    }))
+}
+
+/// Whether the video may not go on: its message was recalled, deleted or ran out of time, or
+/// its chat was hidden and is not the one open behind its PIN.
+fn gone(state: &State, s: &mut Session) -> bool {
+    let Some(conv) = &s.conv else {
+        return false;
+    };
+    if state.is_hidden(conv) && state.active() != Some(conv) {
+        return true;
+    }
+    match holds(state, conv, &s.url) {
+        Some(true) => {
+            s.in_chat = true;
+            false
+        }
+        // One opened from elsewhere, as from the gallery, was never there to be taken away.
+        Some(false) => s.in_chat,
+        None => false,
+    }
+}
+
+/// Closes the video of `conv`: its surface goes.
+pub(crate) fn close_from(state: &mut State, conv: &ConvId) -> Option<Command> {
+    // With no window of its own there is nothing to tell the context.
+    of(conv).then(|| close(&Context::default(), state))?
 }
 
 /// Whether the video plays in the corner of the window.
@@ -173,6 +262,8 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             artist: String::new(),
             touch: Gesture::default(),
             shown_at: None,
+            in_chat: false,
+            resume_ms: None,
         });
     });
     state.request_video(url)
@@ -504,6 +595,10 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
     let mut action = None;
     let mut closed = false;
 
+    if gone(state, &mut s) {
+        return finish(ctx, state, s).map(|c| VideoAction::Command(Box::new(c)));
+    }
+
     // The download finished: read the file's header, then open the player.
     if s.player.is_none()
         && s.error.is_none()
@@ -521,6 +616,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             match clip.and_then(|c| VideoPlayer::from_clip(c, make_output(), wake)) {
                 Ok(mut p) => {
                     p.set_speed(s.speed);
+                    if let Some(at) = s.resume_ms.take() {
+                        p.seek_ms(at);
+                    }
                     if !s.held {
                         p.play();
                     }
@@ -536,14 +634,6 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
         p.poll();
     }
 
-    // A chat that was hidden meanwhile must not go on showing in the corner.
-    if s.mini
-        && s.conv
-            .as_ref()
-            .is_some_and(|c| state.is_hidden(c) && state.active() != Some(c))
-    {
-        return finish(ctx, state, s).map(|c| VideoAction::Command(Box::new(c)));
-    }
     if s.mini {
         upload(ctx, &mut s);
         closed = mini::show(ctx, &mut s);
@@ -799,7 +889,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 {
                     minimise(ctx, &mut s);
                 }
-                if float::offered(state, &s)
+                if !crate::host::on_surface(ctx)
+                    && float::offered(state, &s)
                     && next_button(icons::PICTURE_IN_PICTURE, t("video.pip"), "video-pip")
                 {
                     float::enter();

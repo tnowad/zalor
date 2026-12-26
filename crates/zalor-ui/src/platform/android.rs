@@ -53,6 +53,7 @@ pub fn launch_android(
     };
     crate::platform::android_phone::install(&android_app);
     let waker = waker.clone();
+    crate::host::set_client(model.clone(), &waker);
     let safe_mode = options.safe_mode;
     eframe::run_native(
         &options.title,

@@ -8,6 +8,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
+use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::Speech;
 use zalor_ui::outward::{Dragged, TextAction};
@@ -120,8 +121,44 @@ impl Android {
     }
 }
 
+/// The `FileActions` of a bubble while it is in front: its pickers and their answers belong to
+/// it, and the window may be gone.
+static FRONT: Mutex<Option<(JavaVM, Arc<Global<JObject<'static>>>)>> = Mutex::new(None);
+
+fn front() -> std::sync::MutexGuard<'static, Option<(JavaVM, Arc<Global<JObject<'static>>>)>> {
+    FRONT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// UI thread: a bubble came to the front with its own `FileActions`, or left.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_BubbleActivity_nativeFront<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files: JObject<'local>,
+    in_front: bool,
+) {
+    env.with_env(|env| {
+        if in_front {
+            let next = (env.get_java_vm()?, Arc::new(env.new_global_ref(&files)?));
+            *front() = Some(next);
+        } else {
+            let mut held = front();
+            let mine = match held.as_ref() {
+                Some((_, current)) => env.is_same_object(current.as_ref(), &files)?,
+                None => false,
+            };
+            if mine {
+                *held = None;
+            }
+        }
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
+}
+
 impl Android {
-    /// Runs `call` with the activity's `FileActions`. A failure is logged without its details,
+    /// Runs `call` with the `FileActions` of whoever is in front. A failure is logged without its details,
     /// which may quote a path or a link.
     #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
     #[expect(
@@ -132,6 +169,22 @@ impl Android {
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<(), jni::errors::Error>,
     ) {
+        let bubble = front()
+            .as_ref()
+            .map(|(vm, files)| (vm.clone(), files.clone()));
+        if let Some((vm, files)) = bubble {
+            let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+                let done = call(env, files.as_ref().as_ref());
+                if done.is_err() {
+                    env.exception_clear();
+                }
+                done
+            });
+            if done.is_err() {
+                log::warn!("a system action failed");
+            }
+            return;
+        }
         let Some(app) = crate::runtime::current_app() else {
             return;
         };

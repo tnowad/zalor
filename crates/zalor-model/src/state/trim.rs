@@ -20,12 +20,6 @@ use crate::{Command, MsgId, UserId};
 const KEPT: usize = super::CACHED_MESSAGES;
 
 impl State {
-    /// The chats shown in windows of their own: they are not idle, however long nothing
-    /// happens in them.
-    pub fn set_shown_apart(&mut self, convs: Vec<ConvId>) {
-        self.shown_apart = convs;
-    }
-
     /// Trims every chat that is not on screen and was not opened since the last call. The
     /// caller paces it (half an hour apart is plenty). Returns how many messages were let go.
     pub fn trim_idle_chats(&mut self) -> usize {
@@ -34,8 +28,8 @@ impl State {
         }
         let mut lately = std::mem::take(&mut self.opened_lately);
         lately.extend(self.active.clone());
-        lately.extend(self.watched.clone());
-        lately.extend(self.shown_apart.iter().cloned());
+        lately.extend(self.surfaces.watched().cloned());
+        lately.extend(self.surfaces.shown().cloned());
         let cuts: Vec<(ConvId, usize)> = self
             .windows
             .iter()
@@ -46,8 +40,8 @@ impl State {
             .filter(|(_, cut)| *cut > 0)
             .collect();
         // What is on screen counts as opened until it is left.
-        self.opened_lately
-            .extend(self.active.clone().into_iter().chain(self.watched.clone()));
+        self.opened_lately.extend(self.active.clone());
+        self.opened_lately.extend(self.surfaces.watched().cloned());
         let mut gone = 0;
         for (conv, cut) in cuts {
             self.keep_calls(&conv, cut);

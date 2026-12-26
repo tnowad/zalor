@@ -329,6 +329,14 @@ fn the_discard_recording_question_fits_a_finger() {
 }
 
 #[test]
+fn the_question_before_a_call_fits_a_finger() {
+    fits_a_finger("call question", |ui| {
+        let name = "A person with a rather long name";
+        crate::app::call_question(ui.ctx(), name, true);
+    });
+}
+
+#[test]
 fn the_expired_session_prompt_and_its_question_fit_a_finger() {
     fits_a_finger("expired session", |ui| {
         crate::dialogs::session_expired(ui.ctx(), &zalor_model::State::new());

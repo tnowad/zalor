@@ -213,6 +213,7 @@ impl Toolbar<'_> {
             Tool::Screenshot => self
                 .actions
                 .push(ComposerAction::Screenshot { hide_window: false }),
+            Tool::Voice if crate::host::mic_elsewhere(ctx) => crate::host::ask_for_mic(ctx),
             Tool::Voice => *self.record = true,
             Tool::Format => *self.format_open = !*self.format_open,
             Tool::Quick => {
@@ -435,6 +436,10 @@ impl Toolbar<'_> {
                 ComposerAction::ScanDocument,
             ),
         ] {
+            // Android has no folder to pick.
+            if cfg!(target_os = "android") && action == ComposerAction::SendFolder {
+                continue;
+            }
             if crate::components::menu::entry(ui, icon, label).clicked() {
                 self.actions.push(action);
             }

@@ -200,7 +200,9 @@ fn tell(video: VideoShown) {
 
 /// Tells the phone what the player is now. After the player was drawn.
 pub(crate) fn publish(ctx: &Context, state: &State, locked: bool) {
-    if host(|_| ()).is_none() {
+    // The phone's small window and its sound are the app window's: a bubble's video neither
+    // floats nor takes their place.
+    if host(|_| ()).is_none() || crate::host::on_surface(ctx) {
         return;
     }
     let locked = locked || locked_now();

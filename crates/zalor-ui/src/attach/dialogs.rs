@@ -63,7 +63,9 @@ impl ContactPicker {
                 ui.add_space(space::M);
                 crate::picker::search_field(ui, &mut this.query, t("common.search_friends"));
                 #[cfg(any(target_os = "android", test))]
+                // The picked contact goes to the app window's box, which a bubble is not.
                 if crate::shell::phone::available()
+                    && !crate::host::on_surface(ui.ctx())
                     && crate::components::button::Button::text(t("phone.from_contacts"))
                         .show(ui)
                         .clicked()

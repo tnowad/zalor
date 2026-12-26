@@ -300,6 +300,8 @@ const SENDERS: &[(&str, usize)] = &[
     // "Send to...": the files and the text, after its Send. A phone's call shortcut rings after
     // its question's Call.
     ("app/desktop.rs", 3),
+    // A call asked for on a chat bubble, after the window's own "Call" question.
+    ("app/handoff.rs", 2),
     // The call buttons, retry, a reaction, "Save to My Documents" and the forward dialog's Send.
     ("app/screens.rs", 10),
     // The picture and video editors' Send.

@@ -9,7 +9,7 @@
 //! None of these types expose egui, so the app crate does not need to depend on it.
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use zalor_model::{ClientEvent, Command};
 
@@ -17,14 +17,23 @@ use zalor_model::{ClientEvent, Command};
 /// window (see [`crate::launch`]), so this works while the window is closed to the tray. Before
 /// the UI starts, waking is a no-op; the first pass picks up whatever is queued.
 #[derive(Clone, Default)]
-pub struct Waker(Arc<RwLock<Option<egui::Context>>>);
+pub struct Waker(Arc<RwLock<Option<egui::Context>>>, Arc<OnceLock<fn()>>);
 
 impl Waker {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Has `wake` called with every wake from now on, for what draws beside the window.
+    #[cfg(target_os = "android")]
+    pub(crate) fn also(&self, wake: fn()) {
+        let _ = self.1.set(wake);
+    }
+
     pub fn wake(&self) {
+        if let Some(also) = self.1.get() {
+            also();
+        }
         if let Some(ctx) = self.context() {
             // The root, not whichever viewport the calling thread happens to see as current: the
             // root's pass handles shell requests and declares the window.

@@ -58,6 +58,8 @@ struct Hub {
     /// What the file holds.
     stored: StoredPrefs,
     board: Board,
+    /// Whose messages the board holds: a bubble is opened for this account only.
+    account: Option<String>,
     network: NetworkGate,
     /// Signed in and locked, as last reported.
     watch: Watch,
@@ -158,6 +160,14 @@ pub(crate) fn start(
         .account()
         .map(|a| a.user_id.as_str().to_owned());
     prefs.switch_account(cached.as_deref());
+    // What is picked in a bubble is saved here too, with a window or with none.
+    zalor_ui::host::HostPrefs::shared().on_change(|change| {
+        if let Some(files) = change.files() {
+            zalor_backend::real::file_prefs::set(files);
+        }
+        hub(|h| change.apply(&mut h.prefs));
+        save_if_changed();
+    });
     zalor_ui::app_lock_ui::keep_tries_in(dir);
     zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
@@ -338,6 +348,7 @@ impl NoticeSink for Sink {
     fn account_changed(&mut self) {
         hub(|h| {
             h.board = Board::default();
+            h.account = None;
             h.open = None;
             h.transfers = None;
             h.pictures = Pictures::default();

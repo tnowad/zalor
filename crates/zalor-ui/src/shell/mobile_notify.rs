@@ -102,6 +102,7 @@ pub fn open_conversation_settings(conversation: &ConversationSettings<'_>) {
 /// would otherwise override the saved ones on start). The Android app keeps it in a private file.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent settings")]
 pub struct StoredPrefs {
     pub background_off: bool,
     /// "Show messages in the car" is off.
@@ -124,6 +125,11 @@ pub struct StoredPrefs {
     pub access: crate::app_prefs::AccessPrefs,
     /// The warning before a second account was accepted.
     pub accounts_warned: bool,
+    /// What is picked inside a chat: the react button's emoji, the picker's recent and favourite
+    /// ones, and sticker suggestions turned off.
+    pub quick_reaction: String,
+    pub emoji: crate::emoji_picker::KeptEmoji,
+    pub sticker_suggest_off: bool,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -148,6 +154,9 @@ impl StoredPrefs {
             look: prefs.look.clone(),
             access: prefs.access.clone(),
             accounts_warned: prefs.accounts_warned,
+            quick_reaction: prefs.quick_reaction.clone(),
+            emoji: (*prefs.emoji).clone(),
+            sticker_suggest_off: !prefs.sticker_suggest,
             extra: serde_json::Map::new(),
         }
     }
@@ -165,6 +174,9 @@ impl StoredPrefs {
             look: self.look.clone(),
             access: self.access.clone(),
             accounts_warned: self.accounts_warned,
+            quick_reaction: self.quick_reaction.clone(),
+            emoji: Arc::new(self.emoji.clone()),
+            sticker_suggest: !self.sticker_suggest_off,
             ..AppPrefs::default()
         }
     }

@@ -348,6 +348,8 @@ pub fn wake() {
     if let Some(ctx) = waker() {
         ctx.request_repaint();
     }
+    // A file picked for a bubble arrives this way.
+    crate::host::poke();
 }
 
 /// Gives back the pictures not on screen.
@@ -356,6 +358,7 @@ pub(crate) fn trim_memory() {
     if let Some(ctx) = waker() {
         crate::media::trim(&ctx);
     }
+    crate::host::trim();
 }
 
 /// Takes `incoming` for the next frame. Callable from any thread; a picture is decoded here, so

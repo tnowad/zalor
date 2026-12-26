@@ -27,7 +27,7 @@ use crate::tokens::radius;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 mod faces;
@@ -144,6 +144,9 @@ const RETRY_AFTER: f64 = 60.0;
 struct Keeping {
     source: EmojiSheetSource,
     step: Step,
+    /// Gone with this: a load still waiting its turn is then not made.
+    #[expect(dead_code, reason = "held to be dropped")]
+    wanted: Arc<()>,
 }
 
 enum Step {
@@ -155,16 +158,30 @@ enum Step {
 
 type Kept = Arc<Mutex<Option<Keeping>>>;
 
+fn kept_slot() -> Id {
+    Id::unique("zalor-emoji-sheet-kept")
+}
+
+/// One sheet is decoded at a time: each is tens of megabytes on the way.
+static LOADING: Mutex<()> = Mutex::new(());
+
+/// Lets go of the sheet of `ctx`, whose picture the next frame's textures then free. [`keep`]
+/// loads it again.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn forget(ctx: &Context) {
+    ctx.data_mut(|d| {
+        d.remove::<Arc<Installed>>(slot());
+        d.remove::<Kept>(kept_slot());
+    });
+}
+
 /// Gives `ctx` the client's sheet. Call each frame of every surface that draws text: each
 /// context has textures of its own. It loads off the UI thread, once per context.
 pub fn keep(ctx: &Context, state: &State) {
     let Some(source) = state.emoji_sheet() else {
         return;
     };
-    let kept = ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Kept>(Id::unique("zalor-emoji-sheet-kept"))
-            .clone()
-    });
+    let kept = ctx.data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_slot()).clone());
     let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
     let now = ctx.input(|i| i.time);
     if let Some(keeping) = kept.as_mut().filter(|k| k.source == *source) {
@@ -188,18 +205,28 @@ pub fn keep(ctx: &Context, state: &State) {
             }
         }
     }
+    let wanted = Arc::new(());
     *kept = Some(Keeping {
         source: source.clone(),
-        step: Step::Loading(start_loading(ctx, source.clone())),
+        step: Step::Loading(start_loading(ctx, source.clone(), Arc::downgrade(&wanted))),
+        wanted,
     });
 }
 
 /// Loads on a thread of its own, which wakes `ctx` when it is done. A thread that cannot be
 /// started reads as a failed load.
-fn start_loading(ctx: &Context, source: EmojiSheetSource) -> Receiver<Option<Prepared>> {
+fn start_loading(
+    ctx: &Context,
+    source: EmojiSheetSource,
+    wanted: Weak<()>,
+) -> Receiver<Option<Prepared>> {
     let (done, loaded) = std::sync::mpsc::channel();
     let ctx = ctx.clone();
     let load = move || {
+        let _turn = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+        if wanted.strong_count() == 0 {
+            return;
+        }
         let prepared = source
             .load()
             .map_err(|e| log::warn!("cannot decode the emoji sheet: {e}"))

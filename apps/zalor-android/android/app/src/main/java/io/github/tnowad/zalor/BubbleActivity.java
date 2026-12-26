@@ -1,7 +1,11 @@
 package io.github.tnowad.zalor;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -11,20 +15,40 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
 /**
- * A chat's bubble: the lines of its notification and a reply field. The app's own screens draw
- * into one window only, so this is a small native view; it opens only for chats whose text the
- * notification may show, and never while an app lock is set. Not exported.
+ * A chat's bubble. It draws the chat itself (ZalorSurfaceView); where that cannot be done, or
+ * the settings say so, it is a small native view with the lines of the notification and a reply
+ * field. It opens only for chats whose text the notification may show, and never while an app
+ * lock is set. Not exported.
  */
 public final class BubbleActivity extends Activity {
     private static final List<BubbleActivity> OPEN = new ArrayList<>();
 
+    private static final String TAG = "zalor-bubble";
+    /** A chat not drawn by then is taken to be one that cannot be. */
+    private static final long DRAWN_WITHIN = 6000;
+
+    /**
+     * {@code front}: the pickers in use are this bubble's. Else they go back to the window, if
+     * they were still this bubble's.
+     */
+    private static native void nativeFront(FileActions files, boolean front);
+
     private String conv;
+    private String account;
+    private FileActions files;
+    private ZalorSurfaceView chat;
+    /** An OnBackInvokedCallback, which older Android has no class for. */
+    private Object backCallback;
+    private Runnable giveUp;
+    private boolean drawn;
     private TextView text;
     private ScrollView scroll;
     /** The user's own replies, which the notification does not hold. */
@@ -72,12 +96,198 @@ public final class BubbleActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         conv = getIntent().getStringExtra(Notify.EXTRA_CONV);
+        account = getIntent().getStringExtra(Notify.EXTRA_ACCOUNT);
         Notify notify = Notify.get();
-        if (conv == null || notify == null || notify.shown(conv) == null || Guard.locks(this)) {
+        if (conv == null || account == null || Guard.locks(this)) {
+            finish();
+            return;
+        }
+        if (notify == null || notify.shown(conv) == null) {
+            // The process that knew the chat is gone: the app opens it.
+            // Not by the chat's id alone: the same one may be another account's by now.
+            ZalorSurfaceView.openInApp(account, conv);
+            startActivity(new Intent(this, ZalorActivity.class).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            finish();
+            return;
+        }
+        if (!mine(notify.shown(conv))) {
             finish();
             return;
         }
         setTitle(notify.shown(conv).title);
+        synchronized (OPEN) {
+            OPEN.add(this);
+        }
+        if (!chat()) {
+            plain();
+        }
+    }
+
+    /** A notification of this chat, of the account the bubble was made for. */
+    private boolean mine(Notify.Shown shown) {
+        return shown != null && shown.account.equals(account);
+    }
+
+    /** The chat itself; false when the plain view is to be shown instead. */
+    private boolean chat() {
+        try {
+            if (ZalorSurfaceView.simpleBubbleChosen()) {
+                return false;
+            }
+            ZalorSurfaceView view = new ZalorSurfaceView(this, account, conv, new ZalorSurfaceView.Listener() {
+                @Override
+                public void shown() {
+                    Log.i(TAG, "the chat is drawn");
+                    drawn = true;
+                    getWindow().getDecorView().removeCallbacks(giveUp);
+                }
+
+                @Override
+                public void backChanged(boolean can) {
+                    takeBack(can);
+                }
+
+                @Override
+                public void closed() {
+                    finish();
+                }
+
+                @Override
+                public void failed() {
+                    Log.w(TAG, "the chat cannot be drawn");
+                    fallBack();
+                }
+            });
+            if (!view.opened()) {
+                return false;
+            }
+            files = new FileActions(this);
+            chat = view;
+            chat.setFitsSystemWindows(true);
+            setContentView(chat);
+            giveUp = () -> {
+                Log.w(TAG, "the chat was not drawn in time");
+                fallBack();
+            };
+            return true;
+        } catch (RuntimeException | UnsatisfiedLinkError e) {
+            Log.w(TAG, "no chat surface: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** Back goes to the chat while something is open in it; otherwise it is the system's. */
+    private void takeBack(boolean take) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (backCallback == null) {
+            backCallback = (OnBackInvokedCallback) () -> {
+                if (chat != null) {
+                    chat.back();
+                }
+            };
+        }
+        OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+        OnBackInvokedCallback callback = (OnBackInvokedCallback) backCallback;
+        dispatcher.unregisterOnBackInvokedCallback(callback);
+        if (take) {
+            dispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+        }
+    }
+
+    /** For Android before 13; later ones call {@link #takeBack}'s callback. */
+    @Override
+    @SuppressWarnings("deprecation")
+    @SuppressLint("GestureBackNavigation")
+    public void onBackPressed() {
+        if (chat == null || !chat.back()) {
+            super.onBackPressed();
+        }
+    }
+
+    private void fallBack() {
+        if (chat == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        dropChat();
+        plain();
+    }
+
+    private void dropChat() {
+        if (chat == null) {
+            return;
+        }
+        getWindow().getDecorView().removeCallbacks(giveUp);
+        nativeFront(files, false);
+        takeBack(false);
+        chat.release();
+        chat = null;
+        files.release();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (chat != null) {
+            // The time runs only while the bubble is on screen, where a surface is made.
+            getWindow().getDecorView().removeCallbacks(giveUp);
+            if (!drawn) {
+                getWindow().getDecorView().postDelayed(giveUp, DRAWN_WITHIN);
+            }
+            front(hasWindowFocus());
+            MediaBridge.inFront(this);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        MediaBridge.gone(this);
+        if (chat != null) {
+            getWindow().getDecorView().removeCallbacks(giveUp);
+            front(false);
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        front(hasFocus);
+    }
+
+    private void front(boolean focused) {
+        if (chat != null) {
+            nativeFront(files, focused);
+            chat.front(focused);
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (chat != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            chat.trim();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (files != null) {
+            files.onResult(requestCode, resultCode, data);
+        }
+    }
+
+    /** The lines of the notification and a reply field. */
+    private void plain() {
+        Notify notify = Notify.get();
+        if (notify == null) {
+            finish();
+            return;
+        }
         int pad = Math.round(12 * getResources().getDisplayMetrics().density);
         int target = Math.round(48 * getResources().getDisplayMetrics().density);
         LinearLayout page = new LinearLayout(this);
@@ -112,9 +322,6 @@ public final class BubbleActivity extends Activity {
         row.addView(send);
         page.addView(row);
         setContentView(page);
-        synchronized (OPEN) {
-            OPEN.add(this);
-        }
         refresh();
     }
 
@@ -136,7 +343,8 @@ public final class BubbleActivity extends Activity {
     private void refresh() {
         Notify notify = Notify.get();
         Notify.Shown shown = notify == null ? null : notify.shown(conv);
-        if (shown == null) {
+        // Null while the chat itself is drawn.
+        if (!mine(shown) || text == null) {
             return;
         }
         StringBuilder all = new StringBuilder();
@@ -152,6 +360,7 @@ public final class BubbleActivity extends Activity {
         synchronized (OPEN) {
             OPEN.remove(this);
         }
+        dropChat();
         super.onDestroy();
     }
 }

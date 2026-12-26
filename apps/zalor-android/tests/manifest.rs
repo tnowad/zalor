@@ -276,6 +276,7 @@ fn a_failed_clean_up_step_does_not_stop_the_others() {
     let notify = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java");
     for method in [
         "public void gone(String conv) {",
+        "public void emptied(String conv) {",
         "public void cancelAll() {",
         "void forgetChats() {",
         "void forgetConversations() {",
@@ -283,6 +284,11 @@ fn a_failed_clean_up_step_does_not_stop_the_others() {
         let (_, rest) = notify.split_once(method).expect(method);
         let body = rest.split_once("\n    }\n").expect("the end").0;
         assert!(body.contains("HomeSurfaces.cleanUp("), "{method}");
+    }
+    for method in ["public void cancelAll() {", "void forgetChats() {"] {
+        let (_, rest) = notify.split_once(method).expect(method);
+        let body = rest.split_once("\n    }\n").expect("the end").0;
+        assert!(body.contains("BubbleActivity::closeAll"), "{method}");
     }
     let documents =
         include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorDocuments.java");

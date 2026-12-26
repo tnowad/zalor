@@ -8,10 +8,13 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use crate::composer::Composer;
+use crate::contacts::ContactsAction;
+use crate::host::handoff::Want;
 use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::*;
+use zalor_model::SurfaceId;
 
 #[derive(Default)]
 pub(crate) struct Popouts {
@@ -265,7 +268,200 @@ impl UiApp {
             .iter()
             .map(|w| w.conv.clone())
             .collect();
-        core.state_mut().set_shown_apart(apart);
+        core.state_mut().set_shown_apart(SurfaceId::POPOUTS, apart);
+    }
+
+    /// Takes `conv`'s message box for `by` if it may, and lets go of the copies of boxes that
+    /// others write in now, before anything of them is saved. `in_front`: the user is at it.
+    pub(crate) fn hold_composer(
+        &mut self,
+        core: &mut ModelCore,
+        by: SurfaceId,
+        conv: Option<&ConvId>,
+        in_front: bool,
+    ) {
+        if let Some(conv) = conv
+            && core.claim_composer(conv, by, in_front)
+        {
+            self.conversation.composer_mut().release(conv);
+        }
+        let composer = self.conversation.composer_mut();
+        for held in composer.held() {
+            if core.composer_elsewhere(&held, by) {
+                composer.release(&held);
+            }
+        }
+    }
+
+    /// Tells the others what `by`'s box for `conv` holds that is not saved yet.
+    pub(crate) fn report_composer(&mut self, core: &mut ModelCore, by: SurfaceId, conv: &ConvId) {
+        let composer = self.conversation.composer_mut();
+        let recording = composer.has_recording();
+        let unsaved = composer.unsaved(conv);
+        core.report_composer(conv, by, unsaved, recording);
+    }
+
+    /// A call connected: the microphone is its own now; what was recorded is kept.
+    pub(crate) fn surface_call(&mut self) {
+        let composer = self.conversation.composer_mut();
+        // Once: holding what is kept already would take back the question about discarding it.
+        if composer.mic_live() {
+            composer.hold_recording();
+        }
+    }
+
+    /// A recording of a surface whose account is gone: thrown away, nothing saved.
+    pub(crate) fn surface_drop_recording(&mut self) {
+        self.conversation.composer_mut().drop_recording();
+    }
+
+    /// A surface's box goes out of sight or away: its draft is saved, a recording is not kept
+    /// running where nobody sees it.
+    pub(crate) fn surface_rest(&mut self, core: &mut ModelCore, by: SurfaceId, conv: &ConvId) {
+        if !core.composer_elsewhere(conv, by) {
+            let composer = self.conversation.composer_mut();
+            composer.drop_recording();
+            let save = composer.save_now(conv, core.state_mut());
+            core.dispatch_all(save);
+            core.rest_composer(conv, by);
+        }
+    }
+
+    /// Readies this follower ([`UiApp::follower`]) to draw `account`'s chat on a surface with
+    /// these settings, before anything of it is drawn.
+    pub(crate) fn surface_prefs(&mut self, ctx: &Context, account: &str, prefs: AppPrefs) {
+        self.account = Some(account.to_owned());
+        self.attach.set_account(Some(account));
+        self.mutes_known = (*prefs.mutes).clone();
+        self.app_prefs = prefs;
+        self.apply_app_prefs(ctx);
+    }
+
+    /// The settings as they are now, changes made on a surface among them.
+    pub(crate) fn app_prefs(&self) -> &crate::app_prefs::AppPrefs {
+        &self.app_prefs
+    }
+
+    /// One frame of `conv` on a surface. The caller has checked that it may be shown.
+    pub(crate) fn surface_draw(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        by: SurfaceId,
+        conv: &ConvId,
+        in_front: bool,
+    ) {
+        let ctx = ui.ctx().clone();
+        self.hold_composer(core, by, Some(conv), in_front);
+        crate::mute::publish(&ctx, &self.app_prefs.mutes);
+        crate::mute::publish_exceptions(
+            &ctx,
+            &self.app_prefs.mute_exceptions,
+            self.app_prefs.notify.muted_mentions,
+        );
+        crate::media::set_hold_foreign(&ctx, !self.app_prefs.pictures_from_anywhere);
+        self.push_chat_prefs(&ctx);
+        let commands = core.state_mut().load_apart(conv);
+        core.dispatch_all(commands);
+        self.popout_body(ui, core, conv);
+        self.report_composer(core, by, conv);
+        let before = core.state().active().cloned();
+        self.surface_dialogs(&ctx, core, conv);
+        if core.state().active() != before.as_ref() {
+            self.stay_on(core, conv, before);
+        }
+        let fetches = crate::media::after_frame(&ctx, core.state_mut());
+        core.dispatch_all(fetches);
+        let fetches = crate::voice::after_frame(&ctx, core.state_mut());
+        core.dispatch_all(fetches);
+        let fetches = crate::sticker_view::after_frame(&ctx, core.state_mut());
+        core.dispatch_all(fetches);
+        // Cards' layouts are asked for and parsed by the thread that draws them.
+        let widgets = crate::widget_card::revision();
+        let fetches = crate::widget_card::after_frame(core.state_mut());
+        if widgets != crate::widget_card::revision() {
+            ctx.request_repaint();
+        }
+        core.dispatch_all(fetches);
+        // Each context has textures of its own.
+        crate::emoji_art::keep(&ctx, core.state());
+        // Videos do not play by themselves here: what the log noted is let go.
+        crate::media::autoplay::discard_wanted();
+    }
+
+    /// Something drawn on this surface opened another chat: the main window shows that one, and
+    /// the open conversation is `before` again.
+    fn stay_on(&mut self, core: &mut ModelCore, conv: &ConvId, before: Option<ConvId>) {
+        if let Some(other) = core.state().active().filter(|other| *other != conv) {
+            self.surface_want = Some(Want::Chat(other.clone()));
+        }
+        core.state_mut().swap_active(before);
+    }
+
+    /// What this app's surface wants of the main window, once.
+    pub(crate) fn take_surface_want(&mut self) -> Option<Want> {
+        self.surface_want.take()
+    }
+
+    /// What the chat opens over itself and the main window's screens would draw: on a surface
+    /// there are none, so it is drawn here.
+    fn surface_dialogs(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
+        self.tools.show(ctx, core);
+        self.todo.dialogs(ctx, core);
+        self.translate_ui.show(ctx, core, &mut self.app_prefs);
+        crate::snooze::show(ctx, core);
+        // Where it goes is a chat of the main window's.
+        self.collections.show(ctx, core);
+        if let Some(command) = crate::e2ee_setup_ui::dialog(ctx, core.state()) {
+            let command = core.state_mut().start_e2ee_setup(command);
+            core.dispatch_all(command);
+        }
+        if let Some(action) = image_viewer::show(ctx, core.state()) {
+            self.viewer_action(action, core);
+        }
+        if let Some((url, name)) = self
+            .open_gate
+            .show(ctx, &mut self.app_prefs.files, core.state())
+        {
+            let command = core.state_mut().open_file(&url, &name);
+            core.dispatch_all(command);
+        }
+        // Before the dialogs that take `zalo.me` links.
+        self.qr_scan.show(ctx);
+        self.invite.show(ctx, core);
+        if let Some(of) = self.invite.take_copy() {
+            self.surface_want = Some(Want::CopyGroup(of));
+        }
+        if let Some(user) = self.invite.take_create_with() {
+            self.surface_want = Some(Want::GroupWith(user));
+        }
+        crate::ocr::dialog::show(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let commands = self.file_jobs.poll(ctx, core.state_mut());
+            core.dispatch_all(commands);
+        }
+        if let Some(other) = self.contacts.dialog(ctx, core) {
+            self.surface_want = Some(Want::Chat(other));
+        }
+        // The web has no surfaces and no video player.
+        #[cfg(target_arch = "wasm32")]
+        let _ = conv;
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::video_viewer::of(conv) {
+            self.show_video(ctx, core);
+        }
+        self.tidy_sent(ctx, core);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn composer(&self) -> &Composer {
+        self.conversation.composer()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn composer_mut(&mut self) -> &mut Composer {
+        self.conversation.composer_mut()
     }
 
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
@@ -290,14 +486,25 @@ impl UiApp {
             self.pending_jump = None;
             ui.ctx().request_repaint();
         }
+        let surface = crate::host::on_surface(ui.ctx());
         match self.card_actions.show(ui.ctx(), core, &mut self.contacts) {
             Some(crate::card_actions::Nav::Messages) => self.section = Section::Messages,
+            // The search's answer is on a page of the main window.
+            Some(crate::card_actions::Nav::Contacts) if surface => {
+                let find = ContactsAction::Find(self.contacts.typed_phone().to_owned());
+                self.surface_want = Some(Want::Contacts(find));
+            }
             Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,
             None => {}
         }
         crate::modal::restore_focus(ui.ctx());
-        // An action above may have opened another chat in the main window: that one stays.
-        if core.state().active() == Some(conv) {
+        if surface {
+            if crate::host::take_mic_asked(ui.ctx()) {
+                self.surface_want = Some(Want::Chat(conv.clone()));
+            }
+            self.stay_on(core, conv, before);
+        } else if core.state().active() == Some(conv) {
+            // An action above may have opened another chat in the main window: that one stays.
             core.state_mut().swap_active(before);
         }
         #[cfg(not(target_arch = "wasm32"))]

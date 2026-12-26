@@ -135,6 +135,11 @@ public final class FileActions {
         }
     }
 
+    /** For an owner that ends before the process: a bubble. */
+    void release() {
+        worker.shutdown();
+    }
+
     // ---- Picking ----
 
     public void pick(int request, int kind) {

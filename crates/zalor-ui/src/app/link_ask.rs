@@ -65,6 +65,10 @@ impl CallAsk {
         self.0.get_or_insert(conv);
     }
 
+    pub(super) fn pending(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Draws the question; returns the chat to call once confirmed.
     pub(super) fn show(&mut self, ctx: &Context, state: &State) -> Option<ConvId> {
         let conv = self.0.as_ref()?;
@@ -80,7 +84,7 @@ impl CallAsk {
             return None;
         };
         let (choice, ()) = ConfirmDialog::new(
-            "zalor-call-ask",
+            "zalor-call-shortcut",
             t("phone.call_title"),
             t("phone.call_confirm"),
         )

@@ -13,6 +13,7 @@ use zalor_model::{ConvId, DraftImage, State, StoredDraft};
 
 use super::draft::Draft;
 use super::{ComposerOutput, PastedImage};
+use crate::app::composers::Unsaved;
 
 /// Seconds the text must stay unchanged before it is saved (the chat list and the disk follow
 /// the typing at this pace).
@@ -198,6 +199,30 @@ impl Persist {
     /// Whether `d`, what `conv`'s input holds, is empty and the model knows it: it can go.
     pub(super) fn settled_blank(&self, conv: &ConvId, d: &Draft) -> bool {
         is_blank(d) && self.saved.get(conv).is_none_or(|s| *s == fingerprint(d))
+    }
+
+    /// Lets go of all that is known of `conv`: it is filled from the saved draft anew.
+    pub(super) fn forget(&mut self, conv: &ConvId) {
+        self.filled.remove(conv);
+        self.saved.remove(conv);
+        if self.current.as_ref().is_some_and(|(c, ..)| c == conv) {
+            self.current = None;
+        }
+    }
+
+    /// What `conv`'s input holds that was not handed to the model yet.
+    pub(super) fn unsaved(
+        &mut self,
+        drafts: &HashMap<ConvId, Draft>,
+        conv: &ConvId,
+    ) -> Option<Unsaved> {
+        let d = drafts.get(conv)?;
+        if self.saved.get(conv).is_none_or(|s| *s == fingerprint(d)) {
+            return None;
+        }
+        let images = d.attachments.iter().map(|a| self.stored(a)).collect();
+        let draft = (!is_blank(d)).then(|| (d.to_rich(), d.quote.clone()));
+        Some(Unsaved { draft, images })
     }
 
     /// [`Self::flush`] without waiting for a pause, as when the composer's window closes. An

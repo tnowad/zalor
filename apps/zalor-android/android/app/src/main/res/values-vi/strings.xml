@@ -46,4 +46,5 @@
     <string name="home_mute_hour">1 giờ</string>
     <string name="home_mute_until">Đến {t}</string>
     <string name="shortcut_scan_qr">Quét mã QR</string>
+    <string name="paste_in_app">Để gửi ảnh hoặc tệp, hãy dán trong ứng dụng zalor.</string>
 </resources>

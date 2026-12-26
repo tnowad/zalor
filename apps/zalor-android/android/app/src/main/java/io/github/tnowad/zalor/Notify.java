@@ -47,6 +47,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String EXTRA_CONV = "io.github.tnowad.zalor.conv";
+    /** Whose chat a bubble is for. */
+    static final String EXTRA_ACCOUNT = "io.github.tnowad.zalor.account";
     static final String KEY_REPLY = "reply";
     static final String ACTION_REPLY = "reply";
     static final String ACTION_READ = "read";
@@ -293,7 +295,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
             long[] times, boolean actions, boolean alert, boolean silent, int channel,
             String avatar, boolean named, long timeout, String like, boolean car,
-            String[] pictures) {
+            String[] pictures, String account) {
         Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
@@ -350,7 +352,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             builder.setTimeoutAfter(timeout);
         }
         if (named) {
-            lines.put(conv, new Shown(title, senders, texts));
+            lines.put(conv, new Shown(account, title, senders, texts));
         } else {
             lines.remove(conv);
         }
@@ -360,7 +362,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             Shortcuts.push(context, conv, title, picture);
             builder.setShortcutId(conv);
             builder.setLocusId(new LocusId(conv));
-            builder.setBubbleMetadata(bubble(conv, title, picture));
+            builder.setBubbleMetadata(bubble(account, conv, title, picture));
         }
         if (actions) {
             addActions(builder, conv, group, like, car && !Guard.locks(context));
@@ -595,9 +597,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     @TargetApi(30)
-    private Notification.BubbleMetadata bubble(String conv, String title, Bitmap picture) {
+    private Notification.BubbleMetadata bubble(
+            String account, String conv, String title, Bitmap picture) {
+        // Chat ids repeat across accounts: the account is part of which bubble this is.
         Intent intent = new Intent(context, BubbleActivity.class)
-                .setData(Uri.fromParts("zalor-conv", conv, null))
+                .setData(Uri.fromParts("zalor-conv", account + "/" + conv, null))
+                .putExtra(EXTRA_ACCOUNT, account)
                 .putExtra(EXTRA_CONV, conv);
         // Mutable: the system adds to a bubble's intent. It is explicit and not exported.
         PendingIntent open = PendingIntent.getActivity(context, 0, intent,
@@ -612,11 +617,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** What the notification of a chat shows now, for its bubble. */
     static final class Shown {
+        final String account;
         final String title;
         final String[] senders;
         final String[] texts;
 
-        Shown(String title, String[] senders, String[] texts) {
+        Shown(String account, String title, String[] senders, String[] texts) {
+            this.account = account;
             this.title = title;
             this.senders = senders;
             this.texts = texts;
@@ -657,9 +664,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** Nothing of the chat's notification is left: it goes, and its bubble with it. */
     public void emptied(String conv) {
-        BubbleActivity.close(conv);
-        cancel(conv);
-        forgetPictures(conv);
+        HomeSurfaces.cleanUp(() -> BubbleActivity.close(conv), () -> cancel(conv),
+                () -> forgetPictures(conv));
     }
 
     /** A chat that was hidden: nothing of it stays with the system. */
@@ -681,12 +687,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     /**
-     * A passcode was set: nothing that names a chat stays on screen or in the settings. Those
+     * A passcode was set: nothing that names a chat stays on screen, a bubble included, or in
+     * the settings. Those
      * notifications are the tagged ones (ChatTags).
      */
     void forgetChats() {
         lines.clear();
-        HomeSurfaces.cleanUp(this::forgetConversations, () -> {
+        HomeSurfaces.cleanUp(BubbleActivity::closeAll, this::forgetConversations, () -> {
             for (StatusBarNotification shown : manager.getActiveNotifications()) {
                 if (shown.getTag() != null) {
                     manager.cancel(shown.getTag(), shown.getId());
