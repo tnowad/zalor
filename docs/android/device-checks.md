@@ -188,5 +188,6 @@ Settings, Notifications, "Chat heads over other apps". Use an install from the A
    finger's width too low").
 3. Do **not** send screenshots or screen recordings of real chats. If a picture is needed, use a
    chat with yourself holding made-up text, or cover names and words first.
-4. Do not send `adb logcat` output unread: it holds other apps' lines. `adb logcat -s zalor:*`
-   keeps only zalor's, which hold no message text.
+4. Do not send `adb logcat` output unread: it holds other apps' lines.
+   `adb logcat -s zalor zalor-bubble zalor-heads zalor-surface zalor-permissions` keeps only
+   zalor's, which hold no message text.
