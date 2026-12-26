@@ -530,6 +530,9 @@ fn find_body(
     if *show_qr {
         my_qr(ui, state);
     }
+    if crate::qr_scan::has_camera() && Button::secondary(t("qr.scan")).show(ui).clicked() {
+        crate::qr_scan::request_camera(ui.ctx());
+    }
     if crate::qr_scan::SCREEN && Button::secondary(t("qr.scan_screen")).show(ui).clicked() {
         crate::qr_scan::request_screen(ui.ctx());
     }

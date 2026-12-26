@@ -135,6 +135,17 @@ public final class MediaBridge {
         }
     }
 
+    /** Whether the open camera has a light. */
+    public synchronized boolean hasTorch() {
+        return camera != null && camera.hasTorch();
+    }
+
+    public synchronized void setTorch(boolean on) {
+        if (camera != null) {
+            camera.torch(on);
+        }
+    }
+
     /** Which cameras there are: 1 front, 2 back, 3 both. */
     public int cameraFacings() {
         return CameraFeed.facings(activity);

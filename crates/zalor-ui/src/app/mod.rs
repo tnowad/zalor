@@ -920,6 +920,7 @@ impl UiApp {
         }
         if self.lock_gate(ui, &mut core) {
             self.call_tools_locked(ui.ctx(), &mut core);
+            self.qr_scan.close_camera();
             // Text read from a picture is not kept behind the lock.
             crate::ocr::clear(ui.ctx());
             // Nothing said before the lock is left to be read behind it.
@@ -1262,6 +1263,7 @@ impl UiApp {
         let _ = core;
         crate::voice::forget();
         crate::msg_select::forget(ctx);
+        self.qr_scan.close_camera();
         self.attach.forget();
         #[cfg(not(target_arch = "wasm32"))]
         self.file_jobs.forget();

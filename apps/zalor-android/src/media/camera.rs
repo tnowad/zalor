@@ -1,7 +1,7 @@
 //! The call's camera: `CameraFeed` (Java, Camera2) passes each picture's planes to the native
 //! method here, which turns them upright for the backend.
 
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jni::EnvUnowned;
@@ -49,6 +49,23 @@ impl Drop for Guard {
     }
 }
 
+/// The next camera is for reading a code: the back one.
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn prefer_back(back: bool) {
+    SCANNING.store(back, Ordering::Relaxed);
+}
+
+pub(super) fn has_torch() -> bool {
+    bridge::call_bool("hasTorch").unwrap_or(false)
+}
+
+pub(super) fn set_torch(on: bool) {
+    if let Err(e) = bridge::call_set("setTorch", on) {
+        log::error!("cannot switch the torch: {e}");
+    }
+}
+
 const FRONT: i32 = 1;
 const BACK: i32 = 2;
 const BACK_NAME: &str = "Back camera";
@@ -72,7 +89,8 @@ pub(super) fn open(frames: Box<dyn FnMut(I420Frame) + Send>, errors: ErrorSink) 
         errors: Arc::new(errors),
     };
     *current() = Some(session.clone());
-    let front = zalor_audio::devices::current().camera.as_deref() != Some(BACK_NAME);
+    let front = !SCANNING.swap(false, Ordering::Relaxed)
+        && zalor_audio::devices::current().camera.as_deref() != Some(BACK_NAME);
     if let Err(e) = bridge::call_with_session_set("startCamera", id, front) {
         (session.errors)(format!("cannot open the camera: {e}"));
     }
