@@ -254,6 +254,13 @@ pub(crate) struct Bridge {
 }
 
 impl Bridge {
+    /// The editor was closed from the other side: the next frame with a field starts it anew.
+    /// The epochs go on, so what it still reports is dropped.
+    pub fn forget(&mut self) {
+        self.session = None;
+        self.inbox.clear();
+    }
+
     pub fn receive(&mut self, message: FromJava) {
         self.inbox.push_back(message);
     }

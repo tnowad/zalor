@@ -32,6 +32,9 @@ interface HeadPanel {
     /** Back: true where it closed something of its own, else the whole panel closes. */
     boolean back();
 
+    /** The system is short of memory. */
+    void trim();
+
     /** The view is gone for good: what it holds is let go. */
     void close();
 }

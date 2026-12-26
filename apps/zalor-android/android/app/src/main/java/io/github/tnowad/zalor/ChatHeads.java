@@ -6,7 +6,7 @@ import android.annotation.TargetApi;
 import android.app.ActivityOptions;
 import android.app.AppOpsManager;
 import android.app.PendingIntent;
-import android.content.ComponentCallbacks;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -46,7 +46,7 @@ import java.util.List;
  *
  * <p>The windows are touched on the main thread only.
  */
-public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks {
+public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
     private static final String TAG = "zalor-heads";
     private static final String PREFERENCES = "chat_heads";
     private static final String ENABLED = "enabled";
@@ -77,7 +77,7 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks {
 
     private static native void nativeAttach(ChatHeads heads);
     private static native void nativeDismissed(String conv);
-    private static native void nativeFront(HeadFiles files);
+    private static native void nativeFront(HeadFiles files, boolean front);
 
     static final class Head {
         final String conv;
@@ -291,9 +291,9 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks {
         }
     }
 
-    /** The panel came to the front with files, or (null) left (platform.rs). */
-    static void front(HeadFiles files) {
-        nativeFront(files);
+    /** The panel with files came to the front, or left (platform.rs). */
+    static void front(HeadFiles files, boolean front) {
+        nativeFront(files, front);
     }
 
     /** A passcode was set, or "Disconnect". */
@@ -773,4 +773,12 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks {
 
     @Override
     public void onLowMemory() {}
+
+    @Override
+    public void onTrimMemory(int level) {
+        // With the panel open there may be no activity to be told.
+        if (opened != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            opened.trim();
+        }
+    }
 }

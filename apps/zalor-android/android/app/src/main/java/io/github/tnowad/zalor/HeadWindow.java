@@ -76,7 +76,6 @@ final class HeadWindow {
     private final HeadPanel panel = new SurfacePanel();
     /** Where the app's file and clipboard actions go while the panel is in front. */
     private final HeadFiles files;
-    private boolean fronted;
     private final Runnable giveUp;
     private final BroadcastReceiver system = new BroadcastReceiver() {
         @Override
@@ -280,6 +279,11 @@ final class HeadWindow {
         }
     }
 
+    /** The system is short of memory. */
+    void trim() {
+        panel.trim();
+    }
+
     void release() {
         if (released) {
             return;
@@ -384,11 +388,7 @@ final class HeadWindow {
     }
 
     private void front(boolean focused) {
-        // Only what this window set is taken back: a bubble has its own.
-        if (focused || fronted) {
-            ChatHeads.front(focused ? files : null);
-            fronted = focused;
-        }
+        ChatHeads.front(files, focused);
         panel.front(focused);
     }
 

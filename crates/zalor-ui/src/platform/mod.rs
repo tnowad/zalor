@@ -356,6 +356,7 @@ pub(crate) fn trim_memory() {
     if let Some(ctx) = waker() {
         crate::media::trim(&ctx);
     }
+    crate::host::trim();
 }
 
 /// Takes `incoming` for the next frame. Callable from any thread; a picture is decoded here, so

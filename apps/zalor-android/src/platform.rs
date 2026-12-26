@@ -129,15 +129,17 @@ fn front() -> std::sync::MutexGuard<'static, Option<(JavaVM, Arc<Global<JObject<
     FRONT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// UI thread: a bubble came to the front with its own `FileActions`, or (null) left.
+/// UI thread: a bubble with its own `FileActions` came to the front, or left. Leaving clears
+/// only its own: the one taking the front may have been set before.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_BubbleActivity_nativeFront<'local>(
     env: EnvUnowned<'local>,
     _class: JClass<'local>,
     files: JObject<'local>,
+    in_front: bool,
 ) {
-    set_front(env, &files);
+    set_front(env, &files, in_front);
 }
 
 /// UI thread: the same for the panel of a chat head, with its `HeadFiles`.
@@ -147,18 +149,26 @@ extern "system" fn Java_io_github_tnowad_zalor_ChatHeads_nativeFront<'local>(
     env: EnvUnowned<'local>,
     _class: JClass<'local>,
     files: JObject<'local>,
+    in_front: bool,
 ) {
-    set_front(env, &files);
+    set_front(env, &files, in_front);
 }
 
-fn set_front<'local>(mut env: EnvUnowned<'local>, files: &JObject<'local>) {
+fn set_front<'local>(mut env: EnvUnowned<'local>, files: &JObject<'local>, in_front: bool) {
     env.with_env(|env| {
-        let next = if files.is_null() {
-            None
+        if in_front {
+            let next = (env.get_java_vm()?, Arc::new(env.new_global_ref(files)?));
+            *front() = Some(next);
         } else {
-            Some((env.get_java_vm()?, Arc::new(env.new_global_ref(files)?)))
-        };
-        *front() = next;
+            let mut held = front();
+            let mine = match held.as_ref() {
+                Some((_, current)) => env.is_same_object(current.as_ref(), files)?,
+                None => false,
+            };
+            if mine {
+                *held = None;
+            }
+        }
         Ok::<_, jni::errors::Error>(())
     })
     .resolve::<zalor_ui::jni_policy::Quiet>();

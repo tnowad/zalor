@@ -97,6 +97,7 @@ pub(crate) struct Session {
     primary: Option<i32>,
     fingers: u32,
     started: Instant,
+    drew_chat: bool,
     told_shown: bool,
     told_close: bool,
 }
@@ -123,6 +124,7 @@ impl Session {
             primary: None,
             fingers: 0,
             started: Instant::now(),
+            drew_chat: false,
             told_shown: false,
             told_close: false,
         }
@@ -222,6 +224,13 @@ impl Session {
         }
     }
 
+    /// The last frame reached the screen.
+    pub(crate) fn presented(&mut self, sink: &mut dyn SurfaceSink) {
+        if self.drew_chat && !std::mem::replace(&mut self.told_shown, true) {
+            sink.shown();
+        }
+    }
+
     /// Whether the surface must close, also while nothing draws it.
     pub(crate) fn check(&mut self, sink: &mut dyn SurfaceSink) {
         if let Some(why) = self.core.blocked().filter(|why| why.closes()) {
@@ -239,6 +248,8 @@ impl Session {
     /// The view left the screen; the session stays for when it is back.
     pub(crate) fn out_of_sight(&mut self) {
         self.core.out_of_sight();
+        // The view empties its editor as it goes.
+        self.ime.forget();
         self.focused = false;
         self.events.clear();
         self.fingers = 0;
@@ -285,14 +296,11 @@ impl Session {
         if let Some(system) = system {
             crate::platform::system_config::follow_font_scale(&self.ctx, system);
         }
-        match shown {
-            Shown::Chat => {
-                if !std::mem::replace(&mut self.told_shown, true) {
-                    sink.shown();
-                }
-            }
-            Shown::Blank(why) if why.closes() => self.close(why, sink),
-            Shown::Blank(_) => {}
+        self.drew_chat = shown == Shown::Chat;
+        if let Shown::Blank(why) = shown
+            && why.closes()
+        {
+            self.close(why, sink);
         }
         self.tell_keyboard(&mut output, sink);
         if self.reading

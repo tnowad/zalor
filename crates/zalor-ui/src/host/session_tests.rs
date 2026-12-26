@@ -70,6 +70,7 @@ fn frames(session: &mut Session, sink: &mut Sink, count: usize) {
     for _ in 0..count {
         let mut output = session.frame(GEOMETRY, 4096, sink);
         output.textures_delta.clear();
+        session.presented(sink);
     }
 }
 
@@ -151,4 +152,53 @@ fn the_first_finger_is_the_pointer_and_a_screen_reader_gets_the_tree() {
     session.input(SurfaceInput::Reader(true));
     frames(&mut session, &mut sink, 2);
     assert!(sink.take().contains(&"tree".to_owned()));
+}
+
+/// The epoch of the last keyboard start in `said`.
+fn started(said: &[String]) -> Option<i32> {
+    said.iter()
+        .rev()
+        .find(|s| s.starts_with("Start"))?
+        .split("epoch: ")
+        .nth(1)?
+        .split(',')
+        .next()?
+        .parse()
+        .ok()
+}
+
+#[test]
+fn a_surface_that_left_the_screen_starts_the_keyboard_anew() {
+    let (mut session, _prefs, mut sink) = session();
+    session.input(SurfaceInput::Focus(true));
+    frames(&mut session, &mut sink, 3);
+    session
+        .ctx()
+        .memory_mut(|m| m.request_focus(crate::composer::input_id()));
+    frames(&mut session, &mut sink, 3);
+    let first = started(&sink.take()).expect("a keyboard");
+    session.input(SurfaceInput::ImeState {
+        epoch: first,
+        text: "hello".to_owned(),
+        start: 5,
+        end: 5,
+    });
+    frames(&mut session, &mut sink, 3);
+    session.out_of_sight();
+    sink.take();
+    session.input(SurfaceInput::Focus(true));
+    frames(&mut session, &mut sink, 3);
+    let said = sink.take();
+    let again = started(&said).unwrap_or_else(|| panic!("no new start: {said:?}"));
+    assert!(again > first);
+    assert!(said.iter().any(|s| s.contains("hello")), "{said:?}");
+    // What the old editor still reports is not taken.
+    session.input(SurfaceInput::ImeState {
+        epoch: first,
+        text: "x".to_owned(),
+        start: 1,
+        end: 1,
+    });
+    frames(&mut session, &mut sink, 3);
+    assert_eq!(session.core().app().composer().typed(&big_conv()), "hello");
 }

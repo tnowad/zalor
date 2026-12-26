@@ -255,6 +255,15 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeClose<'loc
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeTrim<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    host::trim();
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeTouch<'local>(
     _env: EnvUnowned<'local>,
     _class: JClass<'local>,

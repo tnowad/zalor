@@ -54,6 +54,13 @@ final class SurfacePanel implements HeadPanel {
     }
 
     @Override
+    public void trim() {
+        if (chat != null) {
+            chat.trim();
+        }
+    }
+
+    @Override
     public void close() {
         if (chat != null) {
             chat.release();
