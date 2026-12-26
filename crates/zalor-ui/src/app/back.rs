@@ -206,6 +206,7 @@ impl UiApp {
     }
 
     /// Back on a surface: closes `top`. True when it is to be given to what is open as Escape.
+    #[cfg(any(target_os = "android", test))]
     pub(crate) fn surface_back(&mut self, ctx: &egui::Context, top: Layer) -> bool {
         self.close_layer(ctx, top) == Back::Escape
     }
