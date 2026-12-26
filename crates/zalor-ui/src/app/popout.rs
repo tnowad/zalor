@@ -435,6 +435,9 @@ impl UiApp {
         if let Some(other) = self.contacts.dialog(ctx, core) {
             self.surface_want = Some(Want::Chat(other));
         }
+        // The web has no surfaces and no video player.
+        #[cfg(target_arch = "wasm32")]
+        let _ = conv;
         #[cfg(not(target_arch = "wasm32"))]
         if crate::video_viewer::of(conv) {
             self.show_video(ctx, core);
