@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Notifications, the background service and what the system says about the app and the network.
  * One instance per process. Rust (src/notify/) decides what to show and calls in from its own
- * threads; nothing here logs, so no message text reaches logcat. Calls are {@link CallNotify}'s.
+ * threads; nothing here logs, so no message text reaches logcat. Calls are {@link CallNotify}'s, the home
+ * screen {@link HomeSurfaces}'.
  */
 public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String EXTRA_CONV = "io.github.tnowad.zalor.conv";
@@ -66,6 +67,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private final NotificationManager manager;
     /** The notifications and the service of calls. */
     final CallNotify calls;
+    /** The widget and the launcher's shortcuts. */
+    private final HomeSurfaces home;
     private Activity activity;
     private boolean resumed;
     private boolean serviceWanted;
@@ -100,6 +103,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         // Until configure() gives them in the app's language.
         failedText = context.getString(R.string.notify_failed);
         calls = new CallNotify(this, this.context, manager);
+        home = new HomeSurfaces(this, this.context);
     }
 
     /** Null in a process the activity never started: the native library is not loaded then. */
@@ -116,8 +120,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
         instance.activity = activity;
         activity.getApplication().registerActivityLifecycleCallbacks(instance);
-        // Before nativeAttach, which may answer with calls into both.
+        // Before nativeAttach, which may answer with calls into all three.
         instance.calls.attach();
+        instance.home.attach();
         nativeAttach(instance);
         if (first) {
             instance.watchSystem();
@@ -436,32 +441,6 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setContentIntent(PendingIntent.getActivity(context, 0, open,
                         PendingIntent.FLAG_IMMUTABLE))
                 .build());
-    }
-
-    /** What the widget and the launcher show (zalor_ui::home_view); names may be empty. */
-    public void home(String account, String[] hidden, String headline, String[] unread,
-            String[] unreadNames, int[] counts, String[] recent, String[] recentNames,
-            String[] avatars) {
-        SharedPreferences preferences = preferences();
-        String before = preferences.getString("home_account", "");
-        if (!account.equals(before)) {
-            preferences.edit().putString("home_account", account).apply();
-            // Another account, or none: the last one's chats stay nowhere.
-            if (!before.isEmpty()) {
-                cancelAll();
-                Shortcuts.clear(context);
-            }
-        }
-        for (String conv : hidden) {
-            gone(conv);
-        }
-        Shortcuts.forget(context, hidden);
-        ChatsWidget.update(context, headline, unread, unreadNames, counts);
-        if (recent.length == 0) {
-            Shortcuts.clear(context);
-        } else {
-            Shortcuts.set(context, recent, recentNames, avatars);
-        }
     }
 
     /** An automatic backup failed. */

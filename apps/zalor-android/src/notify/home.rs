@@ -1,19 +1,21 @@
 //! What the phone shows of zalor outside the app: the widget and the launcher's shortcuts
-//! (`Notify.home`), and the links that open the app from there or from another app.
+//! (`HomeSurfaces`), and the links that open the app from there or from another app.
 
 use std::time::{Duration, Instant};
 
-use jni::objects::{JClass, JIntArray, JString, JValue};
+use jni::objects::{JClass, JIntArray, JObject, JString, JValue};
 use jni::{EnvUnowned, jni_sig, jni_str};
 use zalor_ui::home_view::{self, Home, HomeChat};
 use zalor_ui::i18n::{t, tf};
 use zalor_ui::notify_rules;
 use zalor_ui::{LaunchIntent, ShellRequest, link_intent};
 
-use super::{call_java, hub, model, strings, with_string};
+use super::{Java, call_on, hub, model, strings, with_string};
 
 #[derive(Default)]
 pub(super) struct State {
+    /// The Java object that fills the widget and the shortcuts.
+    java: Option<Java>,
     /// What the widget and the launcher were last given.
     shown: Option<(Home, String)>,
     /// When that was looked at.
@@ -40,7 +42,7 @@ const HOME_GAP: Duration = Duration::from_secs(2);
 /// Gives the widget and the launcher what they may show now.
 pub(super) fn sync(at_once: bool) {
     // Before the activity's Java side is there, nothing could be given to it.
-    let Some((model, ..)) = model().filter(|_| hub(|h| h.java.is_some())) else {
+    let Some((model, ..)) = model().filter(|_| hub(|h| h.home.java.is_some())) else {
         return;
     };
     let now = Instant::now();
@@ -119,7 +121,7 @@ fn show_home(home: &Home, headline: &str, newly_hidden: &[&str]) {
         .iter()
         .map(|c| picture(c.avatar_url.as_deref()))
         .collect();
-    call_java("home", |env, object| {
+    call_on(hub(|h| h.home.java.clone()), "home", |env, object| {
         let headline = env.new_string(headline)?;
         let unread: Vec<&str> = unread.iter().map(String::as_str).collect();
         let unread = strings(env, &unread)?;
@@ -185,4 +187,19 @@ fn launch_of(link: &str) -> Option<LaunchIntent> {
         return Some(LaunchIntent::NewMessage);
     }
     link_intent(link)
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_HomeSurfaces_nativeAttach<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    object: JObject<'local>,
+) {
+    env.with_env(|env| {
+        let java = Java::new(env, &object)?;
+        hub(|h| h.home.java = Some(java));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }

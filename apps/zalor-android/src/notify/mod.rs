@@ -1,7 +1,7 @@
 //! The Rust side of the Java class `Notify`: which notifications to show (the rules are
 //! `zalor-ui`'s, shared with the desktop), the background service, and what the notification
 //! buttons and the system report back. Nothing here logs message text. Messages are in
-//! `messages`, calls (`CallNotify`) in `calls`, the widget, the shortcuts and links in `home`.
+//! `messages`, calls (`CallNotify`) in `calls`, the widget and the shortcuts (`HomeSurfaces`) and links in `home`.
 
 mod calls;
 mod home;
