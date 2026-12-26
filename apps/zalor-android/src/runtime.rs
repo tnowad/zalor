@@ -247,7 +247,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     }
 
     platform::install();
-    voice_controls::install(app);
+    voice_controls::install();
     check::install();
     guard::install();
     if !live::DEMO {

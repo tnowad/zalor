@@ -9,7 +9,7 @@ use zalor_ui::AndroidApp;
 /// Runs `call` with `ZalorActivity.<holder>()`. Returns `None` if Java threw or JNI failed; the
 /// details, which may quote a path or a link, are not logged.
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(crate) fn with_object<T>(
+fn with_object<T>(
     app: &AndroidApp,
     holder: &str,
     class: &str,
