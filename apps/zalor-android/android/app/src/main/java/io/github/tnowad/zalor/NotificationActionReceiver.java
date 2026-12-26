@@ -22,16 +22,12 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             }
             return;
         }
-        String action = intent.getAction();
-        if (CallPip.ACTION.equals(action)) {
-            CallPip.nativeCallButton(intent.getIntExtra(CallPip.EXTRA_BUTTON, -1));
+        if (CallNotify.received(notify, intent)) {
             return;
         }
+        String action = intent.getAction();
         String conv = intent.getStringExtra(Notify.EXTRA_CONV);
-        if (Notify.ACTION_DECLINE.equals(action)) {
-            Notify.nativeDecline(intent.getIntExtra(Notify.EXTRA_CALL, 0));
-            notify.callOver("", "");
-        } else if (conv == null) {
+        if (conv == null) {
             return;
         } else if (Notify.ACTION_DISMISS.equals(action)) {
             Notify.nativeDismissed(conv);

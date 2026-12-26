@@ -19,7 +19,7 @@ static BACKUPS: OnceLock<AutoBackup> = OnceLock::new();
 pub(crate) fn install(app: &AndroidApp, model: &SharedModel, waker: &Waker) {
     let dirs = Dirs {
         data: zalo_client::session::data_dir().ok(),
-        // Where the accounts' preferences are (notify.rs).
+        // Where the accounts' preferences are (notify/mod.rs).
         config: app.internal_data_path(),
     };
     // "Move to another device": asks before using a network that may cost money.

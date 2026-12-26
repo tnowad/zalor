@@ -45,7 +45,7 @@ Recording and playback can be tried there.
 A call whose app goes to the background keeps its microphone only under a foreground service:
 `CallService`, of type `microphone|camera`, driven by `zalor_backend::call_media::set_hook` and
 by the model (a call that was placed or answered, so that it starts while the app is still in
-front). `Notify.java` starts it only from the foreground and only with the types whose
+front). `CallNotify.java` starts it only from the foreground and only with the types whose
 permission is held (Android 14 throws otherwise), starts it again when a permission is granted
 mid-call, and stops it when the call ends. `phoneCall` as a type would need `MANAGE_OWN_CALLS`
 and the Telecom API. The camera is closed while the activity is paused, so the service does not

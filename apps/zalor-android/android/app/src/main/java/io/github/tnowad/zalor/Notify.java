@@ -17,11 +17,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
-import android.media.AudioAttributes;
-import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -37,8 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Notifications, the background service and what the system says about the app and the network.
- * One instance per process. Rust (src/notify.rs) decides what to show and calls in from its own
- * threads; nothing here logs, so no message text reaches logcat.
+ * One instance per process. Rust (src/notify/) decides what to show and calls in from its own
+ * threads; nothing here logs, so no message text reaches logcat. Calls are {@link CallNotify}'s.
  */
 public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String EXTRA_CONV = "io.github.tnowad.zalor.conv";
@@ -46,27 +43,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String ACTION_REPLY = "reply";
     static final String ACTION_READ = "read";
     static final String ACTION_DISMISS = "dismiss";
-    static final String ACTION_DECLINE = "decline";
-    static final String EXTRA_CALL = "io.github.tnowad.zalor.call";
-    private static final String EXTRA_ANSWER = "io.github.tnowad.zalor.answer";
-    private static final String EXTRA_TOKEN = "io.github.tnowad.zalor.token";
+    static final String EXTRA_TOKEN = "io.github.tnowad.zalor.token";
 
     private static final String CHANNEL_MESSAGES = "messages";
-    private static final String CHANNEL_QUIET = "messages_silent";
+    static final String CHANNEL_QUIET = "messages_silent";
     /** By kind: one-to-one, groups, mentions, the rest (mobile_notify::Channel). */
     private static final String[] MESSAGE_CHANNELS =
             {CHANNEL_MESSAGES, "groups", "mentions", "other"};
-    private static final String CHANNEL_CALLS = "calls";
     static final String CHANNEL_SERVICE = "background";
     private static final String CHANNEL_BACKUP = "backup";
     private static final String GROUP = "messages";
     private static final int ID_MESSAGE = 1;
     private static final int ID_SUMMARY = 2;
-    private static final int ID_CALL = 3;
     static final int ID_SERVICE = 4;
-    static final int ID_CALL_SERVICE = 5;
     private static final int ID_BACKUP = 6;
-    private static final long RING_MS = 60_000;
 
     private static Notify instance;
 
@@ -74,6 +64,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     private final Context context;
     private final NotificationManager manager;
+    /** The notifications and the service of calls. */
+    final CallNotify calls;
     private Activity activity;
     private boolean resumed;
     private boolean serviceWanted;
@@ -82,11 +74,6 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private boolean permissionWanted;
     /** The wish comes from the user turning delivery on. */
     private boolean permissionAgain;
-    private boolean callWanted;
-    private boolean callRunning;
-    private boolean callForeground;
-    /** The service types the running call service was started for. */
-    private int callTypes;
 
     // Set by configure(), in the app's language.
     private String readLabel = "";
@@ -96,18 +83,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private String you = "";
     String serviceText = "";
     private String failedText;
-    private String declineLabel;
-    private String acceptLabel;
-    String inCallText;
 
     private static native void nativeAttach(Notify notify);
     private static native void nativeForeground(boolean foreground);
     private static native void nativeOpen(String conv);
-    private static native void nativeAnswer(int callId);
     static native boolean nativeReply(String conv, String text);
     static native boolean nativeMarkRead(String conv);
     static native void nativeDismissed(String conv);
-    static native void nativeDecline(int callId);
     private static native void nativeNetworkAvailable(long network);
     private static native void nativeNetworkLost(long network);
     private static native void nativeWoke();
@@ -117,9 +99,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         manager = this.context.getSystemService(NotificationManager.class);
         // Until configure() gives them in the app's language.
         failedText = context.getString(R.string.notify_failed);
-        declineLabel = context.getString(R.string.notify_decline);
-        acceptLabel = context.getString(R.string.notify_accept);
-        inCallText = context.getString(R.string.notify_in_call);
+        calls = new CallNotify(this, this.context, manager);
     }
 
     /** Null in a process the activity never started: the native library is not loaded then. */
@@ -136,6 +116,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
         instance.activity = activity;
         activity.getApplication().registerActivityLifecycleCallbacks(instance);
+        // Before nativeAttach, which may answer with calls into both.
+        instance.calls.attach();
         nativeAttach(instance);
         if (first) {
             instance.watchSystem();
@@ -165,14 +147,14 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         // Another app's extras may hold what cannot be unpacked, which throws.
         try {
             conv = intent.getStringExtra(EXTRA_CONV);
-            answer = intent.hasExtra(EXTRA_ANSWER);
+            answer = intent.hasExtra(CallNotify.EXTRA_ANSWER);
             if (conv == null && !answer) {
                 return;
             }
             ours = token(notify.preferences()).equals(intent.getStringExtra(EXTRA_TOKEN));
-            callId = intent.getIntExtra(EXTRA_ANSWER, 0);
+            callId = intent.getIntExtra(CallNotify.EXTRA_ANSWER, 0);
             intent.removeExtra(EXTRA_CONV);
-            intent.removeExtra(EXTRA_ANSWER);
+            intent.removeExtra(CallNotify.EXTRA_ANSWER);
         } catch (RuntimeException e) {
             return;
         }
@@ -180,12 +162,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             nativeOpen(conv);
         }
         if (ours && answer) {
-            nativeAnswer(callId);
+            CallNotify.nativeAnswer(callId);
         }
     }
 
     /** Random, kept in the app's private preferences so that a tap still works after a restart. */
-    private static synchronized String token(SharedPreferences preferences) {
+    static synchronized String token(SharedPreferences preferences) {
         String token = preferences.getString("token", null);
         if (token == null) {
             token = UUID.randomUUID().toString();
@@ -220,7 +202,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     // ---- called from Rust -----------------------------------------------------------------------
 
-    /** labels: messages, quiet, calls, service channel; service text; read; reply; reply hint;
+    /** labels (CallNotify takes its own from them): messages, quiet, calls, service channel; service text; read; reply; reply hint;
      *  lock-screen text; "you"; not sent; decline; answer; call in progress; the channels of
      *  groups, mentions and other notices. */
     public synchronized void configure(String[] labels) {
@@ -231,9 +213,6 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         publicText = labels[8];
         you = labels[9];
         failedText = labels[10];
-        declineLabel = labels[11];
-        acceptLabel = labels[12];
-        inCallText = labels[13];
         // The last four, whatever else the list grows.
         int n = labels.length;
         Permissions.setReasons(labels[n - 4], labels[n - 3], labels[n - 2], labels[n - 1]);
@@ -250,22 +229,15 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         NotificationChannel quiet = new NotificationChannel(
                 CHANNEL_QUIET, labels[1], NotificationManager.IMPORTANCE_DEFAULT);
         quiet.setSound(null, null);
-        NotificationChannel calls = new NotificationChannel(
-                CHANNEL_CALLS, labels[2], NotificationManager.IMPORTANCE_HIGH);
-        Uri ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-        calls.setSound(ring, new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .build());
-        calls.enableVibration(true);
         NotificationChannel service = new NotificationChannel(
                 CHANNEL_SERVICE, labels[3], NotificationManager.IMPORTANCE_LOW);
         service.setShowBadge(false);
         manager.createNotificationChannel(messages);
         manager.createNotificationChannel(quiet);
-        manager.createNotificationChannel(calls);
+        calls.configure(labels);
         manager.createNotificationChannel(service);
         syncService();
-        syncCallService();
+        calls.syncCallService();
     }
 
     /**
@@ -466,55 +438,6 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build());
     }
 
-    public void call(int id, String title, String text, boolean silent) {
-        Notification.Builder builder = base(silent ? CHANNEL_QUIET : CHANNEL_CALLS)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setCategory(Notification.CATEGORY_CALL)
-                .setOngoing(true)
-                .setTimeoutAfter(RING_MS)
-                .setContentIntent(openIntent(null));
-        Intent decline = new Intent(context, NotificationActionReceiver.class)
-                .setAction(ACTION_DECLINE)
-                .putExtra(EXTRA_CALL, id);
-        builder.addAction(new Notification.Action.Builder(null,
-                declineLabel,
-                PendingIntent.getBroadcast(context, id, decline,
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-                .build());
-        // Opens the app, which answers once it is in front: the microphone is only given there.
-        Intent accept = new Intent(context, ZalorActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .setData(Uri.fromParts("zalor-call", Integer.toString(id), null))
-                .putExtra(EXTRA_ANSWER, id)
-                .putExtra(EXTRA_TOKEN, token(preferences()));
-        builder.addAction(new Notification.Action.Builder(null,
-                acceptLabel,
-                PendingIntent.getActivity(context, id, accept,
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-                .build());
-        Notification notification = builder.build();
-        if (!silent) {
-            // Rings until cancelled or timed out.
-            notification.flags |= Notification.FLAG_INSISTENT;
-        }
-        manager.notify(ID_CALL, notification);
-    }
-
-    /** The call stopped ringing; missed is the line to leave behind, or empty. */
-    public void callOver(String title, String missed) {
-        manager.cancel(ID_CALL);
-        if (!missed.isEmpty()) {
-            manager.notify("missed", ID_CALL, base(CHANNEL_QUIET)
-                    .setContentTitle(title)
-                    .setContentText(missed)
-                    .setCategory(Notification.CATEGORY_MISSED_CALL)
-                    .setAutoCancel(true)
-                    .setContentIntent(openIntent(null))
-                    .build());
-        }
-    }
-
     /** What the widget and the launcher show (zalor_ui::home_view); names may be empty. */
     public void home(String account, String[] hidden, String headline, String[] unread,
             String[] unreadNames, int[] counts, String[] recent, String[] recentNames,
@@ -559,56 +482,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         syncService();
     }
 
-    /** The running call, for the picture-in-picture window and its buttons. */
-    public void callState(boolean running, boolean muted, boolean video, boolean cameraOn) {
-        CallPip.set(activity, running, muted, video, cameraOn);
-    }
-
-    public synchronized void callService(boolean wanted) {
-        callWanted = wanted;
-        syncCallService();
-    }
-
-    /** The foreground service types a call may use: those whose permission is held. */
-    static int callServiceTypes(Context context) {
-        int types = 0;
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED) {
-            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-        }
-        if (context.checkSelfPermission(Manifest.permission.CAMERA)
-                == PackageManager.PERMISSION_GRANTED) {
-            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-        }
-        return types;
-    }
-
-    private synchronized void syncCallService() {
-        Intent intent = new Intent(context, CallService.class);
-        int types = callWanted ? callServiceTypes(context) : 0;
-        if (types != 0 && resumed && !serviceText.isEmpty()
-                && (!callRunning || types != callTypes)) {
-            // Android 14 gives these types only to an app in the foreground. A permission
-            // granted mid-call restarts it with the new type, when its dialog closes.
-            context.startForegroundService(intent);
-            callRunning = true;
-            callTypes = types;
-        } else if (!callWanted && callRunning && callForeground) {
-            context.stopService(intent);
-            callRunning = false;
-            callForeground = false;
-        }
-    }
-
-    synchronized void callServiceStarted() {
-        callRunning = true;
-        callForeground = true;
-        syncCallService();
-    }
-
-    synchronized void callServiceStopped() {
-        callRunning = false;
-        callForeground = false;
+    synchronized Activity activity() {
+        return activity;
     }
 
     synchronized boolean resumed() {
@@ -638,7 +513,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     // ---- helpers --------------------------------------------------------------------------------
 
-    private Notification.Builder base(String channel) {
+    Notification.Builder base(String channel) {
         Notification generic = new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("zalor")
@@ -646,7 +521,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build();
         // The lock screen shows names and text only if the user lets it show private content.
         // Ringing shows on the lock screen whatever the settings say: it is answered there.
-        boolean secret = !CHANNEL_CALLS.equals(channel) && !Guard.onLockScreen(context);
+        boolean secret = !CallNotify.CHANNEL_CALLS.equals(channel) && !Guard.onLockScreen(context);
         return new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setVisibility(secret
@@ -718,7 +593,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         serviceForeground = false;
     }
 
-    private SharedPreferences preferences() {
+    SharedPreferences preferences() {
         return context.getSharedPreferences("notify", Context.MODE_PRIVATE);
     }
 
@@ -766,7 +641,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
         nativeForeground(true);
         syncService();
-        syncCallService();
+        calls.syncCallService();
         syncPermission();
     }
 

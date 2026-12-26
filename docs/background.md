@@ -145,7 +145,10 @@ the row, or update it, after thinking through the three columns.
 | `apps/zalor-android/src/alarms.rs` | 1 | Hands the reminder times to the system's alarms | Times only, never words | Emptied with the model: the alarms are cancelled | The alarms stay, to remind while closed | Same |
 | `apps/zalor-android/src/backups.rs` | 1 | Folder picked for backups | Setup, through `AutoBackup::request` | Request dropped: nobody is signed in | - | Bound to the followed sign-in |
 | `apps/zalor-android/src/guard.rs` | 2 | App lock changes | Lock state | Not of an account | - | - |
-| `apps/zalor-android/src/notify.rs` | 14 | Notification buttons, replies, network, wake | Requests to the model | Notifications cancelled (`mobile_notify`); a request for a chat the model no longer has does nothing | Service stopped with the process | Same |
+| `apps/zalor-android/src/notify/mod.rs` | 6 | Attach, foreground, a notification tap, network, wake | Requests to the model | A tap on a chat the model no longer has does nothing | Service stopped with the process | Same |
+| `apps/zalor-android/src/notify/messages.rs` | 3 | Notification reply, mark as read, dismiss | Requests to the model | Notifications cancelled (`mobile_notify`); a request for a chat the model no longer has does nothing | Ends with the process | Same |
+| `apps/zalor-android/src/notify/calls.rs` | 5 | Call notification buttons, picture-in-picture | Call requests to the model | A call the model no longer has does nothing | Call service and ringing stopped | Same |
+| `apps/zalor-android/src/notify/home.rs` | 1 | A link or app shortcut opens the app | A launch request | Kept until someone signs in | Ends with the process | Same |
 | `apps/zalor-android/src/platform.rs` | 8 | Power watcher; picked, shared, pasted and dropped files | Copies in the app cache | Held shares dropped (`follow_account`); copies removed | Copies removed at start | Dropped with the account |
 | `apps/zalor-android/src/voice_controls.rs` | 3 | Media controls of a voice message behind another app, and the thread that follows it | Play, pause and seek in the player | Playback is stopped when the account leaves (`UiApp`) | Ends with the process | Same |
 | `apps/zalor-android/src/media/audio.rs` | 3 | Call audio frames | To the call | Ends with the call | - | - |

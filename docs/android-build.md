@@ -363,7 +363,7 @@ background starts), takes no wake lock and is not restarted after a reboot. It c
 the activity, which owns the connection: swiping zalor away from recents ends delivery. Back on
 the chat list therefore moves the app to the background instead of quitting.
 
-`Notify.java` posts what `apps/zalor-android/src/notify.rs` decides. The rules are
+`Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
 chats, app lock). A change of default network or leaving Doze asks the connection to reconnect
 (`Command::NetworkChanged`). Incoming calls can be accepted or declined from the notification;
@@ -411,7 +411,7 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   `VISIBILITY_SECRET`. A hidden chat is never in the widget or the shortcuts, and hiding one takes
   away its notification, bubble and shortcuts; a pinned shortcut, which an app cannot remove,
   loses the name and picture. Signing out or switching accounts does the same for every chat.
-- **Notifications** (`Notify.java`). Channels: messages, groups, mentions, other, silent, calls,
+- **Notifications** (`Notify.java`, `CallNotify.java`). Channels: messages, groups, mentions, other, silent, calls,
   background, backup. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history

@@ -17,12 +17,12 @@ import java.util.List;
 /**
  * Picture in picture for a running call: the app draws the call into the small window, and the
  * window's buttons (mute, camera, hang up) come back through {@link NotificationActionReceiver}.
- * The Rust side (apps/zalor-android/src/notify.rs) says when there is a call.
+ * The Rust side (apps/zalor-android/src/notify/calls.rs) says when there is a call.
  */
 final class CallPip {
     static final String ACTION = "io.github.tnowad.zalor.CALL_BUTTON";
     static final String EXTRA_BUTTON = "button";
-    /** The buttons, as notify.rs counts them. */
+    /** The buttons, as notify/calls.rs counts them. */
     private static final int MUTE = 0;
     private static final int CAMERA = 1;
     private static final int HANG_UP = 2;
