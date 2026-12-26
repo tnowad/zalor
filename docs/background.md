@@ -187,6 +187,7 @@ the row, or update it, after thinking through the three columns.
 | `crates/zalor-ui/src/platform/android_a11y.rs` | 3 | TalkBack and mouse input from Android | Input to the window; reads only what is drawn | Follows the views | Ends with the process | Same |
 | `crates/zalor-ui/src/platform/android_window.rs` | 8 | Insets, fold, back and low memory from Android | Nothing of an account | - | Ends with the process | - |
 | `crates/zalor-ui/src/stickers/maker/mod.rs` | 1 | Reads a picture for a new sticker | Memory | Dialog dropped: the picture is lost | - | Same |
+| `crates/zalor-ui/src/platform/desktop_mode.rs` | 1 | The system's keyboard shortcut helper asks for the list of keys | Action names and keys | Not of an account | - | - |
 | `crates/zalor-ui/src/platform/android_ime.rs` | 3 | Android text input | Text to the focused field | Fields reset with their views | - | Same |
 | `crates/zalor-ui/src/platform/files/mod.rs` | 1 | Save-as dialog | Path to the model | A request for a file the model no longer has does nothing | - | Same |
 | `crates/zalor-ui/src/platform/files/portal.rs` | 1 | Desktop portal calls (open, print, share) | Hands a file to the system | The click already happened | - | - |
