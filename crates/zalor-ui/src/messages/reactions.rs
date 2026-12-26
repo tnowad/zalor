@@ -135,6 +135,13 @@ pub(crate) fn quick(ctx: &egui::Context) -> String {
         .unwrap_or_else(|| QUICK.to_owned())
 }
 
+/// The user picks `emoji` as the default, as a right click in the picker does.
+#[cfg(test)]
+pub(crate) fn choose_quick(ctx: &egui::Context, emoji: &str) {
+    set_quick(ctx, emoji);
+    ctx.data_mut(|d| d.insert_temp(quick_choice_id(), emoji.to_owned()));
+}
+
 /// A default reaction picked since the last call, for the app to remember.
 pub(crate) fn take_quick_choice(ctx: &egui::Context) -> Option<String> {
     ctx.data_mut(|d| d.remove_temp(quick_choice_id()))

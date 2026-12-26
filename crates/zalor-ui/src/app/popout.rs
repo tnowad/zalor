@@ -321,6 +321,11 @@ impl UiApp {
         self.apply_app_prefs(ctx);
     }
 
+    /// The settings as they are now, changes made on a surface among them.
+    pub(crate) fn app_prefs(&self) -> &crate::app_prefs::AppPrefs {
+        &self.app_prefs
+    }
+
     /// One frame of `conv` on a surface. The caller has checked that it may be shown.
     pub(crate) fn surface_draw(
         &mut self,

@@ -35,6 +35,7 @@
 //! Both are known before anything of the account is drawn, or nothing is. With an app lock set
 //! nothing is offered at all. The platform-free rules are in `core.rs`, tested on the desktop.
 
+mod changes;
 mod core;
 mod prefs;
 #[cfg(any(target_os = "android", test))]
@@ -54,6 +55,7 @@ mod session;
 use std::sync::OnceLock;
 
 pub use self::core::{Blocked, Shown, SurfaceCore};
+pub use changes::SurfaceChange;
 pub use prefs::HostPrefs;
 #[cfg(target_os = "android")]
 pub(crate) use render::set_client;
