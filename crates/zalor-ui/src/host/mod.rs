@@ -9,7 +9,8 @@
 //! view and its natives. The calls, in order:
 //!
 //! 1. `open(conv, account, sink)` gives a handle, or nothing: then show something else (no
-//!    client in the process, the user chose the simple bubble, or the chat may not be shown).
+//!    client in the process, or the chat may not be shown). A bubble asks `simple_bubble()`
+//!    first; other windows do not.
 //!    `account` is whose chat it is, as known where the surface was asked for.
 //! 2. `attach(handle, window, geometry)` when the view has a surface, `resize` when it changes,
 //!    `detach` before it goes (blocks until the window is let go). The chat, its scroll place
@@ -55,7 +56,7 @@ pub use prefs::HostPrefs;
 #[cfg(target_os = "android")]
 pub(crate) use render::set_client;
 #[cfg(target_os = "android")]
-pub use render::{attach, close, detach, input, open, resize};
+pub use render::{attach, close, detach, input, open, resize, simple_bubble};
 #[cfg(target_os = "android")]
 pub use session::{Geometry, KeyboardCommand, SurfaceInput, SurfaceSink};
 #[cfg(target_os = "android")]

@@ -60,6 +60,8 @@ struct Hub {
     /// What the file holds.
     stored: StoredPrefs,
     board: Board,
+    /// Whose messages the board holds: a bubble is opened for this account only.
+    account: Option<String>,
     network: NetworkGate,
     /// Signed in and locked, as last reported.
     watch: Watch,
@@ -344,6 +346,7 @@ impl NoticeSink for Sink {
     fn account_changed(&mut self) {
         hub(|h| {
             h.board = Board::default();
+            h.account = None;
             h.open = None;
             h.transfers = None;
             h.pictures = Pictures::default();

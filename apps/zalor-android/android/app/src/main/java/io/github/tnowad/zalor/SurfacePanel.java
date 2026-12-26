@@ -14,7 +14,7 @@ final class SurfacePanel implements HeadPanel {
     public View open(Context context, String account, String conv, Listener listener) {
         try {
             ZalorSurfaceView view =
-                    new ZalorSurfaceView(context, conv, new ZalorSurfaceView.Listener() {
+                    new ZalorSurfaceView(context, account, conv, new ZalorSurfaceView.Listener() {
                         @Override
                         public void shown() {
                             listener.shown();

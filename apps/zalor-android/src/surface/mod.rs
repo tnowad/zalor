@@ -160,6 +160,15 @@ fn geometry(width: i32, height: i32, density: f32) -> Geometry {
     }
 }
 
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeSimpleBubble<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> bool {
+    host::simple_bubble()
+}
+
 /// 0: not offered; the caller shows something else.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
@@ -168,14 +177,20 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorSurfaceView_nativeOpen<'loca
     _class: JClass<'local>,
     view: JObject<'local>,
     conv: JString<'local>,
+    account: JString<'local>,
 ) -> i64 {
     env.with_env(|env| {
         let conv = conv.try_to_string(env)?;
+        let account = if account.is_null() {
+            None
+        } else {
+            Some(account.try_to_string(env)?)
+        };
         let sink = View {
             vm: env.get_java_vm()?,
             view: env.new_global_ref(&view)?,
         };
-        let id = host::open(&conv, None, Box::new(sink));
+        let id = host::open(&conv, account.as_deref(), Box::new(sink));
         Ok::<_, jni::errors::Error>(id.and_then(|id| i64::try_from(id).ok()).unwrap_or(0))
     })
     .resolve::<Quiet>()
