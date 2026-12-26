@@ -39,9 +39,6 @@ or later, 64-bit ARM), a USB cable.
    rustup target add aarch64-linux-android
    ```
 
-On macOS also `brew install bash` and open a new terminal: the build script fails with
-"unbound variable" on the old bash that macOS ships.
-
 ### Get the code
 
 ```sh
