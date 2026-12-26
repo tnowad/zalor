@@ -4,7 +4,9 @@
 //!   bars and GNOME with the `AppIndicator` extension show it. Without a `StatusNotifierWatcher` (plain
 //!   GNOME, or a panel that is not up yet) the app runs without an icon until one appears;
 //!   close-to-tray is off meanwhile, so the window cannot be lost. A watcher with no host counts
-//!   as none, and a window already hidden is shown again when the last one goes.
+//!   as none, and a window already hidden is shown again when the last one goes. On an X11 session
+//!   with no such host, the icon goes into the `XEmbed` system tray instead (i3bar, Polybar,
+//!   stalonetray), with a menu zalor draws itself; never both.
 //! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
 //!   requires that), with menu events forwarded from its global handler.
 //!
@@ -630,7 +632,9 @@ mod tests {
             settings: SharedSettings::new(crate::settings::Settings::default(), None),
         };
         let presence = TrayPresence::default();
-        let mut tray = start(actions, &presence).expect("the icon waits for a host");
+        // No X display: the SNI side alone, and nothing goes into the user's own X tray.
+        let mut tray =
+            platform::start_with(actions, &presence, None).expect("the icon waits for a host");
         assert!(!presence.get(), "nothing shows it yet");
 
         let has_host = Arc::new(AtomicBool::new(false));
