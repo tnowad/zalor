@@ -1451,7 +1451,9 @@ impl UiApp {
         self.popouts.close_all(&mut self.conversation, &mut core);
         self.chat_list.settle_undo(&mut core);
         self.catch_up.settle(&mut core);
-        core.dispatch(Command::Shutdown);
+        if !crate::platform::detaching() {
+            core.dispatch(Command::Shutdown);
+        }
     }
 }
 

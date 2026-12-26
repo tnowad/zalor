@@ -60,8 +60,8 @@ final class Permissions {
         REASONS.put(android.Manifest.permission.CAMERA, camera);
     }
 
-    static boolean granted(Activity activity, String permission) {
-        return activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    static boolean granted(Context context, String permission) {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     /**
@@ -108,6 +108,22 @@ final class Permissions {
                 show();
             }
         });
+    }
+
+    /** Answers what waits on a destroyed activity with what is allowed now. Main thread only. */
+    static void detach(Activity gone) {
+        List<Ask> dropped = new ArrayList<>();
+        for (int i = QUEUE.size() - 1; i >= 0; i--) {
+            if (QUEUE.get(i).activity == gone) {
+                dropped.add(QUEUE.remove(i));
+            }
+        }
+        for (Ask ask : dropped) {
+            ask.done.accept(granted(gone, ask.permission));
+        }
+        if (!dropped.isEmpty() && !QUEUE.isEmpty()) {
+            show();
+        }
     }
 
     /** A question is on screen or waiting. Main thread only. */

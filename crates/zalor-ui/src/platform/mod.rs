@@ -49,8 +49,9 @@ pub mod outward;
 pub mod resume;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use egui::Context;
 use zalor_model::{ConvId, State};
@@ -291,18 +292,36 @@ impl SentCopies {
     }
 }
 
-static WAKER: OnceLock<Context> = OnceLock::new();
+static WAKER: RwLock<Option<Context>> = RwLock::new(None);
+
+fn waker() -> Option<Context> {
+    WAKER.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Set while Android destroys the activity of a process that goes on: the window closes, the
+/// client behind it stays.
+static DETACHING: AtomicBool = AtomicBool::new(false);
+
+/// The UI's exit that follows is only the window's.
+pub fn set_detaching(on: bool) {
+    DETACHING.store(on, Ordering::SeqCst);
+}
+
+/// Whether the window is closing under a process that goes on.
+pub fn detaching() -> bool {
+    DETACHING.load(Ordering::SeqCst)
+}
 
 /// Call once, so that what arrives from other threads is drawn without waiting for input.
 #[cfg(target_os = "android")]
 pub(crate) fn set_waker(ctx: Context) {
-    let _ = WAKER.set(ctx);
+    *WAKER.write().unwrap_or_else(PoisonError::into_inner) = Some(ctx);
 }
 
 /// Asks for a frame: something arrived. Callable from any thread.
 pub fn wake() {
     crate::diagnostics::vitals::woken();
-    if let Some(ctx) = WAKER.get() {
+    if let Some(ctx) = waker() {
         ctx.request_repaint();
     }
 }
@@ -310,8 +329,8 @@ pub fn wake() {
 /// Gives back the pictures not on screen.
 #[cfg(target_os = "android")]
 pub(crate) fn trim_memory() {
-    if let Some(ctx) = WAKER.get() {
-        crate::media::trim(ctx);
+    if let Some(ctx) = waker() {
+        crate::media::trim(&ctx);
     }
 }
 

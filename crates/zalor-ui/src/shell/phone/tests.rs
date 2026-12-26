@@ -51,3 +51,19 @@ fn a_phone_contact_is_one_line_of_text() {
     assert_eq!(contact_line("", "0900"), "0900");
     assert_eq!(contact_line("0900", "0900"), "0900");
 }
+
+/// The bridge is kept for the life of the process, which outlives activities: what it holds is
+/// the application's context. A kept `AndroidApp` would hold a destroyed activity.
+#[test]
+fn the_android_bridge_keeps_nothing_of_an_activity() {
+    let source = include_str!("../../platform/android_phone.rs");
+    let (before, bridge) = source
+        .split_once("struct Android {")
+        .expect("the bridge is there");
+    let (fields, methods) = bridge.split_once('}').expect("its fields end");
+    assert!(!fields.contains("AndroidApp"), "no activity is kept");
+    // The activity is read once, to get the application's context from it.
+    assert_eq!(before.matches("activity_as_ptr").count(), 0);
+    assert_eq!(methods.matches("activity_as_ptr").count(), 1);
+    assert!(methods.contains("getApplicationContext"));
+}

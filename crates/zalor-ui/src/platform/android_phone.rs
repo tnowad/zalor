@@ -12,58 +12,91 @@ use crate::shell::phone::Bridge;
 const DOCUMENTS: &str = "io.github.tnowad.zalor.ZalorDocuments";
 const CONTACTS: &str = "io.github.tnowad.zalor.PhoneContacts";
 
-/// Wires [`crate::shell::phone`] to the phone.
+/// Wires [`crate::shell::phone`] to the phone. The bridge outlives the activity (the process may
+/// go on without one, or make another), so it takes the application's context here and keeps
+/// nothing of the activity: every call it makes needs a context, not a screen.
 pub(crate) fn install(app: &AndroidApp) {
     let Some(files) = app.internal_data_path() else {
         return;
     };
-    crate::shell::phone::install(Arc::new(Android(app.clone())), &files);
+    let Some(phone) = Android::new(app) else {
+        log::warn!("the phone's own apps are unavailable");
+        return;
+    };
+    crate::shell::phone::install(Arc::new(phone), &files);
 }
 
 #[derive(Clone)]
-struct Android(AndroidApp);
+struct Android {
+    vm: JavaVM,
+    /// The application's context.
+    context: Arc<Global<JObject<'static>>>,
+}
 
 impl Android {
-    /// Runs `call` with the activity and the app's class `name`. False if it failed; the
-    /// details, which may quote a name, are not logged.
     #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+    fn new(app: &AndroidApp) -> Option<Self> {
+        // Safety: the VM pointer is the process's Java VM.
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let context = vm
+            .attach_current_thread(|env| -> jni::errors::Result<_> {
+                let raw: jni::sys::jobject = app.activity_as_ptr().cast();
+                // Safety: the activity is a global reference while `android_main` runs, which
+                // it does here; a cast does not delete it.
+                let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+                let context = env
+                    .call_method(
+                        activity.as_ref(),
+                        jni_str!("getApplicationContext"),
+                        jni_sig!(() -> android.content.Context),
+                        &[],
+                    )?
+                    .l()?;
+                env.new_global_ref(context)
+            })
+            .ok()?;
+        Some(Self {
+            vm,
+            context: Arc::new(context),
+        })
+    }
+
+    /// Runs `call` with the application's context and its class `name`. False if it failed; the
+    /// details, which may quote a name, are not logged.
     fn with_class(
         &self,
         name: &str,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>, &JClass<'_>) -> jni::errors::Result<bool>,
     ) -> bool {
-        // Safety: both pointers come from android-activity, which keeps them (the activity as
-        // a global reference) for as long as the app lives.
-        let vm = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
-        let done = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
-            let raw: jni::sys::jobject = self.0.activity_as_ptr().cast();
-            // Safety: as above.
-            let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
-            // `FindClass` on a thread attached from Rust sees only the system's classes.
-            let loader = env
-                .call_method(
-                    activity.as_ref(),
-                    jni_str!("getClassLoader"),
-                    jni_sig!(() -> java.lang.ClassLoader),
-                    &[],
-                )?
-                .l()?;
-            let name = env.new_string(name)?;
-            let class = env
-                .call_method(
-                    &loader,
-                    jni_str!("loadClass"),
-                    jni_sig!((java.lang.String) -> java.lang.Class),
-                    &[JValue::Object(&name)],
-                )?
-                .l()?;
-            let class = env.cast_local::<JClass>(class)?;
-            let done = call(env, activity.as_ref(), &class);
-            if done.is_err() {
-                env.exception_clear();
-            }
-            done
-        });
+        let done = self
+            .vm
+            .attach_current_thread(|env| -> jni::errors::Result<bool> {
+                let context: &JObject<'_> = self.context.as_ref();
+                // `FindClass` on a thread attached from Rust sees only the system's classes.
+                let loader = env
+                    .call_method(
+                        context,
+                        jni_str!("getClassLoader"),
+                        jni_sig!(() -> java.lang.ClassLoader),
+                        &[],
+                    )?
+                    .l()?;
+                let name = env.new_string(name)?;
+                let class = env
+                    .call_method(
+                        &loader,
+                        jni_str!("loadClass"),
+                        jni_sig!((java.lang.String) -> java.lang.Class),
+                        &[JValue::Object(&name)],
+                    )?
+                    .l()?;
+                let class = env.cast_local::<JClass>(class)?;
+                let done = call(env, context, &class);
+                if done.is_err() {
+                    env.exception_clear();
+                }
+                done
+            });
         done.unwrap_or_else(|_| {
             log::warn!("a phone action failed");
             false
@@ -97,14 +130,14 @@ fn strings<'local>(
 impl Bridge for Android {
     fn documents(&self, on: bool, revoke: Vec<String>) {
         // Order matters: an "off" must not be overtaken by an earlier "on".
-        self.with_class(DOCUMENTS, |env, activity, class| {
+        self.with_class(DOCUMENTS, |env, context, class| {
             let revoke = strings(env, &revoke)?;
             env.call_static_method(
                 class,
                 jni_str!("apply"),
                 jni_sig!("(Landroid/content/Context;Z[Ljava/lang/String;)V"),
                 &[
-                    JValue::Object(activity),
+                    JValue::Object(context),
                     JValue::Bool(on),
                     JValue::Object(&revoke),
                 ],
@@ -115,7 +148,7 @@ impl Bridge for Android {
 
     fn unname_calls(&self, chats: Option<Vec<String>>) {
         self.later(move |this| {
-            this.with_class(CONTACTS, |env, activity, class| {
+            this.with_class(CONTACTS, |env, context, class| {
                 let chats = match &chats {
                     Some(chats) => JObject::from(strings(env, chats)?),
                     None => JObject::null(),
@@ -124,7 +157,7 @@ impl Bridge for Android {
                     class,
                     jni_str!("unname"),
                     jni_sig!("(Landroid/content/Context;[Ljava/lang/String;)V"),
-                    &[JValue::Object(activity), JValue::Object(&chats)],
+                    &[JValue::Object(context), JValue::Object(&chats)],
                 )?;
                 Ok(true)
             });
@@ -132,7 +165,7 @@ impl Bridge for Android {
     }
 
     fn pin_call(&self, conv: &str, name: &str) -> bool {
-        self.with_class(CONTACTS, |env, activity, class| {
+        self.with_class(CONTACTS, |env, context, class| {
             let conv = env.new_string(conv)?;
             let name = env.new_string(name)?;
             env.call_static_method(
@@ -140,7 +173,7 @@ impl Bridge for Android {
                 jni_str!("pinCall"),
                 jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z"),
                 &[
-                    JValue::Object(activity),
+                    JValue::Object(context),
                     JValue::Object(&conv),
                     JValue::Object(&name),
                 ],
@@ -150,7 +183,7 @@ impl Bridge for Android {
     }
 
     fn add_contact(&self, name: &str, phone: &str) -> bool {
-        self.with_class(CONTACTS, |env, activity, class| {
+        self.with_class(CONTACTS, |env, context, class| {
             let name = env.new_string(name)?;
             let phone = env.new_string(phone)?;
             env.call_static_method(
@@ -158,7 +191,7 @@ impl Bridge for Android {
                 jni_str!("add"),
                 jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z"),
                 &[
-                    JValue::Object(activity),
+                    JValue::Object(context),
                     JValue::Object(&name),
                     JValue::Object(&phone),
                 ],
@@ -168,12 +201,12 @@ impl Bridge for Android {
     }
 
     fn pick_contact(&self) -> bool {
-        self.with_class(CONTACTS, |env, activity, class| {
+        self.with_class(CONTACTS, |env, context, class| {
             env.call_static_method(
                 class,
                 jni_str!("pick"),
                 jni_sig!("(Landroid/content/Context;)Z"),
-                &[JValue::Object(activity)],
+                &[JValue::Object(context)],
             )?
             .z()
         })

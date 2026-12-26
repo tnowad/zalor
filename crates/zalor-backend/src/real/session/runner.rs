@@ -43,6 +43,7 @@ impl<P: Platform> Runner<P> {
             sync_task: None,
             temp_key: None,
             calls: None,
+            call_task: None,
             video: zalor_model::VideoFeed::new(),
         }
     }
@@ -107,6 +108,9 @@ impl<P: Platform> Runner<P> {
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
+        // The call task hangs up once `end_session` closed its input; returning now would drop
+        // the runtime with the signal unsent, and the other side would go on ringing.
+        finish(self.call_task.take().into_iter().collect(), QUIT_GRACE).await;
     }
 
     /// Stops the realtime client and the account's background tasks.

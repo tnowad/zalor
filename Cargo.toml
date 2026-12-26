@@ -1,6 +1,8 @@
 [workspace]
 members = ["crates/*", "apps/*"]
 resolver = "3"
+# Vendored crates keep their own manifests (docs/architecture.md, "egui and winit").
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.1-nightly.20261225.2"
@@ -154,4 +156,7 @@ egui-winit = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea6
 egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
 egui_glow = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
+# zalor's one difference from craft-libs' block: a copy of the fork at rev
+# 3fd7ae64762f82a73b78bd24f453f82c4291067d with patch Z1 (vendor/winit/PATCHES.md), until that is in a
+# fork revision to pin.
+winit = { path = "vendor/winit" }

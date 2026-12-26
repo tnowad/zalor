@@ -1,0 +1,127 @@
+//! Whether the process goes on once a window closes, and afterwards while none is open. No
+//! Android in it, so that `tests/lifecycle.rs` runs on the build machine; `runtime.rs` acts on it.
+
+/// What there is to stay for.
+#[derive(Clone, Copy, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "facts about the account, not one state"
+)]
+pub struct Held {
+    pub signed_in: bool,
+    /// The "stay connected" setting, on unless the user turned it off.
+    pub delivery: bool,
+    pub in_call: bool,
+    /// The server ended the session, or the connection was taken over: the account is still
+    /// shown, but nothing more arrives until the user acts in the window.
+    pub revoked: bool,
+}
+
+impl Held {
+    /// Whether the user swiping zalor away leaves it running.
+    fn outlives_a_swipe(self) -> bool {
+        !self.revoked && (self.in_call || (self.delivery && self.signed_in))
+    }
+}
+
+/// How `android_main`'s window came to close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// The app quit, or its window failed, with the activity still there.
+    Quit,
+    /// Android destroyed the activity and will make another: low memory, "Don't keep
+    /// activities".
+    Destroyed,
+    /// The activity finished: swiped from the recent apps, or closed.
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    KeepRunning,
+    EndProcess,
+}
+
+#[expect(clippy::struct_excessive_bools, reason = "four facts, not one state")]
+#[derive(Debug, Default)]
+pub struct Lifecycle {
+    /// The number of the newest window. A new activity can attach before the one before it is
+    /// destroyed, so what closes is named.
+    newest: u64,
+    attached: bool,
+    /// The last window was finished, not only destroyed.
+    finished: bool,
+    signed_in: bool,
+    ending: bool,
+}
+
+impl Lifecycle {
+    pub const fn new() -> Self {
+        Self {
+            newest: 0,
+            attached: false,
+            finished: false,
+            signed_in: false,
+            ending: false,
+        }
+    }
+
+    /// A new activity opens its window. Returns the number to close it with.
+    pub fn attach(&mut self) -> u64 {
+        self.newest += 1;
+        self.attached = true;
+        self.finished = false;
+        self.newest
+    }
+
+    pub fn is_newest(&self, window: u64) -> bool {
+        window == self.newest
+    }
+
+    pub fn closed(&mut self, window: u64, how: Closed, held: Held) -> Next {
+        if self.ending {
+            return Next::EndProcess;
+        }
+        if !self.is_newest(window) {
+            return Next::KeepRunning;
+        }
+        self.attached = false;
+        self.signed_in = held.signed_in;
+        let next = match how {
+            Closed::Quit => Next::EndProcess,
+            // With no window there is nothing to act in.
+            Closed::Destroyed if held.revoked => Next::EndProcess,
+            Closed::Destroyed => Next::KeepRunning,
+            Closed::Finished => {
+                self.finished = true;
+                if held.outlives_a_swipe() {
+                    Next::KeepRunning
+                } else {
+                    Next::EndProcess
+                }
+            }
+        };
+        self.ending = next == Next::EndProcess;
+        next
+    }
+
+    /// Something happened in the model. With no window, signing out or a revoked session ends
+    /// everything, and so does the end of what a swiped-away app stayed for. `EndProcess` is answered once.
+    pub fn changed(&mut self, held: Held) -> Next {
+        let signed_out = self.signed_in && !held.signed_in;
+        self.signed_in = held.signed_in;
+        if self.attached || self.ending {
+            return Next::KeepRunning;
+        }
+        if signed_out || held.revoked || (self.finished && !held.outlives_a_swipe()) {
+            self.ending = true;
+            return Next::EndProcess;
+        }
+        Next::KeepRunning
+    }
+
+    /// The user pressed "Disconnect": whatever closes from now on ends the process.
+    pub fn disconnect(&mut self) {
+        self.ending = true;
+    }
+}

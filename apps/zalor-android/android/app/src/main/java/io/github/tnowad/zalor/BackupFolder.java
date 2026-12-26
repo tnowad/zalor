@@ -32,7 +32,8 @@ public final class BackupFolder {
 
     private static native void nativeFolder(String tree, String name);
 
-    private final Activity activity;
+    /** For the folder picker; {@code null} once destroyed. The rest needs the context only. */
+    private volatile Activity activity;
     private final Context context;
 
     BackupFolder(Activity activity) {
@@ -40,7 +41,16 @@ public final class BackupFolder {
         this.context = activity.getApplicationContext();
     }
 
+    /** The activity is destroyed; the folder goes on being written. */
+    void detach() {
+        activity = null;
+    }
+
     public void choose() {
+        Activity activity = this.activity;
+        if (activity == null) {
+            return;
+        }
         activity.runOnUiThread(() -> {
             try {
                 // Picking a folder is part of using zalor: a running call stays full screen.

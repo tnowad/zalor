@@ -24,6 +24,7 @@ import android.widget.Toast;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * The audio of one call: communication mode, audio focus, routing, the platform's echo canceller,
@@ -43,7 +44,9 @@ final class CallAudio {
     private static native void nativeError(long session, String message);
 
     final long session;
-    private final Activity activity;
+    private final Context context;
+    /** The activity that shows, or none: the call goes on without. */
+    private final Supplier<Activity> shown;
     private final AudioManager audio;
     private final PowerManager.WakeLock proximity;
     private volatile boolean running;
@@ -74,12 +77,13 @@ final class CallAudio {
     /** Whether the user may be asked for the microphone. */
     private final boolean ask;
 
-    CallAudio(Activity activity, long session, boolean ask) {
+    CallAudio(Context context, Supplier<Activity> shown, long session, boolean ask) {
         this.ask = ask;
-        this.activity = activity;
+        this.context = context;
+        this.shown = shown;
         this.session = session;
-        audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
-        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         proximity = power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
                 ? power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "zalor:call")
                 : null;
@@ -94,8 +98,7 @@ final class CallAudio {
         audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
         audio.registerAudioDeviceCallback(devices, new Handler(Looper.getMainLooper()));
         route();
-        activity.runOnUiThread(
-                () -> activity.setVolumeControlStream(AudioManager.STREAM_VOICE_CALL));
+        volumeKeys(AudioManager.STREAM_VOICE_CALL);
         playback = new Thread(this::play, "zalor-call-playback");
         capture = new Thread(this::record, "zalor-call-capture");
         playback.start();
@@ -123,8 +126,21 @@ final class CallAudio {
             audio.setMode(AudioManager.MODE_NORMAL);
             audio.abandonAudioFocusRequest(focus);
         }
-        activity.runOnUiThread(() ->
-                activity.setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE));
+        volumeKeys(AudioManager.USE_DEFAULT_STREAM_TYPE);
+    }
+
+    /** A new activity shows while the call runs. */
+    synchronized void shown() {
+        if (running) {
+            volumeKeys(AudioManager.STREAM_VOICE_CALL);
+        }
+    }
+
+    private void volumeKeys(int stream) {
+        Activity activity = shown.get();
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.setVolumeControlStream(stream));
+        }
     }
 
     private static void join(Thread thread) {
@@ -189,8 +205,8 @@ final class CallAudio {
             int words = earpiece && !Boolean.TRUE.equals(speakerChoice)
                     ? R.string.call_headset_gone_earpiece
                     : R.string.call_headset_gone_speaker;
-            activity.runOnUiThread(
-                    () -> Toast.makeText(activity, words, Toast.LENGTH_LONG).show());
+            new Handler(Looper.getMainLooper()).post(
+                    () -> Toast.makeText(context, words, Toast.LENGTH_LONG).show());
         }
         hadHeadset = external;
         // A tablet has no earpiece.
@@ -293,11 +309,12 @@ final class CallAudio {
 
     /** Waits for the user when the microphone is not yet allowed. */
     private boolean microphoneAllowed() {
-        if (Permissions.granted(activity, Manifest.permission.RECORD_AUDIO)) {
+        if (Permissions.granted(context, Manifest.permission.RECORD_AUDIO)) {
             return true;
         }
-        if (!ask) {
-            return false; // refused earlier in this call
+        Activity activity = shown.get();
+        if (!ask || activity == null) {
+            return false; // refused earlier in this call, or nobody to ask
         }
         CountDownLatch answered = new CountDownLatch(1);
         Permissions.request(
@@ -309,14 +326,14 @@ final class CallAudio {
         } catch (InterruptedException e) {
             return false;
         }
-        return Permissions.granted(activity, Manifest.permission.RECORD_AUDIO);
+        return Permissions.granted(context, Manifest.permission.RECORD_AUDIO);
     }
 
     /** Waits for the microphone to be allowed in the system's settings; false: the call ended. */
     private boolean allowedLater() {
         try {
             while (running
-                    && !Permissions.granted(activity, Manifest.permission.RECORD_AUDIO)) {
+                    && !Permissions.granted(context, Manifest.permission.RECORD_AUDIO)) {
                 Thread.sleep(500);
             }
         } catch (InterruptedException e) {
