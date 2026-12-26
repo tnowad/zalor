@@ -912,6 +912,25 @@ fn back_asks_about_a_kept_recording_while_a_call_runs() {
 }
 
 #[test]
+fn a_preview_of_a_kept_recording_is_sound_and_can_be_silenced() {
+    says_unlocked();
+    let (model, _commands) = model();
+    let mut surface = surface(&model, &published(&AppPrefs::default()));
+    surface.settled();
+    assert!(!surface.core.sounds());
+    let composer = surface.core.app().composer_mut();
+    composer.click_record_for_test(&big_conv());
+    composer.play_preview_for_test();
+    assert!(surface.core.sounds());
+    surface.core.silence();
+    assert!(!surface.core.sounds());
+    assert!(
+        surface.core.app().composer_mut().has_recording(),
+        "the recording is kept"
+    );
+}
+
+#[test]
 fn a_call_stops_the_preview_of_a_kept_recording() {
     says_unlocked();
     let (model, _commands) = model();
