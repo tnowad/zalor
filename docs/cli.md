@@ -43,6 +43,9 @@ the synced history and the downloaded files, and connect only with `--online`. `
 their PIN is given (`--hidden-pin` or `ZALOR_HIDDEN_PIN`, with `--online`); while it is not
 known which chats are hidden, none is shown.
 
+**Status bars.** `zalor bar` gives the running app's unread count to Waybar, Polybar, i3blocks and
+scripts, without a network connection ([bars.md](bars.md)).
+
 **Scripts.** `--json` documents are versioned ([export.md](export.md)). Exit codes: 0 done,
 1 failed, 2 wrong arguments, 3 session expired, 4 not logged in, 5 nothing matched, 6 nothing
 on this device (`--online` would ask Zalo), 7 hidden chat, 130 cancelled.

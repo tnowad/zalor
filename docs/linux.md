@@ -2,7 +2,8 @@
 
 zalor runs the same way under any init system. Everything below is found at run time from the
 environment and the buses. Nothing depends on systemd being PID 1, and anything that is missing
-is simply skipped.
+is simply skipped. The unread count for status bars (Waybar, Polybar, i3blocks) is in
+[bars.md](bars.md).
 
 | What | Where it comes from | Without it |
 | --- | --- | --- |
