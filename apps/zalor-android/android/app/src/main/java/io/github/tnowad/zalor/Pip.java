@@ -7,6 +7,7 @@ import android.app.RemoteAction;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Rect;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.util.Rational;
@@ -45,6 +46,42 @@ final class Pip {
     /** The activity whose window floats. */
     static synchronized void attach(Activity activity) {
         main = new WeakReference<>(activity);
+        // The source rectangle follows the window: rotation, split screen, a fold.
+        activity.getWindow().getDecorView().addOnLayoutChangeListener(
+                (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    boolean moved = right - left != oldRight - oldLeft
+                            || bottom - top != oldBottom - oldTop;
+                    if (moved) {
+                        resized(activity);
+                    }
+                });
+    }
+
+    private static synchronized void resized(Activity activity) {
+        if (call && supported(activity) && !activity.isInPictureInPictureMode()) {
+            activity.setPictureInPictureParams(params(activity));
+        }
+    }
+
+    /**
+     * The part of the window the small one grows out of: the middle of it, in its shape, so
+     * that the move crops and does not stretch. Null before the window has a size.
+     */
+    private static Rect source(Activity activity, Rational shape) {
+        Rect window = new Rect();
+        if (!activity.getWindow().getDecorView().getGlobalVisibleRect(window)) {
+            return null;
+        }
+        int width = window.width();
+        int height = window.height();
+        if (width * shape.getDenominator() > height * shape.getNumerator()) {
+            width = height * shape.getNumerator() / shape.getDenominator();
+        } else {
+            height = width * shape.getDenominator() / shape.getNumerator();
+        }
+        int left = window.centerX() - width / 2;
+        int top = window.centerY() - height / 2;
+        return new Rect(left, top, left + width, top + height);
     }
 
     /** The call as it is now; {@code floating}: one runs and may float. */
@@ -104,8 +141,10 @@ final class Pip {
                     cameraOn ? R.string.call_camera_off : R.string.call_camera_on));
         }
         actions.add(action(activity, HANG_UP, R.drawable.ic_call_end, R.string.call_hang_up));
+        Rational shape = video ? new Rational(3, 4) : new Rational(16, 9);
         PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
-                .setAspectRatio(video ? new Rational(3, 4) : new Rational(16, 9))
+                .setAspectRatio(shape)
+                .setSourceRectHint(source(activity, shape))
                 .setActions(actions);
         if (Build.VERSION.SDK_INT >= 31) {
             builder.setAutoEnterEnabled(call);

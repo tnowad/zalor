@@ -28,6 +28,35 @@ pub fn caller(name: &str, hidden: bool, locked: bool) -> Caller {
     }
 }
 
+/// Where a call's name would show on the phone itself, past [`caller`]'s rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The ringing notification, which is also the heads-up over another app.
+    Notification,
+    /// The call screen, which opens over the lock screen.
+    Screen,
+}
+
+/// The phone and the two settings that decide whether a call is named on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Phone {
+    /// The lock screen is up.
+    pub locked: bool,
+    /// zalor has a passcode (the app lock).
+    pub passcode: bool,
+    /// "Show on the lock screen" is on.
+    pub shown_on_lock_screen: bool,
+}
+
+/// Whether `surface` may name the caller and show their picture. A locked phone does so only
+/// with "Show on the lock screen" on and no passcode. With a passcode the call screen never
+/// does; the heads-up on an unlocked phone still does.
+#[must_use]
+pub fn named(surface: Surface, phone: Phone) -> bool {
+    let on_locked = phone.shown_on_lock_screen && !phone.passcode;
+    (!phone.locked || on_locked) && (surface == Surface::Notification || !phone.passcode)
+}
+
 /// A button of a call notification or of picture in picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -122,6 +151,25 @@ mod tests {
             assert_eq!((shown.name.as_str(), shown.reachable), ("Zalo", false));
         }
         assert_eq!(caller("", false, false).name, "Zalo");
+    }
+
+    #[test]
+    fn a_locked_phone_names_the_caller_only_if_the_settings_let_it() {
+        let phone = |locked, passcode, shown_on_lock_screen| Phone {
+            locked,
+            passcode,
+            shown_on_lock_screen,
+        };
+        for surface in [Surface::Notification, Surface::Screen] {
+            assert!(named(surface, phone(true, false, true)));
+            assert!(!named(surface, phone(true, false, false)));
+            assert!(!named(surface, phone(true, true, true)));
+            // The setting is about the lock screen only.
+            assert!(named(surface, phone(false, false, false)));
+        }
+        // With a passcode the screen names nobody even on an unlocked phone.
+        assert!(!named(Surface::Screen, phone(false, true, true)));
+        assert!(named(Surface::Notification, phone(false, true, true)));
     }
 
     #[test]

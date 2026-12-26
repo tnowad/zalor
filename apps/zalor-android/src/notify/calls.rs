@@ -9,7 +9,7 @@ use std::time::Instant;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{Env, EnvUnowned, jni_sig, jni_str};
 use zalor_model::{CallPhase, ConvId, State as ModelState};
-use zalor_ui::call_surface::{self, Button, Caller};
+use zalor_ui::call_surface::{self, Button, Caller, Phone, Surface};
 use zalor_ui::i18n::t;
 use zalor_ui::mobile_notify;
 use zalor_ui::notify_rules::{self, Rules};
@@ -722,6 +722,33 @@ extern "system" fn Java_io_github_tnowad_zalor_CallNotify_nativeCallBack<'local>
         });
         answer_if_ready();
     });
+}
+
+/// `call_surface::named`, with what Java knows of the phone.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_CallNotify_nativeNamed<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    screen: bool,
+    locked: bool,
+    passcode: bool,
+    shown_on_lock_screen: bool,
+) -> bool {
+    let surface = if screen {
+        Surface::Screen
+    } else {
+        Surface::Notification
+    };
+    call_surface::named(
+        surface,
+        Phone {
+            locked,
+            passcode,
+            // Guard.onLockScreen already counts the passcode in.
+            shown_on_lock_screen,
+        },
+    )
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

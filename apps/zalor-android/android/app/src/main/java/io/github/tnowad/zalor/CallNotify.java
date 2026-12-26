@@ -3,6 +3,7 @@ package io.github.tnowad.zalor;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -100,6 +101,8 @@ public final class CallNotify {
     private Ongoing ongoing;
     private String[] words;
     private IncomingCallActivity screen;
+    /** The ringing call whose sound the user stopped. */
+    private int silenced;
 
     // Set by configure(), in the app's language.
     private String inCallText;
@@ -111,6 +114,8 @@ public final class CallNotify {
     static native void nativeDecline(int callId);
     private static native void nativeCallBack(String conv, boolean video);
     static native boolean nativeAppLocked();
+    private static native boolean nativeNamed(
+            boolean screen, boolean locked, boolean passcode, boolean onLockScreen);
 
     CallNotify(Notify notify, Context context, NotificationManager manager) {
         this.notify = notify;
@@ -218,12 +223,7 @@ public final class CallNotify {
         synchronized (notify) {
             ringing = call;
         }
-        try {
-            manager.notify(ID_CALL, ringingNotification(call, Build.VERSION.SDK_INT >= 31));
-        } catch (RuntimeException e) {
-            // A phone that will not take the call style here still has to ring.
-            manager.notify(ID_CALL, ringingNotification(call, false));
-        }
+        postRinging(call);
         refreshScreen();
     }
 
@@ -333,6 +333,27 @@ public final class CallNotify {
 
     // ---- for the call screen and the service ----------------------------------------------------
 
+    /**
+     * Whether a call may be named on this phone now, on the call screen ({@code onScreen}) or
+     * in the ringing notification (zalor_ui::call_surface).
+     */
+    boolean named(boolean onScreen) {
+        boolean locked = context.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        return nativeNamed(onScreen, locked, Guard.locks(context), Guard.onLockScreen(context));
+    }
+
+    /** Stops the ringtone and vibration; the call goes on ringing on screen. */
+    void silence() {
+        Ringing call = ringing();
+        if (call == null || call.silent || silenced == call.id) {
+            return;
+        }
+        silenced = call.id;
+        // A new quiet one in its place: what was insistent stops with the old.
+        manager.cancel(ID_CALL);
+        postRinging(call);
+    }
+
     Ringing ringing() {
         synchronized (notify) {
             return ringing;
@@ -395,6 +416,15 @@ public final class CallNotify {
 
     // ---- notifications --------------------------------------------------------------------------
 
+    private void postRinging(Ringing call) {
+        try {
+            manager.notify(ID_CALL, ringingNotification(call, Build.VERSION.SDK_INT >= 31));
+        } catch (RuntimeException e) {
+            // A phone that will not take the call style here still has to ring.
+            manager.notify(ID_CALL, ringingNotification(call, false));
+        }
+    }
+
     private Notification.Action action(int word, PendingIntent intent) {
         return new Notification.Action.Builder((Icon) null, word(word), intent).build();
     }
@@ -436,10 +466,14 @@ public final class CallNotify {
 
     private Notification ringingNotification(Ringing call, boolean styled) {
         PendingIntent screenIntent = callScreen(call.id, false, call.video);
+        boolean silent = call.silent || silenced == call.id;
+        boolean named = named(false);
+        String name = named ? call.name : "Zalo";
+        String avatar = named ? call.avatar : "";
         Notification.Builder builder =
-                notify.base(call.silent ? CHANNEL_CALLS_QUIET : CHANNEL_CALLS)
+                notify.base(silent ? CHANNEL_CALLS_QUIET : CHANNEL_CALLS)
                         .setVisibility(Notification.VISIBILITY_PRIVATE)
-                        .setContentTitle(call.name)
+                        .setContentTitle(name)
                         .setContentText(call.text)
                         .setCategory(Notification.CATEGORY_CALL)
                         .setOngoing(true)
@@ -455,7 +489,7 @@ public final class CallNotify {
         PendingIntent answered = callScreen(call.id, true, call.video);
         if (styled && Build.VERSION.SDK_INT >= 31) {
             builder.setStyle(Notification.CallStyle
-                    .forIncomingCall(person(call.name, call.avatar), declined, answered)
+                    .forIncomingCall(person(name, avatar), declined, answered)
                     .setIsVideo(call.video));
         } else {
             builder.addAction(action(DECLINE, declined));
@@ -465,7 +499,7 @@ public final class CallNotify {
             builder.addAction(action(ANSWER_NO_CAMERA, callScreen(call.id, true, false)));
         }
         Notification notification = builder.build();
-        if (!call.silent) {
+        if (!silent) {
             // Rings until cancelled or timed out.
             notification.flags |= Notification.FLAG_INSISTENT;
         }
@@ -562,11 +596,19 @@ public final class CallNotify {
         return types;
     }
 
+    /**
+     * A zalor screen is visible, so Android lets the call's service start with the microphone
+     * and camera types. The one place that asks: the call screen counts as much as the app.
+     */
+    private boolean screenVisible() {
+        return notify.resumed();
+    }
+
     void syncCallService() {
         synchronized (notify) {
             Intent intent = new Intent(context, CallService.class);
             int types = callWanted ? callServiceTypes(context) : 0;
-            if (types != 0 && notify.resumed() && !notify.serviceText.isEmpty()
+            if (types != 0 && screenVisible() && !notify.serviceText.isEmpty()
                     && (!callRunning || types != callTypes)) {
                 // Android 14 gives these types only to an app in the foreground. A permission
                 // granted mid-call restarts it with the new type, when its dialog closes.

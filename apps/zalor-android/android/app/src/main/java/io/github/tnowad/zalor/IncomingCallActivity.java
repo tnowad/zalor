@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
@@ -28,8 +29,9 @@ import android.widget.TextView;
 /**
  * The call screen of plain views, over the lock screen: a ringing call to answer, decline or
  * write to, and once answered the call's mute, loudspeaker and hang up. It draws no chat, so it
- * needs neither the device unlocked nor the app lock opened; with a passcode, or a locked
- * phone, it names nobody. Its words and state come from {@link CallNotify}.
+ * needs neither the device unlocked nor the app lock opened; with a passcode, or on a locked
+ * phone with "Show on the lock screen" off, it names nobody. Its words and state come from
+ * {@link CallNotify}.
  */
 public final class IncomingCallActivity extends Activity {
     static final String EXTRA_ANSWER_NOW = "answer_now";
@@ -81,6 +83,27 @@ public final class IncomingCallActivity extends Activity {
         }
     }
 
+    /** Visible: the call's service may start (CallNotify.screenVisible). */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (calls != null) {
+            calls.syncCallService();
+        }
+    }
+
+    /** A volume key while it rings stops the sound, as on the phone's own call screen. */
+    @Override
+    public boolean onKeyDown(int key, KeyEvent event) {
+        if (calls != null && calls.ringing() != null
+                && (key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP
+                        || key == KeyEvent.KEYCODE_VOLUME_MUTE)) {
+            calls.silence();
+            return true;
+        }
+        return super.onKeyDown(key, event);
+    }
+
     @Override
     protected void onDestroy() {
         main.removeCallbacks(rungOut);
@@ -120,10 +143,6 @@ public final class IncomingCallActivity extends Activity {
     /** No word came that the call is over. */
     private void rungOut() {
         finishAndRemoveTask();
-    }
-
-    private boolean nameless() {
-        return Guard.locks(this) || keyguard.isDeviceLocked();
     }
 
     private void incoming(CallNotify.Ringing call) {
@@ -193,6 +212,10 @@ public final class IncomingCallActivity extends Activity {
         }
         answering = true;
         Permissions.request(this, Manifest.permission.RECORD_AUDIO, microphone -> {
+            if (!microphone) {
+                // The call's audio would ask again as it starts.
+                Permissions.refusedJustNow(Manifest.permission.RECORD_AUDIO);
+            }
             if (video) {
                 Permissions.request(this, Manifest.permission.CAMERA,
                         allowed -> accept(id, allowed));
@@ -251,7 +274,7 @@ public final class IncomingCallActivity extends Activity {
         column.setGravity(Gravity.CENTER_HORIZONTAL);
         column.setPadding(dp(24), dp(48), dp(24), dp(32));
         scroll.addView(column);
-        boolean nameless = nameless();
+        boolean nameless = !calls.named(true);
         Bitmap picture = nameless ? null : Shortcuts.picture(avatar);
         if (picture != null) {
             ImageView view = new ImageView(this);
