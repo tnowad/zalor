@@ -58,6 +58,8 @@ public final class HomeSurfaces {
     private final Context context;
     /** What the launcher's recent chats were set from. */
     private String shortcuts;
+    /** The account whose arrival already cancelled the last one's notifications. */
+    private String cancelledFor;
 
     private static native void nativeAttach(HomeSurfaces surfaces);
     private static native void nativeSnooze(long until);
@@ -164,13 +166,16 @@ public final class HomeSurfaces {
 
     // ---- called from Rust -----------------------------------------------------------------------
 
-    /** What the home screen shows from now on (src/notify/home.rs, payload). */
-    public synchronized void home(String json) {
+    /**
+     * What the home screen shows from now on (src/notify/home.rs, payload). False while a name
+     * it should have taken off may still be there: Rust gives the same again.
+     */
+    public synchronized boolean home(String json) {
         JSONObject data;
         try {
             data = new JSONObject(json);
         } catch (JSONException e) {
-            return;
+            return true;
         }
         String account = data.optString("account");
         SharedPreferences preferences = notify.preferences();
@@ -197,41 +202,48 @@ public final class HomeSurfaces {
         // commit, not apply: the process may exit right after this, and a write still queued
         // would leave the names on the next drawing. Never on the main thread: Rust calls.
         editor.commit();
+        boolean done = true;
         if (left) {
-            notify.cancelAll();
-            Shortcuts.clear(context);
+            // Once: this is given again while the shortcuts are refused.
+            if (!account.equals(cancelledFor)) {
+                notify.cancelAll();
+                cancelledFor = account;
+            }
+            done = Shortcuts.clear(context);
             shortcuts = null;
         }
         for (String conv : hidden) {
             notify.gone(conv);
         }
-        Shortcuts.forget(context, hidden);
+        done &= Shortcuts.forget(context, hidden);
         ChatsWidget.update(context);
         ChatWidget.update(context);
-        recent(data);
-        placed(data);
+        done &= recent(data);
+        done &= placed(data);
         // Last: until the old account's things are gone, the next call takes them down again.
-        if (!account.equals(before)) {
+        if (done && !account.equals(before)) {
             preferences.edit().putString("home_account", account).commit();
+            cancelledFor = null;
         }
+        return done;
     }
 
-    private void recent(JSONObject data) {
+    private boolean recent(JSONObject data) {
         JSONArray recent = data.optJSONArray("recent");
         String now = String.valueOf(recent) + data.optJSONObject("words");
         if (now.equals(shortcuts)) {
-            return;
+            return true;
         }
-        if (recent == null || recent.length() == 0) {
-            Shortcuts.clear(context);
-            shortcuts = now;
-        } else if (Shortcuts.set(context, data)) {
+        boolean done = recent == null || recent.length() == 0
+                ? Shortcuts.clear(context) : Shortcuts.set(context, data);
+        if (done) {
             shortcuts = now;
         }
+        return done;
     }
 
     /** The pinned shortcuts follow their chats' names, and lose them when Rust names none. */
-    private void placed(JSONObject data) {
+    private boolean placed(JSONObject data) {
         List<String> gone = new ArrayList<>();
         for (String conv : strings(data.optJSONArray("asked"))) {
             JSONObject chat = chat(data, "placed", conv);
@@ -241,7 +253,7 @@ public final class HomeSurfaces {
                 Shortcuts.rename(context, chat);
             }
         }
-        Shortcuts.unname(context, gone);
+        return Shortcuts.unname(context, gone);
     }
 
     /** What this side keeps and can do (src/notify/home.rs, phone_state). */

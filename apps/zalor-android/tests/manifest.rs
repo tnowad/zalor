@@ -129,8 +129,8 @@ fn what_clears_the_home_screen_is_written_at_once() {
     let java =
         include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
     let home = java
-        .split_once("public synchronized void home(String json)")
-        .and_then(|(_, rest)| rest.split_once("private void recent("))
+        .split_once("public synchronized boolean home(String json)")
+        .and_then(|(_, rest)| rest.split_once("private boolean recent("))
         .map(|(inside, _)| inside)
         .expect("HomeSurfaces.home");
     assert!(!home.contains(".apply()"));
@@ -140,4 +140,15 @@ fn what_clears_the_home_screen_is_written_at_once() {
         .expect("the account");
     assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
     assert!(home.find("placed(data)").expect("placed") < owner);
+}
+
+/// The system refuses to change pinned shortcuts too often: a refusal is not taken for done.
+#[test]
+fn a_refused_shortcut_change_is_not_taken_for_done() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Shortcuts.java");
+    assert!(java.contains("return shortcuts.isEmpty() || manager.updateShortcuts(shortcuts);"));
+    assert!(java.contains("static boolean unname("));
+    let home =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    assert!(home.contains("if (done && !account.equals(before))"));
 }
