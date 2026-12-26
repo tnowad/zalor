@@ -121,3 +121,23 @@ fn what_the_system_binds_is_guarded_by_its_permission() {
         assert!(tag.contains(&guarded), "{name}");
     }
 }
+
+/// The process may exit as soon as a sign-out is handled: what takes names off the home screen
+/// is on disk before that, and whose they were is noted only once they are gone.
+#[test]
+fn what_clears_the_home_screen_is_written_at_once() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let home = java
+        .split_once("public synchronized void home(String json)")
+        .and_then(|(_, rest)| rest.split_once("private void recent("))
+        .map(|(inside, _)| inside)
+        .expect("HomeSurfaces.home");
+    assert!(!home.contains(".apply()"));
+    let data = home.find("editor.commit()").expect("the data");
+    let owner = home
+        .find(r#"putString("home_account""#)
+        .expect("the account");
+    assert!(data < home.find("Shortcuts.clear").expect("clear") && data < owner);
+    assert!(home.find("placed(data)").expect("placed") < owner);
+}
