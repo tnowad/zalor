@@ -3,17 +3,22 @@
 //!
 //! - Collapsed: a chat icon, "Message" with the sender and one line of the newest pin, and on
 //!   the right a "+N" toggle when more are pinned and a menu with Unpin.
+//! - A pinned photo, GIF or video shows a small picture before its line, as on PC.
+//! - A pinned poll or note shows its question or text, and who created it.
 //! - Expanded: every pin as a row (sender, one line, Unpin); a "Collapse" link closes it.
 //! - Clicking a pin asks to jump to the message ([`PinAction::Open`]); the log scrolls to it, or
-//!   shows the pin's own copy when the message is not loaded.
+//!   shows the pin's own copy when the message is not loaded. A tap on the picture of a pinned
+//!   photo in that copy opens it in the picture viewer.
 
 use crate::i18n::{t, tf};
 use crate::tokens::{pad, text};
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, Sense, Ui, vec2};
-use zalor_model::{ConvId, MsgId, PinnedMessage, State};
+use zalor_model::{ConvId, MsgId, PinPicture, PinnedMessage, State, topic_pin};
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
+use crate::image_viewer::{self, ViewerItem};
+use crate::message_parts::{file_name_of, paint_cover};
 use crate::tokens::{size, space};
 use crate::{icons, input_mode, theme};
 
@@ -27,6 +32,10 @@ pub enum PinAction {
     ToTop(MsgId),
 }
 
+/// The side of a pin row's picture (PC: 18 px).
+const ROW_PICTURE: f32 = 18.0;
+/// The tallest a picture is in the pin's copy.
+const COPY_PICTURE: f32 = 240.0;
 /// The height of one pin row.
 pub const ROW_HEIGHT: f32 = 50.0;
 /// The card's corner radius.
@@ -182,7 +191,11 @@ fn pin_row(
         } else {
             0.0
         };
-    paint_pin_text(&painter, p, state, pin, rect, buttons);
+    if topic_pin(&pin.msg).is_some() {
+        paint_topic_text(ui, &painter, state, conv, pin, rect, buttons);
+    } else {
+        paint_pin_text(ui, &painter, state, pin, rect, buttons);
+    }
 
     // The buttons on the right, right to left: the menu, then the "+N" toggle.
     let busy = state.pins(conv).is_some_and(|b| b.is_busy(&pin.msg));
@@ -265,16 +278,22 @@ fn to_top_item(
     }
 }
 
-/// The chat icon, "Message" and the sender and preview line of a pin row at `rect`, leaving
-/// `buttons` points on the right.
+/// The chat icon, "Message" and the sender, picture and preview line of a pin row at `rect`,
+/// leaving `buttons` points on the right.
 fn paint_pin_text(
+    ui: &Ui,
     painter: &egui::Painter,
-    p: &theme::Palette,
     state: &State,
     pin: &PinnedMessage,
     rect: Rect,
     buttons: f32,
 ) {
+    let p = theme::palette(ui);
+    let picture = pin
+        .picture
+        .as_ref()
+        .filter(|_| ui.is_rect_visible(rect))
+        .and_then(|pic| crate::media::thumb_texture(ui, state, &pic.thumb));
     let tile = Rect::from_center_size(
         egui::pos2(rect.min.x + 25.5, rect.center().y),
         vec2(24.0, 24.0),
@@ -305,6 +324,15 @@ fn paint_pin_text(
         let sender = format!("{}: ", crate::emoji_art::line_of(sender));
         crate::emoji_art::append_text(&mut job, &sender, 0.0, &text);
     }
+    // With a picture the line is in two parts: the sender, then the picture and the rest.
+    let before = picture.as_ref().map(|_| {
+        let mut before = std::mem::take(&mut job);
+        before.wrap = egui::text::TextWrapping::truncate_at_width(text_width / 2.0);
+        painter.layout_job(before)
+    });
+    let shift = before
+        .as_ref()
+        .map_or(0.0, |g| g.size().x + ROW_PICTURE + space::XS);
     // A link shows its icon and "Link · address", other types the icon the chat list uses.
     let (icon, body) = crate::chat_list::preview_parts(&pin.preview);
     if let Some(icon) = icon {
@@ -324,12 +352,91 @@ fn paint_pin_text(
         body
     };
     crate::emoji_art::append_text(&mut job, crate::emoji_art::line_of(&body), 0.0, &text);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((text_width - shift).max(1.0));
     let line = painter.layout_job(job);
     let top = rect.center().y - (heading.size().y + line.size().y + 2.0) / 2.0;
     let below = top + heading.size().y + 2.0;
     painter.galley(egui::pos2(text_left, top), heading, Color32::PLACEHOLDER);
-    crate::emoji_art::paint_galley(painter, egui::pos2(text_left, below), &line, p.text);
+    if let (Some(texture), Some(before)) = (picture, before) {
+        crate::emoji_art::paint_galley(painter, egui::pos2(text_left, below), &before, p.text);
+        let at = egui::pos2(
+            text_left + before.size().x,
+            below + (line.size().y - ROW_PICTURE) / 2.0,
+        );
+        let square = Rect::from_min_size(at, vec2(ROW_PICTURE, ROW_PICTURE));
+        paint_cover(ui, &texture, square, 2.0);
+    }
+    crate::emoji_art::paint_galley(painter, egui::pos2(text_left + shift, below), &line, p.text);
+}
+
+/// The icon, question or text, and creator of a pinned poll or note.
+fn paint_topic_text(
+    ui: &Ui,
+    painter: &egui::Painter,
+    state: &State,
+    conv: &ConvId,
+    pin: &PinnedMessage,
+    rect: Rect,
+    buttons: f32,
+) {
+    let p = theme::palette(ui);
+    let poll = topic_pin(&pin.msg).and_then(|(_, poll)| poll);
+    let kind = t(if poll.is_some() {
+        "parts.poll"
+    } else {
+        "pin.note"
+    });
+    let icon = if poll.is_some() {
+        icons::CHART_BAR
+    } else {
+        icons::CHAT_CIRCLE_TEXT
+    };
+    painter.text(
+        egui::pos2(rect.min.x + 25.5, rect.center().y),
+        Align2::CENTER_CENTER,
+        icon,
+        theme::regular(size::ICON),
+        p.primary,
+    );
+    let text_left = rect.min.x + 44.0;
+    let text_width = (rect.max.x - buttons - text_left).max(40.0);
+    let line = |text: &str, font: egui::FontId| {
+        let format = egui::TextFormat {
+            font_id: font,
+            color: p.text,
+            ..egui::TextFormat::default()
+        };
+        let mut job = egui::text::LayoutJob::default();
+        crate::emoji_art::append_text(&mut job, crate::emoji_art::line_of(text), 0.0, &format);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+        painter.layout_job(job)
+    };
+    let title = topic_title(state, conv, pin, poll).unwrap_or(kind);
+    let creator = sender_name(state, pin);
+    let by = if creator.is_empty() || creator == pin.sender.as_str() {
+        kind.to_owned()
+    } else {
+        tf("pin.created_by", &[("name", creator)])
+    };
+    let heading = line(title, theme::semibold(text::BODY));
+    let by = line(&by, theme::regular(text::BODY));
+    let top = rect.center().y - (heading.size().y + by.size().y + 2.0) / 2.0;
+    let below = top + heading.size().y + 2.0;
+    crate::emoji_art::paint_galley(painter, egui::pos2(text_left, top), &heading, p.text);
+    crate::emoji_art::paint_galley(painter, egui::pos2(text_left, below), &by, p.text);
+}
+
+/// The poll's question as the group's tools know it, else what the pin says.
+fn topic_title<'a>(
+    state: &'a State,
+    conv: &ConvId,
+    pin: &'a PinnedMessage,
+    poll: Option<i64>,
+) -> Option<&'a str> {
+    poll.and_then(|id| state.group_tools().board(conv).and_then(|b| b.poll(id)))
+        .map(|p| p.question.as_str())
+        .or(Some(pin.preview.as_str()))
+        .filter(|title| !title.is_empty())
 }
 
 /// The pin's sender as the model knows them, else as the pin names them.
@@ -346,9 +453,9 @@ fn sender_name<'a>(state: &'a State, pin: &'a PinnedMessage) -> &'a str {
 }
 
 /// The pinned message as the pin describes it, for a message that is not loaded (older than the
-/// loaded history). Returns `true` when closed.
+/// loaded history). Returns `true` when closed, which opening its picture also does.
 pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> bool {
-    let ((), closed) = crate::modal::show(
+    let (opened, closed) = crate::modal::show(
         ctx,
         "zalor-pin-preview",
         t("pin.pinned_message"),
@@ -356,6 +463,7 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
         true,
         |ui| {
             let p = theme::palette(ui);
+            let mut opened = false;
             egui::Frame::new()
                 .inner_margin(egui::Margin::same(pad::XL))
                 .show(ui, |ui| {
@@ -363,6 +471,9 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                     let sender = sender_name(state, pin);
                     if !sender.is_empty() {
                         crate::emoji_art::label(ui, sender, theme::semibold(text::BODY), p.text);
+                    }
+                    if let Some(picture) = &pin.picture {
+                        opened = copy_picture(ui, state, picture);
                     }
                     crate::emoji_art::label(
                         ui,
@@ -387,15 +498,65 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                                 .color(p.text_secondary),
                         );
                     }
-                    ui.label(
-                        egui::RichText::new(t("pin.not_loaded"))
-                            .font(theme::regular(text::CAPTION))
-                            .color(p.text_secondary),
-                    );
+                    // A note is not a message of the chat.
+                    if topic_pin(&pin.msg).is_none() {
+                        ui.label(
+                            egui::RichText::new(t("pin.not_loaded"))
+                                .font(theme::regular(text::CAPTION))
+                                .color(p.text_secondary),
+                        );
+                    }
                 });
+            opened
         },
     );
-    closed
+    closed || opened
+}
+
+/// The picture in the pin's copy. A tap opens it in the viewer; returns whether it did.
+fn copy_picture(ui: &mut Ui, state: &State, picture: &PinPicture) -> bool {
+    let sense = if picture.full.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), COPY_PICTURE), sense);
+    // A picture from another site waits for a press first.
+    let texture = crate::media::texture(ui, state, &picture.thumb);
+    if crate::media::held_tile(ui, &picture.thumb, rect, CARD_RADIUS) {
+        return false;
+    }
+    match texture {
+        Some(texture) => {
+            let size = texture.size_vec2();
+            let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+            let fitted = Rect::from_center_size(rect.center(), size * scale);
+            paint_cover(ui, &texture, fitted, f32::from(CARD_RADIUS));
+        }
+        None => crate::message_parts::placeholder(ui, rect, icons::IMAGE, CARD_RADIUS),
+    }
+    let Some(item) = viewer_item(picture) else {
+        return false;
+    };
+    crate::components::named(&response, || t("common.photo").to_owned());
+    let clicked = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
+    if clicked {
+        image_viewer::open(ui.ctx(), vec![item], 0);
+    }
+    clicked
+}
+
+/// What the viewer shows for a pin's picture; `None` when there is nothing larger to open.
+fn viewer_item(picture: &PinPicture) -> Option<ViewerItem> {
+    let url = picture.full.clone()?;
+    Some(ViewerItem {
+        name: file_name_of(&url, "jpg"),
+        thumb_url: picture.thumb.clone(),
+        origin: None,
+        url,
+    })
 }
 
 #[cfg(test)]
@@ -412,6 +573,7 @@ mod tests {
             ts: Timestamp(1_700_000_000_000),
             pinned_at: Timestamp(1_700_000_100_000),
             pinned_by: None,
+            picture: None,
         }
     }
 
@@ -460,6 +622,52 @@ mod tests {
         }
         // The model does not know "an": the pin's own name is shown.
         assert_eq!(sender_name(&s, &pin("1", "x")), "An");
+    }
+
+    #[test]
+    fn a_pinned_photo_asks_for_its_picture() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let picture = PinPicture {
+            thumb: "https://photo.zdn.vn/t.jpg".into(),
+            full: Some("https://photo.zdn.vn/o.jpg".into()),
+        };
+        let mut photo = pin("1", "[Photo]");
+        photo.picture = Some(picture.clone());
+        let (mut s, conv) = state(vec![photo.clone()]);
+        let mut banner = PinBanner::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            banner.show(ui, &s, &conv);
+            assert!(!show_preview(ui.ctx(), &s, &photo));
+        });
+        out.textures_delta.clear();
+        assert!(!crate::media::after_frame(&ctx, &mut s).is_empty());
+        let item = viewer_item(&picture).unwrap();
+        assert_eq!(item.url, "https://photo.zdn.vn/o.jpg");
+        assert_eq!(item.thumb_url, "https://photo.zdn.vn/t.jpg");
+        let video = PinPicture {
+            full: None,
+            ..picture
+        };
+        assert!(viewer_item(&video).is_none());
+    }
+
+    #[test]
+    fn a_pinned_poll_has_a_banner() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let mut poll = pin("x", "Lunch?");
+        poll.msg = zalor_model::topic_pin_id(3, "9", Some(42));
+        let (s, conv) = state(vec![poll.clone()]);
+        assert_eq!(topic_title(&s, &conv, &poll, Some(42)), Some("Lunch?"));
+        let mut banner = PinBanner::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(banner.show(ui, &s, &conv).is_empty());
+        });
+        out.textures_delta.clear();
+        assert!(PinBanner::has_pins(&s, &conv));
     }
 
     #[test]
@@ -513,6 +721,10 @@ mod screen_tests {
             ts: zalor_model::Timestamp(1_700_000_000_000),
             pinned_at: zalor_model::Timestamp(0),
             pinned_by: None,
+            picture: Some(zalor_model::PinPicture {
+                thumb: "https://photo.zdn.vn/t.jpg".into(),
+                full: None,
+            }),
         };
         fits_a_finger("zalor-pin-preview", |ui| {
             show_preview(ui.ctx(), core.state(), &pin);

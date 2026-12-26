@@ -149,6 +149,13 @@ pub enum AttachEvent {
         /// The HD picture for the viewer, when it differs from `url`.
         full_url: String,
     },
+    /// A file or voice message is uploaded: where the server has it, so that the optimistic
+    /// message can be saved, converted to text and still be there after a restart.
+    Uploaded {
+        conv: ConvId,
+        local_id: LocalId,
+        url: String,
+    },
 }
 
 zalo_redact::redacted_debug!(
@@ -156,6 +163,7 @@ zalo_redact::redacted_debug!(
         Progress,
         BanksLoaded,
         PhotoUploaded,
+        Uploaded,
     }
 );
 

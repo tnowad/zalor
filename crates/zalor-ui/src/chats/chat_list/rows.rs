@@ -137,6 +137,10 @@ pub(super) fn label_filter(
     }
     popup.show(|ui| {
         ui.set_min_width(190.0);
+        // egui's menus pad their words by 2 pt, which under a finger's tall rows reads as none.
+        if input_mode::is_touch(ui.ctx()) {
+            ui.spacing_mut().button_padding.x = space::M;
+        }
         menu_body(ui, |ui| {
             filter_menu(ui, state, filters, &mut picked);
         });

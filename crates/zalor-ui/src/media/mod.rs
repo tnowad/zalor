@@ -52,6 +52,9 @@ enum Size {
     Full,
     /// A gallery tile: a screenful of them fits the cache.
     Thumb,
+    /// A sticker's sprite sheet: a strip that is very wide and not tall, so it is bounded by the
+    /// GPU's texture side and its bytes ([`decode_sheet`]), not by [`Size::max_side`] of a photo.
+    Sheet,
 }
 
 impl Size {
@@ -60,6 +63,7 @@ impl Size {
             Self::Inline => MAX_SIDE,
             Self::Full => budget::full_side(),
             Self::Thumb => MAX_THUMB_SIDE,
+            Self::Sheet => picture::MAX_SIDE,
         }
     }
 }
@@ -194,6 +198,44 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, picture::Error> {
     decode_max(bytes, MAX_SIDE)
 }
 
+/// Decodes a sprite sheet, shrunk only as far as the GPU (`max_width`) and `max_bytes` ask:
+/// every pixel taken off its width comes off each of its frames.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "picture sides are small and the scale is in 0..1"
+)]
+fn decode_sheet(
+    bytes: &[u8],
+    max_width: usize,
+    max_bytes: usize,
+) -> Result<ColorImage, picture::Error> {
+    let image = picture::decode(bytes)?;
+    let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+    let scale = (max_width as f64 / w.max(h))
+        .min((max_bytes as f64 / (w * h * 4.0)).sqrt())
+        .min(1.0);
+    let image = if scale < 1.0 {
+        let side = |v: f64| ((v * scale) as u32).max(1);
+        image.resize_exact(side(w), side(h), image::imageops::FilterType::Triangle)
+    } else {
+        image
+    };
+    let rgba = image.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Ok(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+}
+
+/// Decodes `bytes` for a texture of `size`.
+fn decode_for(ctx: &Context, size: Size, bytes: &[u8]) -> Result<ColorImage, picture::Error> {
+    if size == Size::Sheet {
+        let max_width = ctx.input(|i| i.max_texture_side);
+        return decode_sheet(bytes, max_width, budget::sheet_bytes());
+    }
+    decode_max(bytes, size.max_side())
+}
+
 /// Starts the decoder threads. They end when the cache (and so the sender) is dropped.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
@@ -228,7 +270,7 @@ fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
             crate::gif_anim::decode_into(ctx, &key.0, &bytes);
             continue;
         }
-        let result = decode_max(&bytes, key.1.max_side());
+        let result = decode_for(ctx, key.1, &bytes);
         if key.1 == Size::Inline && crate::gif_anim::is_gif(&bytes) {
             // An animated GIF also keeps all its frames for the chat log.
             crate::gif_anim::decode_into(ctx, &key.0, &bytes);
@@ -439,6 +481,11 @@ pub fn full_texture(ctx: &Context, state: &State, url: &str) -> Option<TextureHa
     lookup(ctx, state, url, Size::Full)
 }
 
+/// The texture of the sprite sheet at `url`.
+pub(crate) fn sheet_texture(ctx: &Context, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ctx, state, url, Size::Sheet)
+}
+
 /// The encoded bytes of the picture at `url` that the viewer shows. `None` while they are
 /// fetched again (they are not kept for good), or for a picture that waits for a press.
 pub(crate) fn full_bytes(ctx: &Context, state: &State, url: &str) -> Option<Arc<[u8]>> {
@@ -480,7 +527,8 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
     }
     let shared = shared(ctx);
     let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    [Size::Inline, Size::Full, Size::Thumb].iter().any(|s| {
+    let sizes = [Size::Inline, Size::Full, Size::Thumb, Size::Sheet];
+    sizes.iter().any(|s| {
         matches!(
             cache.entries.get(&(url.to_owned(), *s)),
             Some(Entry::Broken | Entry::TooLarge(..))
@@ -563,7 +611,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
                 // one-frame hitch rather than a frozen tab.
                 cache.insert(key.clone(), Entry::Decoding);
                 cache.taken.push(url.to_owned());
-                let result = decode_max(&bytes, key.1.max_side());
+                let result = decode_for(ctx, key.1, &bytes);
                 let entry = uploaded(ctx, &key, result, frame);
                 cache.insert(key, entry);
             }
@@ -776,6 +824,19 @@ mod tests {
             [2048, 256]
         );
         assert!(decode(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn a_sprite_sheet_keeps_its_frames_as_far_as_the_limits_allow() {
+        let sheet = png(2880, 360);
+        let size = |width, bytes| decode_sheet(&sheet, width, bytes).unwrap().size;
+        assert_eq!(
+            size(16_384, 8 << 20),
+            [2880, 360],
+            "not cut to a photo's 2048"
+        );
+        assert_eq!(size(1440, 8 << 20), [1440, 180]);
+        assert_eq!(size(16_384, 1440 * 180 * 4), [1440, 180]);
     }
 
     /// A `Ready` entry with a fresh `w`x`h` texture, as if `collect` had just uploaded it.

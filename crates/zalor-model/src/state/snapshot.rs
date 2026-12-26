@@ -204,7 +204,7 @@ impl State {
         self.restore_vanish(snapshot.vanish);
         self.mark_unencrypted(snapshot.unencrypted);
         for p in snapshot.profiles {
-            self.profiles.entry(p.user_id.clone()).or_insert(p);
+            self.put_profile(p, false);
         }
         for mut c in snapshot.conversations {
             if self.conversations.contains_key(&c.id) {

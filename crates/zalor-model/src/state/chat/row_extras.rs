@@ -114,11 +114,27 @@ impl State {
         }
     }
 
-    /// Puts `profile` in, under its nickname when it has one.
+    /// Puts `profile` in, under its nickname when it has one. A known profile is only replaced
+    /// with `replace`, and its picture is never lost: a record without one (a sender's name, a
+    /// mini profile) keeps it, and a record with one fills it in where it was missing.
     pub(in crate::state) fn put_profile(&mut self, mut profile: Profile, replace: bool) {
         let user = profile.user_id.clone();
-        if !replace && self.profiles.contains_key(&user) {
-            return;
+        profile.avatar_url = profile.avatar_url.filter(|a| !a.is_empty());
+        if let Some(known) = self.profiles.get(&user) {
+            if !replace {
+                // Written only when there is something to add: a write marks the profiles
+                // as changed.
+                if known.avatar_url.is_none()
+                    && profile.avatar_url.is_some()
+                    && let Some(known) = self.profiles.get_mut(&user)
+                {
+                    known.avatar_url = profile.avatar_url;
+                }
+                return;
+            }
+            if profile.avatar_url.is_none() {
+                profile.avatar_url.clone_from(&known.avatar_url);
+            }
         }
         if let Some(nick) = self.list.nicknames.get(&user).cloned() {
             if profile.display_name != nick {

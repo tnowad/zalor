@@ -3,7 +3,7 @@
 //!
 //! - [`PALETTE`]: the default hover palette, in PC's order (`reactionMsgInfo`; the server can
 //!   replace it through `reaction_setting`).
-//! - [`DEFAULT`]: the quick reaction (`default_reaction`, like).
+//! - [`DEFAULT`]: zalor's quick reaction, a heart (PC's `default_reaction` is a like).
 //! - [`ICONS`]: every icon PC knows (its `LiveEmoji` seed table). PC keys reactions by `rType`
 //!   and learns pairs it has not seen from incoming reactions.
 //! - [`Reaction::remove`]: `{rType: -1, rIcon: ""}` takes all of one's reactions back.
@@ -28,8 +28,8 @@ pub const PALETTE: [(&str, i64); 6] = [
     ("/-heart", 5),
 ];
 
-/// The quick reaction (like).
-pub const DEFAULT: (&str, i64) = ("/-strong", 3);
+/// The quick reaction (heart).
+pub const DEFAULT: (&str, i64) = ("/-heart", 5);
 
 /// Every `(rIcon, rType)` pair of PC's seed table.
 pub const ICONS: &[(&str, i64)] = &[

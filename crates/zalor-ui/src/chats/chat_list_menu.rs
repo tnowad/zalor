@@ -445,12 +445,30 @@ pub fn label_color(hex: &str) -> Color32 {
     Color32::GRAY
 }
 
+/// The narrowest and widest a label's entry makes its menu; a longer name is cut short.
+const LABEL_WIDTH_MIN: f32 = 170.0;
+const LABEL_WIDTH_MAX: f32 = 280.0;
+
 /// One label of a menu: its tag and name, a fill when `marked`, and a tick when `checked`.
 pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -> egui::Response {
     let p = theme::palette(ui);
     let height = input_mode::target(ui.ctx(), 24.0);
-    let width = ui.available_width().max(170.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    // Past the 2 pt egui's menus pad with: the tag and the name move in with the other rows.
+    let inset = (ui.spacing().button_padding.x - 2.0).max(0.0);
+    // Where the name begins, and the room of the tick after it.
+    let name_at = 26.0 + inset;
+    let after = size::ICON_SMALL + 2.0 * space::M;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        l.display_name().clone(),
+        theme::regular(text::BODY),
+        p.text,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(LABEL_WIDTH_MAX - name_at - after);
+    let name = ui.painter().layout_job(job);
+    let width = (name_at + name.size().x + after).max(LABEL_WIDTH_MIN);
+    // As wide as its words; the menu's justified layout then fills it to the widest entry. Not
+    // the width available, which made the menu as wide as egui's popups may get.
+    let (rect, response) = ui.allocate_at_least(vec2(width, height), Sense::click());
     response.widget_info(|| {
         WidgetInfo::selected(
             Role::Button,
@@ -465,17 +483,12 @@ pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -
     focus_ring(ui, &response, rect, radius::SMALL, p.primary);
     tag_glyph(
         ui.painter(),
-        rect.left_center() + vec2(10.0, 0.0),
+        rect.left_center() + vec2(10.0 + inset, 0.0),
         13.0,
         label_color(&l.color),
     );
-    ui.painter().text(
-        rect.left_center() + vec2(26.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        l.display_name(),
-        theme::regular(text::BODY),
-        p.text,
-    );
+    let at = rect.left_center() + vec2(name_at, -name.size().y / 2.0);
+    ui.painter().galley(at, name, p.text);
     if checked {
         ui.painter().text(
             rect.right_center() - vec2(space::M, 0.0),

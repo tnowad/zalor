@@ -370,6 +370,7 @@ fn pins_load_once_and_follow_changes() {
         ts: Timestamp(300),
         pinned_at: Timestamp(400),
         pinned_by: Some(UserId::new("alice")),
+        picture: None,
     };
     assert!(
         s.open_conversation(&conv("a"))
