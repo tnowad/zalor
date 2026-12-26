@@ -273,7 +273,9 @@ fn a_refused_shortcut_change_is_not_taken_for_done() {
 /// Chats are taken off by several clean-ups; one that fails never keeps the others from running.
 #[test]
 fn a_failed_clean_up_step_does_not_stop_the_others() {
-    let notify = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java");
+    // A Windows checkout ends the lines with CR LF.
+    let notify = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Notify.java")
+        .replace("\r\n", "\n");
     for method in [
         "public void gone(String conv) {",
         "public void emptied(String conv) {",
@@ -291,7 +293,8 @@ fn a_failed_clean_up_step_does_not_stop_the_others() {
         assert!(body.contains("BubbleActivity::closeAll"), "{method}");
     }
     let documents =
-        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorDocuments.java");
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/ZalorDocuments.java")
+            .replace("\r\n", "\n");
     let (_, apply) = documents.split_once("void apply(").expect("apply");
     let apply = apply.split_once("\n    }\n").expect("the end").0;
     assert_eq!(apply.matches("HomeSurfaces.cleanUp(").count(), 3);

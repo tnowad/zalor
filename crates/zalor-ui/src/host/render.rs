@@ -2,7 +2,7 @@
 //! the first surface and then waits, at no cost, until there is something to do.
 
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -283,7 +283,7 @@ fn run(rx: &Receiver<Msg>, tx: &Sender<Msg>) {
                 let active = model.lock().state().active().cloned();
                 (model, active)
             });
-            match catch_unwind(AssertUnwindSafe(|| draw(&gpu, id, slot))) {
+            match zalo_redact::catching(AssertUnwindSafe(|| draw(&gpu, id, slot))) {
                 Ok(true) => {}
                 Ok(false) => {
                     log::error!("surface {id}: cannot present");
@@ -426,7 +426,7 @@ fn guarded(slots: &mut HashMap<u64, Slot>, id: u64, work: impl FnOnce(&mut Slot)
     let Some(slot) = slots.get_mut(&id) else {
         return;
     };
-    if catch_unwind(AssertUnwindSafe(|| work(slot))).is_err() {
+    if zalo_redact::catching(AssertUnwindSafe(|| work(slot))).is_err() {
         log::error!("surface {id}: the window was refused");
         slot.sink.failed();
         slots.remove(&id);

@@ -300,6 +300,8 @@ fn a_chat_that_blocks_sharing_is_not_listed_and_nothing_is_until_that_is_known()
     assert_eq!(rig.index(), "");
 }
 
+// Makes a symbolic link, which is Unix's here; the provider itself is Android only.
+#[cfg(unix)]
 #[test]
 fn only_a_download_is_listed_whatever_a_message_points_at() {
     let mut rig = Rig::new("confined");
