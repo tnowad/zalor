@@ -24,6 +24,28 @@ impl Held {
     }
 }
 
+/// Why messages stopped arriving while the account is still there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// Zalo opened elsewhere. Reconnecting is the user's choice: nothing does it by itself.
+    TakenOver,
+    /// The session has to be signed in again.
+    Expired,
+    /// The connection ended for good for another reason.
+    Lost,
+}
+
+/// Why, from the model: `terminated` says whether the ended connection was taken over. With no
+/// account (the user signed out) there is nothing to tell.
+pub fn stopped(account: bool, expired: bool, terminated: Option<bool>) -> Option<Stopped> {
+    match (account, expired, terminated) {
+        (false, ..) | (true, false, None) => None,
+        (true, true, _) => Some(Stopped::Expired),
+        (true, false, Some(true)) => Some(Stopped::TakenOver),
+        (true, false, Some(false)) => Some(Stopped::Lost),
+    }
+}
+
 /// How `android_main`'s window came to close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Closed {

@@ -3,7 +3,7 @@
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
 
-use lifecycle::{Closed, Held, Lifecycle, Next};
+use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, stopped};
 
 const ON: Held = Held {
     signed_in: true,
@@ -121,6 +121,16 @@ fn a_session_revoked_with_no_window_ends_the_process_once() {
     life.closed(window, Closed::Destroyed, ON);
     assert_eq!(life.changed(revoked), Next::EndProcess);
     assert_eq!(life.changed(revoked), Next::KeepRunning);
+}
+
+#[test]
+fn the_user_is_told_why_messages_stopped_unless_they_signed_out() {
+    assert_eq!(stopped(true, false, None), None);
+    assert_eq!(stopped(true, false, Some(true)), Some(Stopped::TakenOver));
+    assert_eq!(stopped(true, false, Some(false)), Some(Stopped::Lost));
+    assert_eq!(stopped(true, true, None), Some(Stopped::Expired));
+    assert_eq!(stopped(false, false, None), None);
+    assert_eq!(stopped(false, true, Some(true)), None);
 }
 
 #[test]

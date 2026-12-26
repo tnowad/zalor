@@ -20,6 +20,7 @@ mod media;
 mod notify;
 mod platform;
 mod runtime;
+mod stopped;
 mod vault;
 mod voice_controls;
 
