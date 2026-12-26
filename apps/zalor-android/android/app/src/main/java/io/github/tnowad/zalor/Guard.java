@@ -70,7 +70,7 @@ public final class Guard {
     /** Whether a message notification may show on the lock screen. */
     static boolean onLockScreen(Context context) {
         SharedPreferences p = preferences(context);
-        return !p.getBoolean("passcode", false) && p.getBoolean("lock_screen", true);
+        return !p.getBoolean("passcode", false) && p.getBoolean("lock_screen", false);
     }
 
     /** Whether the signed-in account has an app passcode. */
@@ -95,11 +95,16 @@ public final class Guard {
         if (set) {
             // An open bubble would go on showing the chat without the passcode.
             BubbleActivity.closeAll();
+            // And no chat's name stays in the system's notification settings.
+            Notify notify = Notify.get();
+            if (notify != null) {
+                notify.forgetConversations();
+            }
         }
     }
 
     public boolean lockScreenShown() {
-        return preferences().getBoolean("lock_screen", true);
+        return preferences().getBoolean("lock_screen", false);
     }
 
     public void setLockScreenShown(boolean on) {

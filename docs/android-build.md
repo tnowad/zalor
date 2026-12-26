@@ -411,8 +411,17 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   `VISIBILITY_SECRET`. A hidden chat is never in the widget or the shortcuts, and hiding one takes
   away its notification, bubble and shortcuts; a pinned shortcut, which an app cannot remove,
   loses the name and picture. Signing out or switching accounts does the same for every chat.
-- **Notifications** (`Notify.java`, `CallNotify.java`). Channels: messages, groups, mentions, other, silent, calls,
-  background, backup. A message that is recalled, deleted or disappears leaves the notification,
+- **Notifications** (`Notify.java`, `CallNotify.java`). Channels: messages, groups, mentions,
+  other, reactions, reminders, silent, calls, background, backup, file transfers, and one for a
+  conversation once "Sound and priority" (chat info) was opened for it. Those carry the chat's
+  name, so they are deleted when the chat is hidden, at sign-out, on a change of account and with
+  an app lock. Buttons: Reply, "Mark as read", and "Like" (one-to-one) or "Mute 1 hour" (groups);
+  a watch gets all four. They ask for the unlock on Android 12; before it there are none where
+  notifications show on the lock screen, which they do only once "Show on the lock screen" is
+  turned on. Android Auto is offered reply and "mark as read" unless "Show messages in the car"
+  is off or the account has a passcode (a sideloaded app also needs Auto's "Unknown sources"; no
+  reply without unlocking). Files on the way while zalor is in the background show one progress
+  notification with Cancel, naming no file or chat. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history
   (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small

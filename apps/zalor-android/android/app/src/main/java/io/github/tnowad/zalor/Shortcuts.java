@@ -4,6 +4,7 @@ import android.annotation.TargetApi;
 import android.app.Person;
 import android.content.Context;
 import android.content.Intent;
+import android.content.LocusId;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
@@ -57,6 +58,7 @@ final class Shortcuts {
                 .setCategories(Collections.singleton(CATEGORY));
         if (Build.VERSION.SDK_INT >= 29) {
             builder.setLongLived(true)
+                    .setLocusId(new LocusId(conv))
                     .setPerson(new Person.Builder().setName(label).setKey(conv).build());
         }
         return builder.build();

@@ -27,7 +27,8 @@
 ### Fixed
 
 - Android: after a chat's bubble closed, zalor no longer stops noticing when it goes to the
-  background or comes back (not tried on a device).
+  background or comes back, and a bubble no longer counts as zalor being in front (not tried
+  on a device).
 - A picture pasted while a voice message is being recorded, or where only admins write, says why
   it was not added. On the web a waiting picture no longer goes into a chat opened later.
 - Messages held while another zalor process has the key store go as soon as it lets go of it,
@@ -74,6 +75,12 @@
   disappearing messages or chats with block sharing.
 
 ### Android, more like an Android app (not tried on a real phone)
+
+- Message notifications: "Like" (one-to-one) or "Mute 1 hour" (groups) beside Reply and "Mark
+  as read", all four on a watch; "Sound and priority" in a chat's info; channels for reactions
+  and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
+  never with an app lock); progress with Cancel for files while zalor is in the background.
+- Notifications no longer show on the lock screen until "Show on the lock screen" is turned on.
 
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.

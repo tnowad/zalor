@@ -304,6 +304,7 @@ fn notification_switches(
     );
     if cfg!(target_os = "android") {
         background_delivery_switch(ui);
+        car_switch(ui);
     }
 }
 
@@ -319,6 +320,19 @@ fn background_delivery_switch(ui: &mut Ui) {
     );
     crate::mobile_notify::set_background_delivery(on);
     crate::battery_ui::show(ui, on);
+}
+
+/// Android only: whether message notifications are offered to Android Auto.
+fn car_switch(ui: &mut Ui) {
+    let mut on = crate::mobile_notify::show_in_car();
+    switch::setting(
+        ui,
+        &mut on,
+        t("settings.notify_car"),
+        Some(t("settings.notify_car_hint")),
+        true,
+    );
+    crate::mobile_notify::set_show_in_car(on);
 }
 
 pub(crate) fn notifications(
