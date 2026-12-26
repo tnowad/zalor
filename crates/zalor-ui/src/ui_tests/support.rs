@@ -12,6 +12,29 @@ use zalor_model::{
 use crate::model::SharedModel;
 use crate::perf_tests::Bench;
 
+/// The `#[test]`s of a long loop, run side by side: `shards!(name: shard_0 shard_1)` makes the
+/// tests `name::shard_0` and `name::shard_1` of `fn name(shard, count)`, which takes every
+/// `count`-th case from the `shard`-th on (`skip(shard).step_by(count)`). The numbers come from
+/// the names listed, so no shard is left out and a case added to the list lands in one.
+macro_rules! shards {
+    ($run:ident: $($shard:ident)+) => {
+        mod $run {
+            #[allow(non_camel_case_types)]
+            enum Shard {
+                $($shard),+
+            }
+            const COUNT: usize = [$(Shard::$shard),+].len();
+            $(
+                #[test]
+                fn $shard() {
+                    super::$run(Shard::$shard as usize, COUNT);
+                }
+            )+
+        }
+    };
+}
+pub(crate) use shards;
+
 /// A name too long for any one line.
 pub(crate) const LONG: &str = "Nguyễn Thị Phương Thảo ở lớp đại học có một cái tên rất dài";
 

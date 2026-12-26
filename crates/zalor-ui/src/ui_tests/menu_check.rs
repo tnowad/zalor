@@ -181,15 +181,54 @@ impl Frames {
     }
 }
 
+/// A share of what [`menus_fit`] tries: one of [`WINDOWS`], and every `parts`-th control of
+/// its screen from the `part`-th on.
+#[derive(Clone, Copy)]
+pub(crate) struct Piece {
+    window: usize,
+    part: usize,
+    parts: usize,
+}
+
+impl Piece {
+    /// Whether its window is used with a mouse.
+    fn is_desktop(self) -> bool {
+        !WINDOWS[self.window].2
+    }
+}
+
+/// All of what [`menus_fit`] tries, each window's controls dealt into `parts`.
+pub(crate) fn pieces(parts: usize) -> impl Iterator<Item = Piece> {
+    (0..WINDOWS.len()).flat_map(move |window| {
+        (0..parts).map(move |part| Piece {
+            window,
+            part,
+            parts,
+        })
+    })
+}
+
 /// Opens every menu of `screen` and checks it; at least `least` different ones must open at
 /// each size. `make` builds the screen anew, as each click is tried on a fresh one.
 pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
     what: &str,
     least: usize,
+    make: impl FnMut() -> S,
+) -> BTreeSet<String> {
+    menus_fit_in(what, least, make, pieces(1))
+}
+
+/// [`menus_fit`] of some of its [`pieces`]; `least` holds for each of them.
+pub(crate) fn menus_fit_in<S: FnMut(&mut egui::Ui)>(
+    what: &str,
+    least: usize,
     mut make: impl FnMut() -> S,
+    pieces: impl IntoIterator<Item = Piece>,
 ) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
-    for (i, (width, height, finger, text)) in WINDOWS.into_iter().enumerate() {
+    for piece in pieces {
+        let i = piece.window;
+        let (width, height, finger, text) = WINDOWS[i];
         let dark = i % 2 == 1;
         let mut opened = BTreeSet::new();
         // What is below the fold is tried too, where the top of the screen has too few.
@@ -213,7 +252,7 @@ pub(crate) fn menus_fit<S: FnMut(&mut egui::Ui)>(
                 .collect();
             // A tab row that goes on past the edge, say, is the screen's and not the menu's.
             let before = painted(Rect::from_min_size(Pos2::ZERO, first.size), &output);
-            for at in places {
+            for at in places.into_iter().skip(piece.part).step_by(piece.parts) {
                 for button in [PointerButton::Primary, PointerButton::Secondary] {
                     let mut frames = Frames::new(width, height, finger, text, dark);
                     let mut screen = make();
@@ -500,20 +539,39 @@ fn the_menus_of_the_gallery_fit() {
     assert_opens(&menus, "Show in chat");
 }
 
-/// The main window on each of the rail's sections: the screen itself and its menus. The match
-/// stops compiling when a section is added.
-#[test]
-fn every_section_of_the_main_window_fits() {
+/// A test for each of the rail's sections; the match stops compiling when a section is added.
+macro_rules! sections {
+    ($($test:ident: $section:ident,)+) => {
+        mod every_section_of_the_main_window_fits {
+            use crate::rail::Section;
+
+            const _: fn(Section) = |section| match section {
+                $(Section::$section => (),)+
+            };
+
+            $(
+                #[test]
+                fn $test() {
+                    super::every_section_of_the_main_window_fits(Section::$section);
+                }
+            )+
+        }
+    };
+}
+
+sections! {
+    messages: Messages,
+    contacts: Contacts,
+    starred: Starred,
+    cloud: Cloud,
+    gallery: Gallery,
+    to_do: Todo,
+}
+
+/// The main window on one of the rail's sections: the screen itself and its menus.
+fn every_section_of_the_main_window_fits(section: crate::rail::Section) {
     use crate::rail::Section;
-    for section in [
-        Section::Messages,
-        Section::Contacts,
-        Section::Starred,
-        Section::Cloud,
-        Section::Gallery,
-        Section::Todo,
-        Section::Gallery,
-    ] {
+    {
         let what = match section {
             Section::Messages => "messages section",
             Section::Contacts => "contacts section",
@@ -608,8 +666,10 @@ fn the_menus_of_selected_chats_fit() {
     assert_opens(&menus, "For 1 hour");
 }
 
-#[test]
-fn the_menus_of_the_chat_folders_fit() {
+crate::test_support::shards!(the_menus_of_the_chat_folders_fit:
+    shard_0 shard_1 shard_2 shard_3 shard_4 shard_5 shard_6 shard_7);
+
+fn the_menus_of_the_chat_folders_fit(shard: usize, count: usize) {
     let mut official = zalor_model::Conversation::new(
         zalor_model::ConvId::new("u:9"),
         zalor_model::ConversationKind::Direct {
@@ -623,16 +683,23 @@ fn the_menus_of_the_chat_folders_fit() {
         official,
     ])];
     // The folder's row, and the folder opened.
-    for open in [false, true] {
-        let menus = menus_fit("chat folders", 1, || {
+    let cases = [false, true]
+        .into_iter()
+        .flat_map(|open| pieces(1).map(move |piece| (open, piece)));
+    for (open, piece) in cases.skip(shard).step_by(count) {
+        let make = || {
             let set: fn(&mut crate::app::UiApp) = if open {
                 |app| app.chat_list.open_media_box()
             } else {
                 |_| {}
             };
             app_with(&events, set)
-        });
-        assert_opens(&menus, "Turn off Media Box");
+        };
+        let menus = menus_fit_in("chat folders", 1, make, [piece]);
+        // The small windows do not all get as far as this one.
+        if piece.is_desktop() {
+            assert_opens(&menus, "Turn off Media Box");
+        }
     }
 }
 

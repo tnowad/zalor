@@ -693,15 +693,21 @@ mod tests {
         out.textures_delta.clear();
     }
 
-    #[test]
-    fn the_menus_of_the_emoji_picker_fit() {
-        let menus = crate::menu_check::menus_fit("emoji picker", 1, || {
-            let mut state = Picker::default();
-            move |ui: &mut Ui| {
-                picker(ui, &mut state);
-            }
-        });
-        crate::menu_check::assert_opens(&menus, "Add to favourites");
+    // Two halves of each window's controls.
+    crate::test_support::shards!(the_menus_of_the_emoji_picker_fit:
+        shard_0 shard_1 shard_2 shard_3 shard_4 shard_5 shard_6 shard_7);
+
+    fn the_menus_of_the_emoji_picker_fit(shard: usize, count: usize) {
+        for piece in crate::menu_check::pieces(2).skip(shard).step_by(count) {
+            let make = || {
+                let mut state = Picker::default();
+                move |ui: &mut Ui| {
+                    picker(ui, &mut state);
+                }
+            };
+            let menus = crate::menu_check::menus_fit_in("emoji picker", 1, make, [piece]);
+            crate::menu_check::assert_opens(&menus, "Add to favourites");
+        }
     }
 }
 
