@@ -70,8 +70,12 @@
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="zalor_android" />
-            <!-- The smallest freeform or split window the screens are laid out for. -->
+            <!-- The smallest freeform or split window the screens are laid out for, and the
+                 size a desktop window opens at: wide enough for the list beside a chat. -->
             <layout
+                android:defaultHeight="720dp"
+                android:defaultWidth="960dp"
+                android:gravity="center"
                 android:minHeight="360dp"
                 android:minWidth="320dp" />
             <intent-filter>

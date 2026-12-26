@@ -62,6 +62,20 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
+/// From target 36 a screen of 600 dp and up ignores these: the app may not rely on one.
+#[test]
+fn no_screen_is_locked_to_a_shape() {
+    for limit in [
+        "screenOrientation",
+        "resizeableActivity=\"false\"",
+        "minAspectRatio",
+        "maxAspectRatio",
+        "PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY",
+    ] {
+        assert!(!MANIFEST.contains(limit), "{limit}");
+    }
+}
+
 /// NativeActivity.onCreate replaces the manifest's soft input mode, so the activity sets it again
 /// afterwards; without the hidden state the keyboard opens at launch.
 #[test]
