@@ -79,7 +79,9 @@
 - Message notifications: "Like" (one-to-one) or "Mute 1 hour" (groups) beside Reply and "Mark
   as read", all four on a watch; "Sound and priority" in a chat's info; channels for reactions
   and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
-  never with an app lock); progress with Cancel for files while zalor is in the background.
+  never with an app lock); progress with Cancel for files while zalor is in the background; a
+  photo's small picture in its notification (none for a disappearing photo, a hidden chat or
+  with an app lock).
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor, under a media notification (play, pause, stop,

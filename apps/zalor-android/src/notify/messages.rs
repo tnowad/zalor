@@ -1,12 +1,13 @@
 //! The notifications of messages, and what their buttons report back. Nothing here logs
 //! message text.
 
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use jni::objects::{JClass, JLongArray, JString, JValue};
 use jni::{EnvUnowned, jni_sig, jni_str};
-use zalor_model::{ConvId, MsgId, Timestamp};
+use zalor_model::{ConvId, Media, MsgId, Timestamp};
 use zalor_ui::i18n;
 use zalor_ui::mobile_notify::{
     self, Channel, ConversationSettings, Post, Transfers, Unsent, Withdrawn,
@@ -16,11 +17,16 @@ use zalor_ui::{MessageNotice, ShellRequest, ShellStatus};
 
 use super::{FOREGROUND, call_java, hub, model, save_if_changed, strings, with_string};
 
-pub(super) fn arrived(notice: MessageNotice, status: &ShellStatus) {
+pub(super) fn arrived(mut notice: MessageNotice, status: &ShellStatus) {
     let Some((model, ..)) = model() else {
         return;
     };
-    let pending = model.lock().state().pending_mute_updates().to_vec();
+    let (pending, account) = {
+        let core = model.lock();
+        let state = core.state();
+        let account = state.account().map(|a| a.user_id.as_str().to_owned());
+        (state.pending_mute_updates().to_vec(), account)
+    };
     let (now_ms, minute) = notify_rules::local_now();
     let locked = zalor_ui::app_lock_ui::is_locked();
     let post = hub(|h| {
@@ -34,6 +40,13 @@ pub(super) fn arrived(notice: MessageNotice, status: &ShellStatus) {
             return None;
         }
         let preview = notify_rules::shows_preview(&h.prefs.notify, notice.group);
+        // With an app lock no picture: it would stay readable after the lock engages.
+        if account
+            .as_deref()
+            .is_none_or(|uid| h.prefs.app_lock.get(uid).is_some())
+        {
+            notice.picture = None;
+        }
         let silent = !h.prefs.notify.sound;
         Some((
             h.board.push(notice, preview, locked, Instant::now()),
@@ -41,8 +54,97 @@ pub(super) fn arrived(notice: MessageNotice, status: &ShellStatus) {
         ))
     });
     if let Some((post, silent)) = post {
+        // The words at once; the picture follows.
         show(&post, silent);
+        if let Some(url) = post.lines.last().and_then(|l| l.picture.clone()) {
+            want_picture(&url);
+        }
     }
+}
+
+/// Fetches a thumbnail the way the screens do: the same hosts, the same cache.
+fn want_picture(url: &str) {
+    let Some((model, ..)) = model() else {
+        return;
+    };
+    if !hub(|h| h.pictures.want(url, Instant::now())) {
+        return;
+    }
+    {
+        let mut core = model.lock();
+        if let Some(command) = core.state_mut().request_media(url) {
+            core.dispatch(command);
+        }
+    }
+    pictures_arrived();
+}
+
+/// Adds the pictures that are here to their notifications, without a sound.
+pub(super) fn pictures_arrived() {
+    let waiting = hub(|h| h.pictures.waiting());
+    let Some((model, ..)) = model().filter(|_| !waiting.is_empty()) else {
+        return;
+    };
+    for url in waiting {
+        let held = match model.lock().state().media(&url) {
+            Some(Media::Pending) => continue,
+            Some(Media::Loaded(bytes)) => Some(Some(bytes.clone())),
+            Some(Media::Failed) => Some(None),
+            None => None,
+        };
+        // Taken by the screens meanwhile: the cache has it (an encrypted one stays
+        // encrypted there, and then shows as no picture).
+        let bytes = held.unwrap_or_else(|| {
+            zalor_backend::real::cached_picture_path(&url)
+                .and_then(|path| std::fs::read(path).ok())
+                .map(Into::into)
+        });
+        let posts = hub(|h| {
+            h.pictures.done(&url);
+            let silent = !h.prefs.notify.sound;
+            h.board
+                .with_picture(&url)
+                .into_iter()
+                .map(|post| (post, silent))
+                .collect::<Vec<_>>()
+        });
+        let Some(bytes) = bytes.filter(|b| b.len() <= MAX_PICTURE_BYTES) else {
+            continue;
+        };
+        for (post, silent) in posts {
+            give_picture(&post.conv, &url, &bytes);
+            show(&post, silent);
+        }
+    }
+}
+
+/// A thumbnail is far smaller; anything larger is not one.
+const MAX_PICTURE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The name Java keeps the picture at `url` under.
+fn picture_key(url: &str) -> String {
+    let mut hash = std::hash::DefaultHasher::new();
+    url.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+fn give_picture(conv: &ConvId, url: &str, bytes: &[u8]) {
+    call_java("picture", |env, object| {
+        let conv = env.new_string(conv.as_str())?;
+        let key = env.new_string(picture_key(url))?;
+        let data = env.byte_array_from_slice(bytes)?;
+        env.call_method(
+            object,
+            jni_str!("picture"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;[B)V"),
+            &[
+                JValue::Object(&conv),
+                JValue::Object(&key),
+                JValue::Object(&data),
+            ],
+        )?;
+        Ok(())
+    });
 }
 
 pub(super) fn withdrawn(gone: &[(ConvId, MsgId)]) {
@@ -108,6 +210,13 @@ fn show(post: &Post, silent: bool) {
             Channel::Reminder => 5,
         };
         let like = env.new_string(post.like.as_ref().map_or("", MsgId::as_str))?;
+        let pictures: Vec<String> = post
+            .lines
+            .iter()
+            .map(|l| l.picture.as_deref().map_or_else(String::new, picture_key))
+            .collect();
+        let pictures: Vec<&str> = pictures.iter().map(String::as_str).collect();
+        let pictures = strings(env, &pictures)?;
         // The system takes it down by itself when all of it has disappeared, app or no app.
         let timeout = post.gone_at().map_or(0, |at| {
             at.saturating_sub(notify_rules::local_now().0).max(1)
@@ -116,7 +225,7 @@ fn show(post: &Post, silent: bool) {
             object,
             jni_str!("show"),
             jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z)V"
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z[Ljava/lang/String;)V"
             ),
             &[
                 JValue::Object(&conv),
@@ -134,6 +243,7 @@ fn show(post: &Post, silent: bool) {
                 JValue::Long(timeout),
                 JValue::Object(&like),
                 JValue::Bool(mobile_notify::show_in_car()),
+                JValue::Object(&pictures),
             ],
         )?;
         Ok(())

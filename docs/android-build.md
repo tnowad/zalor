@@ -419,7 +419,11 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   a watch gets all four. They ask for the unlock from Android 12. Android Auto is offered reply and "mark as read" unless "Show messages in the car"
   is off or the account has a passcode (a sideloaded app also needs Auto's "Unknown sources"; no
   reply without unlocking). Files on the way while zalor is in the background show one progress
-  notification with Cancel, naming no file or chat. A message that is recalled, deleted or disappears leaves the notification,
+  notification with Cancel, naming no file or chat. A photo's notification shows as words at
+  once and takes its thumbnail when it has arrived (the fetch and the hosts of the screens, four
+  at a time, without a second sound), through a copy under `cache/shared/out/notify` that goes
+  with the notification and at sign-out. No picture for a photo that disappears, a chat with
+  sharing blocked, a hidden chat, without message previews or with an app lock. A message that is recalled, deleted or disappears leaves the notification,
   its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
   disappears also carries that time as its system timeout. Android's own notification history
   (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small

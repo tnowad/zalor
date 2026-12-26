@@ -94,6 +94,7 @@ pub(crate) fn due(state: &mut State, mutes: &MuteList, now: Timestamp) -> Option
         avatar_url: None,
         kind: NoticeKind::CatchUp,
         private: false,
+        picture: None,
     })
 }
 

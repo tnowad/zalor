@@ -390,6 +390,7 @@ mod testing {
             avatar_url: None,
             kind: NoticeKind::Message,
             private: false,
+            picture: None,
         }
     }
 
@@ -422,6 +423,7 @@ mod tests {
         let toast = Toast::Conversation {
             latest: MessageNotice {
                 private: true,
+                picture: None,
                 ..notice("d1", "mật khẩu là 1234")
             },
             count: 2,

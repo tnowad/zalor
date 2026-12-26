@@ -19,6 +19,7 @@ import android.content.LocusId;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -29,6 +30,11 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -132,6 +138,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             instance = new Notify(activity);
             // What a previous process left behind cannot be replied to any more.
             instance.manager.cancelAll();
+            instance.forgetPictures(null);
         }
         instance.activity = activity;
         activity.getApplication().registerActivityLifecycleCallbacks(instance);
@@ -269,11 +276,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     /**
      * channel: an index of MESSAGE_CHANNELS. named: the chat is named and its text shown.
      * timeout: milliseconds until all of it has disappeared, or 0. like: the message "Like"
-     * reacts to, or empty. car: offer it to Android Auto.
+     * reacts to, or empty. car: offer it to Android Auto. pictures: per line, the name of its
+     * photo's thumbnail (see picture), or empty.
      */
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
             long[] times, boolean actions, boolean alert, boolean silent, int channel,
-            String avatar, boolean named, long timeout, String like, boolean car) {
+            String avatar, boolean named, long timeout, String like, boolean car,
+            String[] pictures) {
         Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
@@ -298,8 +307,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                     sender.setIcon(Icon.createWithAdaptiveBitmap(picture));
                 }
                 last = sender.build();
-                style.addMessage(new Notification.MessagingStyle.Message(
-                        texts[i], times[i], last));
+                Notification.MessagingStyle.Message message =
+                        new Notification.MessagingStyle.Message(texts[i], times[i], last);
+                if (named && !pictures[i].isEmpty() && !Guard.locks(context)) {
+                    attach(message, pictureFile(conv, pictures[i]));
+                }
+                style.addMessage(message);
             } else {
                 style.addMessage(texts[i], times[i], senders[i]);
             }
@@ -414,6 +427,65 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
     }
 
+    // ---- pictures of photos ----
+
+    /** Where the thumbnails shown in notifications are: what the FileProvider may hand out,
+     *  and what sign-out empties. */
+    private File pictureFolder() {
+        return new File(context.getCacheDir(), "shared/out/notify");
+    }
+
+    private File pictureFile(String conv, String key) {
+        return new File(pictureFolder(), Integer.toHexString(conv.hashCode()) + "-" + key + ".jpg");
+    }
+
+    /** A thumbnail that arrived; the notification is shown again right after. */
+    public void picture(String conv, String key, byte[] data) {
+        File folder = pictureFolder();
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            return;
+        }
+        try (FileOutputStream out = new FileOutputStream(pictureFile(conv, key))) {
+            out.write(data);
+        } catch (IOException e) {
+            // No room: the notification stays as words.
+        }
+    }
+
+    /** Adds the thumbnail to its line, if it is here and is a picture. */
+    private void attach(Notification.MessagingStyle.Message message, File file) {
+        if (!file.isFile()) {
+            return;
+        }
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getPath(), bounds);
+        if (bounds.outMimeType == null) {
+            return;
+        }
+        try {
+            // The system lets the screens that draw notifications read it.
+            message.setData(bounds.outMimeType, FileProvider.getUriForFile(
+                    context, context.getPackageName() + ".files", file));
+        } catch (IllegalArgumentException e) {
+            // Outside what the provider hands out.
+        }
+    }
+
+    /** Deletes the thumbnails of a chat, or with null every one. */
+    private void forgetPictures(String conv) {
+        File[] files = pictureFolder().listFiles();
+        if (files == null) {
+            return;
+        }
+        String prefix = conv == null ? "" : Integer.toHexString(conv.hashCode()) + "-";
+        for (File file : files) {
+            if (file.getName().startsWith(prefix)) {
+                file.delete();
+            }
+        }
+    }
+
     /**
      * "Sound and priority" of a chat: Android 11's page for the conversation, whose channel is
      * made only now; before that, and with an app lock (which keeps names out of the system's
@@ -465,6 +537,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     /** Every conversation's: sign-out, another account, the app lock. */
     void forgetConversations() {
         forgetConversation(null);
+        forgetPictures(null);
     }
 
     /**
@@ -573,6 +646,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     public void emptied(String conv) {
         BubbleActivity.close(conv);
         cancel(conv);
+        forgetPictures(conv);
     }
 
     /** A chat that was hidden: nothing of it stays with the system. */

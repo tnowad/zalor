@@ -494,6 +494,7 @@ impl ModelCore {
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
             kind: NoticeKind::Message,
             private: false,
+            picture: None,
         }
     }
 
@@ -520,6 +521,7 @@ impl ModelCore {
             avatar_url: None,
             kind: NoticeKind::Message,
             private: false,
+            picture: None,
         }
     }
 

@@ -213,6 +213,8 @@ pub struct Line {
     pub expires_ms: Option<i64>,
     /// A message somebody wrote, which can be liked.
     pub likeable: bool,
+    /// The thumbnail of the line's photo, where the notification may show it.
+    pub picture: Option<String>,
 }
 
 /// Which notification channel a post belongs to, so that each kind can be set up by itself in
@@ -368,6 +370,8 @@ impl Board {
         let likeable =
             !hidden && matches!(channel, Channel::Direct | Channel::Group | Channel::Mention);
         let (msg, expires_ms) = (notice.msg.clone(), notice.expires_ms);
+        // Nothing to look at where the words are not shown either.
+        let picture = notice.picture.clone().filter(|_| !hidden && preview);
         let conv_name = notice.conv_name.clone();
         let sender_name = notice.sender_name.clone();
         let (heading, mut text) = Toast::Conversation {
@@ -399,6 +403,7 @@ impl Board {
             msg,
             expires_ms,
             likeable,
+            picture,
         });
         while thread.lines.len() > MAX_LINES {
             thread.lines.pop_front();
@@ -423,6 +428,23 @@ impl Board {
         };
         thread.post = Some(post.clone());
         thread.shown(post)
+    }
+
+    /// The notifications that show the picture at `url`, to be shown again now that it is
+    /// here: without a sound.
+    #[must_use]
+    pub fn with_picture(&self, url: &str) -> Vec<Post> {
+        self.threads
+            .values()
+            .filter(|t| t.lines.iter().any(|l| l.picture.as_deref() == Some(url)))
+            .filter_map(|t| {
+                let post = t.post.clone()?;
+                Some(t.shown(Post {
+                    alert: false,
+                    ..post
+                }))
+            })
+            .collect()
     }
 
     /// Takes the message `msg` of `conv` out: it was recalled, deleted or disappeared. `None`
@@ -492,6 +514,40 @@ const LIKE: &str = "/-strong";
 pub fn like(state: &mut State, conv: &ConvId, msg: &MsgId) -> Option<Command> {
     let uid = state.messages(conv)?.by_server_id(msg)?.uid;
     state.react(conv, uid, Some(LIKE))
+}
+
+// ---- the pictures notifications wait for --------------------------------------------------------
+
+/// How many thumbnails are fetched for notifications at a time.
+const MAX_PICTURES: usize = 4;
+/// A picture that has not arrived by then is not waited for any more.
+const PICTURE_WAIT: Duration = Duration::from_secs(60);
+
+/// The thumbnails being fetched for notifications already shown.
+#[derive(Default)]
+pub struct Pictures(Vec<(String, Instant)>);
+
+impl Pictures {
+    /// Whether to fetch `url`: not one already waited for, and not too many at once.
+    pub fn want(&mut self, url: &str, now: Instant) -> bool {
+        self.0
+            .retain(|(_, since)| now.duration_since(*since) < PICTURE_WAIT);
+        let wanted = self.0.len() < MAX_PICTURES && !self.0.iter().any(|(u, _)| u == url);
+        if wanted {
+            self.0.push((url.to_owned(), now));
+        }
+        wanted
+    }
+
+    #[must_use]
+    pub fn waiting(&self) -> Vec<String> {
+        self.0.iter().map(|(url, _)| url.clone()).collect()
+    }
+
+    /// `url` arrived, or will not.
+    pub fn done(&mut self, url: &str) {
+        self.0.retain(|(u, _)| u != url);
+    }
 }
 
 // ---- files on the way -------------------------------------------------------------------------
@@ -692,6 +748,7 @@ mod tests {
             expires_ms: None,
             avatar_url: None,
             private: false,
+            picture: None,
             kind: NoticeKind::Message,
         }
     }
@@ -732,6 +789,37 @@ mod tests {
         let unknown = total_of(false, &[Some((5, 10)), None]).unwrap();
         assert_eq!((unknown.percent, unknown.long), (None, false));
         assert!(total_of(true, &[Some((0, LONG_TRANSFER))]).unwrap().long);
+    }
+
+    #[test]
+    fn a_picture_is_kept_only_where_the_words_are_shown() {
+        let show = |preview, private, locked| {
+            let mut n = notice("a", "x");
+            n.picture = Some("u".into());
+            n.private = private;
+            let mut board = Board::default();
+            let post = board.push(n, preview, locked, Instant::now());
+            let again = board.with_picture("u");
+            assert!(again.iter().all(|p| !p.alert));
+            (post.lines[0].picture.is_some(), again.len())
+        };
+        assert_eq!(show(true, false, false), (true, 1));
+        assert_eq!(show(false, false, false), (false, 0));
+        assert_eq!(show(true, true, false), (false, 0));
+        assert_eq!(show(true, false, true), (false, 0));
+    }
+
+    #[test]
+    fn only_a_few_pictures_are_fetched_at_once() {
+        let (mut pictures, now) = (Pictures::default(), Instant::now());
+        for i in 0..MAX_PICTURES {
+            assert!(pictures.want(&i.to_string(), now));
+        }
+        assert!(!pictures.want("0", now) && !pictures.want("more", now));
+        pictures.done("0");
+        assert!(pictures.want("more", now));
+        assert!(pictures.want("late", now + PICTURE_WAIT));
+        assert_eq!(pictures.waiting(), ["late"]);
     }
 
     #[test]

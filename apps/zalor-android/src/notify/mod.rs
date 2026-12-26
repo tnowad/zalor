@@ -20,7 +20,7 @@ use zalor_backend::storage::{self, StorageRunner};
 use zalor_model::{CallCommand, Command, ConvId, MsgId};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
-use zalor_ui::mobile_notify::{self, Board, NetworkGate, StoredPrefs, Transfers, Watch};
+use zalor_ui::mobile_notify::{self, Board, NetworkGate, Pictures, StoredPrefs, Transfers, Watch};
 use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
@@ -62,6 +62,8 @@ struct Hub {
     watch: Watch,
     /// A conversation to open once signed in (a tap that started the app).
     open: Option<ConvId>,
+    /// The thumbnails being fetched for notifications.
+    pictures: Pictures,
     /// The progress notification as last shown.
     transfers: Option<Transfers>,
     calls: calls::State,
@@ -320,6 +322,7 @@ impl NoticeSink for Sink {
         apply_status(status);
         calls::sync();
         home::sync(false);
+        messages::pictures_arrived();
         messages::sync_transfers();
     }
 
@@ -328,6 +331,7 @@ impl NoticeSink for Sink {
             h.board = Board::default();
             h.open = None;
             h.transfers = None;
+            h.pictures = Pictures::default();
         });
         messages::cancel_all();
     }
