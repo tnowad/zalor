@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::decode::Pcm;
 use crate::stream::Stream;
+use crate::stretch::{Rates, Stretch};
 
 /// Why an output could not start.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -16,10 +17,16 @@ pub enum OutputError {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "playing and not paused is what it says"
+)]
 pub(crate) struct Playing {
     /// Position in source frames (fractional while resampling).
     pub(crate) pos: f64,
     pub(crate) playing: bool,
+    /// The joins of a speed other than the recorded one.
+    pub(crate) stretch: Stretch,
 }
 
 /// What an [`Output`] pulls from: the decoded audio and where playback is.
@@ -31,6 +38,10 @@ pub struct Feed {
     pub(crate) stream: Option<Stream>,
     /// The output volume, `f32` bits.
     volume: AtomicU32,
+    /// How fast a decoded file plays, `f32` bits.
+    pub(crate) speed: AtomicU32,
+    /// A [`crate::Tap`] takes the samples: the output opened on this hears silence.
+    pub(crate) tapped: AtomicBool,
     /// The device playing this went away: it has to be opened again.
     lost: AtomicBool,
     /// A [`crate::Remote`] has an output of its own on this: the player opens none beside it.
@@ -52,9 +63,12 @@ impl Feed {
             state: Mutex::new(Playing {
                 pos: 0.0,
                 playing: false,
+                stretch: Stretch::default(),
             }),
             stream,
             volume: AtomicU32::new(1.0_f32.to_bits()),
+            speed: AtomicU32::new(1.0_f32.to_bits()),
+            tapped: AtomicBool::new(false),
             lost: AtomicBool::new(false),
             borrowed: AtomicBool::new(false),
             pulls: AtomicUsize::new(0),
@@ -67,7 +81,10 @@ impl Feed {
     pub fn lose_output(&self) {
         self.lost.store(true, Ordering::SeqCst);
         self.losses.fetch_add(1, Ordering::SeqCst);
-        self.lock().playing = false;
+        // With a tap, the output that went was not the one heard (routing to the earpiece).
+        if !self.tapped.load(Ordering::SeqCst) {
+            self.lock().playing = false;
+        }
     }
 
     /// Whether the output was lost and not opened again since.
@@ -85,6 +102,11 @@ impl Feed {
             .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
+    /// How fast a decoded file plays ([`Feed::set_speed`]); 1.0 is as recorded.
+    fn file_speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+
     pub(crate) fn playing(&self) -> bool {
         self.lock().playing
     }
@@ -100,6 +122,13 @@ impl Feed {
     pub fn fill(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
         self.pulls.fetch_add(1, Ordering::Relaxed);
         out.fill(0.0);
+        if !self.tapped.load(Ordering::SeqCst) {
+            self.render(out, out_rate, out_channels);
+        }
+    }
+
+    /// The samples of [`Feed::fill`], whoever asks for them.
+    pub(crate) fn render(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
         if let Some(stream) = &self.stream {
             stream.fill(self, out, out_rate, out_channels);
         } else {
@@ -129,6 +158,21 @@ impl Feed {
         if !st.playing || out_channels == 0 || out_rate == 0 || frames == 0 {
             return;
         }
+        let speed = f64::from(self.file_speed());
+        if (speed - 1.0).abs() > 1e-3 {
+            let st = &mut *st;
+            let rates = Rates {
+                out: out_rate,
+                channels: out_channels,
+                speed,
+            };
+            if !st.stretch.fill(&self.pcm, &mut st.pos, out, rates) {
+                st.playing = false;
+                st.pos = 0.0;
+            }
+            return;
+        }
+        st.stretch.reset();
         let step = f64::from(self.pcm.rate) / f64::from(out_rate);
         let sample = |frame: usize, c: usize| -> f32 {
             let frame = frame.min(frames - 1);
@@ -241,10 +285,6 @@ impl IdleTime {
 
 /// No sound output: [`Output::open`] always fails.
 #[derive(Debug, Default)]
-#[cfg_attr(
-    all(feature = "cpal", not(test)),
-    expect(dead_code, reason = "the app plays through cpal instead")
-)]
 pub struct NullOutput;
 
 impl Output for NullOutput {
@@ -379,9 +419,24 @@ impl Player {
         }
     }
 
+    pub(crate) fn take_feed(&mut self) -> Option<Arc<Feed>> {
+        self.feed.take()
+    }
+
     #[cfg(test)]
     pub(crate) fn feed(&self) -> Option<Arc<Feed>> {
         self.feed.clone()
+    }
+
+    /// Takes up what another thread carried on with ([`crate::Remote`]) as the loaded audio,
+    /// playing or not as it is.
+    pub fn adopt(&mut self, remote: &crate::Remote) {
+        let feed = remote.feed();
+        if !self.feed.as_ref().is_some_and(|f| Arc::ptr_eq(f, feed)) {
+            self.leave();
+            feed.set_volume(self.volume);
+            self.feed = Some(feed.clone());
+        }
     }
 
     /// A handle to the loaded audio for another thread.

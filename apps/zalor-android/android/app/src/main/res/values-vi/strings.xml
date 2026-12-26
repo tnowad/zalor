@@ -18,6 +18,8 @@
     <string name="playback_play">Phát</string>
     <string name="playback_pause">Tạm dừng</string>
     <string name="playback_stop">Dừng</string>
+    <string name="playback_next">Tiếp theo</string>
+    <string name="playback_speed">Tốc độ %1$s</string>
     <string name="call_headset_gone_earpiece">Tai nghe đã ngắt. Cuộc gọi chuyển sang loa trong.</string>
     <string name="call_headset_gone_speaker">Tai nghe đã ngắt. Cuộc gọi đang phát qua loa ngoài.</string>
 </resources>

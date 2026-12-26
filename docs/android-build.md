@@ -403,8 +403,14 @@ screen, the permission prompt, and Back leaving the app running.
   link or a notification, and the process with it. So there is no predictive preview.
 - **Also**: per-app language (`res/xml/locales.xml`), a themed icon, "Send with zalor" for text
   selected elsewhere, message text up to Android's 200 % font size (the rest of the UI zooms as
-  far as the window has room, at most 130 %), a media session for a playing voice message while
-  zalor is visible, and pictures given back on `onTrimMemory`.
+  far as the window has room, at most 130 %), and pictures given back on `onTrimMemory`.
+
+- **Voice messages in the background** (`VoiceControls.java`, `PlaybackService.java`,
+  `voice_controls.rs`): a `mediaPlayback` service of its own, started with the message while the
+  app is in front, with a media session that names no chat. Audio focus pauses rather than
+  ducks, and it goes on after a passing loss. Next and speed (1x, 1.5x, 2x, same pitch) are in
+  the controls; in turn follows the setting. `Earpiece.java` plays it in the earpiece when held
+  to the ear with the app open.
 
 `apps/zalor-android/jvm-tests/run.sh` tests the Java that needs no Android (a JDK is enough).
 The first run on a phone: [android/device-checks.md](android/device-checks.md).

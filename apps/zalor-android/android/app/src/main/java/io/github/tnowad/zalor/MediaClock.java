@@ -14,10 +14,12 @@ final class MediaClock {
     private long at;
     private boolean playing;
     private boolean told;
+    private float speed = 1;
 
-    boolean news(long newId, long newLength, long newPosition, boolean isPlaying, long now) {
-        long expected = playing ? position + (now - at) : position;
-        if (told && id == newId && length == newLength && playing == isPlaying
+    boolean news(long newId, long newLength, long newPosition, boolean isPlaying,
+            float newSpeed, long now) {
+        long expected = playing ? position + (long) ((now - at) * speed) : position;
+        if (told && id == newId && length == newLength && playing == isPlaying && speed == newSpeed
                 && Math.abs(expected - newPosition) <= DRIFT_MS) {
             return false;
         }
@@ -26,6 +28,7 @@ final class MediaClock {
         length = newLength;
         position = newPosition;
         playing = isPlaying;
+        speed = newSpeed;
         at = now;
         return true;
     }
