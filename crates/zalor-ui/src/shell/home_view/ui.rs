@@ -1,12 +1,11 @@
-//! The screens' side of the phone's home screen: the pin rows of a chat's info, the settings,
-//! and the question a call shortcut asks.
+//! The screens' side of the phone's home screen: the pin rows of a chat's info and the
+//! settings.
 
-use egui::{Context, Id, Ui};
+use egui::{Id, Ui};
 use zalor_model::{ConvId, State};
 
-use super::{Options, PinKind, Request, Tile, callable, options, request};
+use super::{Options, PinKind, Request, Tile, options, request};
 use crate::components::button::Button;
-use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::list_row::ListRow;
 use crate::components::{note, switch};
 use crate::i18n::{t, tf};
@@ -30,10 +29,7 @@ pub fn pin_rows(ui: &mut Ui, state: &State, conv: &ConvId) {
     let Some(options) = options() else {
         return;
     };
-    let Some(c) = state.conversation(conv) else {
-        return;
-    };
-    if !state.hidden_known() || state.is_hidden(conv) {
+    if state.conversation(conv).is_none() || !state.hidden_known() || state.is_hidden(conv) {
         return;
     }
     if options.locked {
@@ -56,10 +52,6 @@ pub fn pin_rows(ui: &mut Ui, state: &State, conv: &ConvId) {
     }
     if options.pin_shortcuts {
         pin(ui, icons::LINK, "home.pin_chat", PinKind::Chat);
-        if callable(c) {
-            pin(ui, icons::PHONE, "home.pin_call", PinKind::Call);
-            pin(ui, icons::VIDEO_CAMERA, "home.pin_video", PinKind::Video);
-        }
     }
     if !options.pin_widgets && !options.pin_shortcuts {
         note::muted(ui, t("home.cannot_pin"));
@@ -122,85 +114,5 @@ pub fn settings_rows(ui: &mut Ui) {
         if Button::secondary(t("home.unmute")).show(ui).clicked() {
             ask_phone(ui, Request::Unmute);
         }
-    }
-}
-
-/// A call a shortcut asked for, not yet confirmed.
-#[derive(Clone)]
-struct Asked {
-    account: String,
-    conv: ConvId,
-    video: bool,
-}
-
-fn asked_id() -> Id {
-    Id::unique("home-call-ask")
-}
-
-/// A call shortcut was tapped: the question is shown by [`show_call_ask`].
-pub fn ask_call(ctx: &Context, state: &State, conv: ConvId, video: bool) {
-    let Some(account) = state.account() else {
-        return;
-    };
-    let asked = Asked {
-        account: account.user_id.as_str().to_owned(),
-        conv,
-        video,
-    };
-    ctx.data_mut(|d| d.insert_temp(asked_id(), asked));
-}
-
-/// Draws the question; the chat to call once the user says so. A chat that is hidden, gone or
-/// another account's is never asked about.
-pub fn show_call_ask(ctx: &Context, state: &State) -> Option<(ConvId, bool)> {
-    let asked = ctx.data(|d| d.get_temp::<Asked>(asked_id()))?;
-    let forget = || ctx.data_mut(|d| d.remove::<Asked>(asked_id()));
-    let same = state
-        .account()
-        .is_some_and(|a| a.user_id.as_str() == asked.account);
-    if !same {
-        forget();
-        return None;
-    }
-    // Whether it is hidden is not known yet: the question waits.
-    if !state.hidden_known() {
-        return None;
-    }
-    let chat = state
-        .conversation(&asked.conv)
-        .filter(|c| !state.is_hidden(&c.id) && callable(c));
-    let Some(chat) = chat else {
-        forget();
-        return None;
-    };
-    let key = if asked.video {
-        "home.ask_video_call"
-    } else {
-        "home.ask_call"
-    };
-    let title = tf(key, &[("name", &chat.name)]);
-    let running = state.call().is_some();
-    let (choice, ()) = ConfirmDialog::new(
-        "home-call",
-        &title,
-        t(if asked.video {
-            "conv.video_call"
-        } else {
-            "home.call"
-        }),
-    )
-    .enabled(!running)
-    .note(running.then(|| t("conv.call_running")))
-    .show(ctx, |_| {});
-    match choice {
-        Some(Choice::Confirm) => {
-            forget();
-            Some((asked.conv, asked.video))
-        }
-        Some(Choice::Cancel) => {
-            forget();
-            None
-        }
-        _ => None,
     }
 }

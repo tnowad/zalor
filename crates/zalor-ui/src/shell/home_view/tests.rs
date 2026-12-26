@@ -185,36 +185,21 @@ fn an_unknown_count_is_not_a_zero() {
 }
 
 #[test]
-fn shortcut_links_only_open_places_and_questions() {
-    let call = |conv: &str, video| {
-        Some(LaunchIntent::Home(Action::Call {
-            conv: ConvId::new(conv),
-            video,
-        }))
-    };
-    assert_eq!(shortcut_link("zalor://call/g:12"), call("g:12", false));
-    assert_eq!(shortcut_link("zalor://video/345"), call("345", true));
-    assert_eq!(
-        shortcut_link("zalor://search"),
-        Some(LaunchIntent::NewMessage)
-    );
-    assert_eq!(
-        shortcut_link("zalor://documents"),
-        Some(LaunchIntent::Home(Action::MyDocuments))
-    );
-    assert_eq!(
-        shortcut_link("zalor://scan"),
-        Some(LaunchIntent::Home(Action::ScanQr))
-    );
-    let long = format!("zalor://call/{}", "1".repeat(65));
+fn shortcut_links_only_open_places() {
+    for (link, intent) in [
+        ("zalor://new", LaunchIntent::NewMessage),
+        ("zalor://search", LaunchIntent::NewMessage),
+        ("zalor://documents", LaunchIntent::Home(Action::MyDocuments)),
+        ("zalor://scan", LaunchIntent::Home(Action::ScanQr)),
+    ] {
+        assert_eq!(shortcut_link(link), Some(intent), "{link}");
+    }
+    // A call link is read elsewhere, which asks first.
     for refused in [
-        "zalor://call/",
-        "zalor://call/a/b",
-        "zalor://call/a?x=1",
-        "zalor://sms/1",
-        "zalo://call/1",
+        "zalor://call/u:1",
         "zalor://mute",
-        long.as_str(),
+        "zalo://search",
+        "zalor://",
     ] {
         assert!(shortcut_link(refused).is_none(), "{refused}");
     }
@@ -244,37 +229,4 @@ fn the_tile_mute_holds_messages_but_not_reminders() {
     assert!(!holds(0, &notice, 5));
     notice.reminder = true;
     assert!(!holds(10, &notice, 5));
-}
-
-#[test]
-fn the_call_question_fits() {
-    let mut chat = chat("u:1", 0, 1);
-    chat.name = "Nguyễn Thị Minh Khai ở lớp mười hai".into();
-    let mut state = state(vec![chat]);
-    hide(&mut state, &[]);
-    crate::responsive_tests::fits_a_finger("home call", |ui| {
-        ask_call(ui.ctx(), &state, ConvId::new("u:1"), true);
-        assert!(show_call_ask(ui.ctx(), &state).is_none());
-    });
-}
-
-/// The question is dropped for a chat hidden after the tap, and for another account's.
-#[test]
-fn a_hidden_chat_is_never_asked_about() {
-    let ctx = egui::Context::default();
-    let mut state = state(vec![chat("u:1", 0, 1)]);
-    // Whether it is hidden is not known yet: the question waits.
-    ask_call(&ctx, &state, ConvId::new("u:1"), false);
-    assert!(show_call_ask(&ctx, &state).is_none());
-    hide(&mut state, &["u:1"]);
-    assert!(show_call_ask(&ctx, &state).is_none());
-    hide(&mut state, &[]);
-    // Dropped: it does not come back when the chat is shown again.
-    let mut drawn = false;
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        assert!(show_call_ask(ui.ctx(), &state).is_none());
-        drawn = !crate::modal::drawn(ui.ctx()).is_empty();
-    });
-    output.textures_delta.clear();
-    assert!(!drawn);
 }

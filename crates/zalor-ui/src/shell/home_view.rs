@@ -7,14 +7,14 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use zalor_model::{ConnectionState, ConvId, Conversation, Session, SpecialChat, State};
+use zalor_model::{ConnectionState, ConvId, Conversation, Session, State};
 
 use crate::i18n::{t, tf};
 use crate::mute::MuteList;
 use crate::shell::{LaunchIntent, MessageNotice, NoticeKind};
 
 mod ui;
-pub use ui::{ask_call, pin_rows, settings_rows, show_call_ask};
+pub use ui::{pin_rows, settings_rows};
 
 /// How many recent chats are offered as shortcuts.
 pub const HOME_CHATS: usize = 4;
@@ -33,8 +33,6 @@ pub struct HomeChat {
     /// The last message, only where the user asked for text in widgets.
     pub text: Option<String>,
     pub avatar_url: Option<String>,
-    /// A call shortcut may be offered for it.
-    pub callable: bool,
     pub group: bool,
 }
 
@@ -144,7 +142,6 @@ pub fn home_with(
         time_ms: c.last_activity.millis(),
         text: text.then(|| preview(state, c)).flatten(),
         avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
-        callable: callable(c),
         group: c.is_group(),
     };
     home.chats = visible
@@ -164,11 +161,6 @@ pub fn home_with(
         .map(|c| chat(c, false))
         .collect();
     home
-}
-
-/// Whether a call can be offered for the chat: not to oneself, nor to an Official Account.
-pub fn callable(c: &Conversation) -> bool {
-    c.special == SpecialChat::None
 }
 
 /// The last message as one line; none for a chat whose messages disappear.
@@ -202,7 +194,6 @@ pub fn pinnable(state: &State, conv: &ConvId, passcode: bool) -> Option<HomeChat
         time_ms: 0,
         text: None,
         avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
-        callable: callable(c),
         group: c.is_group(),
     })
 }
@@ -237,48 +228,24 @@ pub enum Action {
     MyDocuments,
     /// The page that scans a QR code (Contacts, "find").
     ScanQr,
-    /// Ask whether to call; never calls by itself.
-    Call {
-        conv: ConvId,
-        video: bool,
-    },
 }
 
 zalo_redact::redacted_debug!(
     enum Action {
         MyDocuments,
         ScanQr,
-        Call,
     }
 );
 
 /// The app's own shortcut links. Any app can send one to the launcher activity, so none does
-/// more than open a place or ask a question.
+/// more than open a place.
 pub fn shortcut_link(link: &str) -> Option<LaunchIntent> {
-    let rest = link.strip_prefix("zalor://")?;
-    match rest {
+    Some(match link {
         // Searching and starting a chat are one box.
-        "new" | "search" => return Some(LaunchIntent::NewMessage),
-        "documents" => return Some(LaunchIntent::Home(Action::MyDocuments)),
-        "scan" => return Some(LaunchIntent::Home(Action::ScanQr)),
-        _ => {}
-    }
-    let (what, conv) = rest.split_once('/')?;
-    let video = match what {
-        "call" => false,
-        "video" => true,
+        "zalor://new" | "zalor://search" => LaunchIntent::NewMessage,
+        "zalor://documents" => LaunchIntent::Home(Action::MyDocuments),
+        "zalor://scan" => LaunchIntent::Home(Action::ScanQr),
         _ => return None,
-    };
-    let plain = !conv.is_empty()
-        && conv.len() <= 64
-        && conv
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b));
-    plain.then(|| {
-        LaunchIntent::Home(Action::Call {
-            conv: ConvId::new(conv),
-            video,
-        })
     })
 }
 
@@ -319,8 +286,6 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinKind {
     Chat,
-    Call,
-    Video,
     Widget,
 }
 

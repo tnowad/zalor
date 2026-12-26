@@ -232,7 +232,7 @@ public final class HomeSurfaces {
             if (chat == null) {
                 gone.add(conv);
             } else {
-                Shortcuts.rename(context, data, chat);
+                Shortcuts.rename(context, chat);
             }
         }
         Shortcuts.unname(context, gone);
@@ -304,7 +304,7 @@ public final class HomeSurfaces {
                             | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
             refused(pinWidget(ChatWidget.class, done));
         } else {
-            refused(Shortcuts.pin(context, data(context), kind, chat));
+            refused(Shortcuts.pin(context, chat));
         }
     }
 

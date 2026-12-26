@@ -187,7 +187,6 @@ fn chat_json(chat: &HomeChat) -> Value {
         "time": chat.time_ms,
         "text": chat.text.as_deref().unwrap_or_default(),
         "avatar": picture(chat.avatar_url.as_deref()),
-        "callable": chat.callable,
         "group": chat.group,
     })
 }
@@ -220,8 +219,6 @@ fn payload(home: &Home, asked: &[String]) -> Value {
             "newMessage": t("home.new_message"),
             "rowUnread": t("home.row_unread"),
             "chooseChat": t("home.choose_chat"),
-            "callLabel": t("home.call_label"),
-            "videoLabel": t("home.video_label"),
             "pinRefused": t("home.pin_refused"),
             "muteTile": t("home.mute_tile"),
             "muteOff": t("home.mute_off"),
@@ -239,8 +236,6 @@ fn request_json(request: &Request, state: &Model, passcode: bool) -> Option<Valu
             let chat = home_view::pinnable(state, conv, passcode)?;
             let kind = match kind {
                 PinKind::Chat => "chat",
-                PinKind::Call => "call",
-                PinKind::Video => "video",
                 PinKind::Widget => "widget",
             };
             json!({"what": "pin", "kind": kind, "chat": chat_json(&chat)})
