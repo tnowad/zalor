@@ -429,11 +429,11 @@ mod tests {
     #[test]
     fn a_hidden_chat_is_announced_without_who_or_what() {
         let toast = Toast::Conversation {
-            latest: MessageNotice {
+            latest: Box::new(MessageNotice {
                 private: true,
                 picture: None,
                 ..notice("d1", "mật khẩu là 1234")
-            },
+            }),
             count: 2,
         };
         for preview in [true, false] {
@@ -464,7 +464,7 @@ mod tests {
         for latest in [secret, snooze, reminder, request] {
             for count in [1, 3] {
                 let toast = Toast::Conversation {
-                    latest: latest.clone(),
+                    latest: Box::new(latest.clone()),
                     count,
                 };
                 let (title, body) = toast.content(false);
@@ -481,7 +481,10 @@ mod tests {
                 kind,
                 ..notice("d1", "made here")
             };
-            let toast = Toast::Conversation { latest, count: 1 };
+            let toast = Toast::Conversation {
+                latest: Box::new(latest),
+                count: 1,
+            };
             assert_eq!(toast.content(false).1, "made here");
         }
     }
@@ -489,7 +492,7 @@ mod tests {
     #[test]
     fn content_respects_preview_setting() {
         let group = Toast::Conversation {
-            latest: notice("g1", "Ăn cơm chưa?"),
+            latest: Box::new(notice("g1", "Ăn cơm chưa?")),
             count: 1,
         };
         assert_eq!(
@@ -501,7 +504,7 @@ mod tests {
             ("Lan (Nhóm g1)".into(), "New message".into())
         );
         let direct = Toast::Conversation {
-            latest: notice("d1", "chào"),
+            latest: Box::new(notice("d1", "chào")),
             count: 3,
         };
         assert_eq!(
@@ -520,7 +523,7 @@ mod tests {
         request.sender_name = "Châu".into();
         request.request = true;
         let toast = Toast::Conversation {
-            latest: request.clone(),
+            latest: Box::new(request.clone()),
             count: 1,
         };
         assert_eq!(
@@ -560,7 +563,7 @@ mod tests {
     #[test]
     fn a_group_toast_names_sender_and_group_and_redacts_the_preview() {
         let toast = Toast::Conversation {
-            latest: notice("g1", "Ăn cơm chưa?"),
+            latest: Box::new(notice("g1", "Ăn cơm chưa?")),
             count: 1,
         };
         zalor_ui::i18n::with_lang(zalor_ui::i18n::Lang::En, || {
@@ -576,7 +579,7 @@ mod tests {
             let mut m = notice("g1", "secret @Tôi");
             m.mention = true;
             let toast = Toast::Conversation {
-                latest: m,
+                latest: Box::new(m),
                 count: 1,
             };
             assert_eq!(toast.content(false).1, "mentioned you");
@@ -584,7 +587,7 @@ mod tests {
         });
         // 1-1: just the sender.
         let direct = Toast::Conversation {
-            latest: notice("d1", "hi"),
+            latest: Box::new(notice("d1", "hi")),
             count: 1,
         };
         assert_eq!(direct.content(true).0, "Lan");
@@ -731,7 +734,7 @@ mod tests {
     #[test]
     fn hidden_previews_keep_the_text_out_of_the_notification() {
         let toast = Toast::Conversation {
-            latest: notice("d1", "mật khẩu là 1234"),
+            latest: Box::new(notice("d1", "mật khẩu là 1234")),
             count: 1,
         };
         let (title, body) = toast.content(false);
@@ -746,7 +749,7 @@ mod tests {
     fn notification_texts_follow_the_language() {
         use zalor_ui::Lang;
         let toast = Toast::Conversation {
-            latest: notice("d1", "chào"),
+            latest: Box::new(notice("d1", "chào")),
             count: 3,
         };
         zalor_ui::i18n::with_lang(Lang::Vi, || {
@@ -755,7 +758,7 @@ mod tests {
                 ("Lan".into(), "3 tin nhắn mới".into())
             );
             let one = Toast::Conversation {
-                latest: notice("d1", "chào"),
+                latest: Box::new(notice("d1", "chào")),
                 count: 1,
             };
             assert_eq!(one.content(false).1, "Tin nhắn mới");
@@ -892,7 +895,10 @@ mod tests {
         let toast = |f: &dyn Fn(&mut MessageNotice), conv: &str| {
             let mut latest = notice(conv, "x");
             f(&mut latest);
-            Toast::Conversation { latest, count: 1 }
+            Toast::Conversation {
+                latest: Box::new(latest),
+                count: 1,
+            }
         };
         let of = |s: &Settings, t: &Toast| sound_for(s, t);
         assert_eq!(of(&settings, &toast(&|_| {}, "d1")), SoundChoice::Chime);

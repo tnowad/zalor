@@ -696,7 +696,10 @@ mod tests {
         let mut toaster = SystemToaster::new(shell);
         let mut latest = notice("g1", "Ăn cơm chưa? <b>&</b>");
         latest.mention = true;
-        let toast = Toast::Conversation { latest, count: 1 };
+        let toast = Toast::Conversation {
+            latest: Box::new(latest),
+            count: 1,
+        };
         let options = ShowOptions {
             preview: true,
             sound: SoundChoice::Off,

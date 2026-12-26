@@ -157,7 +157,7 @@ impl Coalescer {
             for conv in due {
                 if let Some(p) = self.pending.remove(&conv) {
                     toasts.push(Toast::Conversation {
-                        latest: p.latest,
+                        latest: Box::new(p.latest),
                         count: p.count,
                     });
                 }
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(
             first,
             [Toast::Conversation {
-                latest: notice("g1", "một"),
+                latest: Box::new(notice("g1", "một")),
                 count: 1
             }]
         );
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(
             c.poll(t0 + secs(5)),
             [Toast::Conversation {
-                latest: notice("g1", "ba"),
+                latest: Box::new(notice("g1", "ba")),
                 count: 2
             }]
         );
@@ -261,11 +261,11 @@ mod tests {
             c.poll(t0 + secs(10)),
             [
                 Toast::Conversation {
-                    latest: notice("d4", "hi"),
+                    latest: Box::new(notice("d4", "hi")),
                     count: 1
                 },
                 Toast::Conversation {
-                    latest: notice("d5", "again"),
+                    latest: Box::new(notice("d5", "again")),
                     count: 2
                 },
             ]

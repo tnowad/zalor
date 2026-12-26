@@ -410,7 +410,7 @@ impl Board {
         let conv_name = notice.conv_name.clone();
         let sender_name = notice.sender_name.clone();
         let (heading, mut text) = Toast::Conversation {
-            latest: notice,
+            latest: Box::new(notice),
             count: 1,
         }
         .content(preview);

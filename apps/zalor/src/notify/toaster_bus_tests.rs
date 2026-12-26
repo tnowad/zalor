@@ -138,7 +138,7 @@ fn everything(only_sender: bool) {
         sound: SoundChoice::Off,
     };
     let toast = |conv| Toast::Conversation {
-        latest: notice(conv, "hi"),
+        latest: Box::new(notice(conv, "hi")),
         count: 1,
     };
     let (a, b) = (ConvId::new("g1"), ConvId::new("g2"));
@@ -225,7 +225,7 @@ fn after_a_restart_a_message_does_not_take_a_ringing_calls_place() {
                 sound: SoundChoice::Off,
             };
             let toast = Toast::Conversation {
-                latest: notice("g1", "hi"),
+                latest: Box::new(notice("g1", "hi")),
                 count: 1,
             };
             let server = Server::start(true);
@@ -276,7 +276,7 @@ fn a_service_that_never_answers_does_not_hang_the_notifier() {
             thread::spawn(move || {
                 let (shell, _requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
                 let toast = Toast::Conversation {
-                    latest: notice("g1", "hi"),
+                    latest: Box::new(notice("g1", "hi")),
                     count: 1,
                 };
                 let options = ShowOptions {

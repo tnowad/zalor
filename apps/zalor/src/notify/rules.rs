@@ -174,7 +174,7 @@ mod tests {
             ..notice("g", "hi")
         };
         let toast = |n: &MessageNotice| Toast::Conversation {
-            latest: n.clone(),
+            latest: Box::new(n.clone()),
             count: 1,
         };
         let mut s = Settings {
@@ -208,7 +208,7 @@ mod tests {
         let mut s = Settings::default();
         assert!(notice_allowed(&s, &reaction, NOON) && notice_allowed(&s, &birthday, NOON));
         let toast = Toast::Conversation {
-            latest: reaction.clone(),
+            latest: Box::new(reaction.clone()),
             count: 1,
         };
         assert_eq!(toast.content(false).1, "reacted 👍 to your message");

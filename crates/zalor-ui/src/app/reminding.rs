@@ -304,7 +304,7 @@ mod tests {
         core.state_mut().add_reminder(own.clone(), set).unwrap();
         let notice = core.due_notices(now).remove(0);
         let toast = Toast::Conversation {
-            latest: notice,
+            latest: Box::new(notice),
             count: 1,
         };
         assert!(toast.content(true).1.contains("secret"));
@@ -389,7 +389,7 @@ mod tests {
         };
         assert!(crate::notify_rules::notice_wanted(true, &status, &notice));
         let toast = Toast::Conversation {
-            latest: notice,
+            latest: Box::new(notice),
             count: 1,
         };
         assert!(!toast.has_chat() && toast.conv().is_none());

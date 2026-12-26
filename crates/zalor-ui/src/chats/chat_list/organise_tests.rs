@@ -268,7 +268,7 @@ fn a_snooze_notice_says_nothing_of_a_locked_or_hidden_chat() {
     };
     let says = |notice: &crate::MessageNotice| {
         let (title, body) = crate::notify_rules::Toast::Conversation {
-            latest: notice.clone(),
+            latest: Box::new(notice.clone()),
             count: 1,
         }
         .content(true);
