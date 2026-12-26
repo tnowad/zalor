@@ -15,6 +15,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.LocusId;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -44,13 +45,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String ACTION_REPLY = "reply";
     static final String ACTION_READ = "read";
     static final String ACTION_DISMISS = "dismiss";
+    static final String ACTION_MUTE = "mute";
+    static final String ACTION_LIKE = "like";
+    static final String ACTION_CANCEL_TRANSFERS = "cancel_transfers";
+    static final String EXTRA_MSG = "io.github.tnowad.zalor.msg";
+    /** Tells the car and the watch a button opens no screen (androidx's key). */
+    private static final String NO_UI = "android.support.action.showsUserInterface";
     static final String EXTRA_TOKEN = "io.github.tnowad.zalor.token";
 
     private static final String CHANNEL_MESSAGES = "messages";
     static final String CHANNEL_QUIET = "messages_silent";
-    /** By kind: one-to-one, groups, mentions, the rest (mobile_notify::Channel). */
+    /** By kind: one-to-one, groups, mentions, the rest, reactions, reminders (the order of
+     *  mobile_notify::Channel). ReminderAlarms posts to "reminders" too. */
     private static final String[] MESSAGE_CHANNELS =
-            {CHANNEL_MESSAGES, "groups", "mentions", "other"};
+            {CHANNEL_MESSAGES, "groups", "mentions", "other", "reactions", "reminders"};
     static final String CHANNEL_SERVICE = "background";
     private static final String CHANNEL_BACKUP = "backup";
     private static final String GROUP = "messages";
@@ -58,6 +66,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private static final int ID_SUMMARY = 2;
     static final int ID_SERVICE = 4;
     private static final int ID_BACKUP = 6;
+    private static final int ID_TRANSFERS = 7;
+    private static final String CHANNEL_TRANSFERS = "transfers";
 
     private static Notify instance;
 
@@ -82,6 +92,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private String readLabel = "";
     private String replyLabel = "";
     private String replyHint = "";
+    private String muteLabel = "";
+    private String likeLabel = "";
     private String publicText = "";
     private String you = "";
     String serviceText = "";
@@ -93,6 +105,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     static native boolean nativeReply(String conv, String text);
     static native boolean nativeMarkRead(String conv);
     static native void nativeDismissed(String conv);
+    static native boolean nativeMute(String conv);
+    static native boolean nativeLike(String conv, String msg);
+    static native void nativeCancelTransfers();
     private static native void nativeNetworkAvailable(long network);
     private static native void nativeNetworkLost(long network);
     private static native void nativeWoke();
@@ -209,7 +224,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /** labels (CallNotify takes its own from them): messages, quiet, calls, service channel; service text; read; reply; reply hint;
      *  lock-screen text; "you"; not sent; decline; answer; call in progress; the channels of
-     *  groups, mentions and other notices. */
+     *  groups, mentions, other notices, reactions and reminders; "mute 1 hour"; "like"; the
+     *  four permission reasons. */
     public synchronized void configure(String[] labels) {
         serviceText = labels[4];
         readLabel = labels[5];
@@ -218,6 +234,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         publicText = labels[8];
         you = labels[9];
         failedText = labels[10];
+        muteLabel = labels[19];
+        likeLabel = labels[20];
         // The last four, whatever else the list grows.
         int n = labels.length;
         Permissions.setReasons(labels[n - 4], labels[n - 3], labels[n - 2], labels[n - 1]);
@@ -238,6 +256,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 CHANNEL_SERVICE, labels[3], NotificationManager.IMPORTANCE_LOW);
         service.setShowBadge(false);
         manager.createNotificationChannel(messages);
+        if (Guard.locks(context)) {
+            forgetConversations();
+        }
         manager.createNotificationChannel(quiet);
         calls.configure(labels);
         manager.createNotificationChannel(service);
@@ -247,11 +268,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
 
     /**
      * channel: an index of MESSAGE_CHANNELS. named: the chat is named and its text shown.
-     * timeout: milliseconds until all of it has disappeared, or 0.
+     * timeout: milliseconds until all of it has disappeared, or 0. like: the message "Like"
+     * reacts to, or empty. car: offer it to Android Auto.
      */
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
             long[] times, boolean actions, boolean alert, boolean silent, int channel,
-            String avatar, boolean named, long timeout) {
+            String avatar, boolean named, long timeout, String like, boolean car) {
         Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
@@ -263,15 +285,21 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         if (group) {
             style.setConversationTitle(title);
         }
+        Person last = null;
         for (int i = 0; i < texts.length; i++) {
             if (Build.VERSION.SDK_INT >= 28) {
                 Person.Builder sender = new Person.Builder().setName(senders[i]);
+                if (named) {
+                    // The same person from one notification to the next.
+                    sender.setKey(group ? conv + "/" + senders[i] : conv);
+                }
                 // A group's picture is the group's, not the sender's.
                 if (picture != null && !group) {
                     sender.setIcon(Icon.createWithAdaptiveBitmap(picture));
                 }
+                last = sender.build();
                 style.addMessage(new Notification.MessagingStyle.Message(
-                        texts[i], times[i], sender.build()));
+                        texts[i], times[i], last));
             } else {
                 style.addMessage(texts[i], times[i], senders[i]);
             }
@@ -281,7 +309,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setStyle(style)
                 .setContentTitle(title)
                 .setContentText(texts[texts.length - 1])
-                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setCategory(category(channel))
                 .setGroup(GROUP)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(!alert)
@@ -289,6 +317,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setDeleteIntent(broadcast(ACTION_DISMISS, conv, false));
         if (picture != null) {
             builder.setLargeIcon(Icon.createWithAdaptiveBitmap(picture));
+        }
+        // Do not disturb lets the people the user chose through by this.
+        if (Build.VERSION.SDK_INT >= 28 && named && last != null) {
+            builder.addPerson(last);
         }
         if (timeout > 0) {
             builder.setTimeoutAfter(timeout);
@@ -303,21 +335,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         if (named && Build.VERSION.SDK_INT >= 30 && !Guard.locks(context)) {
             Shortcuts.push(context, conv, title, picture);
             builder.setShortcutId(conv);
+            builder.setLocusId(new LocusId(conv));
             builder.setBubbleMetadata(bubble(conv, title, picture));
         }
-        if (actions) {
-            RemoteInput input = new RemoteInput.Builder(KEY_REPLY).setLabel(replyHint).build();
-            // Mutable: the system writes the typed reply into it. The intent is explicit.
-            Notification.Action.Builder reply = new Notification.Action.Builder(
-                    null, replyLabel, broadcast(ACTION_REPLY, conv, true))
-                    .addRemoteInput(input);
-            Notification.Action.Builder read = new Notification.Action.Builder(
-                    null, readLabel, broadcast(ACTION_READ, conv, false));
-            if (Build.VERSION.SDK_INT >= 31) {
-                reply.setAuthenticationRequired(true);
-                read.setAuthenticationRequired(true);
-            }
-            builder.addAction(reply.build()).addAction(read.build());
+        // Below Android 12 a button cannot ask for the unlock: none where the notification
+        // shows on the lock screen.
+        if (actions && (Build.VERSION.SDK_INT >= 31 || !Guard.onLockScreen(context))) {
+            addActions(builder, conv, group, like, car && !Guard.locks(context));
         }
         manager.notify(conv, ID_MESSAGE, builder.build());
         Notification summary = base(CHANNEL_QUIET)
@@ -329,6 +353,161 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .build();
         manager.notify(ID_SUMMARY, summary);
         BubbleActivity.changed(conv);
+    }
+
+    /**
+     * Reply and "mark as read", and a third: "like" in a one-to-one chat, "mute 1 hour" in a
+     * group. A phone shows three; a watch is given all four. Each asks for the unlock. Only
+     * where the car may have it do the buttons say what they are: Android Auto takes a
+     * notification that has a reply and a "mark as read" which say so.
+     */
+    private void addActions(Notification.Builder builder, String conv, boolean group,
+            String like, boolean car) {
+        RemoteInput input = new RemoteInput.Builder(KEY_REPLY).setLabel(replyHint).build();
+        // Mutable: the system writes the typed reply into it. The intent is explicit.
+        Notification.Action reply = action(replyLabel, broadcast(ACTION_REPLY, conv, true),
+                car ? Notification.Action.SEMANTIC_ACTION_REPLY : 0).addRemoteInput(input).build();
+        Notification.Action read = action(readLabel, broadcast(ACTION_READ, conv, false),
+                car ? Notification.Action.SEMANTIC_ACTION_MARK_AS_READ : 0).build();
+        Notification.Action mute = action(muteLabel, broadcast(ACTION_MUTE, conv, false),
+                car ? Notification.Action.SEMANTIC_ACTION_MUTE : 0).build();
+        Notification.Action liked = null;
+        if (!like.isEmpty()) {
+            Intent intent = intent(ACTION_LIKE, conv).putExtra(EXTRA_MSG, like);
+            liked = action(likeLabel, PendingIntent.getBroadcast(context, 0, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE),
+                    car ? Notification.Action.SEMANTIC_ACTION_THUMBS_UP : 0).build();
+        }
+        builder.addAction(reply).addAction(read)
+                .addAction(liked != null && !group ? liked : mute);
+        Notification.WearableExtender watch = new Notification.WearableExtender()
+                .addAction(reply).addAction(read).addAction(mute);
+        if (liked != null) {
+            watch.addAction(liked);
+        }
+        builder.extend(watch);
+    }
+
+    /** A button that opens no screen; semantic: what it does, or 0 to not say. */
+    private static Notification.Action.Builder action(String label, PendingIntent intent,
+            int semantic) {
+        Notification.Action.Builder action = new Notification.Action.Builder(null, label, intent);
+        Bundle extras = new Bundle();
+        extras.putBoolean(NO_UI, false);
+        action.addExtras(extras);
+        if (Build.VERSION.SDK_INT >= 28 && semantic != 0) {
+            action.setSemanticAction(semantic);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            action.setAuthenticationRequired(true);
+        }
+        return action;
+    }
+
+    /** By the index of MESSAGE_CHANNELS: what Do Not Disturb is told this is. */
+    private static String category(int channel) {
+        switch (MESSAGE_CHANNELS[channel]) {
+            case "reminders":
+                return Notification.CATEGORY_REMINDER;
+            case "reactions":
+                return Notification.CATEGORY_SOCIAL;
+            default:
+                return Notification.CATEGORY_MESSAGE;
+        }
+    }
+
+    /**
+     * "Sound and priority" of a chat: Android 11's page for the conversation, whose channel is
+     * made only now; before that, and with an app lock (which keeps names out of the system's
+     * settings), the page of the kind of chat.
+     */
+    public void conversationSettings(String conv, String name, String avatar, boolean group) {
+        Activity a = activity();
+        if (a == null) {
+            return;
+        }
+        String parent = MESSAGE_CHANNELS[group ? 1 : 0];
+        Intent settings = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, parent);
+        if (Build.VERSION.SDK_INT >= 30 && !Guard.locks(context)) {
+            Shortcuts.push(context, conv, name, Shortcuts.picture(avatar));
+            NotificationChannel own = manager.getNotificationChannel(parent, conv);
+            if (own == null || own.getConversationId() == null) {
+                NotificationChannel channel = new NotificationChannel(
+                        parent + ":" + conv, name, NotificationManager.IMPORTANCE_HIGH);
+                channel.setConversationId(parent, conv);
+                channel.enableVibration(true);
+                manager.createNotificationChannel(channel);
+            }
+            settings.putExtra(Settings.EXTRA_CONVERSATION_ID, conv);
+        }
+        a.runOnUiThread(() -> {
+            try {
+                a.startActivity(settings);
+            } catch (ActivityNotFoundException e) {
+                // No such page on this phone.
+            }
+        });
+    }
+
+    /** Deletes the channels of conversations: their names must not stay in the settings. */
+    private void forgetConversation(String conv) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        for (NotificationChannel channel : manager.getNotificationChannels()) {
+            String id = channel.getConversationId();
+            if (id != null && (conv == null || conv.equals(id))) {
+                manager.deleteNotificationChannel(channel.getId());
+            }
+        }
+    }
+
+    /** Every conversation's: sign-out, another account, the app lock. */
+    void forgetConversations() {
+        forgetConversation(null);
+    }
+
+    /**
+     * The files being sent or fetched, naming none; an empty title takes it down. percent: -1
+     * while not known. longRunning: asks Android 16 to treat it as a Live Update.
+     */
+    public void transfers(String channelName, String title, String cancel, int percent,
+            boolean longRunning) {
+        if (title.isEmpty()) {
+            manager.cancel(ID_TRANSFERS);
+            return;
+        }
+        manager.createNotificationChannel(new NotificationChannel(
+                CHANNEL_TRANSFERS, channelName, NotificationManager.IMPORTANCE_LOW));
+        Intent intent = new Intent(context, NotificationActionReceiver.class)
+                .setAction(ACTION_CANCEL_TRANSFERS);
+        Notification.Builder builder = base(CHANNEL_TRANSFERS)
+                .setContentTitle(title)
+                .setContentText(null)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                // Should the process die, it does not stay for good.
+                .setTimeoutAfter(10 * 60_000)
+                .setContentIntent(openIntent(null))
+                .addAction(action(cancel, PendingIntent.getBroadcast(context, 0, intent,
+                        PendingIntent.FLAG_IMMUTABLE), 0).build());
+        if (Build.VERSION.SDK_INT >= 36) {
+            builder.setStyle(new Notification.ProgressStyle()
+                    .addProgressSegment(new Notification.ProgressStyle.Segment(100))
+                    .setProgress(Math.max(percent, 0))
+                    .setProgressIndeterminate(percent < 0));
+            if (longRunning) {
+                Bundle extras = new Bundle();
+                extras.putBoolean("android.requestPromotedOngoing", true);
+                builder.addExtras(extras);
+            }
+        } else {
+            builder.setProgress(100, Math.max(percent, 0), percent < 0);
+        }
+        manager.notify(ID_TRANSFERS, builder.build());
     }
 
     @TargetApi(30)
@@ -393,15 +572,22 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     /** Nothing of the chat's notification is left: it goes, and its bubble with it. */
-    public void gone(String conv) {
+    public void emptied(String conv) {
         BubbleActivity.close(conv);
         cancel(conv);
+    }
+
+    /** A chat that was hidden: nothing of it stays with the system. */
+    public void gone(String conv) {
+        emptied(conv);
+        forgetConversation(conv);
     }
 
     public void cancelAll() {
         lines.clear();
         BubbleActivity.closeAll();
         manager.cancelAll();
+        forgetConversations();
     }
 
     /** The reply or "mark as read" did not reach the model: say so where the user typed it. */
@@ -532,11 +718,15 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    private PendingIntent broadcast(String action, String conv, boolean mutable) {
-        Intent intent = new Intent(context, NotificationActionReceiver.class)
+    private Intent intent(String action, String conv) {
+        return new Intent(context, NotificationActionReceiver.class)
                 .setAction(action)
                 .setData(Uri.fromParts("zalor-conv", conv, null))
                 .putExtra(EXTRA_CONV, conv);
+    }
+
+    private PendingIntent broadcast(String action, String conv, boolean mutable) {
+        Intent intent = intent(action, conv);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (!mutable) {
             flags |= PendingIntent.FLAG_IMMUTABLE;

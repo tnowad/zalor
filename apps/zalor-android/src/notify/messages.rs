@@ -1,17 +1,20 @@
 //! The notifications of messages, and what their buttons report back. Nothing here logs
 //! message text.
 
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use jni::objects::{JClass, JLongArray, JString, JValue};
 use jni::{EnvUnowned, jni_sig, jni_str};
-use zalor_model::{ConvId, MsgId};
+use zalor_model::{ConvId, MsgId, Timestamp};
 use zalor_ui::i18n;
-use zalor_ui::mobile_notify::{self, Channel, Post, Unsent, Withdrawn};
+use zalor_ui::mobile_notify::{
+    self, Channel, ConversationSettings, Post, Transfers, Unsent, Withdrawn,
+};
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::{MessageNotice, ShellRequest, ShellStatus};
 
-use super::{call_java, hub, model, strings, with_string};
+use super::{FOREGROUND, call_java, hub, model, save_if_changed, strings, with_string};
 
 pub(super) fn arrived(notice: MessageNotice, status: &ShellStatus) {
     let Some((model, ..)) = model() else {
@@ -101,7 +104,10 @@ fn show(post: &Post, silent: bool) {
             Channel::Group => 1,
             Channel::Mention => 2,
             Channel::Other => 3,
+            Channel::Reaction => 4,
+            Channel::Reminder => 5,
         };
+        let like = env.new_string(post.like.as_ref().map_or("", MsgId::as_str))?;
         // The system takes it down by itself when all of it has disappeared, app or no app.
         let timeout = post.gone_at().map_or(0, |at| {
             at.saturating_sub(notify_rules::local_now().0).max(1)
@@ -110,7 +116,7 @@ fn show(post: &Post, silent: bool) {
             object,
             jni_str!("show"),
             jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJ)V"
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJLjava/lang/String;Z)V"
             ),
             &[
                 JValue::Object(&conv),
@@ -126,6 +132,8 @@ fn show(post: &Post, silent: bool) {
                 JValue::Object(&avatar),
                 JValue::Bool(post.named),
                 JValue::Long(timeout),
+                JValue::Object(&like),
+                JValue::Bool(mobile_notify::show_in_car()),
             ],
         )?;
         Ok(())
@@ -139,13 +147,14 @@ pub(super) fn cancel_all() {
     });
 }
 
-/// Takes a chat's notification away, and its bubble even while it is open.
+/// Takes a chat's notification away, and its bubble even while it is open. The chat stays:
+/// `gone`, for a hidden one, forgets its settings too.
 fn take_down(conv: &ConvId) {
-    call_java("gone", |env, object| {
+    call_java("emptied", |env, object| {
         let conv = env.new_string(conv.as_str())?;
         env.call_method(
             object,
-            jni_str!("gone"),
+            jni_str!("emptied"),
             jni_sig!("(Ljava/lang/String;)V"),
             &[JValue::Object(&conv)],
         )?;
@@ -181,6 +190,178 @@ fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
     sender.send(request);
     hub(|h| h.board.remove(conv));
     true
+}
+
+/// "Sound and priority" of a chat: the system's settings for it. Runs with the model locked.
+pub(super) fn open_settings(chat: &ConversationSettings<'_>) {
+    let avatar = chat
+        .avatar_url
+        .and_then(zalor_backend::real::cached_picture_path)
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .unwrap_or_default();
+    call_java("conversationSettings", |env, object| {
+        let conv = env.new_string(chat.conv.as_str())?;
+        let name = env.new_string(chat.name)?;
+        let avatar = env.new_string(avatar)?;
+        env.call_method(
+            object,
+            jni_str!("conversationSettings"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V"),
+            &[
+                JValue::Object(&conv),
+                JValue::Object(&name),
+                JValue::Object(&avatar),
+                JValue::Bool(chat.group),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Follows the files on the way: a progress notification while the app is not in front.
+pub(super) fn sync_transfers() {
+    let Some((model, ..)) = model() else {
+        return;
+    };
+    let now = if FOREGROUND.load(Ordering::SeqCst) {
+        None
+    } else {
+        mobile_notify::transfers(model.lock().state())
+    };
+    show_transfers(now);
+}
+
+/// Shows `now`, or with `None` takes the progress notification down.
+pub(super) fn show_transfers(now: Option<Transfers>) {
+    // Nothing is remembered before there is a Java object to show it.
+    let changed = hub(|h| {
+        let changed = h.java.is_some() && h.transfers != now;
+        if changed {
+            h.transfers = now;
+        }
+        changed
+    });
+    if !changed {
+        return;
+    }
+    let title = now.map_or_else(String::new, |t| {
+        let key = if t.sending {
+            "notify.sending"
+        } else {
+            "notify.downloading"
+        };
+        i18n::tf(key, &[("n", &t.count.to_string())])
+    });
+    let percent = now.and_then(|t| t.percent).map_or(-1, i32::from);
+    call_java("transfers", |env, object| {
+        let channel = env.new_string(i18n::t("notify.channel_transfers"))?;
+        let title = env.new_string(&title)?;
+        let cancel = env.new_string(i18n::t("notify.cancel"))?;
+        env.call_method(
+            object,
+            jni_str!("transfers"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZ)V"),
+            &[
+                JValue::Object(&channel),
+                JValue::Object(&title),
+                JValue::Object(&cancel),
+                JValue::Int(percent),
+                JValue::Bool(now.is_some_and(|t| t.long)),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// "Mute 1 hour": the settings get it at once, for the next notice and the window, and the
+/// server is told.
+fn mute(conv: &ConvId) -> bool {
+    let Some((model, _, waker)) = model() else {
+        return false;
+    };
+    let locked = zalor_ui::app_lock_ui::is_locked();
+    if !mobile_notify::actionable(model.lock().state(), conv, locked) {
+        return false;
+    }
+    let (now_ms, _) = notify_rules::local_now();
+    let until = hub(|h| {
+        h.board.remove(conv);
+        let mutes = std::sync::Arc::make_mut(&mut h.prefs.mutes);
+        mobile_notify::mute_an_hour(mutes, conv, now_ms)
+    });
+    {
+        let mut core = model.lock();
+        let command = core
+            .state()
+            .mute_command(conv, Some(until), Timestamp(now_ms));
+        core.dispatch(command);
+    }
+    save_if_changed();
+    waker.wake();
+    true
+}
+
+fn like(conv: &ConvId, msg: &MsgId) -> bool {
+    let Some((model, _, waker)) = model() else {
+        return false;
+    };
+    let locked = zalor_ui::app_lock_ui::is_locked();
+    {
+        let mut core = model.lock();
+        if !mobile_notify::actionable(core.state(), conv, locked) {
+            return false;
+        }
+        let Some(command) = mobile_notify::like(core.state_mut(), conv, msg) else {
+            return false;
+        };
+        core.dispatch(command);
+    }
+    hub(|h| h.board.remove(conv));
+    waker.wake();
+    true
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeMute<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+) -> bool {
+    with_string(env, &conv, |conv| mute(&ConvId::new(conv)))
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeLike<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+    msg: JString<'local>,
+) -> bool {
+    env.with_env(|env| {
+        let conv = ConvId::new(conv.try_to_string(env)?);
+        let msg = MsgId::new(msg.try_to_string(env)?);
+        Ok::<_, jni::errors::Error>(like(&conv, &msg))
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>()
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeCancelTransfers<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    let Some((model, _, waker)) = model() else {
+        return;
+    };
+    {
+        let mut core = model.lock();
+        let commands = mobile_notify::cancel_transfers(core.state_mut());
+        core.dispatch_all(commands);
+    }
+    waker.wake();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

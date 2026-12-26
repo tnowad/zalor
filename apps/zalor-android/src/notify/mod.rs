@@ -20,7 +20,7 @@ use zalor_backend::storage::{self, StorageRunner};
 use zalor_model::{CallCommand, Command, ConvId, MsgId};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
-use zalor_ui::mobile_notify::{self, Board, NetworkGate, StoredPrefs, Watch};
+use zalor_ui::mobile_notify::{self, Board, NetworkGate, StoredPrefs, Transfers, Watch};
 use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
@@ -62,6 +62,8 @@ struct Hub {
     watch: Watch,
     /// A conversation to open once signed in (a tap that started the app).
     open: Option<ConvId>,
+    /// The progress notification as last shown.
+    transfers: Option<Transfers>,
     calls: calls::State,
     home: home::State,
 }
@@ -154,6 +156,8 @@ pub(crate) fn start(
     zalor_ui::app_lock_ui::keep_tries_in(dir);
     zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
+    mobile_notify::set_show_in_car(!stored.car_off);
+    mobile_notify::set_conversation_settings_handler(Box::new(messages::open_settings));
     i18n::set_language(prefs.effective_language());
 
     let (sender, requests) = shell_channel(waker);
@@ -205,6 +209,7 @@ pub(crate) fn start(
 /// The app is quitting: the connection ends, so the service and a ringing call go.
 pub(crate) fn stop() {
     set_service(false);
+    messages::show_transfers(None);
     calls::stop();
 }
 
@@ -215,13 +220,16 @@ struct Hooks {
 impl DesktopHooks for Hooks {
     fn app_prefs(&mut self) -> Option<AppPrefs> {
         // Read every frame: also where the background switch is noticed.
-        if mobile_notify::background_delivery() == hub(|h| h.stored.background_off) {
+        if mobile_notify::background_delivery() == hub(|h| h.stored.background_off)
+            || mobile_notify::show_in_car() == hub(|h| h.stored.car_off)
+        {
             save_if_changed();
         }
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         calls::answer_if_ready();
         calls::sync();
         home::sync(false);
+        messages::sync_transfers();
         let mut prefs = hub(|h| h.prefs.clone());
         show_login_storage(&mut prefs);
         Some(prefs)
@@ -312,12 +320,14 @@ impl NoticeSink for Sink {
         apply_status(status);
         calls::sync();
         home::sync(false);
+        messages::sync_transfers();
     }
 
     fn account_changed(&mut self) {
         hub(|h| {
             h.board = Board::default();
             h.open = None;
+            h.transfers = None;
         });
         messages::cancel_all();
     }
@@ -334,6 +344,8 @@ fn apply_status(status: &ShellStatus) {
         (seen, open)
     });
     if seen.cancel_all {
+        // The progress notification goes with the rest, and comes back if files still move.
+        hub(|h| h.transfers = None);
         messages::cancel_all();
     }
     if let Some((conv, sender)) = open {
@@ -364,6 +376,7 @@ fn save_if_changed() {
     let change = hub(|h| {
         let mut now = StoredPrefs::from_prefs(&h.prefs, background);
         now.extra.clone_from(&h.stored.extra);
+        now.car_off = !mobile_notify::show_in_car();
         (now != h.stored).then(|| {
             let switched_on = h.stored.background_off && background;
             let switched = h.stored.background_off == background;
@@ -487,6 +500,11 @@ fn publish_labels() {
         t("notify.channel_groups"),
         t("notify.channel_mentions"),
         t("notify.channel_other"),
+        t("notify.channel_reactions"),
+        // The same words `ReminderAlarms` names this channel with.
+        t("model.reminder"),
+        t("notify.mute_hour"),
+        t("notify.like"),
         // These four stay last: `Notify.configure` counts them from the end.
         t("permission.continue"),
         t("permission.notifications"),
@@ -590,6 +608,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         zalor_audio::release_microphones();
         // What the home screen shows is seen next.
         home::sync(true);
+        messages::sync_transfers();
         // The camera check of Settings > Calls, for the same reason.
         if let Some((model, ..)) = model() {
             model
@@ -614,6 +633,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
     // A frame reports the window again.
     waker.wake();
     if foreground {
+        messages::sync_transfers();
         calls::answer_if_ready();
     }
 }
