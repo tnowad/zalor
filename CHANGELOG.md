@@ -80,8 +80,6 @@
   as read", all four on a watch; "Sound and priority" in a chat's info; channels for reactions
   and reminders; reply and "mark as read" in Android Auto (switch in Settings > Notifications,
   never with an app lock); progress with Cancel for files while zalor is in the background.
-- Notifications no longer show on the lock screen until "Show on the lock screen" is turned on.
-
 - All text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
   on selected text in other apps, headset buttons for a playing voice message.
 - A voice message goes on when you leave zalor, under a media notification (play, pause, stop,

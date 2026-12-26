@@ -70,7 +70,7 @@ public final class Guard {
     /** Whether a message notification may show on the lock screen. */
     static boolean onLockScreen(Context context) {
         SharedPreferences p = preferences(context);
-        return !p.getBoolean("passcode", false) && p.getBoolean("lock_screen", false);
+        return !p.getBoolean("passcode", false) && p.getBoolean("lock_screen", true);
     }
 
     /** Whether the signed-in account has an app passcode. */
@@ -104,7 +104,7 @@ public final class Guard {
     }
 
     public boolean lockScreenShown() {
-        return preferences().getBoolean("lock_screen", false);
+        return preferences().getBoolean("lock_screen", true);
     }
 
     public void setLockScreenShown(boolean on) {

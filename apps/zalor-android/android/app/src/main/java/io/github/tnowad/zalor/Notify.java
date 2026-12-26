@@ -338,9 +338,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             builder.setLocusId(new LocusId(conv));
             builder.setBubbleMetadata(bubble(conv, title, picture));
         }
-        // Below Android 12 a button cannot ask for the unlock: none where the notification
-        // shows on the lock screen.
-        if (actions && (Build.VERSION.SDK_INT >= 31 || !Guard.onLockScreen(context))) {
+        if (actions) {
             addActions(builder, conv, group, like, car && !Guard.locks(context));
         }
         manager.notify(conv, ID_MESSAGE, builder.build());

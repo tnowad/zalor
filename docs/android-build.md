@@ -416,9 +416,7 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   conversation once "Sound and priority" (chat info) was opened for it. Those carry the chat's
   name, so they are deleted when the chat is hidden, at sign-out, on a change of account and with
   an app lock. Buttons: Reply, "Mark as read", and "Like" (one-to-one) or "Mute 1 hour" (groups);
-  a watch gets all four. They ask for the unlock on Android 12; before it there are none where
-  notifications show on the lock screen, which they do only once "Show on the lock screen" is
-  turned on. Android Auto is offered reply and "mark as read" unless "Show messages in the car"
+  a watch gets all four. They ask for the unlock from Android 12. Android Auto is offered reply and "mark as read" unless "Show messages in the car"
   is off or the account has a passcode (a sideloaded app also needs Auto's "Unknown sources"; no
   reply without unlocking). Files on the way while zalor is in the background show one progress
   notification with Cancel, naming no file or chat. A message that is recalled, deleted or disappears leaves the notification,
