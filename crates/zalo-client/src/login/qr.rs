@@ -27,6 +27,9 @@
 //!   `{error:-10, errorMsg}` with no `error_code`. Any non-success answer is
 //!   retried while `qr_retry` lasts; then the flow fails with `error` if
 //!   present, else `error_code`.
+//! - A poll the network loses (the app was frozen in the background, the
+//!   connection dropped) is sent again with the same code, after a short pause,
+//!   while the code lasts; then the flow fails with that transport error.
 //!
 //! `self_g`/`qr_form` and `client_time` in seconds were first described by
 //! ctdozlite's `src/qr.rs` (MIT OR Apache-2.0, © 2026 ctdoteam1110 /
@@ -283,6 +286,8 @@ pub struct QrLogin<'a, T> {
     deadline: Option<Instant>,
     confirm: Value,
     poll_errors: u32,
+    /// Polls in a row the network lost.
+    lost_polls: u32,
     /// Set after error 19000: send login calls as signed plain params.
     plain_params: bool,
     outcome: Option<QrOutcome>,
@@ -314,6 +319,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             deadline: None,
             confirm: Value::Null,
             poll_errors: 0,
+            lost_polls: 0,
             plain_params: false,
             outcome: None,
             trust_cfg: TrustConfig::default(),

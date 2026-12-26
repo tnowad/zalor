@@ -9,7 +9,11 @@ use crate::codec::{EncodedParams, Params};
 use crate::error::{ApiCode, Error, Result};
 use crate::http::{ApiRequest, Transport, TransportError, parse_envelope};
 use serde_json::Value;
+use std::time::Duration;
 use tokio::time::{Instant, sleep};
+
+/// The longest pause before a lost poll is sent again.
+const MAX_LOST_POLL_PAUSE: Duration = Duration::from_secs(5);
 
 impl<T: Transport> QrLogin<'_, T> {
     pub(super) async fn request_qr(&mut self) -> Result<Step> {
@@ -47,6 +51,7 @@ impl<T: Transport> QrLogin<'_, T> {
         self.deadline = Some(Instant::now() + ticket.code.expires_in);
         self.poll_errors = 0;
         self.second_qrs = 0;
+        self.lost_polls = 0;
         let code = ticket.code.clone();
         self.ticket = Some(ticket);
         self.state = QrState::WaitScan;
@@ -237,6 +242,21 @@ impl<T: Transport> QrLogin<'_, T> {
         Ok(Step::Pending)
     }
 
+    /// The network lost a poll: the state sends it again after a pause that doubles, while
+    /// the code lasts. These polls only ask about the code, so repeating one changes nothing.
+    async fn poll_lost(&mut self, failure: TransportError) -> Result<Step> {
+        if self.expired() {
+            return Ok(self.finish(QrOutcome::Expired));
+        }
+        let pause = Duration::from_secs(1 << self.lost_polls.min(3)).min(MAX_LOST_POLL_PAUSE);
+        if self.deadline.is_some_and(|d| Instant::now() + pause >= d) {
+            return Err(failure.into());
+        }
+        self.lost_polls += 1;
+        sleep(pause).await;
+        Ok(Step::Pending)
+    }
+
     /// Ends the flow on a poll failure: expiry and decline codes become
     /// outcomes, everything else an error.
     pub(super) fn give_up(&mut self, failure: Error) -> Result<Step> {
@@ -270,7 +290,12 @@ impl<T: Transport> QrLogin<'_, T> {
             self.ticket()?.chk_wait_scan,
             self.client.info().language
         );
-        let data = match self.poll(url).await? {
+        let answer = match self.poll(url).await {
+            Err(Error::Transport(e)) => return self.poll_lost(e).await,
+            other => other?,
+        };
+        self.lost_polls = 0;
+        let data = match answer {
             PollAnswer::TimedOut => {
                 let waiting = Error::api(ApiCode::QrPending.code(), "QR scan timed out", None);
                 return self.retry_or_give_up(waiting).await;
@@ -328,7 +353,12 @@ impl<T: Transport> QrLogin<'_, T> {
         if let Some(proof) = &self.submitted {
             url = proof.append_to(&url);
         }
-        let failure = match self.poll(url).await {
+        let answer = match self.poll(url).await {
+            Err(Error::Transport(e)) => return self.poll_lost(e).await,
+            other => other,
+        };
+        self.lost_polls = 0;
+        let failure = match answer {
             Ok(PollAnswer::Body(Ok(data))) if data.is_object() => {
                 if let Some(sek) = data
                     .get("zpw_sek")

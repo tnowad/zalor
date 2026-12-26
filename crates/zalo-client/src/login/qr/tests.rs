@@ -1,6 +1,6 @@
 use super::*;
 use crate::hosts::HostMap;
-use crate::http::ClientInfo;
+use crate::http::{ClientInfo, TransportError};
 use crate::session::PinLimits;
 use crate::testing::{FakePlain, FakePreLogin, ScriptedTransport};
 use serde_json::json;
@@ -494,4 +494,69 @@ fn a_huge_qr_timeout_is_clamped() {
     let data = json!({"chk_wait_scan": "a", "chk_wait_cfirm": "b", "qr_timeout": u64::MAX});
     let ticket = parse_ticket(&data, false).unwrap();
     assert!(ticket.code.expires_in <= Duration::from_secs(3600));
+}
+
+fn lost() -> TransportError {
+    TransportError::Connect("error sending request".into())
+}
+
+const SIGNED_IN: &str = r#"{"error_code":0,"data":{"uid":"1","zpw_sek":"SEK"}}"#;
+
+/// The app frozen or offline for a moment: both polls are sent again with the same code.
+#[tokio::test(start_paused = true)]
+async fn lost_polls_are_sent_again_with_the_same_code() {
+    let t = ScriptedTransport::new();
+    server_info(&t);
+    reqqr(&t, 180);
+    t.push_err(SCAN, lost());
+    t.push_err(SCAN, TransportError::Other("connection reset".into()));
+    t.push_ok(SCAN, 200, SCANNED);
+    // More than `qr_retry` (3): they do not count against it.
+    for _ in 0..5 {
+        t.push_err(CFIRM, lost());
+    }
+    t.push_ok(CFIRM, 200, SIGNED_IN);
+    let login = json!({"error_code": 0, "data": {"uid": "1", "zpw_enk": "S0VZ"}});
+    t.push_ok(
+        &format!("{AUTH}/api/login/getLoginInfo"),
+        200,
+        &json!({"error_code": 0, "data": enc(&login)}).to_string(),
+    );
+    let c = client(t);
+    let (out, events) = run(&c).await;
+    assert!(matches!(out.unwrap(), QrOutcome::LoggedIn(_)), "{events:?}");
+    assert_eq!(events.len(), 3, "one code, scanned, confirmed: {events:?}");
+    assert_eq!(c.transport().remaining(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_network_that_stays_away_fails_before_the_code_expires() {
+    let t = ScriptedTransport::new();
+    server_info(&t);
+    reqqr(&t, 10);
+    // Pauses of 1, 2 and 4 seconds; the next would outlast the code.
+    for _ in 0..4 {
+        t.push_err(SCAN, lost());
+    }
+    let c = client(t);
+    let started = Instant::now();
+    let (out, _) = run(&c).await;
+    let e = out.unwrap_err();
+    assert!(matches!(e, Error::Transport(_)), "{e:?}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(c.transport().remaining(), 0);
+}
+
+/// The server's refusal after a lost poll ends the flow at once, as before.
+#[tokio::test(start_paused = true)]
+async fn a_server_refusal_is_not_sent_again() {
+    let t = ScriptedTransport::new();
+    server_info(&t);
+    reqqr(&t, 180);
+    t.push_err(SCAN, lost());
+    t.push_ok(SCAN, 200, r#"{"error_code":-99,"error_message":"weird"}"#);
+    let c = client(t);
+    let (out, _) = run(&c).await;
+    assert_eq!(out.unwrap_err().api_code(), Some(ApiCode::Other(-99)));
+    assert_eq!(c.transport().remaining(), 0);
 }
