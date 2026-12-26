@@ -5,7 +5,7 @@
     <string name="notify_accept">Trả lời</string>
     <string name="notify_in_call">Đang trong cuộc gọi</string>
     <string name="widget_open">Mở zalor để xem trò chuyện</string>
-    <string name="widget_description">Trò chuyện chưa đọc của zalor</string>
+    <string name="widget_description">Trò chuyện của zalor</string>
     <string name="shortcut_new_message">Tin nhắn mới</string>
     <string name="shortcut_new_group">Nhóm mới</string>
     <string name="call_mute">Tắt mic</string>
@@ -20,4 +20,24 @@
     <string name="playback_stop">Dừng</string>
     <string name="call_headset_gone_earpiece">Tai nghe đã ngắt. Cuộc gọi chuyển sang loa trong.</string>
     <string name="call_headset_gone_speaker">Tai nghe đã ngắt. Cuộc gọi đang phát qua loa ngoài.</string>
+    <string name="widget_chat_description">Một cuộc trò chuyện zalor</string>
+    <string name="shortcut_search">Tìm kiếm</string>
+    <string name="shortcut_documents">Tài liệu của tôi</string>
+    <string name="tile_mute">Tắt báo zalor</string>
+    <string name="home_updated">Cập nhật lúc {t}</string>
+    <string name="home_stale">Cập nhật lần cuối {t}. Mở zalor để cập nhật.</string>
+    <string name="home_offline">Chưa kết nối. Cập nhật lần cuối {t}</string>
+    <string name="home_empty">Chưa có trò chuyện</string>
+    <string name="home_locked">Không hiện trò chuyện khi zalor đặt mã khóa ứng dụng</string>
+    <string name="home_chat">Trò chuyện</string>
+    <string name="home_row_unread">{name}, chưa đọc: {n}</string>
+    <string name="home_choose_chat">Chọn cuộc trò chuyện</string>
+    <string name="home_call_label">Gọi {name}</string>
+    <string name="home_video_label">Gọi video {name}</string>
+    <string name="home_pin_refused">Màn hình chính không nhận yêu cầu</string>
+    <string name="home_open_to_refresh">Mở zalor để cập nhật</string>
+    <string name="home_not_connected">Chưa kết nối</string>
+    <string name="home_mute_off">Đang tắt</string>
+    <string name="home_mute_hour">1 giờ</string>
+    <string name="home_mute_until">Đến {t}</string>
 </resources>

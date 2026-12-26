@@ -60,10 +60,11 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
-/// Every component the manifest declares, with whether other apps can reach it: only the
-/// launcher activity, which also takes shares and Zalo links.
+/// Every component the manifest declares, with whether other apps can reach it: the launcher
+/// activity, which also takes shares and Zalo links; the widget's chat picker, which the
+/// launcher starts; and the two tiles, which only the system can bind.
 #[test]
-fn only_the_activity_is_exported() {
+fn only_these_components_are_exported() {
     // A checkout on Windows ends the lines with CR LF.
     let manifest = MANIFEST.replace("\r\n", "\n");
     let mut components = Vec::new();
@@ -83,17 +84,40 @@ fn only_the_activity_is_exported() {
         components,
         [
             ("activity", ".BubbleActivity", false),
+            ("activity", ".ChatWidgetConfigure", true),
             ("activity", ".ZalorActivity", true),
             ("provider", "androidx.core.content.FileProvider", false),
+            ("receiver", ".ChatWidget", false),
             ("receiver", ".ChatsWidget", false),
             ("receiver", ".DeviceCheck", false),
             ("receiver", ".NotificationActionReceiver", false),
             ("receiver", ".ReminderAlarms", false),
             ("service", ".CallService", false),
+            ("service", ".ChatsWidgetService", false),
             ("service", ".DeliveryService", false),
+            ("service", ".MuteTile", true),
             ("service", ".PlaybackService", false),
+            ("service", ".StatusTile", true),
         ]
     );
     // What a service falls back to when it has nothing to hold (Services.java).
     assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
+}
+
+#[test]
+fn what_the_system_binds_is_guarded_by_its_permission() {
+    let manifest = MANIFEST.replace("\r\n", "\n");
+    for (name, permission) in [
+        (".MuteTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".StatusTile", "BIND_QUICK_SETTINGS_TILE"),
+        (".ChatsWidgetService", "BIND_REMOTEVIEWS"),
+    ] {
+        let element = manifest
+            .split("<service\n")
+            .find(|e| e.contains(&format!("android:name=\"{name}\"")))
+            .expect(name);
+        let tag = element.split_once('>').expect("an element").0;
+        let guarded = format!("android:permission=\"android.permission.{permission}\"");
+        assert!(tag.contains(&guarded), "{name}");
+    }
 }

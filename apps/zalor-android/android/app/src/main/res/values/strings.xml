@@ -7,7 +7,7 @@
     <string name="notify_accept">Accept</string>
     <string name="notify_in_call">Call in progress</string>
     <string name="widget_open">Open zalor to see chats</string>
-    <string name="widget_description">zalor unread chats</string>
+    <string name="widget_description">zalor chats</string>
     <string name="shortcut_new_message">New message</string>
     <string name="shortcut_new_group">New group</string>
     <string name="call_mute">Mute</string>
@@ -22,4 +22,24 @@
     <string name="playback_stop">Stop</string>
     <string name="call_headset_gone_earpiece">Headset disconnected. The call is on the phone\'s earpiece.</string>
     <string name="call_headset_gone_speaker">Headset disconnected. The call is on the loudspeaker.</string>
+    <string name="widget_chat_description">One zalor chat</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_documents">My Documents</string>
+    <string name="tile_mute">Mute zalor</string>
+    <string name="home_updated">Updated {t}</string>
+    <string name="home_stale">Last updated {t}. Open zalor to refresh.</string>
+    <string name="home_offline">Not connected. Last updated {t}</string>
+    <string name="home_empty">No chats yet</string>
+    <string name="home_locked">Chats are not shown while zalor has an app passcode</string>
+    <string name="home_chat">Chat</string>
+    <string name="home_row_unread">{name}, unread: {n}</string>
+    <string name="home_choose_chat">Choose a chat</string>
+    <string name="home_call_label">Call {name}</string>
+    <string name="home_video_label">Video call {name}</string>
+    <string name="home_pin_refused">The home screen did not accept it</string>
+    <string name="home_open_to_refresh">Open zalor to refresh</string>
+    <string name="home_not_connected">Not connected</string>
+    <string name="home_mute_off">Off</string>
+    <string name="home_mute_hour">1 hour</string>
+    <string name="home_mute_until">Until {t}</string>
 </resources>
