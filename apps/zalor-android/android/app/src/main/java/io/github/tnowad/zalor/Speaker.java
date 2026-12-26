@@ -3,6 +3,9 @@ package io.github.tnowad.zalor;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -32,6 +35,8 @@ final class Speaker implements Application.ActivityLifecycleCallbacks {
     /** Waits for the engine to start. */
     private String pending;
     private boolean ready;
+    /** Held while reading: a voice message pauses for it, and a call or a message ends it. */
+    private AudioFocusRequest focus;
 
     Speaker(Activity activity) {
         this.activity = activity;
@@ -53,6 +58,11 @@ final class Speaker implements Application.ActivityLifecycleCallbacks {
     /** Reads {@code text}, or stops when it is null. */
     void speak(String text) {
         if (text == null || text.isEmpty()) {
+            stop();
+            return;
+        }
+        // Not over a call of zalor's own, nor where another sound keeps the focus.
+        if (VoiceControls.inCall() || !askFocus()) {
             stop();
             return;
         }
@@ -84,12 +94,14 @@ final class Speaker implements Application.ActivityLifecycleCallbacks {
             @Override
             public void onDone(String id) {
                 speaking = false;
+                activity.runOnUiThread(Speaker.this::dropFocusIfQuiet);
             }
 
             @Override
             @SuppressWarnings("deprecation")
             public void onError(String id) {
                 speaking = false;
+                activity.runOnUiThread(Speaker.this::dropFocusIfQuiet);
             }
         });
         say();
@@ -112,6 +124,31 @@ final class Speaker implements Application.ActivityLifecycleCallbacks {
         }
     }
 
+    private boolean askFocus() {
+        AudioManager audio = activity.getSystemService(AudioManager.class);
+        if (focus == null) {
+            focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    .setOnAudioFocusChangeListener(change -> {
+                        if (change < 0) {
+                            stop();
+                        }
+                    })
+                    .build();
+        }
+        return audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private void dropFocusIfQuiet() {
+        if (!speaking && focus != null) {
+            activity.getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+            focus = null;
+        }
+    }
+
     static boolean vietnamese(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
         for (int i = 0; i < lower.length(); i++) {
@@ -131,6 +168,7 @@ final class Speaker implements Application.ActivityLifecycleCallbacks {
             voice.shutdown();
             voice = null;
         }
+        dropFocusIfQuiet();
     }
 
     /** Out of sight is also where the app lock comes down: nothing is read on from there. */
