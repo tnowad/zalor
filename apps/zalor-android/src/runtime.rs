@@ -7,7 +7,7 @@
 //! its activity alive: Java is reached through [`current_app`], empty while no activity shows.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use jni::EnvUnowned;
@@ -41,6 +41,8 @@ static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
 static LIFE: Mutex<Lifecycle> = Mutex::new(Lifecycle::new());
 /// The activity that shows, and its window's number.
 static CURRENT: Mutex<Option<AndroidApp>> = Mutex::new(None);
+/// For what the status of a batch does not say.
+static MODEL: OnceLock<SharedModel> = OnceLock::new();
 /// Signed in, as the model thread last said.
 static SIGNED_IN: Mutex<bool> = Mutex::new(false);
 /// The private directory, for what runs with no activity.
@@ -58,7 +60,14 @@ pub(crate) fn current_app() -> Option<AndroidApp> {
 }
 
 fn held() -> Held {
+    // Never called with the model locked: the model thread lets go before it tells the notifier.
+    let revoked = MODEL.get().is_some_and(|model| {
+        let core = model.lock();
+        let state = core.state();
+        state.session_expired() || state.terminated().is_some()
+    });
     Held {
+        revoked,
         signed_in: *lock(&SIGNED_IN),
         delivery: mobile_notify::background_delivery(),
         in_call: notify::in_call(),
@@ -152,7 +161,8 @@ pub(crate) fn end(status: i32) -> ! {
         notify::stop();
         notify::on_pause(None);
         runtime.model.lock().dispatch(Command::Shutdown);
-        runtime.client.join(Duration::from_secs(3));
+        // A running call is hung up first, which the client waits for.
+        runtime.client.join(Duration::from_secs(4));
         runtime.model_thread.join(Duration::from_secs(1));
         if let Some(saver) = runtime.cache_saver {
             saver.finish();
@@ -291,6 +301,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
             ..ModelOptions::default()
         },
     );
+    let _ = MODEL.set(model.clone());
     voice_controls::watch_model(model.clone());
     notify::apply_file_prefs(app);
     // The last run's chat list, before the first frame and any network call.

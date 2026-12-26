@@ -9,6 +9,7 @@ const ON: Held = Held {
     signed_in: true,
     delivery: true,
     in_call: false,
+    revoked: false,
 };
 const DELIVERY_OFF: Held = Held {
     delivery: false,
@@ -86,6 +87,40 @@ fn signing_out_with_a_window_open_keeps_it() {
     life.attach();
     assert_eq!(life.changed(ON), Next::KeepRunning);
     assert_eq!(life.changed(SIGNED_OUT), Next::KeepRunning);
+}
+
+#[test]
+fn a_revoked_session_ends_everything_once_there_is_no_window() {
+    let revoked = Held {
+        revoked: true,
+        in_call: true,
+        ..ON
+    };
+    for how in [Closed::Destroyed, Closed::Finished] {
+        assert_eq!(closing(how, revoked), Next::EndProcess);
+    }
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    // With the window open the user is asked there.
+    assert_eq!(life.changed(revoked), Next::KeepRunning);
+    life.attach();
+    assert_eq!(
+        life.closed(window, Closed::Destroyed, revoked),
+        Next::KeepRunning
+    );
+}
+
+#[test]
+fn a_session_revoked_with_no_window_ends_the_process_once() {
+    let revoked = Held {
+        revoked: true,
+        ..ON
+    };
+    let mut life = Lifecycle::new();
+    let window = life.attach();
+    life.closed(window, Closed::Destroyed, ON);
+    assert_eq!(life.changed(revoked), Next::EndProcess);
+    assert_eq!(life.changed(revoked), Next::KeepRunning);
 }
 
 #[test]

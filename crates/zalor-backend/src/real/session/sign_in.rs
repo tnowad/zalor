@@ -523,7 +523,7 @@ impl<P: Platform> Runner<P> {
         )
         .with_video(self.video.clone(), crate::video::SystemCamera);
         let signals = Arc::new(call::LiveSignals { live: live.clone() });
-        tokio::spawn(driver.run(signals, rx));
+        self.call_task = Some(tokio::spawn(driver.run(signals, rx)));
         let _ = live.call_task.set(tx.downgrade());
         self.calls = Some(tx);
     }
