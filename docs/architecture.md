@@ -49,6 +49,13 @@ egui/eframe 0.37 and winit come from the storytold fork, through `[patch.crates-
 delete-surrounding and Wayland `text-input-v3` surrounding text, which upstream egui and winit
 do not.
 
+winit alone is not the git pin: `vendor/winit` is the fork at the rev craft-libs uses plus one
+patch of zalor's (Z1 in [its PATCHES.md](../vendor/winit/PATCHES.md), which also says how to turn
+it back into a pin). Android needs it: without it the event loop neither ends when the activity is
+destroyed nor starts again for the next one, so no connection could outlive the activity. The
+patch changes nothing on other targets. Moving the craft-libs pin means copying the new fork
+revision and applying Z1 again.
+
 - With git's `url.<ssh>.insteadOf https://github.com/` set, cargo's built-in git cannot fetch the
   fork: fetch once with `CARGO_NET_GIT_FETCH_WITH_CLI=true`.
 - The rest of craft-libs (craft-ui, craft-settings, craft-ipc) is not used. craft-ui brings in

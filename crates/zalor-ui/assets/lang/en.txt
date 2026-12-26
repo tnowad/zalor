@@ -2308,6 +2308,7 @@ notify.unsent = Messages not sent: {n}. Open zalor.
 notify.decline = Decline
 notify.accept = Accept
 notify.in_call = Call in progress
+notify.disconnect = Disconnect
 platform.saved = Saved
 platform.save_failed = Could not save the file
 platform.refused = Could not take what was shared

@@ -9,7 +9,7 @@ use zalor_ui::AndroidApp;
 /// Runs `call` with `ZalorActivity.<holder>()`. Returns `None` if Java threw or JNI failed; the
 /// details, which may quote a path or a link, are not logged.
 #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(crate) fn with_object<T>(
+fn with_object<T>(
     app: &AndroidApp,
     holder: &str,
     class: &str,
@@ -37,4 +37,13 @@ pub(crate) fn with_object<T>(
         done
     });
     done.ok()
+}
+
+/// [`with_object`] on the activity that shows; `None` while there is none.
+pub(crate) fn with_shown<T>(
+    holder: &str,
+    class: &str,
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    with_object(&crate::runtime::current_app()?, holder, class, call)
 }

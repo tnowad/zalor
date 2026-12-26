@@ -176,8 +176,11 @@ extern "system" fn Java_io_github_tnowad_zalor_ZalorActivity_nativeLink<'local>(
             }
             sender
         });
-        if let Some(sender) = now {
-            sender.send(ShellRequest::Launch(intent));
+        // With its activity gone the sender says so: kept for the next one (`start`).
+        if let Some(sender) = now
+            && !sender.send(ShellRequest::Launch(intent.clone()))
+        {
+            hub(|h| h.home.link = Some(intent));
         }
     });
 }

@@ -159,13 +159,19 @@ pub(crate) fn start(
     let (sender, requests) = shell_channel(waker);
     // Reply and "mark as read" must work with no frame being drawn.
     sender.attach_model(model.clone());
-    let link = hub(|h| {
+    let (link, open) = hub(|h| {
         h.file = file;
         h.prefs = prefs;
         h.stored = stored;
         h.model = Some((model.clone(), sender.clone(), waker.clone()));
-        h.home.link.take()
+        // A notification tapped between two activities; before the first it waits for the
+        // sign-in.
+        let open = h.open.take_if(|_| h.watch.signed_in);
+        (h.home.link.take(), open)
     });
+    if let Some(conv) = open {
+        sender.send(ShellRequest::OpenConversation(conv));
+    }
     // The window keeps it until someone is signed in.
     if let Some(link) = link {
         sender.send(ShellRequest::Launch(link));
@@ -638,8 +644,11 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeOpen<'local>(
             }
             sender
         });
-        if let Some(sender) = now {
-            sender.send(ShellRequest::OpenConversation(conv));
+        // With its activity gone the sender says so: kept for the next one (`start`).
+        if let Some(sender) = now
+            && !sender.send(ShellRequest::OpenConversation(conv.clone()))
+        {
+            hub(|h| h.open = Some(conv));
         }
     });
 }

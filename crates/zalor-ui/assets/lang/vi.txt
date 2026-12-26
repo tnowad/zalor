@@ -2308,6 +2308,7 @@ notify.unsent = Tin nhắn chưa gửi: {n}. Hãy mở zalor.
 notify.decline = Từ chối
 notify.accept = Trả lời
 notify.in_call = Đang trong cuộc gọi
+notify.disconnect = Ngắt kết nối
 platform.saved = Đã lưu
 platform.save_failed = Không lưu được file
 platform.refused = Không nhận được nội dung được chia sẻ
