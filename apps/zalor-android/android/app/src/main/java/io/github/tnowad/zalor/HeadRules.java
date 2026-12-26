@@ -65,6 +65,11 @@ final class HeadRules {
         return Math.max(top, Math.min(y, bottom - column));
     }
 
+    /** The top of the head at index in a column that starts at columnTop. */
+    static int top(int columnTop, int index, int size, int gap) {
+        return columnTop + index * (size + gap);
+    }
+
     /** Whether a head dragged to (x, y) is taken by the close target at (tx, ty). */
     static boolean captured(float x, float y, float tx, float ty, float radius) {
         return Math.hypot(x - tx, y - ty) <= radius;

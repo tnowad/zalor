@@ -40,6 +40,10 @@ public final class HeadRulesTest {
         assert HeadRules.columnTop(1900, 3, 100, 10, 0, 2000) == 1680 : "moved up to fit";
         assert HeadRules.columnTop(50, 3, 100, 10, 40, 200) == 40 : "never above the top";
 
+        assert HeadRules.top(500, 0, 100, 10) == 500;
+        assert HeadRules.top(500, 1, 100, 10) == 610 : "below, not on, the one before";
+        assert HeadRules.top(500, 2, 100, 10) == 720;
+
         assert HeadRules.captured(500, 1900, 500, 1950, 80);
         assert !HeadRules.captured(500, 1800, 500, 1950, 80);
 

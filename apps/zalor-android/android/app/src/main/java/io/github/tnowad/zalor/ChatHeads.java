@@ -567,8 +567,8 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
         for (int i = 0; i < shown.size(); i++) {
             Window window = shown.get(i);
             window.view.side(side);
-            move(window, HeadRules.x(side, bounds.width(), size), top + i * (size + gap),
-                    animate);
+            move(window, HeadRules.x(side, bounds.width(), size),
+                    HeadRules.top(top, i, size, gap), animate);
         }
     }
 
@@ -598,7 +598,8 @@ public final class ChatHeads implements HeadWindow.Owner, ComponentCallbacks2 {
     private void place(Window window, int x, int y) {
         window.at.x = x;
         window.at.y = y;
-        if (window.view.isAttachedToWindow()) {
+        // The parent is set by addView at once; "attached to window" only a frame later.
+        if (window.view.getParent() != null) {
             windows.updateViewLayout(window.view, window.at);
         }
     }
