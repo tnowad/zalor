@@ -68,11 +68,13 @@ fn same_as_untouched(s: &mut Screen, open: &Open) -> bool {
     false
 }
 
-#[test]
-fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed() {
+crate::test_support::shards!(nothing_behind_a_dialog_or_viewer_is_read_or_pressed:
+    shard_0 shard_1 shard_2 shard_3 shard_4 shard_5 shard_6);
+
+fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed(shard: usize, count: usize) {
     let mut found = Vec::new();
     let mut walled = 0;
-    for (name, open) in walls() {
+    for (name, open) in walls().skip(shard).step_by(count) {
         let mut s = mixed((1280.0, 800.0));
         s.open_chat();
         s.settle();
@@ -128,7 +130,8 @@ fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed() {
             found.push(format!("{name}: the screen changed"));
         }
     }
-    assert!(walled > 20, "{walled}");
+    // More than 20 walls among all the shards.
+    assert!(walled > 20 / count, "{walled}");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
