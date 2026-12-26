@@ -443,11 +443,37 @@ impl UiApp {
                     self.section = Section::Messages;
                     self.chat_list.open_new_group();
                 }
+                LaunchIntent::Home(crate::home_view::Action::MyDocuments) => {
+                    let cloud = core
+                        .state()
+                        .conversations()
+                        .find(|c| c.special == zalor_model::SpecialChat::MyCloud)
+                        .filter(|c| !core.state().is_hidden(&c.id))
+                        .map(|c| c.id.clone());
+                    if let Some(conv) = cloud {
+                        self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
+                    }
+                }
+                LaunchIntent::Home(crate::home_view::Action::Call { conv, video }) => {
+                    crate::home_view::ask_call(ctx, core.state(), conv, video);
+                }
                 LaunchIntent::SendFiles(files) => match &mut self.send_to {
                     Some(dialog) => dialog.add_files(files),
                     None => self.send_to = SendToDialog::new(files),
                 },
             }
+        }
+        if let Some((conv, video)) = crate::home_view::show_call_ask(ctx, core.state()) {
+            self.leave(
+                core,
+                Leave::chat(conv.clone(), None, Some(Section::Messages)),
+            );
+            let call = if video {
+                core.state_mut().start_video_call(&conv)
+            } else {
+                core.state_mut().start_call(&conv)
+            };
+            core.dispatch_all(call);
         }
         // One question at a time: after the "Send to..." picker, which would cover it.
         if self.send_to.is_none()

@@ -39,6 +39,8 @@ pub enum LaunchIntent {
     JoinGroup(String),
     /// `zalo://creategroup`: the new-group dialog.
     CreateGroup,
+    /// A shortcut on a phone's home screen ([`home_view::shortcut_link`]).
+    Home(home_view::Action),
     /// Files to send: a "send to..." conversation picker, then the usual attach path.
     SendFiles(Vec<std::path::PathBuf>),
 }
@@ -49,6 +51,7 @@ zalo_redact::redacted_debug!(
         FindPhone,
         JoinGroup,
         CreateGroup,
+        Home,
         SendFiles,
     }
 );
