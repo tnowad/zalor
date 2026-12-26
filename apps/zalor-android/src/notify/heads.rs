@@ -27,6 +27,9 @@ struct State {
     sent: Option<Vec<Head>>,
     /// When the settings were last looked at.
     looked: Option<Instant>,
+    /// The switch was off when last asked. Only zalor's own settings turn it on, through
+    /// [`set_enabled`], so while off nothing needs asking.
+    off: bool,
 }
 
 static HEADS: Mutex<Option<State>> = Mutex::new(None);
@@ -79,6 +82,9 @@ pub(super) fn reset() {
 
 /// A message the user is notified of arrived in `conv`.
 pub(super) fn arrived(conv: &ConvId) {
+    if state(|s| s.off) {
+        return;
+    }
     let (Some((model, ..)), Some(status)) = (model(), status()) else {
         return;
     };
@@ -106,6 +112,7 @@ pub(super) fn sync(at_once: bool) {
     let now = Instant::now();
     let due = state(|s| {
         let due = s.java.is_some()
+            && !s.off
             && (at_once
                 || !s.floats.is_empty()
                 || s.looked.is_none_or(|at| now.duration_since(at) >= GAP));
@@ -224,6 +231,9 @@ fn status() -> Option<Status> {
         );
         Ok(())
     });
+    if let Some(bits) = bits {
+        state(|s| s.off = bits & ON == 0);
+    }
     bits.map(|bits| Status {
         gate: Gate {
             enabled: bits & ON != 0,
@@ -253,6 +263,7 @@ fn set_enabled(on: bool) {
         }
         s.sent = None;
         s.looked = None;
+        s.off = !on;
     });
 }
 
