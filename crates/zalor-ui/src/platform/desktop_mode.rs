@@ -1,6 +1,7 @@
-//! What desktop windows, mice and hardware keyboards ask of the app on Android: the shape of the
-//! mouse's pointer, which winit does not set there, and the list of the system's keyboard
-//! shortcut helper (Meta+/). Nothing here names a chat.
+//! What desktop windows, mice, styluses and hardware keyboards ask of the app on Android: the
+//! shape of the mouse's pointer, which winit does not set there, the list of the system's
+//! keyboard shortcut helper (Meta+/), and what a stylus does beyond a finger (`Pen`). Nothing here
+//! names a chat.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -8,6 +9,7 @@ use egui::{Context, CursorIcon, Key, KeyboardShortcut, Modifiers};
 
 use crate::i18n::t;
 use crate::keymap::{self, Keys};
+use crate::platform::pointer::kind;
 use crate::shortcuts::{self, Scope};
 
 /// `android.view.PointerIcon`'s constant for egui's cursor.
@@ -36,6 +38,123 @@ pub(crate) fn pointer_icon(cursor: CursorIcon) -> i32 {
         C::ZoomOut => 1019,
         C::Grab => 1020,
         C::Grabbing => 1021,
+    }
+}
+
+/// How far a stylus moves over the field being typed in before it is writing and not tapping,
+/// in points.
+pub(crate) const WRITING_SLOP: f32 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PenAction {
+    Hover,
+    HoverExit,
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+/// One motion of a stylus or its eraser (winit's `StylusMotion`), in the window's pixels.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PenMotion {
+    pub action: PenAction,
+    pub id: i32,
+    /// The barrel button is held.
+    pub button: bool,
+    pub eraser: bool,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// What a stylus does beyond a finger. A plain tip, and the eraser (zalor erases nothing), stay
+/// touches, so that lists scroll and buttons press as ever. Hovering moves the pointer, a tap
+/// with the barrel button is a right click, and writing over the field being typed in asks for
+/// Android's handwriting.
+#[derive(Default)]
+pub(crate) struct Pen {
+    /// The stylus down with its button held.
+    clicking: Option<i32>,
+    /// The stylus down on the field: its id and where it landed.
+    writing: Option<(i32, f32, f32)>,
+    /// The field being typed in, in pixels, and how far counts as writing.
+    field: Option<(egui::Rect, f32)>,
+}
+
+/// What to do about one motion.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Answer {
+    /// The motion is the pen's own: no touch follows.
+    pub taken: bool,
+    /// Pointer events to hand on, as `pointer::Raw`'s kind, place and button.
+    pub send: Vec<(i32, f32, f32, i32)>,
+    /// Hovering not yet drawn is dropped first: it would come after this touch.
+    pub retract: bool,
+    /// Ask for handwriting.
+    pub handwrite: bool,
+}
+
+impl Pen {
+    /// The field being typed in (not a password's), as the last frame had it.
+    pub fn set_field(&mut self, field: Option<(egui::Rect, f32)>) {
+        self.field = field;
+    }
+
+    pub fn motion(&mut self, m: PenMotion) -> Answer {
+        let mut answer = Answer::default();
+        let mine = self.clicking == Some(m.id);
+        match m.action {
+            PenAction::Hover | PenAction::HoverExit => {
+                answer.taken = true;
+                let kind = if m.action == PenAction::Hover {
+                    kind::MOUSE_MOVE
+                } else {
+                    kind::MOUSE_GONE
+                };
+                answer.send.push((kind, m.x, m.y, 0));
+            }
+            PenAction::Down if m.button => {
+                self.clicking = Some(m.id);
+                answer.taken = true;
+                answer.send.push((kind::MOUSE_DOWN, m.x, m.y, 1));
+            }
+            PenAction::Down => {
+                answer.retract = true;
+                let on_field = self
+                    .field
+                    .is_some_and(|(at, _)| at.contains(egui::pos2(m.x, m.y)));
+                self.writing = (on_field && !m.eraser).then_some((m.id, m.x, m.y));
+            }
+            PenAction::Move if mine => {
+                answer.taken = true;
+                answer.send.push((kind::MOUSE_MOVE, m.x, m.y, 0));
+            }
+            PenAction::Move => {
+                if let (Some((id, x, y)), Some((_, slop))) = (self.writing, self.field)
+                    && id == m.id
+                    && (m.x - x).hypot(m.y - y) > slop
+                {
+                    self.writing = None;
+                    answer.handwrite = true;
+                }
+            }
+            PenAction::Up | PenAction::Cancel => {
+                self.writing = None;
+                if mine {
+                    self.clicking = None;
+                    answer.taken = true;
+                    // Cancelled: the button comes up far from where it went down, so that
+                    // nothing is clicked.
+                    let (x, y) = if m.action == PenAction::Up {
+                        (m.x, m.y)
+                    } else {
+                        (-1.0, -1.0)
+                    };
+                    answer.send.push((kind::MOUSE_UP, x, y, 1));
+                }
+            }
+        }
+        answer
     }
 }
 
@@ -183,6 +302,64 @@ mod tests {
         assert_eq!(keycode(Key::Z), Some(54));
         assert_eq!(keycode(Key::Num9), Some(16));
         assert_eq!(keycode(Key::F3), Some(133));
+    }
+
+    fn motion(pen: &mut Pen, action: PenAction, button: bool, x: f32) -> Answer {
+        pen.motion(PenMotion {
+            action,
+            id: 3,
+            button,
+            eraser: false,
+            x,
+            y: 10.0,
+        })
+    }
+
+    #[test]
+    fn a_plain_tip_stays_a_touch_and_the_barrel_button_right_clicks() {
+        let mut pen = Pen::default();
+        let down = motion(&mut pen, PenAction::Down, false, 5.0);
+        assert!(!down.taken && down.retract && down.send.is_empty());
+        assert!(!motion(&mut pen, PenAction::Move, false, 90.0).taken);
+        assert!(!motion(&mut pen, PenAction::Up, false, 90.0).taken);
+
+        let down = motion(&mut pen, PenAction::Down, true, 5.0);
+        assert_eq!(down.send, [(kind::MOUSE_DOWN, 5.0, 10.0, 1)]);
+        // The button let go mid-gesture changes nothing.
+        assert!(motion(&mut pen, PenAction::Move, false, 6.0).taken);
+        let up = motion(&mut pen, PenAction::Up, false, 6.0);
+        assert_eq!(up.send, [(kind::MOUSE_UP, 6.0, 10.0, 1)]);
+        assert!(up.taken);
+
+        motion(&mut pen, PenAction::Down, true, 5.0);
+        let cancelled = motion(&mut pen, PenAction::Cancel, false, 5.0);
+        assert_eq!(cancelled.send, [(kind::MOUSE_UP, -1.0, -1.0, 1)]);
+    }
+
+    #[test]
+    fn hovering_moves_the_pointer_and_leaves() {
+        let mut pen = Pen::default();
+        let over = motion(&mut pen, PenAction::Hover, false, 5.0);
+        assert_eq!(over.send, [(kind::MOUSE_MOVE, 5.0, 10.0, 0)]);
+        let gone = motion(&mut pen, PenAction::HoverExit, false, 5.0);
+        assert_eq!(gone.send, [(kind::MOUSE_GONE, 5.0, 10.0, 0)]);
+    }
+
+    #[test]
+    fn writing_over_the_field_asks_for_handwriting_once_and_a_tap_does_not() {
+        let mut pen = Pen::default();
+        let field = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 40.0));
+        pen.set_field(Some((field, 8.0)));
+        motion(&mut pen, PenAction::Down, false, 5.0);
+        assert!(!motion(&mut pen, PenAction::Move, false, 9.0).handwrite);
+        assert!(motion(&mut pen, PenAction::Move, false, 30.0).handwrite);
+        assert!(!motion(&mut pen, PenAction::Move, false, 60.0).handwrite);
+        // Beside the field, and with no field, a drag only scrolls.
+        motion(&mut pen, PenAction::Down, false, 200.0);
+        assert!(!motion(&mut pen, PenAction::Move, false, 300.0).handwrite);
+        pen.set_field(None);
+        motion(&mut pen, PenAction::Down, false, 5.0);
+        assert!(!motion(&mut pen, PenAction::Move, false, 30.0).handwrite);
     }
 
     #[test]

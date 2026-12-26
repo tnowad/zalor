@@ -4,17 +4,21 @@
 //! bar, navigation bar, soft keyboard), gives the app no way to act on the Back key, and has no
 //! input method support (`ime_bridge`, which needs the activity in `apps/zalor-android`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eframe::egui;
+use winit::platform::android::StylusMotion;
 pub use winit::platform::android::activity::AndroidApp;
+use winit::platform::android::activity::input::{MotionAction, ToolType};
 
 use crate::app::Back;
 use crate::diagnostics::vitals;
 use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::desktop_mode;
 use crate::platform::system_config;
+use crate::pointer::Raw;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
     android_a11y, android_ime, android_window, keyboard, mobile_notify,
@@ -71,6 +75,7 @@ pub fn launch_android(
                 crate::platform::set_waker(cc.egui_ctx.clone());
             }
             android_ime::set_context(cc.egui_ctx.clone());
+            winit::platform::android::set_stylus_handler(stylus);
             cc.egui_ctx.add_plugin(DesktopMode {
                 app: android_app.clone(),
                 pointer: None,
@@ -109,6 +114,57 @@ impl egui::Plugin for ScreenReader {
             .unwrap_or_else(PoisonError::into_inner)
             .after_frame(&self.app, &output.platform_output);
     }
+}
+
+/// The stylus, and whether it has begun to write.
+static PEN: Mutex<Option<desktop_mode::Pen>> = Mutex::new(None);
+static HANDWRITE: AtomicBool = AtomicBool::new(false);
+
+fn pen() -> std::sync::MutexGuard<'static, Option<desktop_mode::Pen>> {
+    PEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// winit's stylus motions (zalor patch Z2), on the event loop's thread.
+fn stylus(motion: &StylusMotion) -> bool {
+    use desktop_mode::PenAction;
+    let action = match motion.action {
+        MotionAction::Down | MotionAction::PointerDown => PenAction::Down,
+        MotionAction::Up | MotionAction::PointerUp => PenAction::Up,
+        MotionAction::Move => PenAction::Move,
+        MotionAction::Cancel => PenAction::Cancel,
+        MotionAction::HoverEnter | MotionAction::HoverMove => PenAction::Hover,
+        MotionAction::HoverExit => PenAction::HoverExit,
+        _ => return false,
+    };
+    let answer = pen()
+        .get_or_insert_default()
+        .motion(desktop_mode::PenMotion {
+            action,
+            id: motion.pointer_id,
+            button: motion.buttons.stylus_primary() || motion.buttons.secondary(),
+            eraser: motion.tool == ToolType::Eraser,
+            x: motion.x,
+            y: motion.y,
+        });
+    if answer.retract {
+        android_a11y::drop_hover();
+    }
+    for (kind, x, y, id) in answer.send {
+        android_a11y::pointer(Raw {
+            kind,
+            x,
+            y,
+            id,
+            dx: 0.0,
+            dy: 0.0,
+            modifiers: 0,
+        });
+    }
+    if answer.handwrite {
+        HANDWRITE.store(true, Ordering::Relaxed);
+        crate::platform::wake();
+    }
+    answer.taken
 }
 
 /// The mouse's pointer and the keys of the system's shortcut helper (`desktop_mode`).
@@ -225,6 +281,28 @@ impl eframe::App for AndroidShell {
             })
         {
             android_ime::show(&self.android_app);
+        }
+        // Where a stylus writes: the field typed in, with some room above and below, and never
+        // a password's.
+        let ppp = ctx.pixels_per_point();
+        let field = ime
+            .as_ref()
+            .filter(|ime| ime.purpose != egui::IMEPurpose::Password)
+            .map(|ime| {
+                let at = ime
+                    .rect
+                    .expand2(egui::vec2(0.0, desktop_mode::WRITING_SLOP * 2.0));
+                (
+                    egui::Rect::from_min_max(
+                        (at.min.to_vec2() * ppp).to_pos2(),
+                        (at.max.to_vec2() * ppp).to_pos2(),
+                    ),
+                    desktop_mode::WRITING_SLOP * ppp,
+                )
+            });
+        pen().get_or_insert_default().set_field(field);
+        if HANDWRITE.swap(false, Ordering::Relaxed) {
+            android_ime::handwrite(&self.android_app);
         }
         if self.ime.has_pending() {
             ctx.request_repaint();
