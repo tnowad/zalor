@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1-nightly.20261227
 
 ### Pictures in Android notifications
 
