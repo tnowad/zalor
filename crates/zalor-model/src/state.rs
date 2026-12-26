@@ -258,6 +258,8 @@ pub struct State {
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
+    /// See [`State::removals_mark`].
+    removals: history_log::Removals,
     gallery: crate::gallery::Gallery,
     history_queries: history_query::HistoryQueries,
     photo_texts: photo_text::PhotoTexts,

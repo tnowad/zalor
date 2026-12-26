@@ -461,3 +461,51 @@ fn an_ended_session_or_a_takeover_unlists_until_the_same_account_is_back() {
     rig.again();
     assert_eq!(rig.names(), ["a.pdf"]);
 }
+
+/// No frame is drawn after the removal, and the stored history still holds the message: the
+/// app is in the background and has not written it yet.
+#[test]
+fn a_removed_message_leaves_the_list_without_a_frame_and_loses_its_grant() {
+    let removals: [(&str, ClientEvent); 2] = [
+        (
+            "recall",
+            ClientEvent::MessageRecalled {
+                conv: ConvId::new("u:2"),
+                msg: MsgId::new("u:2-1"),
+            },
+        ),
+        (
+            "delete",
+            ClientEvent::MessageDeleted {
+                conv: ConvId::new("u:2"),
+                msg: MsgId::new("u:2-1"),
+            },
+        ),
+    ];
+    for (name, event) in removals {
+        let mut rig = Rig::new(name);
+        let (a, b) = (rig.file("a.pdf"), rig.file("b.pdf"));
+        rig.send("u:2", &[&a, &b]);
+        rig.turn_on();
+        let gone = rig.id_of("b.pdf");
+        let kept = rig.id_of("a.pdf");
+        rig.told.take();
+        rig.state.apply(event);
+        rig.documents.model_changed(&rig.state);
+        assert_eq!(rig.names(), ["a.pdf"], "{name}");
+        assert_eq!(rig.id_of("a.pdf"), kept, "{name}");
+        assert_eq!(rig.told.take(), [(true, vec![gone])], "{name}");
+    }
+}
+
+#[test]
+fn a_removal_that_cannot_be_read_anew_leaves_nothing_listed() {
+    let mut rig = Rig::new("closed");
+    let a = rig.file("a.pdf");
+    rig.send("u:2", &[&a]);
+    rig.turn_on();
+    rig.documents.local = None;
+    rig.state.forget_photo_texts();
+    rig.documents.model_changed(&rig.state);
+    assert_eq!(rig.index(), "");
+}

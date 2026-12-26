@@ -7,7 +7,8 @@
 //! is none while the account has an app passcode, while nobody is signed in, and until the
 //! hidden chats and the chats that block sharing are known. A file of a hidden chat, of a chat
 //! that blocks sharing or of a disappearing message is never in it, even where the same file is
-//! also in another chat. A document is named by a random id that says nothing of its path.
+//! also in another chat. A recall, a deletion, expiry or a cleared chat withdraws the list at
+//! once, with or without a window, and it is made anew without them. A document is named by a random id that says nothing of its path.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use zalor_model::{Command, ConvId, MessageBody, Session, State};
+use zalor_model::{Command, ConvId, MessageBody, MsgId, PhotoGone, Session, State};
 
 use super::Bridge;
 use crate::export_ui::LocalData;
@@ -96,6 +97,7 @@ fn read_made(dir: &Path) -> Option<Key> {
 
 /// What a message holds that could be a downloaded file.
 struct Item {
+    msg: Option<MsgId>,
     url: String,
     millis: i64,
     /// A disappearing message's: it must not outlive it outside the app.
@@ -108,16 +110,26 @@ struct Source {
     chats: Vec<ConvId>,
     withheld: BTreeSet<ConvId>,
     loaded: HashMap<ConvId, Vec<Item>>,
+    /// Removed in this process: the stored history may not have caught up.
+    removed: HashSet<PhotoGone>,
 }
 
-fn items(body: &MessageBody, millis: i64, timed: bool) -> impl Iterator<Item = Item> {
+fn items(
+    msg: Option<&MsgId>,
+    body: &MessageBody,
+    millis: i64,
+    timed: bool,
+) -> impl Iterator<Item = Item> {
     let urls = match body {
         MessageBody::Attachment(a) => [a.url.clone(), a.full_url.clone()],
         _ => [None, None],
     };
-    urls.into_iter()
-        .flatten()
-        .map(move |url| Item { url, millis, timed })
+    urls.into_iter().flatten().map(move |url| Item {
+        msg: msg.cloned(),
+        url,
+        millis,
+        timed,
+    })
 }
 
 impl Source {
@@ -127,9 +139,10 @@ impl Source {
             .iter()
             .filter_map(|conv| {
                 let window = state.messages(conv)?;
-                let found = window
-                    .iter()
-                    .flat_map(|m| items(&m.body, m.ts.millis(), state.message_ttl(m) > 0));
+                let found = window.iter().flat_map(|m| {
+                    let timed = state.message_ttl(m) > 0;
+                    items(m.server_id.as_ref(), &m.body, m.ts.millis(), timed)
+                });
                 Some((conv.clone(), found.collect()))
             })
             .collect();
@@ -138,6 +151,7 @@ impl Source {
             chats,
             withheld: key.withheld.clone(),
             loaded,
+            removed: state.removed().cloned().unwrap_or_default(),
         }
     }
 }
@@ -154,7 +168,7 @@ fn build(mut source: Source, local: &LocalData) -> Option<Vec<Found>> {
     let mut history = |conv: &ConvId| -> std::io::Result<Vec<Item>> {
         let mut found: Vec<Item> = (local.history)(&source.uid, conv)?
             .iter()
-            .flat_map(|m| items(&m.body, m.ts.millis(), false))
+            .flat_map(|m| items(Some(&m.server_id), &m.body, m.ts.millis(), false))
             .collect();
         found.extend(source.loaded.remove(conv).unwrap_or_default());
         Ok(found)
@@ -179,7 +193,7 @@ fn build(mut source: Source, local: &LocalData) -> Option<Vec<Found>> {
             if item.timed {
                 kept_paths.extend((local.file)(&uid, &item.url).and_then(|p| downloaded(&p)));
                 kept_back.insert(item.url);
-            } else {
+            } else if !was_removed(&source.removed, conv, &item) {
                 offered.push(item);
             }
         }
@@ -206,6 +220,13 @@ fn build(mut source: Source, local: &LocalData) -> Option<Vec<Found>> {
         found.millis = found.millis.max(item.millis);
     }
     Some(by_path.into_values().collect())
+}
+
+fn was_removed(removed: &HashSet<PhotoGone>, conv: &ConvId, item: &Item) -> bool {
+    removed.iter().any(|gone| match gone {
+        PhotoGone::Message(c, msg) => c == conv && item.msg.as_ref() == Some(msg),
+        PhotoGone::Chat(c, up_to) => c == conv && item.millis <= up_to.millis(),
+    })
 }
 
 /// `path` with its links followed, if it is a file in a folder of downloads.
@@ -312,6 +333,8 @@ struct Inner {
     /// What the index is being made or was made for.
     made_for: Option<Key>,
     made_at: Option<Instant>,
+    /// [`State::removals_mark`] when the last list was started.
+    removals: u64,
     /// What the system was last told: offering or not.
     on: Option<bool>,
     /// Moves on whenever what was being made must not be written any more.
@@ -464,7 +487,8 @@ impl Documents {
     }
 
     fn refresh(&self, state: &State) {
-        let Some(key) = key(state) else {
+        // Too many removals to leave out: nothing is offered.
+        let Some(key) = key(state).filter(|_| state.removed().is_some()) else {
             self.unlist(&mut self.lock());
             return;
         };
@@ -473,13 +497,14 @@ impl Documents {
         };
         let generation = {
             let mut inner = self.lock();
-            if inner.made_for.as_ref() != Some(&key) {
+            if inner.made_for.as_ref() != Some(&key) || inner.removals != state.removals_mark() {
                 self.unlist(&mut inner);
             } else if inner.building || inner.made_at.is_some_and(|at| at.elapsed() < REFRESH) {
                 return;
             }
             inner.made_for = Some(key.clone());
             inner.made_at = Some(Instant::now());
+            inner.removals = state.removals_mark();
             inner.building = true;
             inner.generation
         };
@@ -538,8 +563,8 @@ impl Documents {
         self.bridge.documents(true, gone);
     }
 
-    /// The model changed with or without a frame: a hidden chat, a sign-out or another account
-    /// take the list away at once.
+    /// The model changed with or without a frame: a hidden chat, a removed message, a sign-out or
+    /// another account take the list away at once. After a removal it is made anew here.
     pub(crate) fn model_changed(&self, state: &State) {
         let mut inner = self.lock();
         if signed_out(state) || revoked(state) {
@@ -549,14 +574,30 @@ impl Documents {
             self.off(&mut inner);
             return;
         }
-        let (Some(account), Some(made_for)) = (state.account(), &inner.made_for) else {
+        let Some(account) = state.account() else {
             return;
         };
-        if account.user_id.as_str() != made_for.account {
-            self.off(&mut inner);
-        } else if state.hidden_known() && !withheld(state).is_subset(&made_for.withheld) {
-            // More is to be kept back than the list was made with.
-            self.unlist(&mut inner);
+        if let Some(made_for) = &inner.made_for {
+            if account.user_id.as_str() != made_for.account {
+                self.off(&mut inner);
+                return;
+            }
+            if state.hidden_known() && !withheld(state).is_subset(&made_for.withheld) {
+                // More is to be kept back than the list was made with.
+                self.unlist(&mut inner);
+            }
+        }
+        if inner.removals == state.removals_mark() {
+            return;
+        }
+        // Nothing is listed until it is read anew, without the removed.
+        self.unlist(&mut inner);
+        let wanted = inner.on == Some(true)
+            && !inner.passcode
+            && self.turned_on_for().as_deref() == Some(account.user_id.as_str());
+        drop(inner);
+        if wanted {
+            self.refresh(state);
         }
     }
 }

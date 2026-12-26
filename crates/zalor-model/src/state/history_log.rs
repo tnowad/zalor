@@ -2,8 +2,10 @@
 //! and every later change to one. The cache writer takes the list with its look at the model and
 //! writes it before any queue cursor passes these messages.
 
-use super::State;
-use crate::domain::{DeliveryStatus, IncomingMessage, Message};
+use std::collections::HashSet;
+
+use super::{MAX_GONE, PhotoGone, State};
+use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
@@ -96,6 +98,36 @@ fn put(state: &State, conv: &ConvId, m: &Message) -> Option<HistoryOp> {
     })
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Removals {
+    list: HashSet<PhotoGone>,
+    pub(super) mark: u64,
+    overflow: bool,
+}
+
+impl Removals {
+    fn follow(&mut self, op: &HistoryOp) {
+        let gone = match op {
+            HistoryOp::Recall { conv, msg } | HistoryOp::Delete { conv, msg } => {
+                PhotoGone::Message(conv.clone(), msg.clone())
+            }
+            HistoryOp::Put { conv, message, .. } if message.body == MessageBody::Recalled => {
+                PhotoGone::Message(conv.clone(), message.server_id.clone())
+            }
+            HistoryOp::DropChat { conv, up_to } => PhotoGone::Chat(conv.clone(), *up_to),
+            _ => return,
+        };
+        // One told twice is one removal.
+        if self.overflow || self.list.insert(gone) {
+            self.mark += 1;
+        }
+        if self.list.len() > MAX_GONE {
+            self.list.clear();
+            self.overflow = true;
+        }
+    }
+}
+
 impl State {
     /// Collect [`HistoryOp`]s from now on.
     pub fn keep_history(&mut self) {
@@ -163,7 +195,21 @@ impl State {
         }
     }
 
+    /// Moves on with every removal from the history: a recall, "delete for me", expiry, a
+    /// cleared or deleted chat, the local history deleted. A copy of what messages hold, kept
+    /// outside the model, is stale when this has moved.
+    pub fn removals_mark(&self) -> u64 {
+        self.removals.mark
+    }
+
+    /// What those removals took, since the process started: what is still to be read from the
+    /// stored history may hold it yet. `None` when there were too many to keep.
+    pub fn removed(&self) -> Option<&HashSet<PhotoGone>> {
+        (!self.removals.overflow).then_some(&self.removals.list)
+    }
+
     pub(crate) fn log_history(&mut self, op: HistoryOp) {
+        self.removals.follow(&op);
         // Kept or not: results on screen lose what goes.
         self.unlist(&op);
         // Whether or not a history is kept, and while stored messages go in.
