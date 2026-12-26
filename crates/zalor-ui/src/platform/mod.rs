@@ -346,6 +346,8 @@ pub fn wake() {
     if let Some(ctx) = waker() {
         ctx.request_repaint();
     }
+    // A file picked for a bubble arrives this way.
+    crate::host::poke();
 }
 
 /// Gives back the pictures not on screen.

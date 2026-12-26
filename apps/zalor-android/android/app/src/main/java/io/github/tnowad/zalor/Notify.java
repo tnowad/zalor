@@ -707,12 +707,14 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     /**
-     * A passcode was set: nothing that names a chat stays on screen or in the settings. Those
+     * A passcode was set: nothing that names a chat stays on screen, a bubble included, or in
+     * the settings. Those
      * notifications are the tagged ones (ChatTags).
      */
     void forgetChats() {
         ChatHeads.removeAll();
         lines.clear();
+        BubbleActivity.closeAll();
         forgetConversations();
         for (StatusBarNotification shown : manager.getActiveNotifications()) {
             if (shown.getTag() != null) {

@@ -124,7 +124,11 @@ impl Toolbar<'_> {
             |ui| {
                 ui.set_min_size(egui::vec2(width, height));
                 let capture = crate::attach::capture_shown(ui.ctx());
-                let tools = visible(width, side, capture);
+                // The microphone is asked for and read by the main window.
+                let surface = crate::host::on_surface(ui.ctx());
+                let here = |t: &Tool| *t != Tool::Voice || !surface;
+                let mut tools = visible(width, side, capture);
+                tools.retain(|t| here(t));
                 #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
                 let count = (tools.len() + 1) as f32;
                 let gap = ((width - 2.0 * EDGE - count * side) / (count - 1.0))
@@ -143,7 +147,7 @@ impl Toolbar<'_> {
                     .show(ui);
                 self.quick_popup(state, quick.as_ref(), &more);
                 let hidden: Vec<Tool> = offered(&ORDER, capture)
-                    .filter(|t| !tools.contains(t))
+                    .filter(|t| !tools.contains(t) && here(t))
                     .collect();
                 self.more_menu(&more, state, conv, group, &hidden);
             },

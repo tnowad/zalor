@@ -18,6 +18,7 @@ pub(crate) mod account_watch;
 mod accounts;
 mod actions;
 mod announce;
+pub(crate) mod composers;
 pub(crate) mod frame_stats;
 pub mod keymap;
 pub(crate) mod lifecycle;
@@ -32,7 +33,7 @@ use crate::time_fmt::Instant;
 use std::sync::Arc;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
-use zalor_model::{Command, ConvId, MsgId, Session, State, Timestamp};
+use zalor_model::{Command, ConvId, MsgId, Session, State, SurfaceId, Timestamp};
 
 use crate::app_prefs::{AppPrefs, ThemeChoice};
 use crate::attach::AttachUi;
@@ -364,8 +365,29 @@ impl UiApp {
         )
     }
 
-    #[expect(clippy::too_many_lines, reason = "one field per screen")]
     pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
+        let lock = crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+        Self::build(model, surface, window, lock)
+    }
+
+    /// A UI for one chat on a surface beside the main window ([`crate::host`]): it has no lock
+    /// screen and cannot change whether the app is locked.
+    pub(crate) fn follower(model: SharedModel) -> Self {
+        let window = WindowSpec {
+            title: "zalor".to_owned(),
+            app_id: "zalor".to_owned(),
+        };
+        let lock = crate::app_lock_ui::AppLock::follower();
+        Self::build(model, Surface::Document, window, lock)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one field per screen")]
+    fn build(
+        model: SharedModel,
+        surface: Surface,
+        window: WindowSpec,
+        lock: crate::app_lock_ui::AppLock,
+    ) -> Self {
         Self {
             model,
             login: LoginScreen::default(),
@@ -415,7 +437,7 @@ impl UiApp {
             export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
-            lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
+            lock,
             pending_accept: None,
             hidden_gate: crate::hidden_chats::PinGate::default(),
             info_open: true,
@@ -529,6 +551,7 @@ impl UiApp {
         // A stored passcode locks the window from the first frame.
         self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
         crate::restored_lock::note_all(&prefs.app_lock);
+        crate::host::HostPrefs::shared().publish(&prefs);
         self.app_prefs = prefs;
         self
     }
@@ -740,6 +763,7 @@ impl UiApp {
             }
         }
         if self.prefs_live {
+            crate::host::HostPrefs::shared().publish(&self.app_prefs);
             self.apply_app_prefs(ctx);
         }
     }
@@ -957,7 +981,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.open_held(&mut core);
             self.keep_popouts_apart(&mut core);
-            self.main_screen(ui, &mut core);
+            self.main_screen_with_box(ui, &mut core);
             let now = time_fmt::now().millis();
             let on_screen = self.chat_on_screen(ui.ctx(), &core);
             self.announcer.scrolled_up = on_screen
@@ -1009,6 +1033,17 @@ impl UiApp {
         self.popouts.show_main_for_dialogs(ui.ctx());
         drop(core);
         self.end_frame(ui, started, lock_wait);
+    }
+
+    /// The window's screens, its message box among the ones that may write in the chat shown.
+    fn main_screen_with_box(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let shown = core.state().active().cloned();
+        let in_front = ui.input(|i| i.viewport().focused != Some(false));
+        self.hold_composer(core, SurfaceId::POPOUTS, shown.as_ref(), in_front);
+        self.main_screen(ui, core);
+        if let Some(conv) = core.state().active().cloned() {
+            self.report_composer(core, SurfaceId::POPOUTS, &conv);
+        }
     }
 
     /// Whether something else than the window's screens is up, past the app lock.
@@ -1211,18 +1246,14 @@ impl UiApp {
     /// When the account signs out, drops what was waiting to be sent from it: a share must not
     /// turn up for whoever signs in next.
     fn follow_account(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        Self::clean_up_departed(core);
         let account = match core.state().session() {
             Session::SignedIn(account) => Some(account.user_id.as_str().to_owned()),
             _ => None,
         };
         if self.account.is_some() && self.account != account {
-            crate::leaving::left();
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
-            discard_copies(&crate::platform::drop_shares());
-            if let Some(platform) = crate::platform::get() {
-                platform.forget_handed_out();
-            }
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
@@ -1257,6 +1288,19 @@ impl UiApp {
         self.follow_account_prefs(account.as_deref());
         self.cover_accounts(core, account.as_deref());
         self.account = account;
+    }
+
+    /// What an account that left had in the process, beside what each window holds: once,
+    /// whichever window or surface sees it first.
+    pub(crate) fn clean_up_departed(core: &mut ModelCore) {
+        if !core.take_departed() {
+            return;
+        }
+        crate::leaving::left();
+        discard_copies(&crate::platform::drop_shares());
+        if let Some(platform) = crate::platform::get() {
+            platform.forget_handed_out();
+        }
     }
 
     /// What lies over the window, plays or waits for an answer on behalf of the account that

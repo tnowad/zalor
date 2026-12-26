@@ -454,14 +454,13 @@ impl State {
         self.unencrypted.clear();
         self.voice_texts.clear();
         self.ongoing_calls.clear();
-        self.shown_apart.clear();
+        self.surfaces.clear();
         self.expired.clear();
         self.keep_failed.clear();
         self.e2ee_setup = crate::e2ee::E2eeSetup::default();
         self.banks.clear();
         self.quick = crate::quick::QuickManage::default();
         self.active = None;
-        self.watched = None;
         self.opened_lately.clear();
         self.trimmed_calls.clear();
         self.trimmed_reacted.clear();

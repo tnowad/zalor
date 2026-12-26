@@ -132,6 +132,9 @@ pub struct NotifyPrefs {
     pub preview_groups: bool,
     /// "X reacted to your message".
     pub reactions: bool,
+    /// Android: show a chat's bubble as the lines of its notification and a reply field,
+    /// instead of the chat itself.
+    pub simple_bubble: bool,
     /// Friends' birthdays.
     pub birthdays: bool,
 }
@@ -147,6 +150,7 @@ impl Default for NotifyPrefs {
             preview_groups: true,
             reactions: true,
             birthdays: true,
+            simple_bubble: false,
             preview: true,
             calls: true,
             muted_mentions: true,
