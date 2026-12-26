@@ -46,6 +46,8 @@ final class ZalorSurfaceView extends FrameLayout {
 
     private static native void nativeClose(long handle);
 
+    private static native void nativeTrim();
+
     private static native void nativeTouch(long handle, int action, int finger, float x, float y);
 
     private static native void nativeFocus(long handle, boolean focused);
@@ -132,6 +134,11 @@ final class ZalorSurfaceView extends FrameLayout {
         if (handle != 0) {
             nativeFocus(handle, focused);
         }
+    }
+
+    /** The system is short of memory. */
+    void trim() {
+        nativeTrim();
     }
 
     void release() {

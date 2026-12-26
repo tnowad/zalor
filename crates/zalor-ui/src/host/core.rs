@@ -180,6 +180,10 @@ impl SurfaceCore {
                 core.state_mut()
                     .set_shown_apart(self.id, vec![self.conv.clone()]);
                 core.set_watched_by(self.id, in_front.then(|| self.conv.clone()));
+                crate::voice::stop_if_gone(core.state(), &self.conv);
+                if core.state().call().is_some() {
+                    crate::voice::pause_from(&self.conv);
+                }
                 self.app
                     .surface_draw(ui, &mut core, self.id, &self.conv, in_front);
                 // The lock can fall due with nothing else to draw: look again then.
@@ -189,6 +193,7 @@ impl SurfaceCore {
                 Shown::Chat
             }
             Err(why) => {
+                crate::voice::pause_from(&self.conv);
                 if why == Blocked::AccountGone {
                     // The deck is this thread's: what the account played stops here.
                     crate::voice::forget();
@@ -212,6 +217,8 @@ impl SurfaceCore {
 
     /// The surface left the screen: nothing on it is being read.
     pub fn out_of_sight(&mut self) {
+        // No notification controls a bubble's sound: it does not go on unseen.
+        crate::voice::pause_from(&self.conv);
         let model = self.model.clone();
         let mut core = model.lock();
         core.set_watched_by(self.id, None);
@@ -242,6 +249,7 @@ impl SurfaceCore {
 
 impl Drop for SurfaceCore {
     fn drop(&mut self) {
+        crate::voice::pause_from(&self.conv);
         let model = self.model.clone();
         let mut core = model.lock();
         core.forget_surface(self.id);

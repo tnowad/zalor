@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,6 +17,11 @@ use zalor_model::ConvId;
 use super::HostPrefs;
 use super::session::{Geometry, Session, SurfaceInput, SurfaceSink};
 use crate::{SharedModel, Waker};
+
+/// The graphics device went away.
+static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
+/// Presents that may fail in a row before the device is taken to be unusable.
+const FAILURES: u32 = 6;
 
 /// How long the view's thread waits for its window to be let go.
 const DETACH_LIMIT: Duration = Duration::from_secs(2);
@@ -33,6 +38,8 @@ enum Msg {
     Detach(u64, Sender<()>),
     Input(u64, SurfaceInput),
     Close(u64),
+    /// The system is short of memory.
+    Trim,
     Repaint(u64, Duration),
     /// The model, the lock or the settings changed.
     Wake,
@@ -152,6 +159,11 @@ pub fn close(id: u64) {
     send(Msg::Close(id));
 }
 
+/// The system is short of memory: pictures not on screen are given back.
+pub fn trim() {
+    send(Msg::Trim);
+}
+
 struct Painted {
     // Dropped before the window it draws into.
     surface: wgpu::Surface<'static>,
@@ -168,6 +180,8 @@ struct Slot {
     geometry: Geometry,
     due: Option<Instant>,
     frames: u64,
+    /// Presents that failed in a row.
+    failures: u32,
 }
 
 #[derive(Default)]
@@ -204,6 +218,12 @@ impl Gpu {
             .map_err(|e| e.to_string())?;
             let info = state.adapter.get_info();
             log::info!("surface: adapter {} ({:?})", info.name, info.backend);
+            state.device.set_device_lost_callback(|reason, _| {
+                if reason != wgpu::DeviceLostReason::Destroyed {
+                    DEVICE_LOST.store(true, Ordering::SeqCst);
+                    super::poke();
+                }
+            });
             self.state = Some(state);
         }
         let state = self.state.as_ref().ok_or("no device")?;
@@ -254,12 +274,32 @@ fn run(rx: &Receiver<Msg>, tx: &Sender<Msg>) {
                 continue;
             };
             slot.due = None;
-            let drawn = catch_unwind(AssertUnwindSafe(|| draw(&gpu, id, slot)));
-            if drawn.is_err() {
-                log::error!("surface {id}: drawing failed");
-                slot.sink.failed();
-                slots.remove(&id);
+            // What the frame swaps must be swapped back should it panic.
+            let before = client().map(|(model, _)| {
+                let active = model.lock().state().active().cloned();
+                (model, active)
+            });
+            match catch_unwind(AssertUnwindSafe(|| draw(&gpu, id, slot))) {
+                Ok(true) => {}
+                Ok(false) => DEVICE_LOST.store(true, Ordering::SeqCst),
+                Err(_) => {
+                    log::error!("surface {id}: drawing failed");
+                    if let Some((model, active)) = before {
+                        model.lock().state_mut().swap_active(active);
+                    }
+                    slot.sink.failed();
+                    slots.remove(&id);
+                }
             }
+        }
+        if DEVICE_LOST.swap(false, Ordering::SeqCst) {
+            // Every surface and texture was of this device. The next one opened makes a new one.
+            log::error!("surface: the graphics device is unusable");
+            for slot in slots.values_mut() {
+                slot.sink.failed();
+            }
+            slots.clear();
+            gpu = Gpu::default();
         }
     }
 }
@@ -300,25 +340,17 @@ fn handle(gpu: &mut Gpu, slots: &mut HashMap<u64, Slot>, tx: &Sender<Msg>, msg: 
                     geometry,
                     due: None,
                     frames: 0,
+                    failures: 0,
                 },
             );
         }
-        Msg::Attach(id, window, geometry) => {
-            if let Some(slot) = slots.get_mut(&id) {
-                attach_window(gpu, id, slot, window, geometry);
-            }
-        }
-        Msg::Resize(id, geometry) => {
-            if let Some(slot) = slots.get_mut(&id) {
-                slot.geometry = geometry;
-                if let (Some(painted), Some(state)) = (&mut slot.painted, &gpu.state) {
-                    painted.config.width = geometry.width;
-                    painted.config.height = geometry.height;
-                    painted.surface.configure(&state.device, &painted.config);
-                    slot.due = Some(Instant::now());
-                }
-            }
-        }
+        Msg::Attach(id, window, geometry) => guarded(slots, id, |slot| {
+            attach_window(gpu, id, slot, window, geometry);
+        }),
+        Msg::Resize(id, geometry) => guarded(slots, id, |slot| {
+            resize_window(gpu, slot, geometry);
+        }),
+        Msg::Trim => trim_slots(gpu, slots),
         Msg::Detach(id, done) => {
             if let Some(slot) = slots.get_mut(&id) {
                 slot.painted = None;
@@ -377,9 +409,62 @@ fn attach_window(gpu: &mut Gpu, id: u64, slot: &mut Slot, window: NativeWindow, 
     }
 }
 
-fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) {
-    let (Some(state), Some(painted)) = (&gpu.state, &mut slot.painted) else {
+/// A surface the driver refuses fails that surface, not the thread.
+fn guarded(slots: &mut HashMap<u64, Slot>, id: u64, work: impl FnOnce(&mut Slot)) {
+    let Some(slot) = slots.get_mut(&id) else {
         return;
+    };
+    if catch_unwind(AssertUnwindSafe(|| work(slot))).is_err() {
+        log::error!("surface {id}: the window was refused");
+        slot.sink.failed();
+        slots.remove(&id);
+    }
+}
+
+fn resize_window(gpu: &Gpu, slot: &mut Slot, geometry: Geometry) {
+    slot.geometry = geometry;
+    if let (Some(painted), Some(state)) = (&mut slot.painted, &gpu.state) {
+        painted.config.width = geometry.width;
+        painted.config.height = geometry.height;
+        painted.surface.configure(&state.device, &painted.config);
+        slot.due = Some(Instant::now());
+    }
+}
+
+fn trim_slots(gpu: &Gpu, slots: &mut HashMap<u64, Slot>) {
+    for slot in slots.values_mut() {
+        let ctx = slot.session.ctx().clone();
+        crate::media::trim(&ctx);
+        // A detached one draws nothing that would let the textures go: an empty pass does.
+        if slot.painted.is_none()
+            && let (Some(state), Some(renderer)) = (&gpu.state, &mut slot.renderer)
+        {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+            upload(state, renderer, &output.textures_delta);
+            for texture in &output.textures_delta.free {
+                renderer.free_texture(texture);
+            }
+            output.textures_delta.clear();
+        }
+    }
+}
+
+fn upload(
+    state: &egui_wgpu::RenderState,
+    renderer: &mut egui_wgpu::Renderer,
+    textures: &egui::TexturesDelta,
+) {
+    for (texture, deltas) in &textures.set {
+        for delta in deltas {
+            renderer.update_texture(&state.device, &state.queue, *texture, delta);
+        }
+    }
+}
+
+/// One frame. False: the device cannot present any more.
+fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) -> bool {
+    let (Some(state), Some(painted)) = (&gpu.state, &mut slot.painted) else {
+        return true;
     };
     let renderer = slot.renderer.get_or_insert_with(|| {
         egui_wgpu::Renderer::new(
@@ -391,11 +476,7 @@ fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) {
     let limit = state.device.limits().max_texture_dimension_2d as usize;
     let output = slot.session.frame(slot.geometry, limit, slot.sink.as_mut());
     let ctx = slot.session.ctx().clone();
-    for (texture, deltas) in &output.textures_delta.set {
-        for delta in deltas {
-            renderer.update_texture(&state.device, &state.queue, *texture, delta);
-        }
-    }
+    upload(state, renderer, &output.textures_delta);
     let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
     match painted.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(frame)
@@ -409,15 +490,21 @@ fn draw(gpu: &Gpu, id: u64, slot: &mut Slot) {
                 log::info!("surface {id}: first frame");
             }
             slot.frames += 1;
+            slot.failures = 0;
+            slot.session.presented(slot.sink.as_mut());
         }
+        // Not on screen for now: the next event draws.
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {}
         _ => {
+            slot.failures += 1;
             painted.surface.configure(&state.device, &painted.config);
-            slot.due = Some(Instant::now() + Duration::from_millis(16));
+            slot.due = Some(Instant::now() + Duration::from_millis(16 << slot.failures.min(6)));
         }
     }
     for texture in &output.textures_delta.free {
         renderer.free_texture(texture);
     }
+    slot.failures < FAILURES
 }
 
 fn paint(

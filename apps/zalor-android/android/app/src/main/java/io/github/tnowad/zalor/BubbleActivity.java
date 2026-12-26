@@ -31,8 +31,11 @@ public final class BubbleActivity extends Activity {
     /** A chat not drawn by then is taken to be one that cannot be. */
     private static final long DRAWN_WITHIN = 6000;
 
-    /** The pickers of this bubble, while it is in front; null hands them back to the window. */
-    private static native void nativeFront(FileActions files);
+    /**
+     * {@code front}: the pickers in use are this bubble's. Else they go back to the window, if
+     * they were still this bubble's.
+     */
+    private static native void nativeFront(FileActions files, boolean front);
 
     private String conv;
     private String account;
@@ -164,7 +167,7 @@ public final class BubbleActivity extends Activity {
             return;
         }
         getWindow().getDecorView().removeCallbacks(giveUp);
-        nativeFront(null);
+        nativeFront(files, false);
         chat.release();
         chat = null;
         files.release();
@@ -200,8 +203,16 @@ public final class BubbleActivity extends Activity {
 
     private void front(boolean focused) {
         if (chat != null) {
-            nativeFront(focused ? files : null);
+            nativeFront(files, focused);
             chat.front(focused);
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (chat != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            chat.trim();
         }
     }
 

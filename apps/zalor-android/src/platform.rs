@@ -129,21 +129,29 @@ fn front() -> std::sync::MutexGuard<'static, Option<(JavaVM, Arc<Global<JObject<
     FRONT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// UI thread: a bubble came to the front with its own `FileActions`, or (null) left.
+/// UI thread: a bubble came to the front with its own `FileActions`, or left.
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_BubbleActivity_nativeFront<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     files: JObject<'local>,
+    in_front: bool,
 ) {
     env.with_env(|env| {
-        let next = if files.is_null() {
-            None
+        if in_front {
+            let next = (env.get_java_vm()?, Arc::new(env.new_global_ref(&files)?));
+            *front() = Some(next);
         } else {
-            Some((env.get_java_vm()?, Arc::new(env.new_global_ref(&files)?)))
-        };
-        *front() = next;
+            let mut held = front();
+            let mine = match held.as_ref() {
+                Some((_, current)) => env.is_same_object(current.as_ref(), &files)?,
+                None => false,
+            };
+            if mine {
+                *held = None;
+            }
+        }
         Ok::<_, jni::errors::Error>(())
     })
     .resolve::<zalor_ui::jni_policy::Quiet>();
