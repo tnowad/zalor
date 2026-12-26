@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use android_activity::input::{InputEvent, KeyAction, Keycode, MotionAction};
+use android_activity::input::{InputEvent, KeyAction, Keycode, MotionAction, ToolType};
 use android_activity::{
     AndroidApp, AndroidAppWaker, ConfigurationRef, InputStatus, MainEvent, Rect,
 };
@@ -377,7 +377,45 @@ impl<T: 'static> EventLoop<T> {
                 let window_id = window::WindowId(WindowId);
                 let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
 
-                let phase = match motion_event.action() {
+                // zalor Z2: a stylus and its eraser go to the app's handler first, hovering
+                // too, and a palm Android rejected does not click.
+                let action = motion_event.action();
+                let one_pointer = matches!(
+                    action,
+                    MotionAction::Down
+                        | MotionAction::PointerDown
+                        | MotionAction::Up
+                        | MotionAction::PointerUp
+                );
+                let mut taken = Vec::new();
+                if let Some(handler) = crate::platform::android::STYLUS_HANDLER.get() {
+                    let indices = if one_pointer {
+                        let at = motion_event.pointer_index();
+                        at..at + 1
+                    } else {
+                        0..motion_event.pointer_count()
+                    };
+                    for pointer in indices.map(|at| motion_event.pointer_at_index(at)) {
+                        let tool = pointer.tool_type();
+                        if matches!(tool, ToolType::Stylus | ToolType::Eraser)
+                            && handler(&crate::platform::android::StylusMotion {
+                                action,
+                                tool,
+                                buttons: motion_event.button_state(),
+                                pointer_id: pointer.pointer_id(),
+                                x: pointer.x(),
+                                y: pointer.y(),
+                            })
+                        {
+                            taken.push(pointer.pointer_id());
+                        }
+                    }
+                }
+                // `AMOTION_EVENT_FLAG_CANCELED`: set on the `Up` of a pointer that turned out to
+                // be a palm (Android 13).
+                let canceled = motion_event.flags().0 & 0x20 != 0;
+
+                let phase = match action {
                     MotionAction::Down | MotionAction::PointerDown => {
                         Some(event::TouchPhase::Started)
                     },
@@ -390,18 +428,25 @@ impl<T: 'static> EventLoop<T> {
                 };
                 if let Some(phase) = phase {
                     let pointers: Box<dyn Iterator<Item = android_activity::input::Pointer<'_>>> =
-                        match phase {
-                            event::TouchPhase::Started | event::TouchPhase::Ended => {
-                                Box::new(std::iter::once(
-                                    motion_event.pointer_at_index(motion_event.pointer_index()),
-                                ))
-                            },
-                            event::TouchPhase::Moved | event::TouchPhase::Cancelled => {
-                                Box::new(motion_event.pointers())
-                            },
+                        if one_pointer {
+                            Box::new(std::iter::once(
+                                motion_event.pointer_at_index(motion_event.pointer_index()),
+                            ))
+                        } else {
+                            Box::new(motion_event.pointers())
                         };
 
                     for pointer in pointers {
+                        if taken.contains(&pointer.pointer_id()) {
+                            continue;
+                        }
+                        let phase = if pointer.tool_type() == ToolType::Palm
+                            || one_pointer && canceled && phase == event::TouchPhase::Ended
+                        {
+                            event::TouchPhase::Cancelled
+                        } else {
+                            phase
+                        };
                         let location =
                             PhysicalPosition { x: pointer.x() as _, y: pointer.y() as _ };
                         trace!(

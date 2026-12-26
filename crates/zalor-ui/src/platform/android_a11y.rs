@@ -10,7 +10,7 @@ use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
 
 use crate::a11y_bridge::{Ask, Bridge, Change, Snapshot};
-use crate::pointer::{Pointers, Raw};
+use crate::pointer::{Pointers, Raw, kind};
 
 /// More than this waiting, with no frame drawn to take it, is stale.
 const MOST_WAITING: usize = 512;
@@ -43,6 +43,19 @@ fn deliver(from: From) {
     inbox.waiting.push(from);
     drop(inbox);
     crate::platform::wake();
+}
+
+/// A stylus's pointer, which comes through winit's handler and not the layer (`desktop_mode`).
+pub(crate) fn pointer(raw: Raw) {
+    deliver(From::Pointer(raw));
+}
+
+/// Drops hovering that no frame has taken: a touch that just began would come before it.
+pub(crate) fn drop_hover() {
+    inbox().waiting.retain(|from| {
+        !matches!(from, From::Pointer(raw)
+            if matches!(raw.kind, kind::MOUSE_MOVE | kind::MOUSE_GONE))
+    });
 }
 
 /// What the UI thread keeps between frames.

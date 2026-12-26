@@ -308,6 +308,10 @@ public class ZalorActivity extends NativeActivity {
         runOnUiThread(() -> ime.select(epoch, start, end));
     }
 
+    public void imeHandwrite() {
+        runOnUiThread(() -> ime.handwrite());
+    }
+
     public void imeShow() {
         runOnUiThread(() -> ime.show());
     }

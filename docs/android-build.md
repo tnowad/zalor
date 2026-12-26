@@ -539,8 +539,12 @@ The first run on a phone: [android/device-checks.md](android/device-checks.md).
   the other buttons, so while a mouse or trackpad (or a screen reader) is there they arrive at
   the layer window instead. It also shapes the pointer (hand over a link, bar over text, arrows
   at the column's edge). Through the layer a stylus hovers, its barrel button right-clicks and a
-  palm Android cancelled clicks nothing. Without the layer a stylus is a finger: no hover, no
-  button, no handwriting into the message box, since winit does not say which tool touched.
+  palm Android cancelled clicks nothing. Without the layer the same comes through winit (patch
+  Z2, `desktop_mode::Pen`): hover, a right click with the barrel button, a cancelled palm. A plain
+  tip and the eraser act as a finger (zalor erases nothing).
+- **Handwriting** (Android 14 and later). A stylus moved over the field being typed in starts the
+  system's handwriting (`ImeView.handwrite`), where the keyboard in use has it (Gboard does).
+  Focus the field first; not in password fields, and not while the input layer is there.
 - **Desktop windows and multi-window.** The activity resizes freely down to 320 x 360 dp and a
   desktop window opens at 960 x 720 dp. It is not recreated for it (`configChanges`), and the
   layout follows the window's width. The caption bar is inside the system bar insets, its
