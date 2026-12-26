@@ -387,6 +387,29 @@ It is not yet started without an activity: after a reboot, or after the system e
 nothing connects until zalor is opened. winit needs a patch for all this ("egui and winit" in
 [architecture.md](architecture.md)).
 
+To confirm on a phone (none of this has run on one). `adb shell pidof io.github.tnowad.zalor`
+tells whether the process is there, and `adb logcat -s zalor` says "zalor Android starting" once
+for each process.
+
+1. Signed in, swipe zalor away: the ongoing notification stays and a new message notifies; opening
+   again shows the chat list at once, in the same process.
+2. "Don't keep activities" on: leave and return 20 times; then swipe away and reopen quickly 20
+   times. No crash, no "not responding", no black window, one process.
+3. With a passcode, swipe away: a new message's notification has no words; opening asks for it.
+4. "Disconnect", once swiped away and once with zalor in front: the window and notification go,
+   there is no process, no message notifies for some minutes; opening connects again.
+5. Delivery off, swipe away: no process.
+6. A video call, "Don't keep activities" on, Home and back: sound goes on both ways throughout,
+   the picture returns. Then swipe away during a call: it goes on, and hanging up works.
+7. A playing voice message, "Don't keep activities" on, Home: it goes on and its buttons work.
+   Back in zalor, another voice message stops the first. Swiping away stops it.
+8. After a swipe, tap a message's notification, and a zalo.me link: each opens in zalor.
+9. After reopening: attach a file, share one into zalor, save the QR code, lock-screen setting.
+10. Swipe away, then sign this device out from another one: the notification and process go.
+11. After ten swipes and reopens, `adb shell dumpsys meminfo io.github.tnowad.zalor` lists one
+    activity.
+12. A scheduled backup runs while zalor is swiped away.
+
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
 chats, app lock). A change of default network or leaving Doze asks the connection to reconnect
