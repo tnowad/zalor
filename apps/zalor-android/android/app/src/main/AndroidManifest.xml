@@ -160,6 +160,13 @@
             android:exported="false"
             android:foregroundServiceType="microphone|camera|shortService" />
         <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".DeviceCheck"
             android:exported="false" />
         <receiver

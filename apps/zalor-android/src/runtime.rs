@@ -16,18 +16,20 @@ use jni::objects::{JClass, JString};
 use jni::sys::jboolean;
 use zalor_backend::backend::ClientThread;
 use zalor_backend::cache;
-use zalor_backend::real::TAKEN_OVER;
-use zalor_model::{Command, ConvId, MsgId, VideoFeed};
+use zalor_backend::real::{Platform as _, SystemPlatform, TAKEN_OVER};
+use zalor_model::{Command, ConvId, MsgId, Session, VideoFeed};
 use zalor_ui::diagnostics::vitals;
 use zalor_ui::{
     AndroidApp, CallNotice, CallTone, Desktop, EventSink, MessageNotice, ModelOptions, ModelThread,
     NoticeSink, SharedModel, ShellStatus, Waker, event_channel, mobile_notify, set_qr_saver,
 };
 
+use crate::gate::Gate;
+use crate::host::Host;
 use crate::lifecycle::{self, Closed, Held, Lifecycle, Next, Stopped};
 use crate::{
-    alarms, backups, check, diagnostics, gallery, guard, live, media, notify, platform, stopped,
-    vault, voice_controls,
+    alarms, backups, check, diagnostics, gallery, guard, headless, live, media, notify, platform,
+    stopped, vault, voice_controls,
 };
 
 struct Runtime {
@@ -67,6 +69,14 @@ pub(crate) fn current_app() -> Option<AndroidApp> {
 fn why_stopped() -> Option<Stopped> {
     let core = MODEL.get()?.lock();
     let state = core.state();
+    // With no window a QR login is for nobody: the session no longer works.
+    // (The demo backend signs in through such a login by itself.)
+    if HEADLESS.load(Ordering::SeqCst)
+        && !live::DEMO
+        && matches!(state.session(), Session::QrLogin(_))
+    {
+        return Some(Stopped::Expired);
+    }
     lifecycle::stopped(
         state.account().is_some(),
         state.session_expired(),
@@ -74,6 +84,9 @@ fn why_stopped() -> Option<Stopped> {
     )
 }
 
+/// Started by the service, and no window yet.
+static HEADLESS: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicBool = AtomicBool::new(false);
 /// "Disconnect" was pressed: the user knows that messages stop.
 static DISCONNECTED: AtomicBool = AtomicBool::new(false);
 
@@ -96,6 +109,7 @@ pub(crate) struct Attached {
 
 /// Starts the runtime if this process has none, and gives the new activity its part of it.
 pub(crate) fn attach(app: &AndroidApp) -> Result<Attached, Box<dyn std::error::Error>> {
+    let host = Host::Window(app.clone());
     // Held by `end` until the process is gone, so nothing starts beside one that is ending.
     let mut slot = lock(&RUNTIME);
     let window = {
@@ -103,15 +117,20 @@ pub(crate) fn attach(app: &AndroidApp) -> Result<Attached, Box<dyn std::error::E
         *lock(&CURRENT) = Some(app.clone());
         life.attach()
     };
+    HEADLESS.store(false, Ordering::SeqCst);
+    // Opening zalor is the reconnect that a held start waits for.
+    if let Some(dir) = host.files_dir() {
+        headless::update(&dir, Gate::opened);
+    }
     let desktop = if let Some(runtime) = slot.as_ref() {
-        backups::attach(app);
-        stopped::attach(app);
+        backups::attach(&host);
+        stopped::attach(&host);
         // Again for this window: the settings, the app lock and a new channel for shell
         // requests. The model thread keeps the notice sink it was started with.
-        let (desktop, _) = notify::start(app, &runtime.waker, &runtime.model)?;
+        let (desktop, _) = notify::start(&host, &runtime.waker, &runtime.model)?;
         desktop
     } else {
-        let (runtime, desktop) = start(app)?;
+        let (runtime, desktop) = start(&host)?;
         *slot = Some(runtime);
         desktop
     };
@@ -122,6 +141,57 @@ pub(crate) fn attach(app: &AndroidApp) -> Result<Attached, Box<dyn std::error::E
         waker: runtime.waker.clone(),
         desktop,
     })
+}
+
+/// Whether this process has its runtime.
+pub(crate) fn is_running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
+
+/// Starts the runtime for the service, with no activity. `Ok(false)`: there is nothing to
+/// connect with, or the key to read it is not to be had; nothing is changed or removed.
+pub(crate) fn start_headless(host: &Host) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut slot = lock(&RUNTIME);
+    if slot.is_some() {
+        return Ok(true);
+    }
+    live::use_private_dirs(host)?;
+    if !live::DEMO {
+        vault::install(host)?;
+        // Without a session the client would start a QR login that nobody sees.
+        if !matches!(SystemPlatform.load_session(), Ok(Some(_))) {
+            log::info!("not starting without a window: no session can be read");
+            return Ok(false);
+        }
+    }
+    HEADLESS.store(true, Ordering::SeqCst);
+    lock(&LIFE).headless();
+    // No window reads the shell's requests: the next one gets its own channel.
+    let (runtime, _desktop) = start(host)?;
+    *slot = Some(runtime);
+    Ok(true)
+}
+
+/// Notes for a later headless start what the settings now say.
+pub(crate) fn settings_changed(delivery: bool, at_boot: bool) {
+    if let Some(dir) = lock(&FILES).clone() {
+        headless::update(&dir, |gate| {
+            gate.delivery = delivery;
+            gate.at_boot = at_boot;
+        });
+    }
+}
+
+/// The same, and whether the server or a takeover has stopped messages.
+fn remember() {
+    let stopped = why_stopped().is_some();
+    if let Some(dir) = lock(&FILES).clone() {
+        headless::update(&dir, |gate| {
+            gate.stopped = stopped;
+            gate.delivery = mobile_notify::background_delivery();
+            gate.at_boot = mobile_notify::start_at_boot();
+        });
+    }
 }
 
 /// The activity whose window closed, if it was destroyed.
@@ -137,6 +207,13 @@ pub(crate) fn closed(window: u64) -> (Next, Closed) {
         Some(true) => Closed::Finished,
     };
     zalor_ui::platform::set_detaching(false);
+    remember();
+    // Quitting is a choice, as "Disconnect" is.
+    if how == Closed::Quit
+        && let Some(dir) = lock(&FILES).clone()
+    {
+        headless::update(&dir, |gate| gate.disconnected = true);
+    }
     let held = held();
     let (next, newest) = {
         let mut life = lock(&LIFE);
@@ -217,6 +294,7 @@ struct Watched(Box<dyn NoticeSink>);
 impl Watched {
     fn look(status: &ShellStatus) {
         *lock(&SIGNED_IN) = status.signed_in;
+        remember();
         // Also with the activity still there but out of sight, where nothing else says it.
         stopped::say(why_stopped(), false);
         let held = held();
@@ -259,11 +337,35 @@ impl NoticeSink for Watched {
     }
 }
 
+/// Every bridge that follows the model and lives as long as the process: notifications and the
+/// home surfaces, backups, reminders, and zalor-ui's. A headless start has no activity, so a new
+/// one is installed here or in `install_process_bridges`, never with the window.
+fn install_bridges(
+    host: &Host,
+    model: &SharedModel,
+    waker: &Waker,
+    cache_saver: Option<&cache::CacheSaver>,
+) -> Result<(Desktop, Box<dyn NoticeSink>), Box<dyn std::error::Error>> {
+    if let Some(files) = host.files_dir() {
+        host.with_context(|env, context| {
+            zalor_ui::platform::install_process_bridges(env, context, &files);
+            Ok(())
+        })?;
+    }
+    backups::attach(host);
+    stopped::attach(host);
+    backups::install(host, model, waker);
+    alarms::install(host, model);
+    // A paused app may be ended without another word: save at once.
+    notify::on_pause(cache_saver.map(cache::CacheSaver::flusher));
+    Ok(notify::start(host, waker, model)?)
+}
+
 /// What happens once in a process.
-fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Error>> {
+fn start(host: &Host) -> Result<(Runtime, Desktop), Box<dyn std::error::Error>> {
     // First: nothing may look for a directory, or start a thread, before this.
-    live::use_private_dirs(app)?;
-    *lock(&FILES) = app.internal_data_path();
+    live::use_private_dirs(host)?;
+    *lock(&FILES) = host.files_dir();
     log::info!(
         "zalor Android starting ({} backend)",
         if live::DEMO { "fake" } else { "live" }
@@ -272,7 +374,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     zalor_ui::i18n::set_language(zalor_ui::i18n::detect_system());
     zalor_ui::prewarm();
     set_qr_saver(Box::new(gallery::save_png));
-    if let Err(e) = media::install(app) {
+    if let Err(e) = media::install(host) {
         log::error!("audio and camera are unavailable: {e}");
     }
 
@@ -281,7 +383,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     check::install();
     guard::install();
     if !live::DEMO {
-        diagnostics::install(app);
+        diagnostics::install(host);
     }
     // Trimmed videos go where the other passing copies go.
     zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
@@ -292,7 +394,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     if !live::DEMO {
         // Before anything reads a secret. Without it the files stay plain in the app's own
         // directory, and sealed ones ask for a new sign-in.
-        match vault::install(app) {
+        match vault::install(host) {
             Ok(()) => {
                 diagnostics::KEYSTORE.store(true, std::sync::atomic::Ordering::Relaxed);
                 zalo_client::seal::seal_key_files();
@@ -300,7 +402,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
             Err(e) => log::error!("the Android Keystore is unavailable: {e}"),
         }
         // Before the client starts, which removes what earlier sign-outs left.
-        crate::migrate_account_data(app.internal_data_path().as_deref());
+        crate::migrate_account_data(host.files_dir().as_deref());
     }
 
     vitals::mark("folders and keys");
@@ -323,7 +425,7 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
     );
     let _ = MODEL.set(model.clone());
     voice_controls::watch_model(model.clone());
-    notify::apply_file_prefs(app);
+    notify::apply_file_prefs(host);
     // The last run's chat list, before the first frame and any network call.
     let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {
         let restored = cache::restore(&model, &dir);
@@ -332,19 +434,14 @@ fn start(app: &AndroidApp) -> Result<(Runtime, Desktop), Box<dyn std::error::Err
             .ok()
     });
     vitals::mark("chat list from cache");
-    backups::attach(app);
-    stopped::attach(app);
-    backups::install(app, &model, &waker);
-    alarms::install(app, &model);
-    // A paused app may be ended without another word: save at once.
-    notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
-    let (desktop, notices) = notify::start(app, &waker, &model)?;
+    let (desktop, notices) = install_bridges(host, &model, &waker, cache_saver.as_ref())?;
     let model_thread = ModelThread::spawn(
         model.clone(),
         events_rx,
         waker.clone(),
         Some(Box::new(Watched(notices))),
     )?;
+    RUNNING.store(true, Ordering::SeqCst);
     Ok((
         Runtime {
             model,

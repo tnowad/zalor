@@ -134,6 +134,40 @@ fn the_user_is_told_why_messages_stopped_unless_they_signed_out() {
 }
 
 #[test]
+fn a_headless_start_stays_only_while_delivery_is_wanted() {
+    let mut life = Lifecycle::new();
+    life.headless();
+    // The account is not there yet.
+    let starting = Held {
+        signed_in: false,
+        ..ON
+    };
+    assert_eq!(life.changed(starting), Next::KeepRunning);
+    assert_eq!(life.changed(ON), Next::KeepRunning);
+    let off = Held {
+        delivery: false,
+        ..ON
+    };
+    assert_eq!(life.changed(off), Next::EndProcess);
+}
+
+#[test]
+fn a_window_over_a_headless_start_behaves_as_any_other() {
+    let off = Held {
+        delivery: false,
+        ..ON
+    };
+    let mut life = Lifecycle::new();
+    life.headless();
+    let window = life.attach();
+    assert_eq!(life.changed(off), Next::KeepRunning);
+    assert_eq!(
+        life.closed(window, Closed::Destroyed, off),
+        Next::KeepRunning
+    );
+}
+
+#[test]
 fn a_swiped_away_app_that_stayed_for_a_call_ends_with_it() {
     let mut life = Lifecycle::new();
     let window = life.attach();

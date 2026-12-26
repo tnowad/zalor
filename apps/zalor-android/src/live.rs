@@ -5,7 +5,9 @@ use std::path::Path;
 
 use zalor_backend::backend::{ClientThread, TokioCommandSink};
 use zalor_model::VideoFeed;
-use zalor_ui::{AndroidApp, EventSink};
+use zalor_ui::EventSink;
+
+use crate::host::Host;
 
 /// Whether this build runs on the scripted fake backend (feature `demo`): no account, no traffic.
 pub(crate) const DEMO: bool = cfg!(feature = "demo");
@@ -15,11 +17,9 @@ pub(crate) const DEMO: bool = cfg!(feature = "demo");
 /// directories through `directories` and `std::env::temp_dir`, which read these variables; on
 /// Android they would otherwise point nowhere writable.
 ///
-/// Call before starting any thread.
-pub(crate) fn use_private_dirs(app: &AndroidApp) -> Result<(), String> {
-    let files = app
-        .internal_data_path()
-        .ok_or("the app has no private directory")?;
+/// Call before this library starts any thread.
+pub(crate) fn use_private_dirs(host: &Host) -> Result<(), String> {
+    let files = host.files_dir().ok_or("the app has no private directory")?;
     // `Context.getCacheDir()` is the files directory's sibling.
     let cache = files.parent().unwrap_or(&files).join("cache");
     let tmp = cache.join("tmp");
@@ -30,7 +30,7 @@ pub(crate) fn use_private_dirs(app: &AndroidApp) -> Result<(), String> {
     set_env("XDG_CACHE_HOME", &cache);
     set_env("TMPDIR", &tmp);
     // "System" language in the settings reads the locale variables, which Android leaves unset.
-    if let Some(lang) = app.config().language() {
+    if let Some(lang) = host.language() {
         set_env("LANG", Path::new(&lang));
     }
     Ok(())
@@ -38,7 +38,7 @@ pub(crate) fn use_private_dirs(app: &AndroidApp) -> Result<(), String> {
 
 #[expect(unsafe_code, reason = "std::env::set_var is unsafe")]
 fn set_env(name: &str, value: &Path) {
-    // SAFETY: called at the top of `android_main`, before this library starts a thread; nothing
+    // SAFETY: called under the runtime's lock, before this library starts a thread; nothing
     // else in the process writes the environment.
     unsafe { std::env::set_var(name, value) };
 }

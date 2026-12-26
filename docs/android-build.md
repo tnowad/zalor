@@ -426,6 +426,38 @@ for each process.
     the background. Sign this device out instead: it asks to sign in again. Signing out in zalor
     and "Disconnect" post nothing.
 
+### Starting with no window
+
+`DeliveryService` is sticky. When Android starts it again after ending the process, or the phone
+boots with "Start after restart" on (off by default), or something calls `HeadlessStart.wake`,
+the same runtime starts with a `HeadlessHost` context in place of an activity. No `ndk-context`
+is initialised and nothing uses cpal until a window exists. The first activity attaches to it.
+
+Whether it may start is in `apps/zalor-android/src/gate.rs`, read from a small file before
+anything connects. It refuses after "Disconnect" or Quit, after a takeover or an ended session
+(until zalor is opened), with background delivery off, before the first unlock, without a
+readable session, and after 3 such starts in 10 minutes. An app lock counts as locked.
+
+For a notification action, tile or widget with no process: `HeadlessStart.wake(context, then)`
+runs `then` once zalor runs, or returns false, and then the action was not done. Bridges that
+follow the model are installed in `runtime.rs` (`install_bridges`), or for `zalor-ui`'s own in
+`platform/android_bridges.rs`; never from `launch_android`.
+
+To confirm on a phone:
+
+1. Signed in, swiped away: `adb shell am kill io.github.tnowad.zalor`. The notification returns
+   and a message sent to the account notifies.
+2. The same with an app lock: the notification of the message shows no words.
+3. A call after step 1 rings; Accept opens zalor and the call connects.
+4. Open zalor after step 1: the chats are there, one connection (no "Zalo is open elsewhere"),
+   and the composer, photos and voice messages work.
+5. Press "Disconnect", reboot (setting on): nothing starts. Open zalor, then reboot: it starts
+   once the phone is unlocked, not before.
+6. Setting off (the default), reboot: nothing starts.
+7. After a takeover or signing the device out remotely, reboot: nothing connects.
+8. Quit zalor, then reboot: nothing starts.
+9. On Android 12, 14 and 15, steps 1 and 5 show no crash in `adb logcat`.
+
 `Notify.java` posts what `apps/zalor-android/src/notify/` decides (calls: `CallNotify.java`). The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
 chats, app lock). A change of default network or leaving Doze asks the connection to reconnect

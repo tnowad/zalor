@@ -75,6 +75,8 @@
 
 ### Android, more like an Android app (not tried on a real phone)
 
+- zalor connects again by itself after Android ends it, and, if "Start after restart" is turned
+  on, after a reboot. Not after "Disconnect", Quit or a takeover.
 - zalor stays connected after it is swiped away, while background delivery is on. The ongoing
   notification has "Disconnect", which stops it until zalor is opened again.
 - A running call goes on when Android destroys zalor's window; its camera is shut until zalor

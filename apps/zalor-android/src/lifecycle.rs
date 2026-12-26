@@ -64,7 +64,10 @@ pub enum Next {
     EndProcess,
 }
 
-#[expect(clippy::struct_excessive_bools, reason = "four facts, not one state")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "separate facts, not one state"
+)]
 #[derive(Debug, Default)]
 pub struct Lifecycle {
     /// The number of the newest window. A new activity can attach before the one before it is
@@ -74,6 +77,8 @@ pub struct Lifecycle {
     /// The last window was finished, not only destroyed.
     finished: bool,
     signed_in: bool,
+    /// Started with no window, and none opened yet.
+    headless: bool,
     ending: bool,
 }
 
@@ -84,12 +89,20 @@ impl Lifecycle {
             attached: false,
             finished: false,
             signed_in: false,
+            headless: false,
             ending: false,
         }
     }
 
     /// A new activity opens its window. Returns the number to close it with.
+    /// The runtime was started by the service: there is no window to stay for, or to sign in
+    /// with.
+    pub fn headless(&mut self) {
+        self.headless = true;
+    }
+
     pub fn attach(&mut self) -> u64 {
+        self.headless = false;
         self.newest += 1;
         self.attached = true;
         self.finished = false;
@@ -135,7 +148,8 @@ impl Lifecycle {
         if self.attached || self.ending {
             return Next::KeepRunning;
         }
-        if signed_out || held.revoked || (self.finished && !held.outlives_a_swipe()) {
+        let unwanted = self.headless && !held.delivery;
+        if signed_out || unwanted || held.revoked || (self.finished && !held.outlives_a_swipe()) {
             self.ending = true;
             return Next::EndProcess;
         }

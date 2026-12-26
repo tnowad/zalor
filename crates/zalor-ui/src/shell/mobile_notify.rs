@@ -35,6 +35,18 @@ pub fn set_background_delivery(on: bool) {
     BACKGROUND_DELIVERY.store(on, Ordering::Relaxed);
 }
 
+static START_AT_BOOT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the user wants the connection opened again after the phone restarts. Off unless
+/// turned on.
+pub fn start_at_boot() -> bool {
+    START_AT_BOOT.load(Ordering::Relaxed)
+}
+
+pub fn set_start_at_boot(on: bool) {
+    START_AT_BOOT.store(on, Ordering::Relaxed);
+}
+
 /// What Back on the chat list does instead of quitting: `handler` returns `true` when it put the
 /// app in the background (quitting ends the connection).
 pub fn set_leave_handler(handler: Leave) {
@@ -58,6 +70,7 @@ pub fn leave_to_background() -> bool {
 #[serde(default)]
 pub struct StoredPrefs {
     pub background_off: bool,
+    pub start_at_boot: bool,
     pub theme: ThemeChoice,
     pub language: String,
     pub notify: NotifyPrefs,
@@ -85,6 +98,7 @@ impl StoredPrefs {
     pub fn from_prefs(prefs: &AppPrefs, background: bool) -> Self {
         Self {
             background_off: !background,
+            start_at_boot: start_at_boot(),
             theme: prefs.theme,
             language: prefs
                 .language

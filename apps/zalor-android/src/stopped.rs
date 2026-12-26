@@ -6,9 +6,9 @@ use std::sync::{Mutex, PoisonError};
 use jni::objects::{JObject, JValue};
 use jni::refs::Global;
 use jni::{Env, JavaVM, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
 use zalor_ui::i18n::t;
 
+use crate::host::Host;
 use crate::lifecycle::Stopped;
 
 struct Java {
@@ -20,18 +20,19 @@ static JAVA: Mutex<Option<Java>> = Mutex::new(None);
 /// What was last said.
 static SAID: Mutex<Option<Stopped>> = Mutex::new(None);
 
-/// Takes a new activity's `StoppedNotice`.
-#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(crate) fn attach(app: &AndroidApp) {
-    let notice = crate::java::with_shown(
+/// Takes the `StoppedNotice` of a new activity or of a headless start.
+pub(crate) fn attach(host: &Host) {
+    let notice = crate::java::with_object(
+        host,
         "stoppedNotice",
         "io/github/tnowad/zalor/StoppedNotice",
         |env, notice| env.new_global_ref(notice),
     );
     if let Some(notice) = notice {
-        // SAFETY: the VM pointer is the process's Java VM.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-        *JAVA.lock().unwrap_or_else(PoisonError::into_inner) = Some(Java { vm, notice });
+        *JAVA.lock().unwrap_or_else(PoisonError::into_inner) = Some(Java {
+            vm: host.vm(),
+            notice,
+        });
     }
 }
 

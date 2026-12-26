@@ -12,7 +12,10 @@ mod backups;
 mod check;
 mod diagnostics;
 mod gallery;
+mod gate;
 mod guard;
+mod headless;
+mod host;
 mod java;
 mod lifecycle;
 mod live;
@@ -35,8 +38,7 @@ use zalor_ui::{AndroidApp, LaunchOptions, launch_android};
 )]
 #[unsafe(no_mangle)]
 extern "Rust" fn android_main(app: AndroidApp) {
-    static LOGGING: std::sync::Once = std::sync::Once::new();
-    LOGGING.call_once(start_logging);
+    start_logging_once();
     vitals::mark("main");
     match run(app) {
         // The activity is gone and the process goes on.
@@ -48,6 +50,12 @@ extern "Rust" fn android_main(app: AndroidApp) {
             runtime::end(1);
         }
     }
+}
+
+/// The logger and the panic and crash hooks, once: the activity or a headless start.
+fn start_logging_once() {
+    static LOGGING: std::sync::Once = std::sync::Once::new();
+    LOGGING.call_once(start_logging);
 }
 
 fn start_logging() {
@@ -106,7 +114,7 @@ fn run(app: AndroidApp) -> Result<Next, Box<dyn std::error::Error>> {
     let attached = runtime::attach(&app)?;
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
-        prefs: notify::layout_prefs(&app),
+        prefs: notify::layout_prefs(&host::Host::Window(app.clone())),
         ..LaunchOptions::default()
     };
     let result = launch_android(

@@ -318,6 +318,15 @@ fn background_delivery_switch(ui: &mut Ui) {
         true,
     );
     crate::mobile_notify::set_background_delivery(on);
+    let mut at_boot = crate::mobile_notify::start_at_boot();
+    switch::setting(
+        ui,
+        &mut at_boot,
+        t("settings.start_at_boot"),
+        Some(t("settings.start_at_boot_hint")),
+        on,
+    );
+    crate::mobile_notify::set_start_at_boot(at_boot);
     crate::battery_ui::show(ui, on);
 }
 

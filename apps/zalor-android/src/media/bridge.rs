@@ -6,7 +6,8 @@ use jni::objects::{JClass, JObject, JValue};
 use jni::refs::Global;
 use jni::strings::JNIString;
 use jni::{Env, JavaVM, jni_sig, jni_str};
-use zalor_ui::AndroidApp;
+
+use crate::host::Host;
 
 struct Bridge {
     vm: JavaVM,
@@ -15,24 +16,20 @@ struct Bridge {
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 
-/// Creates the Java object. Its class comes from the activity's class loader: `FindClass` on a
+/// Creates the Java object. Its class comes from the context's class loader: `FindClass` on a
 /// thread attached from Rust sees only the system's classes.
-#[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
-pub(super) fn init(app: &AndroidApp) -> jni::errors::Result<()> {
-    // SAFETY: the VM pointer is the process's Java VM.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let object = vm.attach_current_thread(|env| {
-        // SAFETY: the activity is a global reference that outlives `android_main`; a `JObject`
-        // does not delete it.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        let created = create(env, &activity);
+pub(super) fn init(host: &Host) -> jni::errors::Result<()> {
+    let object = host.with_context(|env, context| {
+        let created = create(env, context);
         if created.is_err() {
             env.exception_describe();
-            env.exception_clear();
         }
         created
     })?;
-    let _ = BRIDGE.set(Bridge { vm, object });
+    let _ = BRIDGE.set(Bridge {
+        vm: host.vm(),
+        object,
+    });
     Ok(())
 }
 
@@ -60,7 +57,7 @@ fn create(
     let class = env.cast_local::<JClass>(class)?;
     let object = env.new_object(
         &class,
-        jni_sig!((android.app.Activity) -> void),
+        jni_sig!((android.content.Context) -> void),
         &[JValue::Object(activity)],
     )?;
     env.new_global_ref(object)

@@ -1,6 +1,5 @@
 package io.github.tnowad.zalor;
 
-import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -35,8 +34,8 @@ public final class ReminderAlarms extends BroadcastReceiver {
     /** For the system, which starts the receiver. */
     public ReminderAlarms() {}
 
-    ReminderAlarms(Activity activity) {
-        context = activity.getApplicationContext();
+    ReminderAlarms(Context from) {
+        context = from.getApplicationContext();
     }
 
     /**

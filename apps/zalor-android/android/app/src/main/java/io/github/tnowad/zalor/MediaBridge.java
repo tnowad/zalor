@@ -41,8 +41,8 @@ public final class MediaBridge {
     private boolean cameraFront;
     private int facings;
 
-    public MediaBridge(Activity activity) {
-        context = activity.getApplicationContext();
+    public MediaBridge(Context from) {
+        context = from.getApplicationContext();
         synchronized (MediaBridge.class) {
             made = this;
         }
