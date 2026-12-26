@@ -226,23 +226,29 @@ final class Shortcuts {
         }
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         List<String> ids = Arrays.asList(convs);
-        unname(context, ids);
-        if (Build.VERSION.SDK_INT >= 30) {
-            manager.removeLongLivedShortcuts(ids);
-        }
-        manager.removeDynamicShortcuts(ids);
+        HomeSurfaces.cleanUp(() -> unname(context, ids), () -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                manager.removeLongLivedShortcuts(ids);
+            }
+        }, () -> manager.removeDynamicShortcuts(ids));
     }
 
-    /** Signed out, or locked: no chat's name stays with the launcher. */
-    static void clear(Context context) {
+    /** Signed out, or locked: no chat's name stays with the launcher. False if a step failed. */
+    static boolean clear(Context context) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
-        unname(context, null);
+        return HomeSurfaces.cleanUp(() -> unname(context, null), () -> removeKept(manager),
+                manager::removeAllDynamicShortcuts);
+    }
+
+    /** What the system keeps beyond the dynamic list. */
+    private static void removeKept(ShortcutManager manager) {
         if (Build.VERSION.SDK_INT >= 30) {
             List<String> ids = new ArrayList<>();
             for (ShortcutInfo shortcut : manager.getShortcuts(
                     ShortcutManager.FLAG_MATCH_DYNAMIC | ShortcutManager.FLAG_MATCH_CACHED
                             | ShortcutManager.FLAG_MATCH_PINNED)) {
-                if (!shortcut.getId().startsWith(CALLS)) {
+                // The system refuses to remove one of the manifest's, pinned or not.
+                if (!shortcut.isDeclaredInManifest() && !shortcut.getId().startsWith(CALLS)) {
                     ids.add(shortcut.getId());
                 }
             }
@@ -251,6 +257,5 @@ final class Shortcuts {
                 manager.removeLongLivedShortcuts(ids);
             }
         }
-        manager.removeAllDynamicShortcuts();
     }
 }

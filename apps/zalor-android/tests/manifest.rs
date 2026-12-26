@@ -227,3 +227,41 @@ fn the_activities_are_followed_whichever_start_comes_first() {
         assert!(body.contains("instance = new Notify("), "{start}");
     }
 }
+
+/// The system refuses to remove a manifest shortcut, also a pinned one ("New message"), and one
+/// refusal would keep every chat in the call.
+#[test]
+fn a_sign_out_removes_no_manifest_shortcut() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/Shortcuts.java");
+    let kept = java
+        .split_once("private static void removeKept(")
+        .map(|(_, rest)| rest)
+        .expect("Shortcuts.removeKept");
+    let skip = kept.find("!shortcut.isDeclaredInManifest()").expect("skip");
+    assert!(skip < kept.find("removeLongLivedShortcuts(ids)").expect("remove"));
+}
+
+/// The first widget kept chat names in preferences nothing reads any more: an upgrade drops them.
+#[test]
+fn the_first_widgets_names_are_deleted() {
+    let java =
+        include_str!("../android/app/src/main/java/io/github/tnowad/zalor/HomeSurfaces.java");
+    let attach = java
+        .split_once("void attach() {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(body, _)| body)
+        .expect("HomeSurfaces.attach");
+    assert!(attach.contains(r#"deleteSharedPreferences("widget")"#));
+}
+
+/// Telecom shows the name on car kits and watches: it gets one only where the ringing
+/// notification would, whether the call rings or already runs.
+#[test]
+fn the_system_is_told_a_name_only_where_it_may_be_shown() {
+    let java = include_str!("../android/app/src/main/java/io/github/tnowad/zalor/CallNotify.java");
+    for told in ["CallTelecom.ringing(", "CallTelecom.running("] {
+        let (_, rest) = java.split_once(told).expect(told);
+        let call = rest.split_once(';').expect("a statement").0;
+        assert!(call.contains(r#"named(false) ? name : "Zalo""#), "{told}");
+    }
+}

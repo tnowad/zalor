@@ -20,6 +20,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.format.DateFormat;
+import android.util.Log;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -69,6 +70,8 @@ public final class HomeSurfaces {
 
     /** Gives Rust the object it calls. */
     void attach() {
+        // The first widget kept chat names here; nothing reads them now.
+        context.deleteSharedPreferences("widget");
         nativeAttach(this);
         attached = true;
         nativeSnooze(snoozeUntil(context));
@@ -197,23 +200,29 @@ public final class HomeSurfaces {
         // commit, not apply: the process may exit right after this, and a write still queued
         // would leave the names on the next drawing. Never on the main thread: Rust calls.
         editor.commit();
+        boolean gone = true;
         if (left) {
-            notify.cancelAll();
-            Shortcuts.clear(context);
+            gone = cleanUp(notify::cancelAll) & Shortcuts.clear(context);
             shortcuts = null;
         }
         for (String conv : hidden) {
-            notify.gone(conv);
+            cleanUp(() -> notify.gone(conv));
         }
-        Shortcuts.forget(context, hidden);
-        ChatsWidget.update(context);
-        ChatWidget.update(context);
-        recent(data);
-        placed(data);
+        cleanUp(() -> Shortcuts.forget(context, hidden), () -> ChatsWidget.update(context),
+                () -> ChatWidget.update(context), () -> recent(data), () -> placed(data));
         // Last: until the old account's things are gone, the next call takes them down again.
-        if (!account.equals(before)) {
+        if (gone && !account.equals(before)) {
             preferences.edit().putString("home_account", account).commit();
         }
+    }
+
+    /** {@link HomeRules#each}, saying that a step failed; what it said may name a chat. */
+    static boolean cleanUp(Runnable... steps) {
+        boolean all = HomeRules.each(steps);
+        if (!all) {
+            Log.w("zalor", "a home screen clean-up step failed");
+        }
+        return all;
     }
 
     private void recent(JSONObject data) {
@@ -222,10 +231,8 @@ public final class HomeSurfaces {
         if (now.equals(shortcuts)) {
             return;
         }
-        if (recent == null || recent.length() == 0) {
-            Shortcuts.clear(context);
-            shortcuts = now;
-        } else if (Shortcuts.set(context, data)) {
+        if (recent == null || recent.length() == 0
+                ? Shortcuts.clear(context) : Shortcuts.set(context, data)) {
             shortcuts = now;
         }
     }
