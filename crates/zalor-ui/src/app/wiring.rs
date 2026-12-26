@@ -9,7 +9,7 @@
 //! None of these types expose egui, so the app crate does not need to depend on it.
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use zalor_model::{ClientEvent, Command};
 
@@ -17,7 +17,7 @@ use zalor_model::{ClientEvent, Command};
 /// window (see [`crate::launch`]), so this works while the window is closed to the tray. Before
 /// the UI starts, waking is a no-op; the first pass picks up whatever is queued.
 #[derive(Clone, Default)]
-pub struct Waker(Arc<OnceLock<egui::Context>>);
+pub struct Waker(Arc<RwLock<Option<egui::Context>>>);
 
 impl Waker {
     pub fn new() -> Self {
@@ -25,7 +25,7 @@ impl Waker {
     }
 
     pub fn wake(&self) {
-        if let Some(ctx) = self.0.get() {
+        if let Some(ctx) = self.context() {
             // The root, not whichever viewport the calling thread happens to see as current: the
             // root's pass handles shell requests and declares the window.
             ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -34,14 +34,25 @@ impl Waker {
 
     pub(crate) fn attach(&self, ctx: &egui::Context) {
         // Only the first context counts; a second `launch` with the same waker keeps the first.
-        let _ = self.0.set(ctx.clone());
+        // Not on Android, where a new activity brings a new context and the old one is gone.
+        let mut slot = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        if cfg!(target_os = "android") || slot.is_none() {
+            *slot = Some(ctx.clone());
+        }
+    }
+
+    fn context(&self) -> Option<egui::Context> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
 impl std::fmt::Debug for Waker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Waker")
-            .field("attached", &self.0.get().is_some())
+            .field("attached", &self.context().is_some())
             .finish()
     }
 }
