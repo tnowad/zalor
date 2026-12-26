@@ -18,6 +18,12 @@ final class DocumentIndex {
     private static final String DAY = "day:";
     private static final String HEADER = "zalor-documents 1";
     private static final String DOWNLOADS = "ZaloDownloads";
+    /**
+     * How long an index is offered after zalor last wrote or confirmed it. What was recalled or
+     * deleted elsewhere while the process was dead is unknown to it: the list does not outlive
+     * that for more than this.
+     */
+    static final long FRESH_MS = 24 * 60 * 60 * 1000L;
 
     static final class Entry {
         final String id;
@@ -40,6 +46,11 @@ final class DocumentIndex {
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+
+    /** A time of writing far ahead of the clock is not trusted either. */
+    static boolean fresh(long written, long now) {
+        return Math.abs(now - written) <= FRESH_MS;
+    }
 
     /** Empty for anything that is not an index. */
     static DocumentIndex parse(String text) {

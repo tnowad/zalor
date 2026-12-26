@@ -13,6 +13,7 @@ public final class DocumentIndexTest {
         ids();
         folders();
         files();
+        age();
         System.out.println("DocumentIndex: ok");
     }
 
@@ -75,6 +76,16 @@ public final class DocumentIndexTest {
         assert confined(files, new File(downloads, "../../../session.json")) == null;
         assert confined(files, new File(downloads, "gone.txt")) == null;
         assert confined(files, downloads) == null : "a folder";
+    }
+
+    private static void age() {
+        long now = 1_800_000_000_000L;
+        long day = 24 * 60 * 60 * 1000L;
+        assert DocumentIndex.fresh(now, now);
+        assert DocumentIndex.fresh(now - day, now);
+        assert !DocumentIndex.fresh(now - day - 1, now) : "left by a dead process";
+        assert !DocumentIndex.fresh(now + day + 1, now) : "a clock set back";
+        assert !DocumentIndex.fresh(0, now);
     }
 
     private static File write(File file) throws IOException {

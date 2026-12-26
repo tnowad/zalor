@@ -509,3 +509,29 @@ fn a_removal_that_cannot_be_read_anew_leaves_nothing_listed() {
     rig.documents.model_changed(&rig.state);
     assert_eq!(rig.index(), "");
 }
+
+#[test]
+fn only_a_connected_app_keeps_an_old_list_fresh() {
+    let mut rig = Rig::new("fresh");
+    let a = rig.file("a.pdf");
+    rig.send("u:2", &[&a]);
+    rig.turn_on();
+    let index = rig.root.join("documents/index");
+    let age = || {
+        std::fs::metadata(&index)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default()
+    };
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&index).unwrap();
+    file.set_modified(old).unwrap();
+    rig.documents.model_changed(&rig.state);
+    assert!(age() >= CONFIRM, "offline: nothing is known");
+    rig.state
+        .apply(ClientEvent::Connection(ConnectionState::Online));
+    rig.documents.model_changed(&rig.state);
+    assert!(age() < CONFIRM);
+}

@@ -8,7 +8,9 @@
 //! hidden chats and the chats that block sharing are known. A file of a hidden chat, of a chat
 //! that blocks sharing or of a disappearing message is never in it, even where the same file is
 //! also in another chat. A recall, a deletion, expiry or a cleared chat withdraws the list at
-//! once, with or without a window, and it is made anew without them. A document is named by a random id that says nothing of its path.
+//! once, with or without a window, and it is made anew without them. A dead process learns of
+//! none, so the index is offered only for a day after it was last written or, while connected,
+//! confirmed. A document is named by a random id that says nothing of its path.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -16,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use zalor_model::{Command, ConvId, MessageBody, MsgId, PhotoGone, Session, State};
+use zalor_model::{
+    Command, ConnectionState, ConvId, MessageBody, MsgId, PhotoGone, Session, State,
+};
 
 use super::Bridge;
 use crate::export_ui::LocalData;
@@ -27,6 +31,9 @@ const DOWNLOADS: &str = "ZaloDownloads";
 const HEADER: &str = "zalor-documents 1";
 /// New downloads join the index this often, while the app is drawn.
 const REFRESH: Duration = Duration::from_secs(60);
+/// While connected, an index this old is marked as still right: `ZalorDocuments.java` offers one
+/// for a day after that (`DocumentIndex.FRESH_MS`).
+const CONFIRM: Duration = Duration::from_secs(600);
 
 /// What makes an index stale at once.
 #[derive(Clone, PartialEq, Eq)]
@@ -563,6 +570,23 @@ impl Documents {
         self.bridge.documents(true, gone);
     }
 
+    /// Connected, so removals reach us, and none has: the index is right as of now.
+    fn confirm(&self) {
+        let index = self.dir.join("index");
+        let old = std::fs::metadata(&index)
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= CONFIRM));
+        if old {
+            let touched = std::fs::File::options()
+                .write(true)
+                .open(index)
+                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            if touched.is_err() {
+                log::warn!("cannot keep the documents listed");
+            }
+        }
+    }
+
     /// The model changed with or without a frame: a hidden chat, a removed message, a sign-out or
     /// another account take the list away at once. After a removal it is made anew here.
     pub(crate) fn model_changed(&self, state: &State) {
@@ -588,6 +612,9 @@ impl Documents {
             }
         }
         if inner.removals == state.removals_mark() {
+            if inner.made_for.is_some() && state.connection() == ConnectionState::Online {
+                self.confirm();
+            }
             return;
         }
         // Nothing is listed until it is read anew, without the removed.

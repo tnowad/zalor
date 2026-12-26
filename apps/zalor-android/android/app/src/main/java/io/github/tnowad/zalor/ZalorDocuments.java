@@ -75,8 +75,18 @@ public final class ZalorDocuments extends DocumentsProvider {
         return new File(getContext().getFilesDir(), "documents/index");
     }
 
+    /** There is an index and it is not too old to be believed. */
+    private boolean listed() {
+        File file = indexFile();
+        return file.isFile()
+                && DocumentIndex.fresh(file.lastModified(), System.currentTimeMillis());
+    }
+
     /** Read anew for every call: what was withdrawn a moment ago is gone. */
     private DocumentIndex index() {
+        if (!listed()) {
+            return DocumentIndex.parse("");
+        }
         try {
             return DocumentIndex.parse(new String(
                     Files.readAllBytes(indexFile().toPath()), StandardCharsets.UTF_8));
@@ -88,7 +98,7 @@ public final class ZalorDocuments extends DocumentsProvider {
     @Override
     public Cursor queryRoots(String[] projection) {
         MatrixCursor roots = new MatrixCursor(projection != null ? projection : ROOT_COLUMNS);
-        if (indexFile().isFile()) {
+        if (listed()) {
             roots.newRow()
                     .add(Root.COLUMN_ROOT_ID, DocumentIndex.ROOT)
                     .add(Root.COLUMN_DOCUMENT_ID, DocumentIndex.ROOT)
@@ -125,7 +135,7 @@ public final class ZalorDocuments extends DocumentsProvider {
         DocumentIndex index = index();
         String day = index.day(id);
         DocumentIndex.Entry entry = index.file(id);
-        if (DocumentIndex.ROOT.equals(id) && indexFile().isFile()) {
+        if (DocumentIndex.ROOT.equals(id) && listed()) {
             folder(cursor, id, "zalor");
         } else if (day != null) {
             folder(cursor, id, day);
