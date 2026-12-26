@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Zalo's emoji in every window
+
+- Zalo's emoji no longer turn into zalor's stand-in pictures in a window opened after the first
+  one (an Android bubble or chat head, the app reopened after Android closed its screen). A
+  download that failed, as on a phone that started without a network, is tried again.
+
 ### Reaction animation
 
 - A reaction added to a message on screen now animates, as in Zalo: with a mouse, copies of the

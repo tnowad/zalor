@@ -332,6 +332,9 @@ impl SurfaceCore {
     fn prepare(&mut self, ctx: &Context) {
         if !std::mem::replace(&mut self.prepared, true) {
             super::mark_surface(ctx);
+            // Zalo's own icons, where a set was extracted: the app's window looks there too.
+            #[cfg(target_os = "android")]
+            crate::zalo_icons::attach_user_set(ctx);
             crate::fonts::install(ctx);
             crate::theme::apply(ctx);
             if crate::platform::budget::low_memory() {

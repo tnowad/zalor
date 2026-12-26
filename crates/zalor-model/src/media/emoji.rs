@@ -7,6 +7,40 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+/// Where the decoded sheet comes from. Every window draws with a texture of its own, so the
+/// model keeps this, not the pixels: each loads them when it needs them and lets them go once
+/// they are uploaded.
+#[derive(Clone)]
+pub struct EmojiSheetSource(Arc<Loader>);
+
+type Loader = dyn Fn() -> Result<EmojiSheet, String> + Send + Sync;
+
+impl EmojiSheetSource {
+    pub fn new(load: impl Fn() -> Result<EmojiSheet, String> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(load))
+    }
+
+    /// Decodes the sheet. Slow (~34 MB of pixels): not for the UI thread.
+    pub fn load(&self) -> Result<EmojiSheet, String> {
+        (self.0)()
+    }
+}
+
+impl PartialEq for EmojiSheetSource {
+    /// The same delivery of the client's, not the same pixels.
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.0), Arc::as_ptr(&other.0))
+    }
+}
+
+impl Eq for EmojiSheetSource {}
+
+impl fmt::Debug for EmojiSheetSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EmojiSheetSource")
+    }
+}
+
 /// A decoded sheet: RGBA pixels and the cell of every key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EmojiSheet {
