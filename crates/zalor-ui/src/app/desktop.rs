@@ -454,6 +454,10 @@ impl UiApp {
                         self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
                     }
                 }
+                LaunchIntent::Home(crate::home_view::Action::ScanQr) => {
+                    self.leave(core, Leave::Section(Section::Contacts));
+                    self.contacts.open_find();
+                }
                 LaunchIntent::Home(crate::home_view::Action::Call { conv, video }) => {
                     crate::home_view::ask_call(ctx, core.state(), conv, video);
                 }
