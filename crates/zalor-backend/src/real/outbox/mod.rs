@@ -16,6 +16,7 @@
 
 pub(super) mod classify;
 mod copies;
+pub(in crate::real) mod failure_log;
 mod others;
 mod pump;
 mod reach;
@@ -35,7 +36,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zalo_client::Transport;
 use zalor_model::outbox::OutboxCommand;
-use zalor_model::{ClientEvent, ConvId, LocalId};
+use zalor_model::{ClientEvent, ConvId, LocalId, MediaSource};
 use zalor_ui::EventSink;
 
 use classify::{Kind, Noted, Outcome};
@@ -51,7 +52,7 @@ use super::attach::Attachments;
 use super::e2ee::trust::STATE_UNKNOWN;
 use super::files::Fence;
 use super::stores::list_store::Writer;
-use super::stores::outbox_store::{self as store, Item, Saved};
+use super::stores::outbox_store::{self as store, Item, Payload, Saved};
 use super::{Live, map};
 use zalo_client::at_rest::kept;
 
@@ -205,6 +206,8 @@ pub(super) struct Outbox {
     shared: Option<PathBuf>,
     uid: String,
     reach: Mutex<reach::Reach>,
+    /// What is known of the sends on their way, for the log of one that fails.
+    pub(in crate::real) traces: failure_log::Traces,
     limits: Limits,
     /// The last write of the queue failed: nothing is sent on the strength of it.
     unwritten: Arc<AtomicBool>,
@@ -288,6 +291,7 @@ impl Outbox {
             shared,
             uid: uid.to_owned(),
             reach: Mutex::default(),
+            traces: failure_log::Traces::default(),
             limits,
             unwritten: Arc::default(),
             doubt: Arc::default(),
@@ -360,6 +364,7 @@ impl Outbox {
 
     /// Takes note of the error of the send of `local_id`, ahead of its failure event.
     pub(super) fn note(&self, local_id: u64, error: &zalo_client::Error) {
+        self.traces.cause(local_id, error);
         self.lock()
             .noted
             .insert(local_id, classify::of_error(error));
@@ -437,7 +442,10 @@ impl Outbox {
             self.stop_and_say(&conv, why, i64::MAX, attachments, events, fence);
         }
         match event {
-            ClientEvent::SendAcked { local_id, .. } => self.arrived(&[local_id.0], events, fence),
+            ClientEvent::SendAcked { local_id, .. } => {
+                self.traces.forget(local_id.0);
+                self.arrived(&[local_id.0], events, fence);
+            }
             ClientEvent::MessageReceived { message, .. } if message.sender.as_str() == self.uid => {
                 if let Some(id) = message.local_id {
                     self.arrived(&[id.0], events, fence);
@@ -455,7 +463,10 @@ impl Outbox {
             }
             ClientEvent::SendFailed {
                 local_id, reason, ..
-            } => return self.failed(local_id.0, reason, events, fence),
+            } => {
+                self.traces.failed(local_id.0, reason);
+                return self.failed(local_id.0, reason, events, fence);
+            }
             ClientEvent::MessageRecalled { conv, msg } => self.recalled(conv, msg, events, fence),
             _ => {}
         }
@@ -467,6 +478,23 @@ impl Outbox {
         let inner = self.lock();
         let at = inner.find(local_id.0);
         at.is_some_and(|at| inner.items[at].conv == conv.as_str())
+    }
+
+    /// The audio of the queued voice message `local_id`: all there is of one not uploaded.
+    pub(in crate::real) async fn recording(&self, local_id: LocalId) -> Option<Arc<[u8]>> {
+        let file = {
+            let inner = self.lock();
+            match &inner.items[inner.find(local_id.0)?].payload {
+                Payload::Voice { file, .. } => file.clone(),
+                _ => return None,
+            }
+        };
+        let dir = store::files_dir(self.root.as_deref()?, &self.uid);
+        // A recording is queued as bytes, never as a file of the user's.
+        match pump::sources(dir, vec![file]).await?.pop()?.source {
+            MediaSource::Bytes { data, .. } => Some(data),
+            MediaSource::Path(_) => None,
+        }
     }
 
     /// The server has these: they leave the queue.

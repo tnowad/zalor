@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use zalo_client::Transport;
 use zalo_client::api::catalog::{self as api, ListCatalogs, ListProducts};
-use zalo_client::api::upload::{CHUNK_SIZE, chunk_count, chunk_range};
+use zalo_client::api::upload::{chunk_count, chunk_range};
 use zalor_model::catalog::MAX_PHOTO_BYTES;
 use zalor_model::{Catalog, CatalogCommand, CatalogEvent, ClientEvent, Product, ProductDraft};
 
@@ -193,11 +193,12 @@ async fn upload_photo<T: Transport + 'static>(live: &Live<T>, file: Vec<u8>) -> 
             .ok()??;
     let data = prepared.data;
     let size = data.len();
-    let total_chunk = chunk_count(size, CHUNK_SIZE);
+    let chunk_size = live.chunk_size().await;
+    let total_chunk = chunk_count(size, chunk_size);
     let client_id = now_ms();
     let mut url = None;
     for chunk_id in 1..=total_chunk {
-        let (a, b) = chunk_range(size, CHUNK_SIZE, chunk_id);
+        let (a, b) = chunk_range(size, chunk_size, chunk_id);
         let chunk = api::PhotoChunk {
             file_name: "product.jpg".to_owned(),
             client_id,

@@ -6,6 +6,7 @@
 //! | `SendPhotos` | per photo: resize ([`super::photo`]) → `photo_original/upload` chunks → `photo_success` control → `photo_original/send` (album fields when 2+) |
 //! | `SendFiles` | per file: `asyncfile/upload` chunks → `file_done` control → `asyncfile/msg` |
 //! | `SendVideos` | per video ([`video`]): `video/file/upload` chunks → `file_done`, `video/thumb/upload` poster → `photo_success`, then `forward` msgType 5; a file message when it cannot |
+//! | `SendVoice` | `asyncfile/upload` chunks → `file_done` control → `forward` msgType 3 |
 //! | `SendContactCard` | `friend/mget-qr` → `message/forward` / `group/forward` msgType 6 |
 //! | `SendBankCard` | `transfer/card` |
 //! | `LoadBanks` | `transfer/conf` |
@@ -30,6 +31,7 @@ use zalor_model::{
     OutgoingItem,
 };
 
+use super::outbox::failure_log::{self, Stage};
 use super::outbox::{NO_MESSAGE_ID, classify};
 use super::{Live, map};
 
@@ -58,9 +60,53 @@ struct Switches {
 pub(super) struct Attachments {
     pub(super) hub: DoneHub,
     switches: Mutex<Switches>,
+    /// Bytes per upload chunk, once known ([`Live::chunk_size`]).
+    chunk_size: tokio::sync::OnceCell<usize>,
+}
+
+/// How long an upload waits to learn the server's chunk size.
+const CHUNK_SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl<T: Transport + 'static> Live<T> {
+    /// Bytes per upload chunk: the server's (`sharefile.chunk_size_file`), asked for at the
+    /// first upload of the run, as PC asks `getServerInfo` at every start. PC's own default
+    /// while the server cannot be asked; the next upload then asks again.
+    pub(super) async fn chunk_size(&self) -> usize {
+        let hints = zalo_client::login::qr::ServerHints::default();
+        let ask = self.attachments.chunk_size.get_or_try_init(|| async move {
+            let codec = zalo_client::SignedPlainCodec;
+            let info = zalo_client::login::qr::fetch_server_info(&self.api, &codec, hints).await?;
+            let size = upload::chunk_size_of_server_info(&info);
+            // Two server switches for upload paths PC has and zalor does not, values only:
+            // photos to `{up_file}/api/message/upload/photo`, and the multi-site upload.
+            let switch = |at: &str| info.pointer(at).filter(|v| v.is_boolean() || v.is_number());
+            let photo =
+                switch("/setttings/features/file_photo_limit/enable_new_endpoint_upload_photo");
+            let multi_site = switch("/setttings/features/multi_site_upload/enable_multi_site_api");
+            log::info!(
+                "the server's upload chunk size: {size} bytes; new photo path: {photo:?}; \
+                 multi-site upload: {multi_site:?}"
+            );
+            Ok::<_, zalo_client::Error>(size)
+        });
+        if let Ok(Ok(size)) = tokio::time::timeout(CHUNK_SIZE_WAIT, ask).await {
+            *size
+        } else {
+            log::warn!("the server's upload chunk size is not known; using {CHUNK_SIZE} bytes");
+            CHUNK_SIZE
+        }
+    }
 }
 
 impl Attachments {
+    /// With `chunk_size` given, the server is not asked for it.
+    pub(super) fn new(chunk_size: Option<usize>) -> Self {
+        Self {
+            chunk_size: tokio::sync::OnceCell::new_with(chunk_size),
+            ..Self::default()
+        }
+    }
+
     /// Routes a `photo_success` / `file_done` control. Returns whether it was one.
     pub(super) fn control(&self, c: &ControlEvent) -> bool {
         match UploadDone::from_control(&c.act_type, &c.act, &c.data, &c.raw) {
@@ -389,6 +435,20 @@ fn report<T: Transport + 'static>(
     }
 }
 
+/// The optimistic row of a file or voice message gets its server URL.
+fn uploaded_at<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    local_id: LocalId,
+    url: &str,
+) {
+    live.emit(ClientEvent::Attach(AttachEvent::Uploaded {
+        conv: conv.clone(),
+        local_id,
+        url: url.to_owned(),
+    }));
+}
+
 fn progress<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
@@ -446,9 +506,15 @@ pub(in crate::real) async fn send_photos<T: Transport + 'static>(
     let mut prepared = Vec::with_capacity(items.len());
     for item in &items {
         let token = live.attachments.start(item.local_id);
+        let traces = &live.outbox.traces;
+        let name = item.source.name();
+        traces.about(item.local_id.0, failure_log::mime(&[], &name), item.size);
+        traces.stage(item.local_id.0, Stage::Read);
         let result = match read_source(&item.source).await {
             Ok(bytes) => {
-                let name = item.source.name();
+                let mime = failure_log::mime(&bytes, &name);
+                traces.about(item.local_id.0, mime, bytes.len() as u64);
+                traces.stage(item.local_id.0, Stage::Decode);
                 tokio::task::spawn_blocking(move || photo::prepare(&bytes, &name, hd))
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()))
@@ -491,14 +557,17 @@ async fn send_one_photo<T: Transport + 'static>(
     album: Option<upload::AlbumInfo>,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
+    // All photos of a batch are prepared first: what fails from here on is past decoding.
+    live.outbox.traces.stage(item.local_id.0, Stage::Check);
     not_cancelled(cancel)?;
+    let chunk_size = live.chunk_size().await;
     log::debug!(
         "photo upload: {} bytes, {}x{}, {} chunk(s) of up to {}, album {}",
         p.data.len(),
         p.width,
         p.height,
-        upload::chunk_count(p.data.len(), CHUNK_SIZE),
-        CHUNK_SIZE,
+        upload::chunk_count(p.data.len(), chunk_size),
+        chunk_size,
         album.is_some(),
     );
     // An encrypted chat: the photo and a thumbnail of it are encrypted before upload
@@ -534,9 +603,10 @@ async fn send_one_photo<T: Transport + 'static>(
         },
         client_id: client_id(item.local_id),
         data: data.into(),
-        chunk_size: CHUNK_SIZE,
+        chunk_size,
     };
     super::e2ee::attach::reachable(live, dest)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Upload);
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -576,6 +646,7 @@ async fn send_one_photo<T: Transport + 'static>(
             None => None,
         };
         live.attachments.commit(item.local_id, cancel)?;
+        live.outbox.traces.stage(item.local_id.0, Stage::Send);
         let photo = super::e2ee::attach::UploadedPhoto {
             conv,
             local_id: item.local_id,
@@ -603,6 +674,7 @@ async fn send_one_photo<T: Transport + 'static>(
     }));
     let ttl = live.ttl_of_dest(dest);
     live.attachments.commit(item.local_id, cancel)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Send);
     let send = SendPhoto {
         dest: dest.clone(),
         photo_id,
@@ -642,48 +714,87 @@ pub(in crate::real) async fn send_files<T: Transport + 'static>(
     }
 }
 
-/// A recorded voice message: one multipart POST (`voicemp3` / `sendmp3`, unverified, see
-/// [`zalo_client::api::voice`]). The answer's message id acks the row; without one it stays
-/// pending until the realtime echo (matched by `clientId`) settles it.
+/// A recorded voice message: uploaded as a file, then sent as PC forwards a voice message
+/// ([`zalo_client::api::voice`], unverified). The answer's message id acks the row; without one
+/// it stays pending until the realtime echo (matched by `clientId`) settles it.
 pub(in crate::real) async fn send_voice<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     item: OutgoingItem,
 ) {
-    let result = async {
-        let dest = dest(&conv).ok_or("unknown conversation")?;
-        if super::e2ee::attach::encrypted(&live, &dest) {
+    let result = match dest(&conv) {
+        Some(dest) => {
             let token = live.attachments.start(item.local_id);
-            let sent = send_voice_encrypted(&live, &conv, &dest, &item, &token).await;
+            let sent = if super::e2ee::attach::encrypted(&live, &dest) {
+                send_voice_encrypted(&live, &conv, &dest, &item, &token).await
+            } else {
+                send_voice_plain(&live, &conv, &dest, &item, &token).await
+            };
             live.attachments.finish(item.local_id);
-            return sent;
+            sent
         }
-        let data = read_source(&item.source).await?;
-        super::e2ee::attach::still_plain(&live, &conv)?;
-        let send = zalo_client::api::voice::SendVoice {
-            dest,
-            client_id: client_id(item.local_id),
-            data,
-        };
-        let token = live.attachments.start(item.local_id);
-        let request = send.request();
-        // This one request is the sending: once made it is waited for, since dropping it
-        // would call a message cancelled that the server may have.
-        let answer = match live.attachments.commit(item.local_id, &token) {
-            Ok(()) => {
-                let answered = live.api.call(&request, &live.codec).await;
-                answered.map_err(|e| failed(&live, item.local_id, &e))
-            }
-            Err(cancelled) => Err(cancelled),
-        };
-        live.attachments.finish(item.local_id);
-        let data = answer?;
-        Ok::<_, String>(Outcome {
-            msg_id: msg_id_of(&data),
-        })
-    }
-    .await;
+        None => Err("unknown conversation".to_owned()),
+    };
     report(&live, &conv, item.local_id, result);
+}
+
+async fn send_voice_plain<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    dest: &Dest,
+    item: &OutgoingItem,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    not_cancelled(cancel)?;
+    let traces = &live.outbox.traces;
+    traces.stage(item.local_id.0, Stage::Read);
+    let data = read_source(&item.source).await?;
+    let file_size = data.len() as u64;
+    // Before the upload: that already takes the recording out in clear.
+    super::e2ee::attach::still_plain(live, conv)?;
+    let job = UploadJob {
+        e2ee: false,
+        kind: UploadKind::File,
+        dest: dest.clone(),
+        file_name: super::e2ee::attach::upload_name("voice", &item.source.name()),
+        client_id: client_id(item.local_id),
+        data: data.into(),
+        chunk_size: live.chunk_size().await,
+    };
+    super::e2ee::attach::reachable(live, dest)?;
+    traces.stage(item.local_id.0, Stage::Upload);
+    let uploaded = upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        progress(live, conv, item.local_id),
+    )
+    .await
+    .map_err(|e| failed(live, item.local_id, &e))?;
+    let Uploaded::File { url, .. } = uploaded else {
+        return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
+    };
+    super::e2ee::attach::still_plain(live, conv)?;
+    uploaded_at(live, conv, item.local_id, &url);
+    let send = zalo_client::api::voice::SendVoice {
+        dest: dest.clone(),
+        voice_url: url,
+        file_size,
+        client_id: job.client_id,
+        ttl: live.ttl_of_dest(dest),
+    };
+    live.attachments.commit(item.local_id, cancel)?;
+    traces.stage(item.local_id.0, Stage::Send);
+    let data = live
+        .api
+        .call(&send.request(live.api.info()), &live.codec)
+        .await
+        .map_err(|e| failed(live, item.local_id, &e))?;
+    Ok(Outcome {
+        msg_id: msg_id_of(&data),
+    })
 }
 
 /// A voice message of an encrypted chat: the recording is encrypted and uploaded as a file,
@@ -697,6 +808,7 @@ async fn send_voice_encrypted<T: Transport + 'static>(
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     not_cancelled(cancel)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Read);
     let (data, key) = super::e2ee::attach::encrypt_bytes(&read_source(&item.source).await?);
     let job = UploadJob {
         e2ee: true,
@@ -705,9 +817,10 @@ async fn send_voice_encrypted<T: Transport + 'static>(
         file_name: super::e2ee::attach::upload_name("voice", &item.source.name()),
         client_id: client_id(item.local_id),
         data: data.into(),
-        chunk_size: CHUNK_SIZE,
+        chunk_size: live.chunk_size().await,
     };
     super::e2ee::attach::reachable(live, dest)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Upload);
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -717,17 +830,21 @@ async fn send_voice_encrypted<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| {
+        live.outbox.traces.cause(item.local_id.0, &e);
+        error_text(&e)
+    })?;
     let Uploaded::File { url, .. } = uploaded else {
         return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
     };
     if url.is_empty() {
         return Err("the upload answered without a link".into());
     }
-    let what = zalo_e2ee::outgoing::Forward::Voice {
-        voice_url: super::e2ee::attach::keyed_url(&url, &key),
-    };
+    let voice_url = super::e2ee::attach::keyed_url(&url, &key);
+    uploaded_at(live, conv, item.local_id, &voice_url);
+    let what = zalo_e2ee::outgoing::Forward::Voice { voice_url };
     live.attachments.commit(item.local_id, cancel)?;
+    live.outbox.traces.stage(item.local_id.0, Stage::Send);
     let id = super::e2ee::attach::send_forward(live, dest, job.client_id, what).await?;
     Ok(Outcome {
         msg_id: Some(id.as_str().to_owned()),
@@ -816,6 +933,9 @@ async fn send_one_file<T: Transport + 'static>(
     // An encrypted chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
     let encrypted = super::e2ee::attach::encrypted(live, &dest);
     let mut name = item.source.name();
+    let traces = &live.outbox.traces;
+    traces.about(item.local_id.0, failure_log::mime(&[], &name), item.size);
+    traces.stage(item.local_id.0, Stage::Read);
     // A folder goes zipped, with what its message says about it.
     let mut folder_info = None;
     let plain = match &item.source {
@@ -890,9 +1010,10 @@ async fn send_one_file<T: Transport + 'static>(
         },
         client_id: client_id(item.local_id),
         data,
-        chunk_size: CHUNK_SIZE,
+        chunk_size: live.chunk_size().await,
     };
     super::e2ee::attach::reachable(live, &dest)?;
+    traces.stage(item.local_id.0, Stage::Upload);
     let uploaded = upload::upload(
         &live.api,
         &live.codec,
@@ -910,23 +1031,33 @@ async fn send_one_file<T: Transport + 'static>(
         return Err("cancelled".into());
     }
     if let Some(key) = &key {
+        let file_url = super::e2ee::attach::keyed_url(&url, key);
+        // A folder's row has another name than the zip that went up: it gets no link.
+        if folder_info.is_none() {
+            uploaded_at(live, conv, item.local_id, &file_url);
+        }
         let fields = zalo_e2ee::outgoing::FileFields {
             file_id,
             client_id: job.client_id,
             file_name: name,
-            file_url: super::e2ee::attach::keyed_url(&url, key),
+            file_url,
             size: plain_size,
             checksum,
         };
         live.attachments.commit(item.local_id, cancel)?;
+        traces.stage(item.local_id.0, Stage::Send);
         let id = super::e2ee::attach::send_file(live, &dest, fields).await?;
         return Ok(Outcome {
             msg_id: Some(id.as_str().to_owned()),
         });
     }
     super::e2ee::attach::still_plain(live, conv)?;
+    if folder_info.is_none() {
+        uploaded_at(live, conv, item.local_id, &url);
+    }
     let ttl = live.ttl_of_dest(&dest);
     live.attachments.commit(item.local_id, cancel)?;
+    traces.stage(item.local_id.0, Stage::Send);
     let send = SendFile {
         dest,
         file_id,

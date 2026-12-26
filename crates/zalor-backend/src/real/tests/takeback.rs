@@ -23,7 +23,20 @@ fn refused_too_late(events: &[ClientEvent], id: LocalId) -> bool {
 }
 
 fn voice_url() -> String {
-    format!("{}/api/message/voicemp3", host(DomainType::File))
+    format!("{}/api/message/forward", host(DomainType::File))
+}
+
+/// Sends the recording `id` to `u3`, up to its sending request.
+fn voice_under_way(h: &mut Harness, conn: &mut ServerConn, id: u64) {
+    super::e2ee_media::uploads(h);
+    h.send(Command::Attach(AttachCommand::SendVoice {
+        conv: u3(),
+        item: file(id),
+        duration_ms: 1000,
+    }));
+    h.requests_to(&upload_url(), 1);
+    super::e2ee_media::name_uploads(h, conn, &mut 0);
+    h.requests_to(&voice_url(), 1);
 }
 
 /// A text whose request is held and then finds no connection: `while_held` happens between.
@@ -161,21 +174,24 @@ fn signing_out_stops_the_rest_of_a_batch() {
     assert_eq!(h.http.requests_to(&upload_url()).len(), 1);
 }
 
-/// A voice message is one request that sends: once made, a cancel cannot take it back.
+/// Once the request that sends a voice message is made, a cancel cannot take it back.
 #[test]
 fn a_cancel_after_the_sending_request_is_said_not_claimed() {
     let mut h = offline(|_| {}, acks);
-    let _conn = online(&mut h);
+    let mut conn = online(&mut h);
     let release = h.http.hold(&voice_url());
     h.http
         .route(&voice_url(), |_| Ok(reply(ok(&json!({"msgId": "960"})))));
     let id = LocalId(21);
-    h.send(Command::Attach(AttachCommand::SendVoice {
-        conv: u3(),
-        item: file(21),
-        duration_ms: 1000,
-    }));
-    h.requests_to(&voice_url(), 1);
+    voice_under_way(&mut h, &mut conn, 21);
+    let sent = params(&h.http.requests_to(&voice_url())[0]);
+    assert_eq!(sent["msgType"], 3);
+    assert!(
+        sent["msgInfo"]
+            .as_str()
+            .unwrap()
+            .contains("https://f.zdn.vn/1")
+    );
     h.send(Command::Attach(AttachCommand::Cancel { local_id: id }));
     h.send(Command::Outbox(OutboxCommand::Delete { local_id: id }));
     h.run_until("the cancel was taken", |_, seen| refused_too_late(seen, id));
@@ -380,16 +396,11 @@ fn a_chat_deleted_before_a_file_is_asked_for_says_nothing_of_it() {
 #[test]
 fn a_chat_deleted_while_a_voice_message_is_being_sent_is_told_of_it() {
     let mut h = offline(|_| {}, acks);
-    let _conn = online(&mut h);
+    let mut conn = online(&mut h);
     let release = h.http.hold(&voice_url());
     h.http
         .route(&voice_url(), |_| Ok(reply(ok(&json!({"msgId": "961"})))));
-    h.send(Command::Attach(AttachCommand::SendVoice {
-        conv: u3(),
-        item: file(22),
-        duration_ms: 1000,
-    }));
-    h.requests_to(&voice_url(), 1);
+    voice_under_way(&mut h, &mut conn, 22);
     h.run_until("on its way", |s, _| states(s) == [OutboxState::Sending]);
     delete_u3(&mut h);
     h.run_until("told", |_, seen| refused_too_late(seen, LocalId(22)));
@@ -597,18 +608,13 @@ fn what_is_on_its_way_to_a_blocked_person_or_a_left_group_is_said() {
 #[test]
 fn a_cancel_while_the_request_is_out_is_kept_with_the_message() {
     let mut h = offline(|_| {}, |_| {});
-    let _conn = online(&mut h);
+    let mut conn = online(&mut h);
     let release = h.http.hold(&voice_url());
     h.http.route(&voice_url(), |_| {
         Err(TransportError::Connect("down".into()))
     });
     let id = LocalId(23);
-    h.send(Command::Attach(AttachCommand::SendVoice {
-        conv: u3(),
-        item: file(23),
-        duration_ms: 1000,
-    }));
-    h.requests_to(&voice_url(), 1);
+    voice_under_way(&mut h, &mut conn, 23);
     h.send(Command::Attach(AttachCommand::Cancel { local_id: id }));
     wait_until("the cancel on disk", || {
         stored(&h).first().is_some_and(|i| i.cancelled == [23])
@@ -651,6 +657,7 @@ fn a_cancel_kept_from_the_last_run_still_holds() {
                 |e| matches!(e, ClientEvent::SendFailed { reason, .. } if reason == "cancelled"),
             )
     });
+    assert!(h.http.requests_to(&upload_url()).is_empty());
     assert!(h.http.requests_to(&voice_url()).is_empty());
 }
 
@@ -900,4 +907,63 @@ fn a_cancel_the_disk_will_not_take_leaves_the_file_held() {
             && states(s) == [OutboxState::Held]
             && s.outbox()[0].rows.len() == 2
     });
+}
+
+#[test]
+fn a_recording_not_uploaded_is_saved_from_the_queue_and_never_sent_to_be_read() {
+    // Not online yet: the voice message waits, with no address on the server.
+    let mut h = offline(|_| {}, |_| {});
+    let id = LocalId(23);
+    h.send(Command::Attach(AttachCommand::SendVoice {
+        conv: u3(),
+        item: file(23),
+        duration_ms: 1000,
+    }));
+    h.run_until("queued", |s, _| !s.outbox().is_empty());
+    // The queue has its copy.
+    wait_until("copied", || {
+        store::read(h.dir.path(), UID).is_ok_and(|items| {
+            let file = items.first().and_then(|i| i.payload.files().first());
+            file.is_some_and(|f| !f.path.as_os_str().is_empty())
+        })
+    });
+    let local = zalor_model::local_voice_url(id);
+    h.send(Command::SaveFile {
+        url: local.clone(),
+        name: "voice.mp3".into(),
+    });
+    h.run_until("saved", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::FileDownloaded { .. }))
+    });
+    let saved = h.seen.iter().find_map(|e| match e {
+        ClientEvent::FileDownloaded { path, .. } => Some(std::fs::read(path).unwrap()),
+        _ => None,
+    });
+    assert_eq!(saved.as_deref(), Some(&b"abc"[..]));
+    h.send(Command::VoiceToText { url: local.clone() });
+    h.run_until("answered", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::VoiceText { url, state }
+                if *url == local && *state == zalor_model::VoiceText::Failed { retry: true })
+        })
+    });
+}
+
+#[test]
+fn an_uploaded_recording_gets_its_address_before_it_is_sent() {
+    let mut h = offline(|_| {}, acks);
+    let mut conn = online(&mut h);
+    let release = h.http.hold(&voice_url());
+    h.http
+        .route(&voice_url(), |_| Ok(reply(ok(&json!({"msgId": "962"})))));
+    voice_under_way(&mut h, &mut conn, 24);
+    h.run_until("told", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::Attach(zalor_model::AttachEvent::Uploaded { local_id, url, .. })
+                if *local_id == LocalId(24) && url.starts_with("https://f.zdn.vn/"))
+        })
+    });
+    release.send(()).unwrap();
+    h.run_until("sent", |s, _| s.outbox().is_empty());
 }

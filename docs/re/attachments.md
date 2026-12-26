@@ -45,7 +45,7 @@ the blob's type, and PC builds `new File([chunk], fileName)` without one.
 | Query | `zpw_ver, zpw_type, params=<AES>, type=<2 user \| 11 group>` | [PC] |
 | Body | one part, `chunkContent` = the slice | [PC] |
 | `params` order | `totalChunk, fileName, clientId, totalSize, imei, chunkId, toid\|grid` (PC@4083487; `checksum` is set and then deleted, so not sent) | [PC] |
-| Chunk size | 256000 bytes (`getDefaultChunkSize()`, PC@4066080; server `sharefile.chunk_size_file` ≥ 64000 overrides) | [PC] |
+| Chunk size | 256000 bytes (`getDefaultChunkSize()`, PC@4066080) unless the server sets `sharefile.chunk_size_file` ≥ 64000. zalor asks `getServerInfo` for it at the first upload of a run; until 2026-12-26 it always sent 256000 | [PC] |
 | `chunkId` | 1-based, global across 20 MB parts; `totalChunk = ceil(size/chunk)` | [PC] |
 | Concurrency | PC: up to 12 chunks of one 20 MB part in parallel (PC@11065905), parts in sequence. zalor sends one chunk at a time. | [PC] / [zalor] |
 | Chunk timeout | 60 s (`upload_file_timeout_start_time`) | [PC] |
