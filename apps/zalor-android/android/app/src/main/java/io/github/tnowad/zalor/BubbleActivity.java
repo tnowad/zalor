@@ -395,10 +395,28 @@ public class BubbleActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        boolean none;
         synchronized (OPEN) {
             OPEN.remove(this);
+            none = OPEN.isEmpty();
         }
         dropChat();
         super.onDestroy();
+        // Not one Android destroyed to make again.
+        if (none && !window() && isFinishing()) {
+            viewClosed();
+        }
+    }
+
+    private static native void nativeViewClosed();
+
+    /** A bubble or the last chat head is gone: zalor may have been running for it. */
+    static void viewClosed() {
+        try {
+            System.loadLibrary("zalor_android");
+            nativeViewClosed();
+        } catch (UnsatisfiedLinkError e) {
+            // Nothing of zalor runs here.
+        }
     }
 }

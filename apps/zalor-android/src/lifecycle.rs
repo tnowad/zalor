@@ -38,6 +38,17 @@ pub fn chat_windows(attached: bool, opened: bool, kept: bool, ask: impl FnOnce()
     if attached || !opened { kept } else { ask() }
 }
 
+/// Whether something shown or heard without a main window closing is a reason to look again
+/// at whether to go on: only after a chat window can the process be staying for it.
+pub fn look_again(attached: bool, opened: bool) -> bool {
+    !attached && opened
+}
+
+/// Whether playback has just stopped.
+pub fn playback_stopped(was: bool, playing: bool) -> bool {
+    was && !playing
+}
+
 /// Why messages stopped arriving while the account is still there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stopped {
@@ -166,6 +177,13 @@ impl Lifecycle {
             return Next::EndProcess;
         }
         Next::KeepRunning
+    }
+
+    /// [`Lifecycle::changed`] with what `held` was found to be while a main window was
+    /// `attached` or not. `None`, and nothing done, where that is no longer so: what is asked
+    /// depends on it, so it has to be found again.
+    pub fn changed_if(&mut self, attached: bool, held: Held) -> Option<Next> {
+        (self.attached == attached).then(|| self.changed(held))
     }
 
     /// The user pressed "Disconnect": whatever closes from now on ends the process.

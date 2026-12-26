@@ -154,6 +154,18 @@ extern "system" fn Java_io_github_tnowad_zalor_ChatWindowActivity_nativeOpened<'
     OPENED.store(true, Ordering::SeqCst);
 }
 
+/// A bubble closed, or the last chat head went.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_BubbleActivity_nativeViewClosed<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    if let Err(e) = zalo_redact::catching(crate::runtime::view_closed) {
+        log::error!("chat views: {e:?}");
+    }
+}
+
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_tnowad_zalor_ChatWindowActivity_nativeLastClosed<'local>(

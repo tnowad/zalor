@@ -3,7 +3,9 @@
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
 
-use lifecycle::{Closed, Held, Lifecycle, Next, Stopped, chat_windows, stopped};
+use lifecycle::{
+    Closed, Held, Lifecycle, Next, Stopped, chat_windows, look_again, playback_stopped, stopped,
+};
 
 const ON: Held = Held {
     signed_in: true,
@@ -240,4 +242,35 @@ fn a_main_window_is_attached_until_the_newest_closes() {
     assert!(life.attached());
     life.closed(new, Closed::Destroyed, ON);
     assert!(!life.attached());
+}
+
+#[test]
+fn what_was_found_with_a_main_window_is_not_applied_once_it_has_closed() {
+    let mut life = Lifecycle::new();
+    let main = life.attach();
+    // Found while attached: the chat windows were not asked about.
+    let stale = DELIVERY_OFF;
+    let windows = Held {
+        windows: true,
+        ..DELIVERY_OFF
+    };
+    assert_eq!(
+        life.closed(main, Closed::Finished, windows),
+        Next::KeepRunning
+    );
+    assert_eq!(life.changed_if(true, stale), None);
+    // Found again, and nothing was done with the stale answer.
+    assert_eq!(life.changed_if(false, windows), Some(Next::KeepRunning));
+    assert_eq!(life.changed_if(false, DELIVERY_OFF), Some(Next::EndProcess));
+}
+
+#[test]
+fn a_bubble_head_or_sound_ending_is_looked_at_only_when_it_can_matter() {
+    assert!(look_again(false, true));
+    assert!(!look_again(true, true));
+    assert!(!look_again(false, false));
+    assert!(playback_stopped(true, false));
+    assert!(!playback_stopped(true, true));
+    assert!(!playback_stopped(false, false));
+    assert!(!playback_stopped(false, true));
 }

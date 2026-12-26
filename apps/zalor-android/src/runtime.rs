@@ -239,10 +239,40 @@ fn exit_now(status: i32) -> ! {
 
 /// The last chat window closed: with no main window either, there may be nothing to stay for.
 pub(crate) fn windows_closed() {
-    let attached = lock(&LIFE).attached();
-    let held = held(attached);
-    if lock(&LIFE).changed(held) == Next::EndProcess {
+    look();
+}
+
+/// Looks at whether there is still a reason to run, and ends the process if not.
+fn look() {
+    let next = loop {
+        let attached = lock(&LIFE).attached();
+        let held = held(attached);
+        // A main window may have closed while Android was being asked.
+        if let Some(next) = lock(&LIFE).changed_if(attached, held) {
+            break next;
+        }
+    };
+    if next == Next::EndProcess {
         end_soon();
+    }
+}
+
+/// A bubble or the last chat head closed, or playback stopped: the process may have stayed for
+/// it. From a thread of its own, as the caller may hold what a look locks.
+pub(crate) fn view_closed() {
+    let attached = lock(&LIFE).attached();
+    if !lifecycle::look_again(attached, crate::chat_windows::opened()) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("zalor-runtime-look".into())
+        .spawn(|| {
+            if let Err(e) = zalo_redact::catching(look) {
+                log::error!("looking for a reason to run: {e:?}");
+            }
+        });
+    if spawned.is_err() {
+        log::warn!("no thread to look for a reason to run");
     }
 }
 
@@ -265,12 +295,7 @@ impl Watched {
         *lock(&SIGNED_IN) = status.signed_in;
         // Also with the activity still there but out of sight, where nothing else says it.
         stopped::say(why_stopped(), false);
-        let attached = lock(&LIFE).attached();
-        let held = held(attached);
-        let next = lock(&LIFE).changed(held);
-        if next == Next::EndProcess {
-            end_soon();
-        }
+        look();
     }
 }
 

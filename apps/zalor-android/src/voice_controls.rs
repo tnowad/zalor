@@ -3,7 +3,7 @@
 //! drawn: the buttons then work on the audio itself, and a thread says how far it is and goes on
 //! to the next message. `Earpiece.java` takes the samples from here at the ear.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -73,7 +73,14 @@ fn in_hand() -> Option<Offered> {
 }
 
 pub(crate) fn install() {
+    let was_playing = AtomicBool::new(false);
     media_hub::hub().set_listener(move || {
+        // Of any kind: the process may be staying to play it.
+        let playing = media_hub::hub().now().is_some_and(|now| now.playing);
+        let was = was_playing.swap(playing, Ordering::SeqCst);
+        if crate::lifecycle::playback_stopped(was, playing) {
+            crate::runtime::view_closed();
+        }
         // Calls have their own controls (CallService, Pip); videos pause with the window.
         let now = media_hub::hub()
             .now()
